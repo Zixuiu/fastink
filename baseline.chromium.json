@@ -1,0 +1,14 @@
+{
+  "static": {
+    "sha256": "60d4ee8964fcf0508b1a929ca128b69c396d62ff5ff625484b149b7799e87f69",
+    "output": {
+      "snapshot": "- main:\n  - heading \"Release notes\" [level=1]\n  - paragraph: Version 1 is ready.\n  - link \"Details\":\n    - /url: \"#details\"",
+      "refs": {
+        "e1": {
+          "role": "link",
+          "name": "Details"
+        }
+      }
+    }
+  }
+}
