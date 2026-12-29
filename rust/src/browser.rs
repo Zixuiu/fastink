@@ -37,6 +37,22 @@ pub struct BrowserStats {
     context_limit: usize,
     #[serde(default)]
     memory_max_bytes: Option<u64>,
+    #[serde(default)]
+    blocked_images: u64,
+    #[serde(default)]
+    blocked_media: u64,
+    #[serde(default)]
+    blocked_fonts: u64,
+    #[serde(default)]
+    blocked_trackers: u64,
+    #[serde(default)]
+    blocked_websockets: u64,
+    #[serde(default)]
+    blocked_binary: u64,
+    #[serde(default)]
+    blocked_external: u64,
+    #[serde(default)]
+    blocked_redirect: u64,
 }
 
 impl BrowserStats {
@@ -46,6 +62,14 @@ impl BrowserStats {
         self.rss_closures += previous.rss_closures;
         self.restart_closures += previous.restart_closures;
         self.cgroup_oom_kills += previous.cgroup_oom_kills;
+        self.blocked_images += previous.blocked_images;
+        self.blocked_media += previous.blocked_media;
+        self.blocked_fonts += previous.blocked_fonts;
+        self.blocked_trackers += previous.blocked_trackers;
+        self.blocked_websockets += previous.blocked_websockets;
+        self.blocked_binary += previous.blocked_binary;
+        self.blocked_external += previous.blocked_external;
+        self.blocked_redirect += previous.blocked_redirect;
         self.engine.clone_from(&previous.engine);
         self.context_limit = previous.context_limit;
         self.memory_max_bytes = previous.memory_max_bytes;
@@ -99,7 +123,12 @@ struct PendingReply {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum JobTarget {
     Fixture { fixture: String },
-    Target { url: String, main_selector: String },
+    Target {
+        url: String,
+        main_selector: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -164,9 +193,14 @@ impl Browser {
     }
 
     pub async fn render_target(&self, target: &Target) -> Reply {
+        self.render_target_with_token(target, None).await
+    }
+
+    pub async fn render_target_with_token(&self, target: &Target, token: Option<String>) -> Reply {
         let job = JobTarget::Target {
             url: target.url.to_string(),
             main_selector: target.main_selector.clone(),
+            token,
         };
         timeout(Duration::from_secs(22), self.submit(job))
             .await
@@ -217,7 +251,11 @@ impl Browser {
 
     fn start(&self) -> std::io::Result<Worker> {
         let config = &self.config;
-        let mut command = Command::new("python3");
+        #[cfg(windows)]
+        const PYTHON: &str = "python";
+        #[cfg(not(windows))]
+        const PYTHON: &str = "python3";
+        let mut command = Command::new(PYTHON);
         command
             .arg("-B")
             .arg(&config.worker_script)
@@ -254,6 +292,9 @@ impl Browser {
         let child = {
             let mut worker_pid = self.worker_pid();
             let child = command.spawn()?;
+            if let Some(group) = &group {
+                group.attach_child(&child)?;
+            }
             *worker_pid = child.id();
             child
         };

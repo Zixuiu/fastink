@@ -17,15 +17,15 @@ cargo build --locked --release
 
 ## 请求层与统计
 
-- L0 缓存内置公开静态样本，TTL 默认 30 秒。过期时并发请求共用一次 ETag 或 Last-Modified 验证。
+- L0 是进程内 LRU 缓存，容量 256 个条目，键由 URL、Accept、Accept-Language 和出口 IP 组成，TTL 默认 30 秒（`--cache-ttl-seconds`）。过期后用 ETag 或 Last-Modified 做条件请求，304 时刷新条目并计入 `revalidated_304`；错误或回退时移除条目。当前实现用互斥锁保护缓存，尚未实现跨请求 single-flight，并发过期验证可能各发一次条件请求。
 - L1 使用标准 HTTP(S)，响应体上限 1 MiB。状态为 200、内容类型为 HTML 且字节摘要匹配时，复用已批准的快照。短响应计入 `thin_http_responses`。
-- L1.5 运行已配置的 JavaScript 转换。当前正文摘要和已审核摘要一致，且快照与引用逐字段相等时，才返回转换结果并计入 `l1_5_js`。其他情况交给浏览器渲染。
+- L1.5 使用内嵌的 rquickjs（QuickJS 绑定），不是 veri。每次转换创建独立 QuickJS 上下文，内存上限 16 MiB，脚本时限约 100 ms，转换函数只接收响应正文数据。当前正文摘要和已审核摘要一致，且快照与引用逐字段相等时，才返回转换结果并计入 `l1_5_js`。其他情况交给浏览器渲染。
 - HTTP 拒绝、挑战识别和限流返回 422。配置 `--cfsolve-bin` 与 `--cfsolve-profiles` 后，Cloudflare 挑战页先由 L2 调用 cfsolve 子进程换取 `cf_clearance` 并重试一次 L1，clearance 按 host 与出口 IP 缓存；L2 未能解决时降级到 L3，L3 返回 502/504 再进入 L4。profile 轮换与重录见 [docs/profile-recording.md](docs/profile-recording.md)。
 - L3 复用一个 Obscura 进程并为每个任务建立独立 context。服务在回环地址启动 CDP，通过同源 HTTP 客户端检查和回填响应。L3 的信号量上限取 CPU 核数和 4 中较小者。配置 Camoufox 后，授权目标遇到 L3 的 502 或 504 时进入 L4。L4 有独立信号量，上限取 CPU 核数和 2 中较小者，Gecko 兼容适配器串行打开 context。
 - Obscura 样本回退计入 `l3_engine`，显式 Chromium 回放的样本回退计入 `legacy_chromium_requests`。显式 `--engine camoufox` 的样本回放计入 `l4_camoufox`。`/stats` 的 `browser.engine` 和 `l3_browser.engine` 显示实际引擎。
 - 浏览器按需启动，每次渲染使用独立 context。导航等到 `DOMContentLoaded`，上限 15 秒。worker 默认空闲 120 秒，或浏览器进程树 RSS 达到本层回收阈值时，在活动任务完成后回收。普通 worker 的 `--rss-mib` 默认 256 MiB，L4 的 `--l4-memory-mib` 默认 1536 MiB。
 - L4 的 Camoufox 父进程存在 Juggler 内存不回收问题，除水位回收外还会按 `--l4-restart-contexts`（默认 50 个已关闭 context）或 `--l4-restart-seconds`（默认 600 秒）在无活动任务时强制重启，累计次数见 `l4_browser.restart_closures`。Camoufox 启动时写入一组压缩内存的 `user.js` prefs（`dom.ipc.processCount=1`、禁用磁盘/内存缓存、关闭合成动画等）。
-- `/stats` 约每 250 ms 采样一次。`avg_rss_mb` 和 `peak_rss_mb` 统计服务和 L0–L3 的 RSS，`peak_rss_with_l4_mb` 统计服务及全部子进程在同一次采样的总峰值，`l4_peak_rss_mb` 统计 L4 worker 子树的独立峰值。三个峰值均以 MiB 计。
+- `/stats` 约每 250 ms 采样一次。`avg_rss_mb` 和 `peak_rss_mb` 统计服务和 L0–L3 的 RSS，`peak_rss_with_l4_mb` 统计服务及全部子进程在同一次采样的总峰值，`l4_peak_rss_mb` 统计 L4 worker 子树的独立峰值。数值均以 MiB 计。RSS 采样读取 `/proc`，仅 Linux 有效；在 Windows 上这四个 RSS 字段恒为 0，其他计数器和 `l4_ratio` 正常统计。
 
 ## Camoufox 硬内存上限
 
@@ -55,3 +55,14 @@ python3 -B test_integration.py ./target/debug/camoufox-replay \
 ```
 
 集成测试使用本地授权站点，覆盖缓存再验证、浏览器回收、授权目标录制及层级统计。线上命中率和回退比例需要在部署后读取 `/stats`。
+
+本地样本的 `/stats` 验收数据（含 `avg_rss_mb`、`peak_rss_mb`、`l4_ratio` 等）可用 `python -B measure_stats.py ./target/release/camoufox-replay` 复现，实测结果与 aarch64 检查记录见 [docs/acceptance.md](docs/acceptance.md)。这些数字来自本地固定样本，不是真实流量。
+
+## Windows
+
+Windows 原生构建运行 `camoufox-replay.exe`。L0–L3 行为与 Linux 相同；L4 的每 worker cgroup v2 在 Windows 上替换为 Job Object（`memory.max` 对应 `--l4-memory-mib`），`--main-cgroup` 与 `--l4-cgroup-root` 在 Windows 上会直接报错。worker 进程使用 `python` 启动。使用 Camoucat/Camoufox 内核时需要 Playwright 1.49.x（新版 Juggler 协议不兼容），可在独立目录安装后用 `PYTHONPATH` 指定。
+
+```sh
+cargo build --locked --release
+./target/release/camoufox-replay.exe --port 8792 --engine camoufox --camoufox-executable C:/path/to/camoucat.exe
+```

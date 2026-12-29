@@ -86,7 +86,7 @@ def check(binary):
             targets.write_text(targets.read_text().replace("PORT", str(port)))
             process = Popen(
                 [
-                    binary, "--port", "0", "--cache-ttl-seconds", "1",
+                    binary, "--port", "0", "--cache-ttl-seconds", "0",
                     "--targets", str(targets),
                     "--cfsolve-bin", str(solver),
                     "--cfsolve-profiles", str(profiles),

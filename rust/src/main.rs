@@ -12,6 +12,7 @@ mod stats;
 mod targets;
 
 use std::error::Error;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use std::time::Duration;
 use axum::Router;
 use clap::{Parser, Subcommand, ValueEnum};
 use tokio::net::TcpListener;
+#[cfg(unix)]
 use tokio::signal::unix::{signal, SignalKind};
 
 use browser::{Browser, Config};
@@ -152,38 +154,53 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if targets.keys().any(|name| fixtures.contains_key(name)) {
         return Err("Configured target names cannot override built-in fixtures".into());
     }
-    let main_cgroup = args
-        .main_cgroup
-        .map(|path| path.canonicalize())
-        .transpose()?;
-    let l4_parent = args.l4_cgroup_root.or_else(|| {
-        camoufox_executable.as_ref()?;
-        main_cgroup.as_deref()?.parent().map(Path::to_path_buf)
-    });
-    let cgroup = match l4_parent {
-        Some(root) if camoufox_executable.is_some() => {
-            let root = root.canonicalize()?;
-            if let Some(main) = &main_cgroup {
-                if main.parent() != Some(root.as_path()) {
-                    return Err("The L4 cgroup parent must be the parent of --main-cgroup".into());
+    #[cfg(unix)]
+    let cgroup = {
+        let main_cgroup = args
+            .main_cgroup
+            .as_deref()
+            .map(Path::canonicalize)
+            .transpose()?;
+        let l4_parent = args.l4_cgroup_root.or_else(|| {
+            camoufox_executable.as_ref()?;
+            main_cgroup.as_deref()?.parent().map(Path::to_path_buf)
+        });
+        match l4_parent {
+            Some(root) if camoufox_executable.is_some() => {
+                let root = root.canonicalize()?;
+                if let Some(main) = &main_cgroup {
+                    if main.parent() != Some(root.as_path()) {
+                        return Err("The L4 cgroup parent must be the parent of --main-cgroup".into());
+                    }
                 }
+                let limit = l4_camoufox::Limit {
+                    root,
+                    bytes: args.l4_memory_mib * 1024 * 1024,
+                };
+                l4_camoufox::Group::probe(&limit)
+                    .await
+                    .map_err(|error| format!("Cannot configure the L4 cgroup: {error}"))?;
+                Some(limit)
             }
-            let limit = l4_camoufox::Limit {
-                root,
-                bytes: args.l4_memory_mib * 1024 * 1024,
-            };
-            l4_camoufox::Group::probe(&limit)
-                .await
-                .map_err(|error| format!("Cannot configure the L4 cgroup: {error}"))?;
-            Some(limit)
+            Some(_) => return Err("--l4-cgroup-root requires --camoufox-executable".into()),
+            None => None,
         }
-        Some(_) => return Err("--l4-cgroup-root requires --camoufox-executable".into()),
-        None => None,
     };
-    if let Some(main) = &main_cgroup {
-        l3_engine::configure_memory_cap(main, args.rss_mib * 1024 * 1024)
+    #[cfg(unix)]
+    if let Some(main) = args.main_cgroup.as_deref().map(Path::canonicalize).transpose()? {
+        l3_engine::configure_memory_cap(&main, args.rss_mib * 1024 * 1024)
             .map_err(|error| format!("Cannot configure the main cgroup: {error}"))?;
     }
+    #[cfg(not(unix))]
+    let cgroup = {
+        if args.l4_cgroup_root.is_some() || args.main_cgroup.is_some() {
+            return Err("cgroup v2 options are only available on Linux".into());
+        }
+        camoufox_executable.as_ref().map(|_| l4_camoufox::Limit {
+            root: PathBuf::new(),
+            bytes: args.l4_memory_mib * 1024 * 1024,
+        })
+    };
     let cores = std::thread::available_parallelism()?.get();
     let l3_config = Config {
         fixture_port,
@@ -299,8 +316,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn executable(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
+    path.metadata().is_ok_and(|info| {
+        info.is_file() && {
+            #[cfg(unix)]
+            {
+                info.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
+    })
 }
 
 fn find_obscura() -> Option<PathBuf> {
@@ -322,7 +349,9 @@ fn default_worker_path() -> std::io::Result<PathBuf> {
 }
 
 async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Error>> {
+    #[cfg(unix)]
     let mut interrupt = signal(SignalKind::interrupt())?;
+    #[cfg(unix)]
     let mut terminate = signal(SignalKind::terminate())?;
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     service.sample_memory();
@@ -340,9 +369,16 @@ async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Erro
     let api = Router::new().fallback(service::serve).with_state(service);
     let result = axum::serve(listener, api)
         .with_graceful_shutdown(async move {
-            tokio::select! {
-                _ = interrupt.recv() => {}
-                _ = terminate.recv() => {}
+            #[cfg(unix)]
+            {
+                tokio::select! {
+                    _ = interrupt.recv() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = tokio::signal::ctrl_c().await;
             }
         })
         .await;

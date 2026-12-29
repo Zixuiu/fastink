@@ -1,0 +1,32 @@
+# 本地验收数据与平台说明
+
+以下数据于 2026-12-30 在 Windows x86_64 本机用 release 二进制和仓库内置样本测得，命令为 `python -B measure_stats.py ./target/release/camoufox-replay.exe`。这是本地固定样本（含本地 mock L4 worker），不是真实线上流量，命中率和比例不代表部署后的真实表现。
+
+## 本地样本 `/stats` 结果
+
+普通内置样本（`--engine chromium`，`--rss-mib 2048`）：
+
+| 阶段 | requests | l0_cache | l1_http | revalidated_304 | blocked | l4_ratio | browser_share | avg_rss_mb | peak_rss_mb | peak_rss_with_l4_mb | l4_peak_rss_mb |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 静态样本、304 再验证和 3 个拒绝样本后 | 6 | 1 | 2 | 1 | 3 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| 再加 changed、dynamic 两个浏览器样本后 | 8 | 1 | 2 | 1 | 3 | 0.0 | 0.25 | 0.0 | 0.0 | 0.0 | 0.0 |
+| 空闲回收后 | 8 | 1 | 2 | 1 | 3 | 0.0 | 0.25 | 0.0 | 0.0 | 0.0 | 0.0 |
+
+该轮浏览器 `launches=1`、`browser_hits=2`、`idle_closures=1`；`changed` 和 `dynamic` 走 Chromium 回放，计入 `legacy_chromium_requests=2`，`l3_engine=0`。
+
+L4 回退路径（本地 mock worker，非真实 Camoufox）：`requests=2`、`l3_engine=2`、`l4_camoufox=1`、`l4_ratio=0.5`，RSS 字段同样为 0。
+
+RSS 采样读取 `/proc/*/status`，仅 Linux 有效；因此在 Windows 上 `avg_rss_mb`、`peak_rss_mb`、`peak_rss_with_l4_mb`、`l4_peak_rss_mb` 恒为 0。真实内存水位需在 Linux 上运行同一脚本读取：`python3 -B measure_stats.py ./target/release/camoufox-replay`。
+
+## aarch64 可编译性
+
+- 本机已安装 target：`x86_64-pc-windows-gnu`、`x86_64-unknown-linux-gnu`；未安装 `aarch64-unknown-linux-gnu`。
+- 尝试 `rustup target add aarch64-unknown-linux-gnu` 下载 `rust-std` 超时，未完成安装。
+- `cargo check --offline --target aarch64-unknown-linux-gnu` 在依赖检查阶段报 `error[E0463]: can't find crate for 'std'`，确认原因是缺少该 target 的标准库。
+- 因此当前无法在本机给出 aarch64 编译通过的结论。补装 target 后还需要可用的 aarch64 Linux 交叉 C 工具链/链接器（项目依赖含 C/汇编构建的加密和 QuickJS 组件），再用 `CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc cargo check --target aarch64-unknown-linux-gnu` 验证。
+
+## 文档对齐备注
+
+- L0 为容量 256 的进程内 LRU 缓存，键包含 URL、Accept、Accept-Language 和出口 IP，TTL 默认 30 秒；过期后用 ETag/Last-Modified 条件请求刷新。当前缓存锁不提供跨请求 single-flight。
+- L1.5 使用 `rquickjs`（QuickJS 绑定），不是 veri；每次转换独立上下文、16 MiB 内存上限、约 100 ms 时限。
+- Windows 上 cgroup v2 参数会被拒绝；L4 每 worker 使用 Job Object 内存上限。

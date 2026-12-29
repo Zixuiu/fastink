@@ -1,17 +1,27 @@
 //! A per-worker cgroup v2. The Python worker and all descendants inherit it.
+//! On Windows, a Job Object applies the same memory limit.
 
+#[cfg(unix)]
 use std::ffi::CString;
+#[cfg(unix)]
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+#[cfg(unix)]
+use std::io::Write;
+use std::io;
+#[cfg(unix)]
 use std::mem::MaybeUninit;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
+#[cfg(unix)]
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(unix)]
 pub fn validate_cgroup_v2(root: &Path) -> io::Result<()> {
     let path = CString::new(root.as_os_str().as_bytes())?;
     let mut info = MaybeUninit::<libc::statfs>::uninit();
@@ -25,14 +35,21 @@ pub fn validate_cgroup_v2(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(not(unix))]
+pub fn validate_cgroup_v2(_root: &Path) -> io::Result<()> {
+    Err(io::Error::other("cgroup v2 is only available on Linux"))
+}
+
 #[derive(Clone)]
 pub struct Limit {
     pub root: PathBuf,
     pub bytes: u64,
 }
 
+#[cfg(unix)]
 pub struct Group(PathBuf);
 
+#[cfg(unix)]
 impl Group {
     pub fn create(limit: &Limit) -> io::Result<Self> {
         let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
@@ -60,7 +77,11 @@ impl Group {
         let membership = self.membership()?;
         // The kernel treats 0 as the calling process, so the worker is
         // attached before exec and cannot launch an unrestricted child.
-        unsafe { command.pre_exec(move || (&membership).write_all(b"0")) };
+        unsafe { command.pre_exec(move || (&membership).write_all(b"0")); }
+        Ok(())
+    }
+
+    pub fn attach_child(&self, _child: &Child) -> io::Result<()> {
         Ok(())
     }
 
@@ -100,6 +121,7 @@ impl Group {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Group {
     fn drop(&mut self) {
         if let Err(error) = fs::remove_dir(&self.0) {
@@ -116,3 +138,79 @@ impl Drop for Group {
         }
     }
 }
+
+#[cfg(windows)]
+pub use job::Job as Group;
+
+#[cfg(windows)]
+mod job {
+    use super::{io, Limit};
+    use tokio::process::{Child, Command};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    pub struct Job(HANDLE);
+
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        pub fn create(limit: &Limit) -> io::Result<Self> {
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let job = Self(handle);
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            info.BasicLimitInformation.LimitFlags =
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY;
+            info.JobMemoryLimit = limit.bytes as usize;
+            let ok = unsafe {
+                SetInformationJobObject(
+                    handle,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as *const std::ffi::c_void,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(job)
+        }
+
+        pub fn attach_command(&self, _command: &mut Command) -> io::Result<()> {
+            Ok(())
+        }
+
+        pub fn attach_child(&self, child: &Child) -> io::Result<()> {
+            let process = child
+                .raw_handle()
+                .ok_or_else(|| io::Error::other("worker process has no handle"))?;
+            let ok = unsafe { AssignProcessToJobObject(self.0, process) };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
+        pub fn oom_kills(&self) -> u64 {
+            0
+        }
+
+        pub async fn probe(_limit: &Limit) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+

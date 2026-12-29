@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use futures_util::StreamExt;
+
 use axum::http::{header, HeaderValue, StatusCode};
 use scraper::{Html, Selector};
 use sha2::{Digest, Sha256};
@@ -29,11 +31,24 @@ const CLOUDFLARE_MARKERS: [&[u8]; 5] = [
     b"cf-chl",
 ];
 
+const CAPTCHA_MARKERS: [&[u8]; 8] = [
+    b"cf-turnstile",
+    b"turnstile",
+    b"g-recaptcha",
+    b"grecaptcha",
+    b"recaptcha",
+    b"h-captcha",
+    b"hcaptcha",
+    b"cf-chl-widget",
+];
+
 #[derive(Clone, Default)]
 pub struct RequestOptions {
     pub cookie: Option<String>,
     pub user_agent: Option<String>,
     pub token: Option<String>,
+    pub accept: Option<String>,
+    pub accept_language: Option<String>,
 }
 
 impl RequestOptions {
@@ -42,6 +57,7 @@ impl RequestOptions {
             cookie: Some(cookie.into()),
             user_agent,
             token: None,
+            ..Self::default()
         }
     }
 
@@ -73,10 +89,13 @@ pub enum FetchError {
     TooLarge,
 }
 
-pub fn client() -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
+pub type Client = wreq::Client;
+
+pub fn client() -> Result<Client, wreq::Error> {
+    Client::builder()
+        .emulation(wreq_util::Emulation::Chrome147)
         .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(wreq::redirect::Policy::none())
         .timeout(Duration::from_secs(3))
         .build()
 }
@@ -134,6 +153,13 @@ impl Reply {
             .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
     }
 
+    pub fn captcha_challenge(&self) -> bool {
+        let body = self.body.to_ascii_lowercase();
+        [b"captcha".as_slice(), b"recaptcha", b"hcaptcha", b"challenge-form"]
+            .iter()
+            .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
+    }
+
     pub fn is_html(&self) -> bool {
         self.content_type
             .as_ref()
@@ -152,7 +178,7 @@ impl Reply {
 }
 
 pub async fn fetch(
-    client: &reqwest::Client,
+    client: &Client,
     url: &str,
     validators: Option<&Validators>,
 ) -> Result<Reply, FetchError> {
@@ -160,7 +186,7 @@ pub async fn fetch(
 }
 
 pub async fn fetch_with(
-    client: &reqwest::Client,
+    client: &Client,
     url: &str,
     validators: Option<&Validators>,
     options: Option<&RequestOptions>,
@@ -184,6 +210,12 @@ pub async fn fetch_with(
         if let Some(token) = &options.token {
             request = request.header("cf-turnstile-response", token.as_str());
         }
+        if let Some(accept) = &options.accept {
+            request = request.header(header::ACCEPT, accept.as_str());
+        }
+        if let Some(accept_language) = &options.accept_language {
+            request = request.header(header::ACCEPT_LANGUAGE, accept_language.as_str());
+        }
     }
     let mut response = request.send().await.map_err(|_| FetchError::Transport)?;
     let status = response.status();
@@ -199,14 +231,15 @@ pub async fn fetch_with(
 
     // Denial is terminal even when the response body exceeds the HTML budget.
     let mut body = Vec::new();
-    while !challenge && !DENIED_STATUSES.contains(&status.as_u16()) {
-        let Some(chunk) = response.chunk().await.map_err(|_| FetchError::Transport)? else {
-            break;
-        };
-        if chunk.len() > MAX_HTML_BYTES - body.len() {
-            return Err(FetchError::TooLarge);
+    if !challenge && !DENIED_STATUSES.contains(&status.as_u16()) {
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| FetchError::Transport)?;
+            if chunk.len() > MAX_HTML_BYTES - body.len() {
+                return Err(FetchError::TooLarge);
+            }
+            body.extend_from_slice(&chunk);
         }
-        body.extend_from_slice(&chunk);
     }
     Ok(Reply {
         status,
@@ -215,4 +248,40 @@ pub async fn fetch_with(
         content_type,
         challenge,
     })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(body: &[u8]) -> Reply {
+        Reply {
+            status: StatusCode::OK,
+            validators: Validators {
+                etag: None,
+                last_modified: None,
+            },
+            body: body.to_vec(),
+            content_type: Some(HeaderValue::from_static(CONTENT_TYPE)),
+            challenge: false,
+        }
+    }
+
+    #[test]
+    fn detects_turnstile_and_recaptcha_widgets() {
+        let turnstile = reply(b"<form><input name=\"cf-turnstile-response\"></form>");
+        assert!(turnstile.captcha_challenge());
+        assert!(turnstile.blocked());
+        assert!(turnstile.cloudflare_challenge());
+
+        let recaptcha = reply(b"<textarea name=\"g-recaptcha-response\"></textarea>");
+        assert!(recaptcha.captcha_challenge());
+        assert!(recaptcha.blocked());
+        assert!(!recaptcha.cloudflare_challenge());
+
+        let plain = reply(b"<main><h1>Release notes</h1></main>");
+        assert!(!plain.captcha_challenge());
+        assert!(!plain.blocked());
+    }
 }
