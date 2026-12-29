@@ -6,6 +6,7 @@ from collections import Counter
 from contextlib import asynccontextmanager, suppress
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -554,7 +555,27 @@ def stats(runtime):
     return snapshot
 
 
-async def render(runtime, url, main_selector=None, token=None):
+async def run_actions(page, actions):
+    for action in actions:
+        timeout = int(action.get("timeout_ms") or 5_000)
+        if action.get("fill") is not None:
+            value = action.get("value")
+            if value is None and action.get("value_env"):
+                value = os.environ.get(action["value_env"])
+                if value is None:
+                    raise AccessUnavailable(
+                        f"Missing environment variable {action['value_env']}"
+                    )
+            await page.fill(action["fill"], str(value), timeout=timeout)
+        elif action.get("click") is not None:
+            await page.click(action["click"], timeout=timeout)
+        elif action.get("wait_selector") is not None:
+            await page.wait_for_selector(action["wait_selector"], timeout=timeout)
+        elif action.get("wait_ms") is not None:
+            await page.wait_for_timeout(int(action["wait_ms"]))
+
+
+async def render(runtime, url, main_selector=None, token=None, actions=None):
     parts = urlsplit(url)
     origin = (parts.scheme, parts.netloc)
     target = main_selector is not None
@@ -590,7 +611,7 @@ async def render(runtime, url, main_selector=None, token=None):
                 await inject_token(page, token)
             elif target:
                 obscura = getattr(runtime.instance, "obscura", None) is not None
-                solved = await solve_turnstile(page, 2.0 if obscura else 40.0)
+                solved = await solve_turnstile(page, 1.0 if obscura else 40.0)
                 if await page.evaluate(CHALLENGE_REMAINING_JS):
                     if is_camoufox:
                         await wait_challenge_clear(page, 12.0)
@@ -600,6 +621,8 @@ async def render(runtime, url, main_selector=None, token=None):
                             # through the gateway-timeout path.
                             raise TimeoutError
                         raise AccessUnavailable("The origin denied access")
+            if target and actions:
+                await run_actions(page, actions)
 
             # Match the reference Playwright output and its DOM ordering of refs.
             snapshot = await page.locator("body").aria_snapshot(timeout=5_000)
@@ -644,7 +667,11 @@ async def handle(runtime, origin, reference, request):
     try:
         if target["kind"] == "target":
             operation = render(
-                runtime, target["url"], target["main_selector"], token=target.get("token")
+                runtime,
+                target["url"],
+                target["main_selector"],
+                token=target.get("token"),
+                actions=target.get("actions"),
             )
         else:
             fixture = target["fixture"]

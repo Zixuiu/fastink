@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::platform::{Group, Limit};
-use crate::targets::Target;
+use crate::targets::{Action, Target};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, Mutex, OwnedSemaphorePermit, Semaphore};
@@ -153,6 +153,8 @@ enum JobTarget {
         main_selector: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         token: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        actions: Option<Vec<Action>>,
     },
 }
 
@@ -226,6 +228,7 @@ impl Browser {
             url: target.url.to_string(),
             main_selector: target.main_selector.clone(),
             token,
+            actions: target.actions.clone(),
         };
         timeout(Duration::from_secs(52), self.submit(job))
             .await

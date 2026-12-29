@@ -4,11 +4,30 @@ use std::path::Path;
 
 use reqwest::Url;
 use scraper::Selector;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::service::Sample;
 
 pub type Targets = BTreeMap<String, Target>;
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_env: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub click: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_selector: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +38,7 @@ pub struct Target {
     pub main_selector: String,
     pub approved: Option<Sample>,
     pub transform: Option<String>,
+    pub actions: Option<Vec<Action>>,
 }
 
 fn parse_url<'de, D: Deserializer<'de>>(input: D) -> Result<Url, D::Error> {
@@ -66,6 +86,39 @@ pub fn load(path: &Path) -> Result<Targets, Box<dyn std::error::Error>> {
                 .is_some_and(|source| source.is_empty() || source.len() > 32768)
         {
             return Err(format!("Invalid approved output or transform for target {name}").into());
+        }
+        if let Some(actions) = &target.actions {
+            if actions.is_empty() || actions.len() > 20 {
+                return Err(format!("Target {name} supports 1 to 20 actions").into());
+            }
+            for action in actions {
+                if let Some(selector) = &action.fill {
+                    if selector.len() > 512 || Selector::parse(selector).is_err() {
+                        return Err(format!("Invalid fill selector for target {name}").into());
+                    }
+                    if action.value.is_none() && action.value_env.is_none() {
+                        return Err(format!("Fill action for target {name} needs value or value_env").into());
+                    }
+                    if action.value_env.as_ref().is_some_and(|name| name.is_empty() || name.len() > 128) {
+                        return Err(format!("Invalid value_env for target {name}").into());
+                    }
+                } else if let Some(selector) = &action.click {
+                    if selector.len() > 512 || Selector::parse(selector).is_err() {
+                        return Err(format!("Invalid click selector for target {name}").into());
+                    }
+                } else if let Some(selector) = &action.wait_selector {
+                    if selector.len() > 512 || Selector::parse(selector).is_err() {
+                        return Err(format!("Invalid wait selector for target {name}").into());
+                    }
+                } else if action.wait_ms.is_none() {
+                    return Err(format!("Action for target {name} needs fill, click, wait_selector or wait_ms").into());
+                }
+                if action.wait_ms.is_some_and(|ms| ms > 30_000)
+                    || action.timeout_ms.is_some_and(|ms| ms > 30_000)
+                {
+                    return Err(format!("Action timeout for target {name} is too long").into());
+                }
+            }
         }
     }
     Ok(targets)

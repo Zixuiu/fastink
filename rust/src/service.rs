@@ -386,12 +386,13 @@ impl Service {
         let mut token = initial_token;
         let skip_primary = token.is_none()
             && terms.l4
-            && self
-                .skip_primary
-                .lock()
-                .unwrap()
-                .get(target.url.as_str())
-                .is_some_and(|since| since.elapsed() < Duration::from_secs(600));
+            && (target.actions.is_some()
+                || self
+                    .skip_primary
+                    .lock()
+                    .unwrap()
+                    .get(target.url.as_str())
+                    .is_some_and(|since| since.elapsed() < Duration::from_secs(600)));
         let mut step = if skip_primary {
             BrowserStep::Escalate
         } else {
@@ -814,6 +815,7 @@ mod tests {
             main_selector: "main".into(),
             approved: None,
             transform: None,
+            actions: None,
         }
     }
 
