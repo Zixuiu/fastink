@@ -123,3 +123,29 @@ pub fn load(path: &Path) -> Result<Targets, Box<dyn std::error::Error>> {
     }
     Ok(targets)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_rejects_invalid_actions() {
+        let directory = std::env::temp_dir().join(format!("fastink-targets-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("targets.json");
+        fs::write(
+            &path,
+            r#"{"ok":{"url":"https://example.com","main_selector":"body","actions":[{"fill":"input","value_env":"EMAIL"},{"click":"button"},{"wait_ms":100}]}}"#,
+        )
+        .unwrap();
+        let targets = load(&path).unwrap();
+        assert_eq!(targets["ok"].actions.as_ref().unwrap().len(), 3);
+        fs::write(
+            &path,
+            r#"{"bad":{"url":"https://example.com","actions":[{"fill":"input"}]}}"#,
+        )
+        .unwrap();
+        assert!(load(&path).is_err());
+        fs::remove_dir_all(&directory).ok();
+    }
+}
