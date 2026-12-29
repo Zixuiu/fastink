@@ -114,7 +114,7 @@ async def handle(runtime, origin, reference, request):
 
 async def main(args):
     runtime = BrowserRuntime(
-        lambda: launch(args.camoufox_executable),
+        lambda: launch(args.camoufox_executable, obscura_executable=args.obscura_executable),
         idle=args.idle_seconds,
         limit=args.rss_mib * 1024**2,
         poll=0.25,
@@ -151,6 +151,8 @@ if __name__ == "__main__":
     parser.add_argument("--contexts", type=int, required=True)
     parser.add_argument("--idle-seconds", type=float, required=True)
     parser.add_argument("--rss-mib", type=int, required=True)
-    parser.add_argument("--camoufox-executable", type=Path)
+    engines = parser.add_mutually_exclusive_group()
+    engines.add_argument("--camoufox-executable", type=Path)
+    engines.add_argument("--obscura-executable", type=Path)
     parser.add_argument("--reference", action="store_true")
     asyncio.run(main(parser.parse_args()))

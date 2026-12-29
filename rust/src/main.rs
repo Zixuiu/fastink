@@ -12,6 +12,7 @@ mod stats;
 mod targets;
 
 use std::error::Error;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,6 +30,7 @@ const CAMOUFOX_BASELINE: &str = include_str!("../../baseline.camoufox.json");
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Engine {
+    Obscura,
     Chromium,
     Camoufox,
 }
@@ -48,8 +50,11 @@ enum Action {
 struct Args {
     #[arg(long, default_value_t = 8792)]
     port: u16,
-    #[arg(long, value_enum, default_value = "chromium", global = true)]
-    engine: Engine,
+    /// Default is Obscura when installed, otherwise Chromium.
+    #[arg(long, value_enum, global = true)]
+    engine: Option<Engine>,
+    #[arg(long, global = true)]
+    obscura_executable: Option<PathBuf>,
     #[arg(long, global = true)]
     camoufox_executable: Option<PathBuf>,
     #[arg(long, global = true)]
@@ -60,16 +65,20 @@ struct Args {
     thin_bytes: usize,
     #[arg(long, default_value_t = 120, global = true)]
     idle_seconds: u64,
-    #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..), global = true)]
+    /// Main RSS recycle threshold and, when delegated, the main memory ceiling.
+    #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     rss_mib: u64,
     /// JSON mapping of authorized target names to URLs and optional transforms.
     #[arg(long, global = true)]
     targets: Option<PathBuf>,
+    /// Dedicated cgroup v2 leaf already containing the FastInk process.
+    #[arg(long, global = true)]
+    main_cgroup: Option<PathBuf>,
     /// Writable cgroup v2 parent with its memory controller enabled.
     #[arg(long, global = true)]
     l4_cgroup_root: Option<PathBuf>,
-    /// Hard memory ceiling for each L4 worker and its descendants.
-    #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
+    /// L4 RSS recycle threshold and, when delegated, its cgroup memory ceiling.
+    #[arg(long, default_value_t = 1536, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     l4_memory_mib: u64,
     #[command(subcommand)]
     action: Option<Action>,
@@ -78,17 +87,32 @@ struct Args {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
-    let camoufox_executable =
-        match (args.engine, args.camoufox_executable) {
-            (Engine::Camoufox, Some(path)) if path.is_file() => Some(path.canonicalize()?),
-            (Engine::Chromium, None) => None,
-            _ => return Err(
-                "--engine camoufox requires --camoufox-executable pointing to an installed browser"
-                    .into(),
-            ),
-        };
-    let baseline = match args.engine {
-        Engine::Chromium => CHROMIUM_BASELINE,
+    let obscura_executable = match (args.engine, args.obscura_executable) {
+        (Some(Engine::Chromium), Some(_)) => {
+            return Err("--engine chromium and --obscura-executable are mutually exclusive".into());
+        }
+        (Some(Engine::Chromium), None) => None,
+        (_, Some(path)) if executable(&path) => Some(path.canonicalize()?),
+        (_, Some(_)) => return Err("--obscura-executable must point to an executable file".into()),
+        (_, None) => find_obscura(),
+    };
+    let engine = args.engine.unwrap_or_else(|| {
+        if obscura_executable.is_some() {
+            Engine::Obscura
+        } else {
+            Engine::Chromium
+        }
+    });
+    if matches!(engine, Engine::Obscura) && obscura_executable.is_none() {
+        return Err("--engine obscura requires Obscura in PATH or --obscura-executable".into());
+    }
+    let camoufox_executable = match (engine, args.camoufox_executable) {
+        (_, Some(path)) if executable(&path) => Some(path.canonicalize()?),
+        (Engine::Obscura | Engine::Chromium, None) => None,
+        _ => return Err("--camoufox-executable must point to an installed browser".into()),
+    };
+    let baseline = match engine {
+        Engine::Obscura | Engine::Chromium => CHROMIUM_BASELINE,
         Engine::Camoufox => CAMOUFOX_BASELINE,
     };
     let baseline = serde_json::from_str(baseline)?;
@@ -108,10 +132,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if targets.keys().any(|name| fixtures.contains_key(name)) {
         return Err("Configured target names cannot override built-in fixtures".into());
     }
-    let cgroup = match args.l4_cgroup_root {
+    let main_cgroup = args
+        .main_cgroup
+        .map(|path| path.canonicalize())
+        .transpose()?;
+    let l4_parent = args.l4_cgroup_root.or_else(|| {
+        camoufox_executable.as_ref()?;
+        main_cgroup.as_deref()?.parent().map(Path::to_path_buf)
+    });
+    let cgroup = match l4_parent {
         Some(root) if camoufox_executable.is_some() => {
+            let root = root.canonicalize()?;
+            if let Some(main) = &main_cgroup {
+                if main.parent() != Some(root.as_path()) {
+                    return Err("The L4 cgroup parent must be the parent of --main-cgroup".into());
+                }
+            }
             let limit = l4_camoufox::Limit {
-                root: root.canonicalize()?,
+                root,
                 bytes: args.l4_memory_mib * 1024 * 1024,
             };
             l4_camoufox::Group::probe(&limit)
@@ -119,36 +157,45 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .map_err(|error| format!("Cannot configure the L4 cgroup: {error}"))?;
             Some(limit)
         }
-        Some(_) => return Err("--l4-cgroup-root requires --engine camoufox".into()),
+        Some(_) => return Err("--l4-cgroup-root requires --camoufox-executable".into()),
         None => None,
     };
+    if let Some(main) = &main_cgroup {
+        l3_engine::configure_memory_cap(main, args.rss_mib * 1024 * 1024)
+            .map_err(|error| format!("Cannot configure the main cgroup: {error}"))?;
+    }
     let cores = std::thread::available_parallelism()?.get();
-    let l3_contexts = l3_engine::context_limit(cores);
-    let config = Config {
+    let l3_config = Config {
         fixture_port,
         worker_script,
-        contexts: if camoufox_executable.is_some() {
-            cores.min(2)
-        } else {
-            l3_contexts
-        },
-        camoufox_executable,
+        contexts: l3_engine::context_limit(cores),
         idle_seconds: args.idle_seconds,
         rss_mib: args.rss_mib,
+        camoufox_executable: None,
+        obscura_executable,
         reference: false,
-        cgroup,
+        cgroup: None,
     };
-    let chromium = (config.camoufox_executable.is_some() && !targets.is_empty()).then(|| {
-        Browser::new(Config {
-            camoufox_executable: None,
-            contexts: l3_contexts,
-            cgroup: None,
-            ..config.clone()
-        })
+    let mut l4_config = camoufox_executable.map(|path| Config {
+        contexts: cores.min(2),
+        rss_mib: args.l4_memory_mib,
+        camoufox_executable: Some(path),
+        obscura_executable: None,
+        cgroup,
+        ..l3_config.clone()
     });
+    let (config, secondary_l3) = match engine {
+        Engine::Camoufox => {
+            let fixture_config = l4_config.take().expect("validated Camoufox executable");
+            let authorized_l3 = (!targets.is_empty()).then(|| Browser::new(l3_config.clone()));
+            (fixture_config, authorized_l3)
+        }
+        Engine::Obscura | Engine::Chromium => (l3_config.clone(), None),
+    };
     let service = Arc::new(Service::new(
         Browser::new(config.clone()),
-        chromium,
+        secondary_l3,
+        l4_config.map(Browser::new),
         Arc::clone(&fixtures),
         targets,
         l1_http::client()?,
@@ -163,14 +210,33 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let fixture_server = tokio::spawn(async move { axum::serve(site, fixture_router).await });
 
     let result = match args.action {
-        Some(Action::Record { target: Some(name) }) => match service.targets.get(&name) {
-            Some(target) if recorder::record_target(&service, &name, target).await => Ok(()),
-            Some(_) => Err("Target recording differs from the browser reference".into()),
-            None => Err("Unknown configured target".into()),
-        },
+        Some(Action::Record { target: Some(name) }) => {
+            if let Some(target) = service.targets.get(&name) {
+                let chromium_reference = service.l3().obscura().then(|| {
+                    Browser::new(Config {
+                        obscura_executable: None,
+                        ..l3_config
+                    })
+                });
+                let matched =
+                    recorder::record_target(&service, &name, target, chromium_reference.as_ref())
+                        .await;
+                if let Some(reference) = chromium_reference {
+                    reference.shutdown().await;
+                }
+                if matched {
+                    Ok(())
+                } else {
+                    Err("Target recording differs from the browser reference".into())
+                }
+            } else {
+                Err("Unknown configured target".into())
+            }
+        }
         Some(Action::Record { target: None }) => {
             let reference = Browser::new(Config {
                 reference: true,
+                obscura_executable: None,
                 ..config
             });
             let matched = recorder::compare(&service, &reference).await;
@@ -183,12 +249,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         None => web_server(args.port, Arc::clone(&service)).await,
     };
-    service.browser.shutdown().await;
-    if let Some(chromium) = &service.chromium {
-        chromium.shutdown().await;
-    }
+    service.shutdown().await;
     fixture_server.abort();
     result
+}
+
+fn executable(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
+}
+
+fn find_obscura() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|directory| directory.join("obscura"))
+        .filter(|candidate| executable(candidate))
+        .find_map(|candidate| candidate.canonicalize().ok())
 }
 
 fn default_worker_path() -> std::io::Result<PathBuf> {
@@ -205,14 +281,14 @@ async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Erro
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
-    service.stats.sample_memory();
+    service.sample_memory();
     let sampler = {
         let service = Arc::clone(&service);
         tokio::spawn(async move {
             let mut cadence = tokio::time::interval(Duration::from_millis(250));
             loop {
                 cadence.tick().await;
-                service.stats.sample_memory();
+                service.sample_memory();
             }
         })
     };

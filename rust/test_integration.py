@@ -22,10 +22,10 @@ from mvp import CONTENT_TYPE, DYNAMIC, STATIC, Handler, running_server
 
 
 @contextmanager
-def run_service(binary, engine_args):
+def run_service(binary, engine_args, *, rss_mib=2048):
     with Popen(
         [binary, "--port", "0", "--cache-ttl-seconds", "1", "--idle-seconds", "2",
-         "--rss-mib", "2048", *engine_args],
+         "--rss-mib", str(rss_mib), *engine_args],
         stdout=PIPE,
         text=True,
     ) as process:
@@ -58,14 +58,11 @@ def get(origin, route):
         return response.status, json.load(response)
 
 
-def check(binary, executable):
-    if executable is None:
-        engine, engine_args = "chromium", []
-    else:
-        engine = "camoufox"
-        engine_args = ["--engine", engine, "--camoufox-executable", executable]
-    baseline = json.loads((PROJECT.parent / f"baseline.{engine}.json").read_text())
-    with run_service(binary, engine_args) as origin:
+def check(binary, engine, engine_args):
+    baseline_engine = "camoufox" if engine == "camoufox" else "chromium"
+    baseline = json.loads((PROJECT.parent / f"baseline.{baseline_engine}.json").read_text())
+    main_limit = 2048 if engine == "chromium" else 256
+    with run_service(binary, engine_args, rss_mib=main_limit) as origin:
         assert get(origin, "/api/health")[0] == 200
         assert get(origin, "/fetch")[0] == 404
         assert get(origin, "/render/static?other=1")[0] == 404
@@ -75,6 +72,7 @@ def check(binary, executable):
         assert get(origin, "/render/static") == expected
         stats = get(origin, "/stats")[1]
         assert (stats["l0_cache"], stats["l1_http"], stats["browser"]["launches"]) == (1, 1, 0)
+        assert stats["browser"]["engine"] == engine
         time.sleep(1.12)
         assert get(origin, "/render/static") == expected
         for fixture in ("denied", "challenge", "busy"):
@@ -83,6 +81,8 @@ def check(binary, executable):
         assert quiet["revalidated_304"] == 1
         assert quiet["blocked"] == 3 and quiet["browser"]["launches"] == 0
         assert quiet["avg_rss_mb"] > 0
+        assert quiet["peak_rss_with_l4_mb"] == quiet["peak_rss_mb"]
+        assert quiet["l4_peak_rss_mb"] == 0
 
         # A changed document and a script-driven one have no valid HTTP baseline.
         with ThreadPoolExecutor(max_workers=2) as clients:
@@ -93,8 +93,10 @@ def check(binary, executable):
         busy = get(origin, "/stats")[1]
         assert busy["browser_requests"] == 2 and busy["browser_hits"] == 2
         assert busy["browser"]["launches"] == 1 and busy["active_targets"] == 0
-        assert busy["l4_camoufox"] == (2 if executable is not None else 0)
-        assert busy["legacy_chromium_requests"] == (0 if executable is not None else 2)
+        assert busy["browser"]["rss_closures"] == 0
+        assert busy["l3_engine"] == (2 if engine == "obscura" else 0)
+        assert busy["l4_camoufox"] == (2 if engine == "camoufox" else 0)
+        assert busy["legacy_chromium_requests"] == (2 if engine == "chromium" else 0)
 
         deadline = time.monotonic() + 9
         while time.monotonic() < deadline:
@@ -104,6 +106,13 @@ def check(binary, executable):
             time.sleep(0.2)
         else:
             raise AssertionError("Browser failed to recycle after idle time")
+        if engine != "camoufox":
+            assert drained["peak_rss_with_l4_mb"] == drained["peak_rss_mb"]
+            assert drained["l4_peak_rss_mb"] == 0
+        else:
+            assert drained["peak_rss_mb"] < 150, drained
+            assert drained["l4_peak_rss_mb"] > main_limit, drained
+            assert drained["peak_rss_with_l4_mb"] > drained["l4_peak_rss_mb"], drained
 
         print(json.dumps({
             "engine": engine,
@@ -115,20 +124,29 @@ def check(binary, executable):
             "browser_launches": busy["browser"]["launches"],
             "browser_share": busy["browser_share"],
             "l4_ratio": busy["l4_ratio"],
-            "mixed_peak_rss_mib": drained["peak_rss_mb"],
+            "main_peak_rss_mib": drained["peak_rss_mb"],
+            "combined_peak_rss_mib": drained["peak_rss_with_l4_mb"],
+            "l4_peak_rss_mib": drained["l4_peak_rss_mb"],
             "idle_browser_closures": drained["browser"]["idle_closures"],
         }, indent=2))
 
 
-def check_targets(binary):
+def check_targets(binary, engine_args):
     unwanted_visits = []
+    approved_html = STATIC.replace(b"</main>", b"<script>/* ignore */</script></main>")
 
     class Site(Handler):
         def do_GET(self):
             if self.path == "/approved":
-                self.reply(200, CONTENT_TYPE, STATIC.replace(b"</main>", b"<script>/* ignore */</script></main>"))
+                self.reply(200, CONTENT_TYPE, approved_html)
+            elif self.path == "/decorated":
+                self.reply(200, CONTENT_TYPE, STATIC + b"<!-- Decorations changed. -->")
+            elif self.path == "/edited":
+                self.reply(200, CONTENT_TYPE, STATIC.replace(b"Version 1", b"Version 2"))
             elif self.path == "/dynamic":
-                self.reply(200, CONTENT_TYPE, DYNAMIC.replace(b"</html>", b'<script src="/redirect"></script></html>'))
+                script = ('<script src="/redirect"></script><img src="/unwanted">'
+                          f'<script src="http://127.0.0.1:{other_port}/unwanted"></script>')
+                self.reply(200, CONTENT_TYPE, DYNAMIC.replace(b"</html>", script.encode() + b"</html>"))
             elif self.path == "/shell":
                 self.reply(200, CONTENT_TYPE, b"<!doctype html><html><body></body></html>")
             elif self.path == "/redirect":
@@ -143,23 +161,29 @@ def check_targets(binary):
                 unwanted_visits.append(1)
                 self.reply(404, CONTENT_TYPE, b"")
 
-    with running_server(0, Site) as port, TemporaryDirectory() as directory:
+    with running_server(0, Site) as other_port, running_server(0, Site) as port, TemporaryDirectory() as directory:
         path = Path(directory) / "targets.json"
         url = f"http://127.0.0.1:{port}"
         baseline = json.loads((PROJECT.parent / "baseline.chromium.json").read_text())["static"]
-        baseline["sha256"] = sha256(STATIC.replace(b"</main>", b"<script>/* ignore */</script></main>")).hexdigest()
-        transform = """html => html.includes('Version 1') ? {snapshot: 'Transformed', refs: {}} : null"""
+        baseline["sha256"] = sha256(approved_html).hexdigest()
+        baseline["main_sha256"] = sha256(b"Release notesVersion 1 is ready. Details").hexdigest()
+        transform = f"() => ({json.dumps(baseline['output'])})"
+        bad_output = {**baseline["output"], "refs": {}}
         path.write_text(json.dumps({
             "approved": {"url": url + "/approved", "approved": baseline},
-            "transform": {"url": url + "/approved", "transform": transform},
+            "transform": {"url": url + "/decorated", "approved": baseline, "transform": transform},
+            "record-transform": {"url": url + "/approved", "approved": baseline, "transform": transform},
+            "bad-transform": {"url": url + "/decorated", "approved": baseline,
+                              "transform": f"() => ({json.dumps(bad_output)})"},
+            "stale-main": {"url": url + "/edited", "approved": baseline, "transform": transform},
             "browser": {"url": url + "/dynamic", "transform": "() => null"},
             "shell": {"url": url + "/shell"},
             "blocked": {"url": url + "/blocked", "transform": transform},
         }))
-        args = ["--targets", str(path)]
+        args = [*engine_args, "--targets", str(path)]
         with run_service(binary, args) as origin:
             assert get(origin, "/render/approved") == (200, baseline["output"])
-            assert get(origin, "/render/transform") == (200, {"snapshot": "Transformed", "refs": {}})
+            assert get(origin, "/render/transform") == (200, baseline["output"])
             assert get(origin, "/render/blocked")[0] == 422
             stats = get(origin, "/stats")[1]
             assert (stats["l1_http"], stats["l1_5_js"], stats["blocked"]) == (1, 1, 1), stats
@@ -173,20 +197,30 @@ def check_targets(binary):
             assert get(origin, "/render/shell")[0] == 502
             stats = get(origin, "/stats")[1]
             assert (stats["l3_engine"], stats["browser_hits"]) == (2, 1)
+            assert get(origin, "/render/bad-transform") == (200, baseline["output"])
+            status, edited = get(origin, "/render/stale-main")
+            assert status == 200 and "Version 2" in edited["snapshot"], edited
+            stats = get(origin, "/stats")[1]
+            assert (stats["l1_5_js"], stats["l3_engine"], stats["browser_hits"]) == (1, 4, 3), stats
 
-        for name, expected_fields in (
-            ("approved", []),
-            ("browser", ["main_region"]),
-            ("blocked", ["access_denied"]),
+        for name, expected_fields, transform_fields in (
+            ("approved", [], None),
+            ("record-transform", [], []),
+            ("bad-transform", ["approved_sha256", "transform_output"], ["refs"]),
+            ("browser", ["main_region"], ["no_candidate"]),
+            ("blocked", ["access_denied"], None),
         ):
             result = run([binary, *args, "record", "--target", name], capture_output=True, text=True, timeout=40)
             report = json.loads(result.stdout)
             assert report["matched"] == (not expected_fields), report
             assert report["different_fields"] == expected_fields, report
+            assert report.get("transform", {}).get("different_fields") == transform_fields, report
             assert result.returncode == bool(expected_fields), result.returncode
             assert url not in result.stdout and "Version 1" not in result.stdout
             if name == "approved":
                 assert report["http_main_sha256"] == report["browser_main_sha256"]
+            if "l3" in report:
+                assert report["l3"]["matched"], report
         assert not unwanted_visits
         print("Configured targets passed L1, L1.5, L3, redirect and recording checks.")
 
@@ -216,31 +250,45 @@ for line in sys.stdin:
             "fallback": {"url": f"http://127.0.0.1:{port}/fallback"},
             "denial": {"url": f"http://127.0.0.1:{port}/deny"},
         }))
-        args = ["--engine", "camoufox", "--camoufox-executable", executable,
-                "--worker-script", str(worker), "--targets", str(path)]
+        args = ["--camoufox-executable", executable, "--worker-script", str(worker), "--targets", str(path)]
         with run_service(binary, args) as origin:
+            before = get(origin, "/stats")[1]
+            assert before["browser"]["engine"] in ("obscura", "chromium"), before
+            assert before["l4_browser"]["engine"] == "camoufox", before
+            assert before["l4_browser"]["launches"] == 0, before
             assert get(origin, "/render/fallback") == (200, {"snapshot": "L4 result", "refs": {}})
             assert get(origin, "/render/denial")[0] == 422
             stats = get(origin, "/stats")[1]
             assert (stats["l3_engine"], stats["l4_camoufox"], stats["l4_ratio"]) == (2, 1, 0.5)
-            assert 1 <= stats["browser"]["context_limit"] <= 2
+            assert 1 <= stats["l4_browser"]["context_limit"] <= 2
             assert 1 <= stats["l3_browser"]["context_limit"] <= 4
 
         rejected = run([binary, *args, "--l4-cgroup-root", directory],
                        capture_output=True, text=True, timeout=8)
         assert rejected.returncode != 0 and "must be on cgroup v2" in rejected.stderr
+        rejected_main = run([binary, "--engine", "chromium", "--main-cgroup", directory],
+                            capture_output=True, text=True, timeout=8)
+        assert rejected_main.returncode != 0 and "must be on cgroup v2" in rejected_main.stderr
         print("L4 fallback, terminal browser denials and invalid cgroup checks passed.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--camoufox-executable", type=Path)
+    engines = parser.add_mutually_exclusive_group()
+    engines.add_argument("--camoufox-executable", type=Path)
+    engines.add_argument("--obscura-executable", type=Path)
     args = parser.parse_args()
     binary = str(args.binary.resolve())
-    executable = None if args.camoufox_executable is None else str(args.camoufox_executable.resolve())
-    check(binary, executable)
-    if executable is None:
-        check_targets(binary)
-    else:
+    if args.camoufox_executable is not None:
+        executable = str(args.camoufox_executable.resolve())
+        check(binary, "camoufox", ["--engine", "camoufox", "--camoufox-executable", executable])
         check_l4_route(binary, executable)
+    elif args.obscura_executable is not None:
+        engine_args = ["--obscura-executable", str(args.obscura_executable.resolve())]
+        check(binary, "obscura", engine_args)
+        check_targets(binary, engine_args)
+    else:
+        engine_args = ["--engine", "chromium"]
+        check(binary, "chromium", engine_args)
+        check_targets(binary, engine_args)

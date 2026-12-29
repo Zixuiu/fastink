@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 
 use crate::browser::{Browser, Reply};
-use crate::l1_http::digest;
+use crate::l1_http::{digest, main_digest};
 use crate::service::Service;
 
 pub async fn compare(service: &Service, reference: &Browser) -> bool {
@@ -42,7 +42,7 @@ fn diff(fixture: &str, expected: &Reply, actual: &Reply) -> Value {
     if expected.0 != actual.0 {
         fields.push("status");
     }
-    for field in ["snapshot", "refs", "error"] {
+    for field in ["snapshot", "refs", "error", "main_sha256"] {
         if expected.1.get(field) != actual.1.get(field) {
             fields.push(field);
         }
@@ -63,7 +63,12 @@ fn diff(fixture: &str, expected: &Reply, actual: &Reply) -> Value {
     })
 }
 
-pub async fn record_target(service: &Service, name: &str, target: &crate::targets::Target) -> bool {
+pub async fn record_target(
+    service: &Service,
+    name: &str,
+    target: &crate::targets::Target,
+    chromium_reference: Option<&Browser>,
+) -> bool {
     let mut report = json!({"target": name, "matched": false});
     match crate::l1_http::fetch(&service.client, target.url.as_str(), None).await {
         Ok(http) => {
@@ -74,9 +79,20 @@ pub async fn record_target(service: &Service, name: &str, target: &crate::target
                 report["different_fields"] = json!(["http_response"]);
             } else {
                 let http_main = main_digest(&http.body, &target.main_selector);
-                let (browser_status, browser) = service.l3().render_target(target).await;
-                let browser_main = browser["main_sha256"].as_str();
+                let l3 = service.l3().render_target(target).await;
                 let mut fields = Vec::new();
+                let (browser_status, browser) = if let Some(reference) = chromium_reference {
+                    let expected = reference.render_target(target).await;
+                    let comparison = diff(name, &expected, &l3);
+                    if comparison["matched"] != true {
+                        fields.push("l3_output");
+                    }
+                    report["l3"] = comparison;
+                    expected
+                } else {
+                    l3
+                };
+                let browser_main = browser["main_sha256"].as_str();
                 if browser_status != StatusCode::OK {
                     fields.push("browser_status");
                 }
@@ -84,17 +100,40 @@ pub async fn record_target(service: &Service, name: &str, target: &crate::target
                     fields.push("main_region");
                 }
                 let body_hash = digest(&http.body);
+                let mut output = browser.clone();
+                if let Some(fields) = output.as_object_mut() {
+                    fields.remove("main_sha256");
+                }
                 if let Some(approved) = &target.approved {
                     if approved.sha256 != body_hash {
                         fields.push("approved_sha256");
                     }
-                    let mut output = browser.clone();
-                    if let Some(fields) = output.as_object_mut() {
-                        fields.remove("main_sha256");
+                    if approved
+                        .main_sha256
+                        .as_deref()
+                        .is_some_and(|main| Some(main) != browser_main)
+                    {
+                        fields.push("approved_main_sha256");
                     }
                     if !approved.matches(&output) {
                         fields.push("approved_output");
                     }
+                }
+                if let Some(source) = &target.transform {
+                    report["transform"] = match service.transform(source, &http.body).await {
+                        Some(candidate) => {
+                            let comparison = diff(
+                                name,
+                                &(browser_status, output),
+                                &(StatusCode::OK, candidate),
+                            );
+                            if comparison["matched"] != true {
+                                fields.push("transform_output");
+                            }
+                            comparison
+                        }
+                        None => json!({"matched": false, "different_fields": ["no_candidate"]}),
+                    };
                 }
                 report["http_body_sha256"] = json!(body_hash);
                 report["http_main_sha256"] = json!(http_main);
@@ -111,34 +150,4 @@ pub async fn record_target(service: &Service, name: &str, target: &crate::target
         serde_json::to_string_pretty(&report).expect("JSON report")
     );
     report["matched"] == true
-}
-
-fn main_digest(body: &[u8], selector: &str) -> Option<String> {
-    use scraper::{Html, Selector};
-
-    let document = Html::parse_document(std::str::from_utf8(body).ok()?);
-    let selector = Selector::parse(selector).ok()?;
-    let main = document.select(&selector).next()?;
-    let mut text = String::new();
-    for node in main.descendants() {
-        if let Some(value) = node.value().as_text() {
-            let omitted = node
-                .ancestors()
-                .take_while(|parent| parent.id() != main.id())
-                .any(|parent| {
-                    parent.value().as_element().is_some_and(|element| {
-                        matches!(element.name(), "script" | "style" | "template" | "noscript")
-                    })
-                });
-            if !omitted {
-                text.push_str(value);
-            }
-        }
-    }
-    let normalized = text
-        .split([' ', '\t', '\n', '\r', '\u{000c}'])
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    (!normalized.is_empty()).then(|| digest(normalized.as_bytes()))
 }

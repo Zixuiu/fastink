@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use axum::http::{header, HeaderValue, StatusCode};
+use scraper::{Html, Selector};
 use sha2::{Digest, Sha256};
 
 pub const CONTENT_TYPE: &str = "text/html; charset=utf-8";
@@ -43,6 +44,34 @@ pub fn client() -> Result<reqwest::Client, reqwest::Error> {
 
 pub fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
+}
+
+pub fn main_digest(body: &[u8], selector: &str) -> Option<String> {
+    let document = Html::parse_document(std::str::from_utf8(body).ok()?);
+    let selector = Selector::parse(selector).ok()?;
+    let main = document.select(&selector).next()?;
+    let mut text = String::new();
+    for node in main.descendants() {
+        if let Some(value) = node.value().as_text() {
+            let omitted = node
+                .ancestors()
+                .take_while(|parent| parent.id() != main.id())
+                .any(|parent| {
+                    parent.value().as_element().is_some_and(|element| {
+                        matches!(element.name(), "script" | "style" | "template" | "noscript")
+                    })
+                });
+            if !omitted {
+                text.push_str(value);
+            }
+        }
+    }
+    let normalized = text
+        .split([' ', '\t', '\n', '\r', '\u{000c}'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!normalized.is_empty()).then(|| digest(normalized.as_bytes()))
 }
 
 impl Reply {

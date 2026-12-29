@@ -4,7 +4,7 @@
 
 ## 运行
 
-在 `rust/` 目录运行。需要稳定版 Rust、C 工具链、Python 3.11+、Playwright 和 Chromium。
+在 `rust/` 目录运行。需要稳定版 Rust、C 工具链、Python 3.11+、Playwright。安装 Obscura 0.3.0 后，L3 默认通过 CDP 使用它，路径可用 `--obscura-executable` 指定。服务找不到 Obscura 时使用 Chromium。Chromium 也用于录制参考。
 
 ```sh
 python3 -m pip install -r ../requirements.txt
@@ -19,23 +19,26 @@ cargo build --locked --release
 
 - L0 缓存内置公开静态样本，TTL 默认 30 秒。过期时并发请求共用一次 ETag 或 Last-Modified 验证。
 - L1 使用标准 HTTP(S)，响应体上限 1 MiB。状态为 200、内容类型为 HTML 且字节摘要匹配时，复用已批准的快照。短响应计入 `thin_http_responses`。
-- L1.5 可调用目标配置中的 JavaScript 转换函数。返回有效快照时计入 `l1_5_js`。
+- L1.5 运行已配置的 JavaScript 转换。当前正文摘要和已审核摘要一致，且快照与引用逐字段相等时，才返回转换结果并计入 `l1_5_js`。其他情况交给浏览器渲染。
 - HTTP 拒绝、挑战识别和限流返回 422，L2 留空。
-- L3 在 Chromium 中渲染授权目标。L3 的信号量上限取 CPU 核数和 4 中较小者。配置 Camoufox 后，L3 的 502 或 504 会进入 L4。L4 有独立信号量，上限取 CPU 核数和 2 中较小者，现有 Gecko 兼容适配器串行打开 context。
-- 内置样本保持原引擎选择。Chromium 样本回退计入 `legacy_chromium_requests`，Camoufox 样本回退计入 `l4_camoufox`。授权页面可在 `l3_engine`、`l4_camoufox` 和 `l4_ratio` 查看实际层级调用。
-- 浏览器按需启动，每次渲染使用独立 context。默认空闲 120 秒或进程树 RSS 达到 256 MiB 时，在活动任务完成后回收。统计采样约每 250 ms 一次，以 MiB 记录服务及子进程 RSS。
+- L3 复用一个 Obscura 进程并为每个任务建立独立 context。服务在回环地址启动 CDP，通过同源 HTTP 客户端检查和回填响应。L3 的信号量上限取 CPU 核数和 4 中较小者。配置 Camoufox 后，授权目标遇到 L3 的 502 或 504 时进入 L4。L4 有独立信号量，上限取 CPU 核数和 2 中较小者，Gecko 兼容适配器串行打开 context。
+- Obscura 样本回退计入 `l3_engine`，显式 Chromium 回放的样本回退计入 `legacy_chromium_requests`。显式 `--engine camoufox` 的样本回放计入 `l4_camoufox`。`/stats` 的 `browser.engine` 和 `l3_browser.engine` 显示实际引擎。
+- 浏览器按需启动，每次渲染使用独立 context。导航等到 `DOMContentLoaded`，上限 15 秒。worker 默认空闲 120 秒，或浏览器进程树 RSS 达到本层回收阈值时，在活动任务完成后回收。普通 worker 的 `--rss-mib` 默认 256 MiB，L4 的 `--l4-memory-mib` 默认 1536 MiB。
+- `/stats` 约每 250 ms 采样一次。`avg_rss_mb` 和 `peak_rss_mb` 统计服务和 L0–L3 的 RSS，`peak_rss_with_l4_mb` 统计服务及全部子进程在同一次采样的总峰值，`l4_peak_rss_mb` 统计 L4 worker 子树的独立峰值。三个峰值均以 MiB 计。
 
 ## Camoufox 硬内存上限
 
 ```sh
 ./target/release/camoufox-replay --port 8792 \
-  --engine camoufox --camoufox-executable /path/to/camoufox \
+  --camoufox-executable /path/to/camoufox \
   --l4-cgroup-root /sys/fs/cgroup/path-to-delegated-parent
 ```
 
-委派父级需要是可写的 cgroup v2，`cgroup.subtree_control` 中须启用 `memory`。将服务放在该父级下的独立叶子组，并授予服务账号向同级组迁移进程的权限。启用后服务在启动时验证配置，为每个 L4 worker 单独建组，写入 `memory.max=268435456` 和 `memory.oom.group=1`，在 worker 执行前将它加入组。L3 不加入该组。通过 `--l4-memory-mib` 调整硬上限，通过 `--rss-mib` 调整软回收阈值。OOM 后本次请求失败，下次 L4 请求会创建新 worker，累计值见 `browser.cgroup_oom_kills`。
+委派父级需要是可写的 cgroup v2，`cgroup.subtree_control` 中须启用 `memory`。将服务放在该父级下的独立叶子组，并授予服务账号向同级组迁移进程的权限。传入 `--main-cgroup /sys/fs/cgroup/path-to-main-leaf` 后，服务确认该叶子只包含自身，按 `--rss-mib` 设置 `memory.max`（默认 256 MiB）。L0–L3 继承此限制。
 
-部署前用目标引擎测量冷启动。原 Camoufox 本地回放进程树 RSS 峰值约 802 MiB，较低的 cgroup 硬上限可能在冷启动阶段触发 OOM。未配置委派父级时使用 RSS 回收。
+配置 Camoufox 时，`--main-cgroup` 的父级会自动用于 L4，也可显式传入同一个 `--l4-cgroup-root`。服务为每个 L4 worker 单独建组，默认写入 `memory.max=1610612736` 和 `memory.oom.group=1`，在 worker 执行前将其移入组。`--l4-memory-mib` 同时调整 L4 硬上限和软回收阈值。L4 OOM 后本次请求失败，下次 L4 请求会创建新 worker，累计值见 `l4_browser.cgroup_oom_kills`。
+
+给服务叶子组设置 256 MiB 硬上限前，先实测目标 L3 引擎。当前 Chromium 在本地样本的进程树峰值可超过 256 MiB。未配置委派父级时，L4 使用独立的 RSS 回收阈值。
 
 ## 验收
 
@@ -43,6 +46,8 @@ cargo build --locked --release
 cargo test --locked
 cargo build --locked
 python3 -B test_integration.py ./target/debug/camoufox-replay
+python3 -B test_integration.py ./target/debug/camoufox-replay \
+  --obscura-executable /path/to/obscura
 python3 -B test_integration.py ./target/debug/camoufox-replay \
   --camoufox-executable /path/to/camoufox
 ./target/debug/camoufox-replay record

@@ -14,13 +14,14 @@ use crate::browser::{Browser, Reply};
 use crate::fixtures::Fixtures;
 use crate::l0_cache::{Cache, Entry};
 use crate::l1_5_js::{valid_output, Stage};
-use crate::l1_http::{fetch, FetchError, Validators};
+use crate::l1_http::{digest, fetch, main_digest, FetchError, Validators};
 use crate::stats::{Event, Stats};
 use crate::targets::{Target, Targets};
 
 #[derive(Deserialize)]
 pub struct Sample {
     pub sha256: String,
+    pub main_sha256: Option<String>,
     output: Value,
 }
 
@@ -30,20 +31,25 @@ impl Sample {
     }
 
     pub fn valid(&self) -> bool {
-        self.sha256.len() == 64
-            && self
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        valid_digest(&self.sha256)
+            && self.main_sha256.as_deref().is_none_or(valid_digest)
             && valid_output(&self.output)
     }
 }
 
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
 pub struct Service {
     pub stats: Stats,
-    pub browser: Browser,
+    browser: Browser,
     pub fixtures: Arc<Fixtures>,
-    pub chromium: Option<Browser>,
+    secondary_l3: Option<Browser>,
+    fallback_l4: Option<Browser>,
     pub targets: Targets,
     js: Stage,
     pub client: reqwest::Client,
@@ -70,7 +76,8 @@ enum HttpResult {
 impl Service {
     pub fn new(
         browser: Browser,
-        chromium: Option<Browser>,
+        secondary_l3: Option<Browser>,
+        fallback_l4: Option<Browser>,
         fixtures: Arc<Fixtures>,
         targets: Targets,
         client: reqwest::Client,
@@ -81,7 +88,8 @@ impl Service {
             browser,
             fixtures,
             targets,
-            chromium,
+            secondary_l3,
+            fallback_l4,
             js: Stage::new(),
             client,
             origin: settings.origin,
@@ -92,11 +100,37 @@ impl Service {
     }
 
     pub async fn render(&self, fixture: &str) -> Reply {
-        self.tracked(self.resolve(fixture), 25).await
+        let budget = if self.fallback_l4.is_some() { 50 } else { 25 };
+        self.tracked(self.resolve(fixture), budget).await
     }
 
     pub fn l3(&self) -> &Browser {
-        self.chromium.as_ref().unwrap_or(&self.browser)
+        self.secondary_l3.as_ref().unwrap_or(&self.browser)
+    }
+
+    fn l4(&self) -> Option<&Browser> {
+        self.fallback_l4
+            .as_ref()
+            .or_else(|| self.browser.camoufox().then_some(&self.browser))
+    }
+
+    pub fn sample_memory(&self) {
+        if let Some(l4) = self.l4() {
+            let worker = l4.worker_pid();
+            self.stats.sample_memory(*worker);
+        } else {
+            self.stats.sample_memory(None);
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        self.browser.shutdown().await;
+        if let Some(l3) = &self.secondary_l3 {
+            l3.shutdown().await;
+        }
+        if let Some(l4) = &self.fallback_l4 {
+            l4.shutdown().await;
+        }
     }
 
     async fn tracked(
@@ -142,29 +176,29 @@ impl Service {
             self.stats.count(Event::Thin);
         }
         if let Some(sample) = &target.approved {
-            if crate::l1_http::digest(&reply.body) == sample.sha256 {
+            if digest(&reply.body) == sample.sha256 {
                 self.stats.count(Event::Http);
                 return (StatusCode::OK, sample.output.clone());
             }
-        }
-        if let Some(source) = &target.transform {
-            if let Some(output) = self.js.transform(source, &reply.body).await {
-                self.stats.count(Event::Js);
-                return (StatusCode::OK, output);
+            if let (Some(source), Some(approved_main)) = (&target.transform, &sample.main_sha256) {
+                if main_digest(&reply.body, &target.main_selector).as_ref() == Some(approved_main) {
+                    let candidate = self.transform(source, &reply.body).await;
+                    if let Some(output) = candidate.filter(|output| sample.matches(output)) {
+                        self.stats.count(Event::Js);
+                        return (StatusCode::OK, output);
+                    }
+                }
             }
         }
 
         self.stats.count(Event::BrowserRequest);
         self.stats.count(Event::L3);
         let mut result = self.l3().render_target(target).await;
-        if self.chromium.is_some()
-            && matches!(
-                result.0,
-                StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT
-            )
-        {
-            self.stats.count(Event::L4);
-            result = self.browser.render_target(target).await;
+        if render_failed(result.0) {
+            if let Some(l4) = self.l4() {
+                self.stats.count(Event::L4);
+                result = l4.render_target(target).await;
+            }
         }
         if result.0 == StatusCode::OK {
             self.stats.count(Event::BrowserHit);
@@ -173,6 +207,10 @@ impl Service {
             }
         }
         result
+    }
+
+    pub async fn transform(&self, source: &str, html: &[u8]) -> Option<Value> {
+        self.js.transform(source, html).await
     }
 
     async fn resolve(&self, fixture: &str) -> Reply {
@@ -220,10 +258,18 @@ impl Service {
         self.stats.count(Event::BrowserRequest);
         self.stats.count(if self.browser.camoufox() {
             Event::L4
+        } else if self.browser.obscura() {
+            Event::L3
         } else {
             Event::Legacy
         });
-        let result = self.browser.render(fixture).await;
+        let mut result = self.browser.render(fixture).await;
+        if render_failed(result.0) {
+            if let Some(l4) = &self.fallback_l4 {
+                self.stats.count(Event::L4);
+                result = l4.render(fixture).await;
+            }
+        }
         if result.0 == StatusCode::OK {
             self.stats.count(Event::BrowserHit);
         }
@@ -267,6 +313,13 @@ impl Service {
     }
 }
 
+fn render_failed(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT
+    )
+}
+
 fn fetch_error(error: FetchError) -> Reply {
     let name = match error {
         FetchError::Transport => "URLError",
@@ -288,7 +341,8 @@ pub async fn serve(State(service): State<Arc<Service>>, uri: Uri, method: Method
             StatusCode::OK,
             service.stats.report(
                 service.browser.stats(),
-                service.chromium.as_ref().map(Browser::stats),
+                service.secondary_l3.as_ref().map(Browser::stats),
+                service.fallback_l4.as_ref().map(Browser::stats),
                 service.browser.camoufox(),
             ),
         ),

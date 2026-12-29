@@ -36,6 +36,8 @@ struct Memory {
     sum: u128,
     count: u64,
     peak: u64,
+    peak_with_l4: u64,
+    l4_peak: u64,
 }
 
 pub enum Event {
@@ -77,18 +79,21 @@ impl Stats {
         }
     }
 
-    pub fn sample_memory(&self) {
-        let bytes = process_tree_rss();
+    pub fn sample_memory(&self, l4_worker: Option<u32>) {
+        let (bytes, l4_bytes) = process_tree_rss(l4_worker);
         let mut memory = self.memory.lock().unwrap();
         memory.sum += bytes as u128;
         memory.count += 1;
         memory.peak = memory.peak.max(bytes);
+        memory.peak_with_l4 = memory.peak_with_l4.max(bytes + l4_bytes);
+        memory.l4_peak = memory.l4_peak.max(l4_bytes);
     }
 
     pub fn report(
         &self,
         browser: BrowserStats,
-        chromium: Option<BrowserStats>,
+        secondary_l3: Option<BrowserStats>,
+        fallback_l4: Option<BrowserStats>,
         camoufox: bool,
     ) -> Value {
         let counters = self.counters.lock().unwrap();
@@ -100,8 +105,13 @@ impl Stats {
                 count as f64 / counters.requests as f64
             }
         };
-        let active_targets =
-            browser.active_contexts() + chromium.as_ref().map_or(0, BrowserStats::active_contexts);
+        let active_targets = browser.active_contexts()
+            + secondary_l3
+                .as_ref()
+                .map_or(0, BrowserStats::active_contexts)
+            + fallback_l4
+                .as_ref()
+                .map_or(0, BrowserStats::active_contexts);
         json!({
             "requests": counters.requests,
             "http_hits": counters.l1,
@@ -120,24 +130,28 @@ impl Stats {
             "l4_camoufox": counters.l4,
             "l4_ratio": ratio(counters.l4),
             "legacy_chromium_requests": counters.legacy,
-            "l3_browser": chromium.as_ref().or_else(|| (!camoufox).then_some(&browser)),
+            "l3_browser": secondary_l3.as_ref().or_else(|| (!camoufox).then_some(&browser)),
+            "l4_browser": fallback_l4.as_ref().or_else(|| camoufox.then_some(&browser)),
             "revalidated_304": counters.revalidated,
             "thin_http_responses": counters.thin,
             "avg_rss_mb": memory.sum as f64 / memory.count.max(1) as f64 / MIB,
             "peak_rss_mb": memory.peak as f64 / MIB,
+            "peak_rss_with_l4_mb": memory.peak_with_l4 as f64 / MIB,
+            "l4_peak_rss_mb": memory.l4_peak as f64 / MIB,
             "active_targets": active_targets,
         })
     }
 }
 
-fn process_tree_rss() -> u64 {
-    let mut pending = vec![std::process::id()];
+fn process_tree_rss(l4_worker: Option<u32>) -> (u64, u64) {
+    let mut pending = vec![(std::process::id(), false)];
     let mut seen = HashSet::new();
-    let mut kib = 0_u64;
-    while let Some(pid) = pending.pop() {
+    let mut kib = [0_u64; 2];
+    while let Some((pid, parent_in_l4)) = pending.pop() {
         if !seen.insert(pid) {
             continue;
         }
+        let in_l4 = parent_in_l4 || l4_worker == Some(pid);
         if let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) {
             if let Some(value) = status.lines().find_map(|line| line.strip_prefix("VmRSS:")) {
                 if let Some(amount) = value
@@ -145,7 +159,7 @@ fn process_tree_rss() -> u64 {
                     .next()
                     .and_then(|n| n.parse::<u64>().ok())
                 {
-                    kib += amount;
+                    kib[usize::from(in_l4)] += amount;
                 }
             }
         }
@@ -157,11 +171,12 @@ fn process_tree_rss() -> u64 {
                     pending.extend(
                         children
                             .split_whitespace()
-                            .filter_map(|id| id.parse::<u32>().ok()),
+                            .filter_map(|id| id.parse::<u32>().ok())
+                            .map(|child| (child, in_l4)),
                     );
                 }
             }
         }
     }
-    kib * 1024
+    (kib[0] * 1024, kib[1] * 1024)
 }

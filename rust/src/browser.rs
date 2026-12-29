@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -20,6 +20,8 @@ pub type Reply = (StatusCode, Value);
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct BrowserStats {
+    #[serde(default)]
+    engine: String,
     launches: u64,
     running: bool,
     active_contexts: u64,
@@ -41,6 +43,7 @@ impl BrowserStats {
         self.idle_closures += previous.idle_closures;
         self.rss_closures += previous.rss_closures;
         self.cgroup_oom_kills += previous.cgroup_oom_kills;
+        self.engine.clone_from(&previous.engine);
         self.context_limit = previous.context_limit;
         self.memory_max_bytes = previous.memory_max_bytes;
         self.peak_rss_bytes = self.peak_rss_bytes.max(previous.peak_rss_bytes);
@@ -56,6 +59,7 @@ pub struct Config {
     pub fixture_port: u16,
     pub worker_script: PathBuf,
     pub camoufox_executable: Option<PathBuf>,
+    pub obscura_executable: Option<PathBuf>,
     pub contexts: usize,
     pub idle_seconds: u64,
     pub rss_mib: u64,
@@ -66,6 +70,7 @@ pub struct Config {
 pub struct Browser {
     config: Config,
     worker: Mutex<Option<Worker>>,
+    worker_pid: Arc<StdMutex<Option<u32>>>,
     stats: Arc<StdMutex<BrowserStats>>,
     slots: Arc<Semaphore>,
 }
@@ -108,7 +113,15 @@ enum Message {
 
 impl Browser {
     pub fn new(config: Config) -> Self {
+        let engine = if config.obscura_executable.is_some() {
+            "obscura"
+        } else if config.camoufox_executable.is_some() {
+            "camoufox"
+        } else {
+            "chromium"
+        };
         let stats = BrowserStats {
+            engine: engine.into(),
             context_limit: config.contexts,
             memory_max_bytes: config.cgroup.as_ref().map(|limit| limit.bytes),
             ..BrowserStats::default()
@@ -117,6 +130,7 @@ impl Browser {
             slots: Arc::new(Semaphore::new(config.contexts)),
             config,
             worker: Mutex::new(None),
+            worker_pid: Arc::new(StdMutex::new(None)),
             stats: Arc::new(StdMutex::new(stats)),
         }
     }
@@ -125,8 +139,16 @@ impl Browser {
         self.config.camoufox_executable.is_some()
     }
 
+    pub fn obscura(&self) -> bool {
+        self.config.obscura_executable.is_some()
+    }
+
     pub fn stats(&self) -> BrowserStats {
         self.stats.lock().unwrap().clone()
+    }
+
+    pub fn worker_pid(&self) -> MutexGuard<'_, Option<u32>> {
+        self.worker_pid.lock().unwrap()
     }
 
     pub async fn render(&self, fixture: &str) -> Reply {
@@ -208,6 +230,9 @@ impl Browser {
         if let Some(executable) = &config.camoufox_executable {
             command.arg("--camoufox-executable").arg(executable);
         }
+        if let Some(executable) = &config.obscura_executable {
+            command.arg("--obscura-executable").arg(executable);
+        }
         if config.reference {
             command.arg("--reference");
         }
@@ -215,10 +240,21 @@ impl Browser {
         if let Some(group) = &group {
             group.attach_command(&mut command)?;
         }
-        let child = command.spawn()?;
+        // Publish the worker PID under the same lock used by the RSS sampler.
+        // A sample concurrent with spawn can then attribute the entire branch.
+        let child = {
+            let mut worker_pid = self.worker_pid();
+            let child = command.spawn()?;
+            *worker_pid = child.id();
+            child
+        };
         let (input, pending) = mpsc::channel(config.contexts);
         let stats = Arc::clone(&self.stats);
-        let task = tokio::spawn(run_worker(child, pending, stats, group));
+        let worker_pid = Arc::clone(&self.worker_pid);
+        let task = tokio::spawn(async move {
+            run_worker(child, pending, stats, group).await;
+            *worker_pid.lock().unwrap() = None;
+        });
         Ok(Worker { input, task })
     }
 

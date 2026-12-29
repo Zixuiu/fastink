@@ -5,12 +5,25 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::process::Command;
 
 static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+pub fn validate_cgroup_v2(root: &Path) -> io::Result<()> {
+    let path = CString::new(root.as_os_str().as_bytes())?;
+    let mut info = MaybeUninit::<libc::statfs>::uninit();
+    // statfs initializes the structure on success.
+    if unsafe { libc::statfs(path.as_ptr(), info.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { info.assume_init() }.f_type != libc::CGROUP2_SUPER_MAGIC {
+        return Err(io::Error::other("the delegated path must be on cgroup v2"));
+    }
+    Ok(())
+}
 
 #[derive(Clone)]
 pub struct Limit {
@@ -68,15 +81,7 @@ impl Group {
     }
 
     pub async fn probe(limit: &Limit) -> io::Result<()> {
-        let path = CString::new(limit.root.as_os_str().as_bytes())?;
-        let mut info = MaybeUninit::<libc::statfs>::uninit();
-        // statfs initializes the structure on success.
-        if unsafe { libc::statfs(path.as_ptr(), info.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if unsafe { info.assume_init() }.f_type != libc::CGROUP2_SUPER_MAGIC {
-            return Err(io::Error::other("the L4 parent must be on cgroup v2"));
-        }
+        validate_cgroup_v2(&limit.root)?;
         let controllers = fs::read_to_string(limit.root.join("cgroup.subtree_control"))?;
         if !controllers.split_whitespace().any(|name| name == "memory") {
             return Err(io::Error::other(

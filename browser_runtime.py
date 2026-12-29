@@ -2,32 +2,99 @@
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 import psutil
 from playwright.async_api import Error as PlaywrightError, async_playwright
 
 
+class ObscuraServer:
+    def __init__(self, process, directory):
+        self.process = process
+        self.directory = directory
+
+    @classmethod
+    async def launch(cls, executable):
+        directory = TemporaryDirectory(prefix="fastink-obscura-")
+        ready = Path(directory.name, "ready.json")
+        try:
+            process = await asyncio.create_subprocess_exec(
+                executable, "serve", "--host", "127.0.0.1", "--port", "0",
+                "--max-connections", "1", "--ready-file", str(ready),
+                "--storage-dir", str(ready.with_name("storage")), "--quiet",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except BaseException:
+            directory.cleanup()
+            raise
+        server = cls(process, directory)
+        try:
+            async with asyncio.timeout(5):
+                while not ready.is_file():
+                    if process.returncode is not None:
+                        raise RuntimeError("Obscura exited before opening its CDP listener")
+                    await asyncio.sleep(0.025)
+            port = json.loads(ready.read_text())["port"]
+            if not isinstance(port, int) or not 0 < port < 65_536:
+                raise ValueError("Invalid Obscura listener port")
+            return server, f"http://127.0.0.1:{port}"
+        except BaseException:
+            await server.close()
+            raise
+
+    async def close(self):
+        try:
+            if self.process.returncode is None:
+                with suppress(ProcessLookupError):
+                    self.process.terminate()
+                try:
+                    await asyncio.wait_for(self.process.wait(), 2)
+                except TimeoutError:
+                    with suppress(ProcessLookupError):
+                        self.process.kill()
+                    await self.process.wait()
+        finally:
+            self.directory.cleanup()
+
+
 class LaunchedBrowser:
-    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None):
+    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None, obscura=None):
         self.driver = driver
         self.browser = browser
         self.process = process
         self.no_viewport = no_viewport
         self.context_limit = context_limit
+        self.obscura = obscura
 
     async def close(self):
         try:
             with suppress(PlaywrightError, TimeoutError):
                 await asyncio.wait_for(self.browser.close(), 8)
         finally:
-            await self.driver.stop()
+            try:
+                await self.driver.stop()
+            finally:
+                if self.obscura is not None:
+                    await self.obscura.close()
 
     def rss(self):
-        if self.process is None:
+        if self.process is None and self.obscura is None:
             return None
-        with self.process.oneshot():
-            children = self.process.children(recursive=True)
+        children = set()
+        if self.process is not None:
+            with self.process.oneshot():
+                children.update(self.process.children(recursive=True))
+            if self.obscura is not None:
+                children.add(self.process)
+        if self.obscura is not None:
+            with suppress(psutil.NoSuchProcess):
+                engine = psutil.Process(self.obscura.process.pid)
+                children.add(engine)
+                children.update(engine.children(recursive=True))
         total = 0
         for process in children:
             with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
@@ -35,16 +102,20 @@ class LaunchedBrowser:
         return total
 
 
-async def launch(camoufox_executable=None):
+async def launch(camoufox_executable=None, *, obscura_executable=None):
     # The demo owns its Python process. Identify the driver without using
     # Playwright internals or counting browser processes outside this driver.
     process = psutil.Process()
     existing = set(process.children())
     driver = await async_playwright().start()
+    obscura = None
     try:
         children = set(process.children()) - existing
         driver_process = children.pop() if len(children) == 1 else None
-        if camoufox_executable is not None:
+        if obscura_executable is not None:
+            obscura, endpoint = await ObscuraServer.launch(obscura_executable)
+            browser = await driver.chromium.connect_over_cdp(endpoint, timeout=5_000)
+        elif camoufox_executable is not None:
             browser = await driver.firefox.launch(executable_path=camoufox_executable, headless=True)
         else:
             browser = await driver.chromium.launch(headless=True)
@@ -54,9 +125,14 @@ async def launch(camoufox_executable=None):
             driver_process,
             no_viewport=camoufox_executable is not None,
             context_limit=1 if camoufox_executable is not None else None,
+            obscura=obscura,
         )
     except BaseException:
-        await driver.stop()
+        try:
+            await driver.stop()
+        finally:
+            if obscura is not None:
+                await obscura.close()
         raise
 
 
@@ -157,7 +233,14 @@ class BrowserRuntime:
             context = await self.instance.browser.new_context(
                 service_workers="block", no_viewport=self.instance.no_viewport
             )
+            request_context = None
             try:
+                if self.instance.obscura is not None:
+                    # Using the browser context's HTTP client waits on CDP during
+                    # a paused Obscura navigation. An independent client can
+                    # fetch and inspect the response before the browser sees it.
+                    request_context = await self.instance.driver.request.new_context()
+
                 async def filter_request(route):
                     url = urlsplit(route.request.url)
                     if (url.scheme, url.netloc) != origin or route.request.resource_type in {
@@ -165,17 +248,26 @@ class BrowserRuntime:
                     }:
                         await route.abort()
                         return
-                    if inspect_document is None:
+                    if inspect_document is None and request_context is None:
                         await route.continue_()
                         return
                     # Playwright only invokes the route for the first URL in
                     # a redirect chain. Stop redirects before a second request.
                     try:
-                        response = await route.fetch(max_redirects=0)
+                        if request_context is None:
+                            response = await route.fetch(max_redirects=0)
+                        else:
+                            response = await request_context.fetch(
+                                route.request, max_redirects=0, timeout=12_000
+                            )
                         try:
                             if 300 <= response.status < 400 and response.status != 304:
                                 await route.abort()
-                            elif route.request.resource_type == "document" and await inspect_document(response):
+                            elif (
+                                inspect_document is not None
+                                and route.request.resource_type == "document"
+                                and await inspect_document(response)
+                            ):
                                 await route.fulfill(
                                     status=response.status,
                                     headers={"cf-mitigated": "challenge"},
@@ -189,7 +281,7 @@ class BrowserRuntime:
                         with suppress(PlaywrightError):
                             await route.abort()
 
-                if inspect_document is not None:
+                if inspect_document is not None or request_context is not None:
                     async def close_websocket(socket):
                         await socket.close()
 
@@ -198,7 +290,11 @@ class BrowserRuntime:
                 yield context
             finally:
                 self.sample()
-                await context.close()
+                try:
+                    await context.close()
+                finally:
+                    if request_context is not None:
+                        await request_context.dispose()
         finally:
             async with self.condition:
                 self.active -= 1
