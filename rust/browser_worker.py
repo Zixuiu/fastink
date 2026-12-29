@@ -55,6 +55,41 @@ SUBMIT_TOKEN_JS = f"""() => {{
     return 'none';
 }}"""
 
+CHALLENGE_HOSTS = {"challenges.cloudflare.com", "challenge.cloudflare.com"}
+CHALLENGE_DOCUMENT_MARKERS = (
+    b"just a moment",
+    b"cf-browser-verification",
+    b"checking your browser",
+    b"verify you are human",
+    b"verifying you are human",
+    b"attention required",
+    b"enable javascript and cookies to continue",
+)
+
+TURNSTILE_TOKEN_JS = """() => {
+    const fields = Array.from(document.querySelectorAll(
+        'input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"], '
+        + 'input[name="g-recaptcha-response"], textarea[name="g-recaptcha-response"], '
+        + 'input[name="h-captcha-response"], textarea[name="h-captcha-response"]'
+    ));
+    if (!fields.length) return -1;
+    return Math.max(...fields.map(field => (field.value || '').length));
+}"""
+
+DISMISS_CONSENT_JS = """() => {
+    const labels = ['got it', 'accept all', 'accept cookies', 'accept', 'i agree', 'agree',
+        '同意', '我同意', '接受', '知道了'];
+    for (const element of document.querySelectorAll('button, [role="button"], a')) {
+        const text = (element.innerText || '').trim().toLowerCase();
+        if (!text || text.length > 30 || element.offsetParent === null) continue;
+        if (labels.some(label => text === label || text.includes(label))) {
+            element.click();
+            return text;
+        }
+    }
+    return '';
+}"""
+
 CHALLENGE_REMAINING_JS = """() => {
     const title = (document.title || '').toLowerCase();
     const text = (document.body ? document.body.innerText : '').toLowerCase();
@@ -319,18 +354,71 @@ def same_websocket_origin(parts, origin):
 
 async def inspect_document(response):
     header = response.headers.get("cf-mitigated", "").lower()
-    if header == "challenge" or Reply(response.status, "", b"").blocked:
+    if header == "challenge" or response.status in {401, 403, 407, 429, 451}:
         return True
     if response.status != 200 or "text/html" not in response.headers.get("content-type", "").lower():
         return False
     body = await response.body()
     if len(body) > 1_048_576:
         raise ValueError("Navigation response exceeded the HTML limit")
-    return Reply(response.status, "", body).blocked
+    lowered = body.lower()
+    return any(marker in lowered for marker in CHALLENGE_DOCUMENT_MARKERS)
+
+
+async def solve_turnstile(page, timeout_seconds=25.0):
+    """Wait for an embedded Turnstile widget to issue a token, clicking it when needed."""
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    deadline = started + timeout_seconds
+    consent_dismissed = False
+    next_click = started + 4.0
+    absent_since = None
+    while loop.time() < deadline:
+        try:
+            length = await page.evaluate(TURNSTILE_TOKEN_JS)
+        except PlaywrightError:
+            length = -1
+        if isinstance(length, int) and length > 0:
+            return True
+        frame = next(
+            (f for f in page.frames if "challenges.cloudflare.com" in f.url), None
+        )
+        challenge_title = await page.evaluate(
+            "() => /just a moment|checking your browser|verify you are human/i.test(document.title || '')"
+        )
+        if isinstance(length, int) and length >= 0 or frame is not None or challenge_title:
+            absent_since = None
+        else:
+            if absent_since is None:
+                absent_since = loop.time()
+            elif loop.time() - absent_since >= 1.5:
+                return False
+        if not consent_dismissed and loop.time() >= started + 2.5:
+            try:
+                consent_dismissed = bool(await page.evaluate(DISMISS_CONSENT_JS))
+            except PlaywrightError:
+                consent_dismissed = False
+            if consent_dismissed:
+                next_click = max(next_click, loop.time() + 1.2)
+        if frame is not None and loop.time() >= next_click:
+            try:
+                element = await frame.frame_element()
+                box = await element.bounding_box()
+                if box and box["width"] > 2 and box["height"] > 2:
+                    x = box["x"] + min(22, box["width"] / 4)
+                    y = box["y"] + box["height"] / 2
+                    await page.mouse.move(x - 40, y - 12, steps=4)
+                    await page.mouse.move(x, y, steps=8)
+                    await page.mouse.click(x, y)
+            except PlaywrightError:
+                pass
+            next_click = loop.time() + 3.0
+        await page.wait_for_timeout(500)
+    return False
 
 
 @asynccontextmanager
-async def resource_guard(runtime, context, origin, inspect):
+async def resource_guard(runtime, context, origin, inspect, allow_challenge=False):
     request_context = None
     if runtime.instance is not None and runtime.instance.obscura is not None:
         request_context = await runtime.instance.driver.request.new_context()
@@ -340,9 +428,21 @@ async def resource_guard(runtime, context, origin, inspect):
         with suppress(PlaywrightError):
             await route.abort()
 
+    async def decoded_fulfill(route, response):
+        headers = {
+            key: value
+            for key, value in response.headers.items()
+            if key.lower() not in ("content-encoding", "content-length")
+        }
+        await route.fulfill(status=response.status, headers=headers, body=await response.body())
+
     async def guard_request(route):
         request = route.request
         parts = urlsplit(request.url)
+        host = (parts.hostname or "").lower()
+        if allow_challenge and host in CHALLENGE_HOSTS:
+            await route.continue_()
+            return
         if is_tracker_url(request.url):
             await abort(route, "blocked_trackers")
             return
@@ -366,7 +466,10 @@ async def resource_guard(runtime, context, origin, inspect):
             return
         try:
             if request_context is None:
-                response = await route.fetch(max_redirects=0)
+                response = await route.fetch(
+                    max_redirects=0,
+                    headers={**request.headers, "accept-encoding": "identity"},
+                )
             else:
                 response = await request_context.fetch(
                     request, max_redirects=0, timeout=12_000
@@ -388,7 +491,7 @@ async def resource_guard(runtime, context, origin, inspect):
                         body="",
                     )
                 else:
-                    await route.fulfill(response=response)
+                    await decoded_fulfill(route, response)
             finally:
                 await response.dispose()
         except (PlaywrightError, ValueError):
@@ -397,7 +500,11 @@ async def resource_guard(runtime, context, origin, inspect):
 
     async def guard_socket(socket):
         parts = urlsplit(socket.url)
-        if same_websocket_origin(parts, origin) and not is_tracker_url(socket.url):
+        socket_host = (parts.hostname or "").lower()
+        if (
+            (same_websocket_origin(parts, origin) and not is_tracker_url(socket.url))
+            or (allow_challenge and socket_host in CHALLENGE_HOSTS)
+        ):
             socket.connect_to_server()
         else:
             BLOCKS["blocked_websockets"] += 1
@@ -424,7 +531,7 @@ async def render(runtime, url, main_selector=None, token=None):
     target = main_selector is not None
     inspector = inspect_document if target and token is None else None
     async with runtime.context(origin, inspect_document=inspector) as context:
-        async with resource_guard(runtime, context, origin, inspector):
+        async with resource_guard(runtime, context, origin, inspector, allow_challenge=target):
             page = await context.new_page()
             response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
             if response is None:
@@ -441,6 +548,10 @@ async def render(runtime, url, main_selector=None, token=None):
                 raise ValueError(f"Navigation returned HTTP {response.status}")
             if target and token is not None:
                 await inject_token(page, token)
+            elif target:
+                await solve_turnstile(page)
+                if await page.evaluate(CHALLENGE_REMAINING_JS):
+                    raise AccessUnavailable("The origin denied access")
 
             # Match the reference Playwright output and its DOM ordering of refs.
             snapshot = await page.locator("body").aria_snapshot(timeout=5_000)
@@ -493,7 +604,7 @@ async def handle(runtime, origin, reference, request):
                 raise ValueError("Unknown fixture")
             url = f"{origin}/{fixture}"
             operation = render(runtime, url) if reference is None else reference.render_browser(url)
-        result = await asyncio.wait_for(operation, 20)
+        result = await asyncio.wait_for(operation, 35)
         send({"id": request["id"], "status": 200, "body": result, "stats": stats(runtime)})
     except AccessUnavailable as error:
         send({"id": request["id"], "status": 422, "body": {"error": str(error)}})

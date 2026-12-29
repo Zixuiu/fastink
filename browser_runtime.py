@@ -62,13 +62,20 @@ class ObscuraServer:
 
 
 class LaunchedBrowser:
-    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None, obscura=None):
+    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False):
         self.driver = driver
         self.browser = browser
         self.process = process
         self.no_viewport = no_viewport
         self.context_limit = context_limit
         self.obscura = obscura
+        self.camoucat = camoucat
+
+    async def new_context(self, **kwargs):
+        if self.camoucat:
+            from camoufox.async_api import AsyncNewContext
+            return await AsyncNewContext(self.browser, os="linux", **kwargs)
+        return await self.browser.new_context(**kwargs)
 
     async def close(self):
         try:
@@ -116,11 +123,26 @@ async def launch(camoufox_executable=None, *, obscura_executable=None):
             obscura, endpoint = await ObscuraServer.launch(obscura_executable)
             browser = await driver.chromium.connect_over_cdp(endpoint, timeout=5_000)
         elif camoufox_executable is not None:
-            browser = await driver.firefox.launch(
-                executable_path=camoufox_executable,
-                headless=True,
-                firefox_user_prefs=CAMOUFOX_PREFS,
-            )
+            camoucat = None
+            try:
+                from camoufox.async_api import AsyncNewBrowser
+            except ImportError:
+                AsyncNewBrowser = None
+            if AsyncNewBrowser is not None:
+                browser = await AsyncNewBrowser(
+                    driver,
+                    executable_path=camoufox_executable,
+                    headless=True,
+                    os="linux",
+                    i_know_what_im_doing=True,
+                )
+                camoucat = True
+            else:
+                browser = await driver.firefox.launch(
+                    executable_path=camoufox_executable,
+                    headless=True,
+                    firefox_user_prefs=CAMOUFOX_PREFS,
+                )
         else:
             browser = await driver.chromium.launch(headless=True)
         return LaunchedBrowser(
@@ -130,6 +152,7 @@ async def launch(camoufox_executable=None, *, obscura_executable=None):
             no_viewport=camoufox_executable is not None,
             context_limit=1 if camoufox_executable is not None else None,
             obscura=obscura,
+            camoucat=bool(camoufox_executable) and camoucat,
         )
     except BaseException:
         try:
@@ -284,7 +307,7 @@ class BrowserRuntime:
             self.active += 1
         try:
             # Older Gecko protocols reject newer Playwright viewport fields.
-            context = await self.instance.browser.new_context(
+            context = await self.instance.new_context(
                 service_workers="block", no_viewport=self.instance.no_viewport
             )
             request_context = None
@@ -309,7 +332,10 @@ class BrowserRuntime:
                     # a redirect chain. Stop redirects before a second request.
                     try:
                         if request_context is None:
-                            response = await route.fetch(max_redirects=0)
+                            response = await route.fetch(
+                                max_redirects=0,
+                                headers={**route.request.headers, "accept-encoding": "identity"},
+                            )
                         else:
                             response = await request_context.fetch(
                                 route.request, max_redirects=0, timeout=12_000
@@ -328,7 +354,16 @@ class BrowserRuntime:
                                     body="",
                                 )
                             else:
-                                await route.fulfill(response=response)
+                                headers = {
+                                    key: value
+                                    for key, value in response.headers.items()
+                                    if key.lower() not in ("content-encoding", "content-length")
+                                }
+                                await route.fulfill(
+                                    status=response.status,
+                                    headers=headers,
+                                    body=await response.body(),
+                                )
                         finally:
                             await response.dispose()
                     except (PlaywrightError, ValueError):
