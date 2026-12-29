@@ -204,6 +204,17 @@ impl Stage {
         }
     }
 
+    /// Solve a Turnstile/reCAPTCHA page and return only the token that can be
+    /// injected into the browser page. Missing tokens degrade to `None`.
+    pub async fn solve_token(&self, url: &str) -> Option<String> {
+        match self.solve(url).await {
+            Outcome::Token(token) => Some(token),
+            Outcome::Clearance(_) | Outcome::Unsolved | Outcome::TimedOut | Outcome::Unavailable => {
+                None
+            }
+        }
+    }
+
     fn next_profile(&self) -> Option<ProfileRef> {
         let mut inner = self.inner.lock().unwrap();
         let count = inner.profiles.len();
@@ -326,7 +337,11 @@ fn parse_solver_output(stdout: &str) -> Option<Parsed> {
                     };
                     return Some(Parsed::Clearance(cookie));
                 }
-                if let Some(token) = json.get("token").and_then(Value::as_str) {
+                if let Some(token) = json
+                    .get("token")
+                    .or_else(|| json.get("cf-turnstile-response"))
+                    .and_then(Value::as_str)
+                {
                     if !token.is_empty() {
                         return Some(Parsed::Token(token.to_owned()));
                     }
@@ -434,6 +449,10 @@ mod tests {
         assert_eq!(
             parse_solver_output(r#"{"cf_clearance":"xyz"}"#),
             Some(Parsed::Clearance("cf_clearance=xyz".into()))
+        );
+        assert_eq!(
+            parse_solver_output(r#"{"cf-turnstile-response":"widget-token-1234567890"}"#),
+            Some(Parsed::Token("widget-token-1234567890".into()))
         );
         assert!(parse_solver_output("failed to solve").is_none());
     }

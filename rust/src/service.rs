@@ -169,12 +169,13 @@ impl Service {
             .and_then(|stage| stage.cached_clearance(&host))
             .map(|clearance| RequestOptions::clearance(clearance.cookie, clearance.user_agent));
         let mut l2_used = options.is_some();
+        let mut injected_token: Option<String> = None;
         let mut reply =
             match fetch_with(&self.client, target.url.as_str(), None, options.as_ref()).await {
                 Ok(reply) => reply,
                 Err(error) => return fetch_error(error),
             };
-        if reply.blocked() && reply.cloudflare_challenge() {
+        if reply.blocked() && (reply.cloudflare_challenge() || reply.captcha_challenge()) {
             if let Some(stage) = &self.l2 {
                 self.stats.count(Event::L2Attempt);
                 match stage.solve(target.url.as_str()).await {
@@ -197,18 +198,19 @@ impl Service {
                         l2_used = true;
                     }
                     Outcome::Token(token) => {
-                        let token_options = RequestOptions::token(token);
-                        reply = match fetch_with(
+                        if let Ok(retry) = fetch_with(
                             &self.client,
                             target.url.as_str(),
                             None,
-                            Some(&token_options),
+                            Some(&RequestOptions::token(token.clone())),
                         )
                         .await
                         {
-                            Ok(retry) => retry,
-                            Err(error) => return fetch_error(error),
-                        };
+                            reply = retry;
+                        }
+                        if reply.blocked() {
+                            injected_token = Some(token);
+                        }
                         l2_used = true;
                     }
                     Outcome::Unsolved | Outcome::TimedOut | Outcome::Unavailable => {
@@ -218,39 +220,46 @@ impl Service {
             }
         }
         if reply.blocked() {
-            if l2_used {
-                self.stats.count(Event::L2Unsolved);
-            }
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                json!({"error": "The origin denied access"}),
-            );
-        }
-        if l2_used {
-            self.stats.count(Event::L2);
-        }
-        if reply.status != StatusCode::OK || !reply.is_html() {
-            return (
-                StatusCode::BAD_GATEWAY,
-                json!({"error": "Expected a 200 HTML response"}),
-            );
-        }
-        if reply.body.len() < self.thin_bytes {
-            self.stats.count(Event::Thin);
-        }
-        if let Some(sample) = &target.approved {
-            if digest(&reply.body) == sample.sha256 {
-                if !l2_used {
-                    self.stats.count(Event::Http);
+            if injected_token.is_none() {
+                if l2_used {
+                    self.stats.count(Event::L2Unsolved);
                 }
-                return (StatusCode::OK, sample.output.clone());
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error": "The origin denied access"}),
+                );
             }
-            if let (Some(source), Some(approved_main)) = (&target.transform, &sample.main_sha256) {
-                if main_digest(&reply.body, &target.main_selector).as_ref() == Some(approved_main) {
-                    let candidate = self.transform(source, &reply.body).await;
-                    if let Some(output) = candidate.filter(|output| sample.matches(output)) {
-                        self.stats.count(Event::Js);
-                        return (StatusCode::OK, output);
+        } else {
+            if l2_used {
+                self.stats.count(Event::L2);
+            }
+            if reply.status != StatusCode::OK || !reply.is_html() {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    json!({"error": "Expected a 200 HTML response"}),
+                );
+            }
+            if reply.body.len() < self.thin_bytes {
+                self.stats.count(Event::Thin);
+            }
+            if let Some(sample) = &target.approved {
+                if digest(&reply.body) == sample.sha256 {
+                    if !l2_used {
+                        self.stats.count(Event::Http);
+                    }
+                    return (StatusCode::OK, sample.output.clone());
+                }
+                if let (Some(source), Some(approved_main)) =
+                    (&target.transform, &sample.main_sha256)
+                {
+                    if main_digest(&reply.body, &target.main_selector).as_ref()
+                        == Some(approved_main)
+                    {
+                        let candidate = self.transform(source, &reply.body).await;
+                        if let Some(output) = candidate.filter(|output| sample.matches(output)) {
+                            self.stats.count(Event::Js);
+                            return (StatusCode::OK, output);
+                        }
                     }
                 }
             }
@@ -258,11 +267,39 @@ impl Service {
 
         self.stats.count(Event::BrowserRequest);
         self.stats.count(Event::L3);
-        let mut result = self.l3().render_target(target).await;
+        if injected_token.is_some() {
+            self.stats.count(Event::L2);
+        }
+        let mut browser_token = injected_token;
+        let mut result = match browser_token.clone() {
+            Some(token) => self.l3().render_target_with_token(target, Some(token)).await,
+            None => self.l3().render_target(target).await,
+        };
+        if result.0 == StatusCode::UNPROCESSABLE_ENTITY && browser_token.is_none() {
+            if let Some(stage) = &self.l2 {
+                self.stats.count(Event::L2Attempt);
+                match stage.solve(target.url.as_str()).await {
+                    Outcome::Token(token) => {
+                        self.stats.count(Event::L2);
+                        browser_token = Some(token.clone());
+                        result = self.l3().render_target_with_token(target, Some(token)).await;
+                    }
+                    Outcome::Clearance(_)
+                    | Outcome::Unsolved
+                    | Outcome::TimedOut
+                    | Outcome::Unavailable => {
+                        self.stats.count(Event::L2Unsolved);
+                    }
+                }
+            }
+        }
         if render_failed(result.0) {
             if let Some(l4) = self.l4() {
                 self.stats.count(Event::L4);
-                result = l4.render_target(target).await;
+                result = match browser_token {
+                    Some(token) => l4.render_target_with_token(target, Some(token)).await,
+                    None => l4.render_target(target).await,
+                };
             }
         }
         if result.0 == StatusCode::OK {

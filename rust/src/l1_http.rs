@@ -29,6 +29,17 @@ const CLOUDFLARE_MARKERS: [&[u8]; 5] = [
     b"cf-chl",
 ];
 
+const CAPTCHA_MARKERS: [&[u8]; 8] = [
+    b"cf-turnstile",
+    b"turnstile",
+    b"g-recaptcha",
+    b"grecaptcha",
+    b"recaptcha",
+    b"h-captcha",
+    b"hcaptcha",
+    b"cf-chl-widget",
+];
+
 #[derive(Clone, Default)]
 pub struct RequestOptions {
     pub cookie: Option<String>,
@@ -134,6 +145,15 @@ impl Reply {
             .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
     }
 
+    /// True when the body embeds a Turnstile or reCAPTCHA widget that a
+    /// token from L2 can be injected into.
+    pub fn captcha_challenge(&self) -> bool {
+        let body = self.body.to_ascii_lowercase();
+        CAPTCHA_MARKERS
+            .iter()
+            .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
+    }
+
     pub fn is_html(&self) -> bool {
         self.content_type
             .as_ref()
@@ -215,4 +235,40 @@ pub async fn fetch_with(
         content_type,
         challenge,
     })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(body: &[u8]) -> Reply {
+        Reply {
+            status: StatusCode::OK,
+            validators: Validators {
+                etag: None,
+                last_modified: None,
+            },
+            body: body.to_vec(),
+            content_type: Some(HeaderValue::from_static(CONTENT_TYPE)),
+            challenge: false,
+        }
+    }
+
+    #[test]
+    fn detects_turnstile_and_recaptcha_widgets() {
+        let turnstile = reply(b"<form><input name=\"cf-turnstile-response\"></form>");
+        assert!(turnstile.captcha_challenge());
+        assert!(turnstile.blocked());
+        assert!(turnstile.cloudflare_challenge());
+
+        let recaptcha = reply(b"<textarea name=\"g-recaptcha-response\"></textarea>");
+        assert!(recaptcha.captcha_challenge());
+        assert!(recaptcha.blocked());
+        assert!(!recaptcha.cloudflare_challenge());
+
+        let plain = reply(b"<main><h1>Release notes</h1></main>");
+        assert!(!plain.captcha_challenge());
+        assert!(!plain.blocked());
+    }
 }
