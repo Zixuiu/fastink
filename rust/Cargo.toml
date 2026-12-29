@@ -8,6 +8,9 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+wreq = { version = "0.16", features = ["tokio-rt", "stream"] }
+wreq-util = { version = "0.2", features = ["tokio-rt", "emulation-compression"] }
+futures-util = "0.3"
 rquickjs = "0.11"
 scraper = { version = "0.24", default-features = false }
 serde = { version = "1", features = ["derive"] }

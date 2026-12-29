@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::http::{header, Method, StatusCode, Uri};
+use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
@@ -12,10 +12,10 @@ use tokio::time::timeout;
 
 use crate::browser::{Browser, Reply};
 use crate::fixtures::Fixtures;
-use crate::l0_cache::{Cache, Entry};
+use crate::l0_cache::{Cache, Entry, Key as CacheKey};
 use crate::l1_5_js::{valid_output, Stage};
 use crate::l1_http::{
-    digest, fetch, fetch_with, main_digest, FetchError, RequestOptions, Validators,
+    digest, fetch, fetch_with, main_digest, Client, FetchError, RequestOptions, Validators,
 };
 use crate::l2_cfsolve::{Outcome, Stage as L2Stage};
 use crate::stats::{Event, Stats};
@@ -56,7 +56,7 @@ pub struct Service {
     pub targets: Targets,
     js: Stage,
     l2: Option<Arc<L2Stage>>,
-    pub client: reqwest::Client,
+    pub client: Client,
     origin: String,
     cache: Cache,
     baseline: BTreeMap<String, Sample>,
@@ -68,6 +68,16 @@ pub struct Settings {
     pub cache_ttl: Duration,
     pub baseline: BTreeMap<String, Sample>,
     pub thin_bytes: usize,
+}
+
+fn cache_key(url: &str, headers: Option<&HeaderMap>) -> CacheKey {
+    let accept = headers
+        .and_then(|map| map.get(header::ACCEPT))
+        .and_then(|value| value.to_str().ok());
+    let accept_language = headers
+        .and_then(|map| map.get(header::ACCEPT_LANGUAGE))
+        .and_then(|value| value.to_str().ok());
+    CacheKey::new(url, accept, accept_language)
 }
 
 enum HttpResult {
@@ -84,7 +94,7 @@ impl Service {
         fallback_l4: Option<Browser>,
         fixtures: Arc<Fixtures>,
         targets: Targets,
-        client: reqwest::Client,
+        client: Client,
         l2: Option<Arc<L2Stage>>,
         settings: Settings,
     ) -> Self {
@@ -106,8 +116,12 @@ impl Service {
     }
 
     pub async fn render(&self, fixture: &str) -> Reply {
+        self.render_with(fixture, None).await
+    }
+
+    pub async fn render_with(&self, fixture: &str, headers: Option<&HeaderMap>) -> Reply {
         let budget = if self.fallback_l4.is_some() { 50 } else { 25 };
-        self.tracked(self.resolve(fixture), budget).await
+        self.tracked(self.resolve(fixture, headers), budget).await
     }
 
     pub fn l3(&self) -> &Browser {
@@ -161,7 +175,12 @@ impl Service {
         (status, body)
     }
 
-    async fn render_target(&self, target: &Target) -> Reply {
+    async fn render_target(&self, target: &Target, headers: Option<&HeaderMap>) -> Reply {
+        let key = cache_key(target.url.as_str(), headers);
+        if let Some(output) = self.cache.fresh(&key).await {
+            self.stats.count(Event::Cache);
+            return (StatusCode::OK, output);
+        }
         let host = target.url.host_str().unwrap_or_default().to_owned();
         let mut options = self
             .l2
@@ -209,6 +228,8 @@ impl Service {
                             reply = retry;
                         }
                         if reply.blocked() {
+                            // The page still needs a browser to accept the
+                            // token, e.g. a cross-origin Turnstile widget.
                             injected_token = Some(token);
                         }
                         l2_used = true;
@@ -247,6 +268,9 @@ impl Service {
                     if !l2_used {
                         self.stats.count(Event::Http);
                     }
+                    self.cache
+                        .insert(key, Entry::new(sample.output.clone(), reply.validators))
+                        .await;
                     return (StatusCode::OK, sample.output.clone());
                 }
                 if let (Some(source), Some(approved_main)) =
@@ -258,6 +282,9 @@ impl Service {
                         let candidate = self.transform(source, &reply.body).await;
                         if let Some(output) = candidate.filter(|output| sample.matches(output)) {
                             self.stats.count(Event::Js);
+                            self.cache
+                                .insert(key, Entry::new(output.clone(), reply.validators))
+                                .await;
                             return (StatusCode::OK, output);
                         }
                     }
@@ -315,33 +342,35 @@ impl Service {
         self.js.transform(source, html).await
     }
 
-    async fn resolve(&self, fixture: &str) -> Reply {
+    async fn resolve(&self, fixture: &str, headers: Option<&HeaderMap>) -> Reply {
         if fixture == "static" {
-            let mut slot = self.cache.slot.lock().await;
-            if let Some(entry) = slot.as_ref().filter(|entry| self.cache.fresh(entry)) {
+            let url = format!("{}/{}", self.origin, fixture);
+            let key = cache_key(&url, headers);
+            if let Some(output) = self.cache.fresh(&key).await {
                 self.stats.count(Event::Cache);
-                return (StatusCode::OK, entry.output.clone());
+                return (StatusCode::OK, output);
             }
-            let validators = slot.as_ref().map(|entry| &entry.validators);
-            match self.http(fixture, validators).await {
+            let validators = self.cache.validators(&key).await;
+            match self.http(fixture, validators.as_ref()).await {
                 HttpResult::Output(output, validators) => {
                     self.stats.count(Event::Http);
-                    *slot = Some(Entry::new(output.clone(), validators));
+                    self.cache
+                        .insert(key, Entry::new(output.clone(), validators))
+                        .await;
                     return (StatusCode::OK, output);
                 }
                 HttpResult::NotModified(validators) => {
-                    if let Some(entry) = slot.as_mut() {
+                    if let Some(output) = self.cache.revalidate(&key, validators).await {
                         self.stats.count(Event::Revalidated);
-                        entry.revalidate(validators);
-                        return (StatusCode::OK, entry.output.clone());
+                        return (StatusCode::OK, output);
                     }
                     return (StatusCode::BAD_GATEWAY, json!({"error": "ValueError"}));
                 }
                 HttpResult::Error(error) => {
-                    *slot = None;
+                    self.cache.remove(&key).await;
                     return error;
                 }
-                HttpResult::Fallback => *slot = None,
+                HttpResult::Fallback => self.cache.remove(&key).await,
             }
         } else {
             match self.http(fixture, None).await {
@@ -430,7 +459,12 @@ fn fetch_error(error: FetchError) -> Reply {
     (StatusCode::BAD_GATEWAY, json!({"error": name}))
 }
 
-pub async fn serve(State(service): State<Arc<Service>>, uri: Uri, method: Method) -> Response {
+pub async fn serve(
+    State(service): State<Arc<Service>>,
+    uri: Uri,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
     if method != Method::GET {
         return StatusCode::NOT_IMPLEMENTED.into_response();
     }
@@ -451,13 +485,13 @@ pub async fn serve(State(service): State<Arc<Service>>, uri: Uri, method: Method
         ),
         _ => match path.strip_prefix("/render/") {
             Some(fixture) if service.fixtures.contains_key(fixture) => {
-                service.render(fixture).await
+                service.render_with(fixture, Some(&headers)).await
             }
             _ => match path
                 .strip_prefix("/render/")
                 .and_then(|name| service.targets.get(name))
             {
-                Some(target) => service.tracked(service.render_target(target), 50).await,
+                Some(target) => service.tracked(service.render_target(target, Some(&headers)), 50).await,
                 None => (
                     StatusCode::NOT_FOUND,
                     json!({"error": "Unknown fixture or endpoint"}),
