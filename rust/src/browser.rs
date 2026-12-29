@@ -258,6 +258,9 @@ impl Browser {
         let child = {
             let mut worker_pid = self.worker_pid();
             let child = command.spawn()?;
+            if let Some(group) = &group {
+                group.attach_child(&child)?;
+            }
             *worker_pid = child.id();
             child
         };

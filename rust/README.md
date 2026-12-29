@@ -55,3 +55,12 @@ python3 -B test_integration.py ./target/debug/camoufox-replay \
 ```
 
 集成测试使用本地授权站点，覆盖缓存再验证、浏览器回收、授权目标录制及层级统计。线上命中率和回退比例需要在部署后读取 `/stats`。
+
+## Windows
+
+Windows 原生构建运行 `camoufox-replay.exe`。L0–L3 行为与 Linux 相同；L4 的每 worker cgroup v2 在 Windows 上替换为 Job Object（`memory.max` 对应 `--l4-memory-mib`），`--main-cgroup` 与 `--l4-cgroup-root` 在 Windows 上会直接报错。worker 进程使用 `python` 启动。使用 Camoucat/Camoufox 内核时需要 Playwright 1.49.x（新版 Juggler 协议不兼容），可在独立目录安装后用 `PYTHONPATH` 指定。
+
+```sh
+cargo build --locked --release
+./target/release/camoufox-replay.exe --port 8792 --engine camoufox --camoufox-executable C:/path/to/camoucat.exe
+```
