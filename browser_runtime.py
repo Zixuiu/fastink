@@ -197,8 +197,10 @@ class BrowserRuntime:
         contexts=4,
         restart_contexts=0,
         restart_seconds=0,
+        camoufox=False,
     ):
         self.opener = opener
+        self.camoufox = camoufox
         self.idle = idle
         self.limit = limit
         self.poll = poll

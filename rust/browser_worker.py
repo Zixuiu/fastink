@@ -401,19 +401,48 @@ async def solve_turnstile(page, timeout_seconds=40.0):
             if consent_dismissed:
                 next_click = max(next_click, loop.time() + 0.8)
         if frame is not None and loop.time() >= next_click:
-            try:
-                element = await frame.frame_element()
-                box = await element.bounding_box()
-                if box and box["width"] > 2 and box["height"] > 2:
-                    x = box["x"] + min(22, box["width"] / 4)
-                    y = box["y"] + box["height"] / 2
-                    await page.mouse.move(x - 40, y - 12, steps=4)
-                    await page.mouse.move(x, y, steps=8)
-                    await page.mouse.click(x, y)
-            except PlaywrightError:
-                pass
+            handled = False
+            for selector in (
+                'input[type="checkbox"]',
+                '[role="checkbox"]',
+                'button',
+                'label',
+            ):
+                try:
+                    locator = frame.locator(selector)
+                    if await locator.count():
+                        await locator.first.click(timeout=1_500)
+                        handled = True
+                        break
+                except PlaywrightError:
+                    pass
+            if not handled:
+                try:
+                    element = await frame.frame_element()
+                    box = await element.bounding_box()
+                    if box and box["width"] > 2 and box["height"] > 2:
+                        x = box["x"] + min(22, box["width"] / 4)
+                        y = box["y"] + box["height"] / 2
+                        await page.mouse.move(x - 40, y - 12, steps=4)
+                        await page.mouse.move(x, y, steps=8)
+                        await page.mouse.click(x, y)
+                except PlaywrightError:
+                    pass
             next_click = loop.time() + 2.5
         await page.wait_for_timeout(500)
+    return False
+
+
+async def wait_challenge_clear(page, timeout_seconds=10.0):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_seconds
+    while loop.time() < deadline:
+        try:
+            if not await page.evaluate(CHALLENGE_REMAINING_JS):
+                return True
+        except PlaywrightError:
+            pass
+        await page.wait_for_timeout(300)
     return False
 
 
@@ -529,7 +558,12 @@ async def render(runtime, url, main_selector=None, token=None):
     parts = urlsplit(url)
     origin = (parts.scheme, parts.netloc)
     target = main_selector is not None
-    inspector = inspect_document if target and token is None else None
+    is_camoufox = getattr(runtime, "camoufox", False)
+    inspector = (
+        inspect_document
+        if target and token is None and not is_camoufox
+        else None
+    )
     async with runtime.context(origin, inspect_document=inspector) as context:
         async with resource_guard(runtime, context, origin, inspector, allow_challenge=target):
             page = await context.new_page()
@@ -556,13 +590,16 @@ async def render(runtime, url, main_selector=None, token=None):
                 await inject_token(page, token)
             elif target:
                 obscura = getattr(runtime.instance, "obscura", None) is not None
-                await solve_turnstile(page, 2.0 if obscura else 40.0)
+                solved = await solve_turnstile(page, 2.0 if obscura else 40.0)
                 if await page.evaluate(CHALLENGE_REMAINING_JS):
-                    if obscura:
-                        # The CDP engine cannot pass Turnstile: escalate to L4
-                        # through the gateway-timeout path.
-                        raise TimeoutError
-                    raise AccessUnavailable("The origin denied access")
+                    if is_camoufox:
+                        await wait_challenge_clear(page, 12.0)
+                    if await page.evaluate(CHALLENGE_REMAINING_JS):
+                        if obscura:
+                            # The CDP engine cannot pass Turnstile: escalate to L4
+                            # through the gateway-timeout path.
+                            raise TimeoutError
+                        raise AccessUnavailable("The origin denied access")
 
             # Match the reference Playwright output and its DOM ordering of refs.
             snapshot = await page.locator("body").aria_snapshot(timeout=5_000)
@@ -639,6 +676,7 @@ async def main(args):
         contexts=args.contexts,
         restart_contexts=args.restart_contexts,
         restart_seconds=args.restart_seconds,
+        camoufox=args.camoufox_executable is not None,
     )
     origin = f"http://127.0.0.1:{args.fixture_port}"
     reference = ReplayService(origin, runtime, {}) if args.reference else None
