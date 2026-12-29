@@ -1,9 +1,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::UdpSocket;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::l1_http::Validators;
 
@@ -143,3 +144,63 @@ fn inner_remove(inner: &mut Inner, key: &Key) {
     inner.order.retain(|item| item != key);
 }
 
+
+/// Single-flight gate: concurrent requests for the same cache key wait for one
+/// leader instead of all hitting the upstream at once.
+pub struct Flight {
+    slots: StdMutex<HashMap<Key, Arc<Mutex<()>>>>,
+}
+
+impl Flight {
+    pub fn new() -> Self {
+        Self {
+            slots: StdMutex::new(HashMap::new()),
+        }
+    }
+
+    /// Wait for any in-flight request for `key` to finish. After acquiring, the
+    /// caller should re-check the cache: the leader may have filled it.
+    pub async fn acquire(&self, key: Key) -> FlightGuard<'_> {
+        let slot = {
+            let mut slots = self
+                .slots
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            slots
+                .entry(key.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone()
+        };
+        let guard = slot.clone().lock_owned().await;
+        FlightGuard {
+            flight: self,
+            key,
+            slot,
+            guard: Some(guard),
+        }
+    }
+}
+
+pub struct FlightGuard<'a> {
+    flight: &'a Flight,
+    key: Key,
+    slot: Arc<Mutex<()>>,
+    guard: Option<OwnedMutexGuard<()>>,
+}
+
+impl Drop for FlightGuard<'_> {
+    fn drop(&mut self) {
+        self.guard.take();
+        let mut slots = self
+            .flight
+            .slots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if slots
+            .get(&self.key)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.slot))
+        {
+            slots.remove(&self.key);
+        }
+    }
+}

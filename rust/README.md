@@ -24,7 +24,7 @@ cargo build --locked --release
 - L3 复用一个 Obscura 进程并为每个任务建立独立 context。服务在回环地址启动 CDP，通过同源 HTTP 客户端检查和回填响应。L3 的信号量上限取 CPU 核数和 4 中较小者。配置 Camoufox 后，授权目标遇到 L3 的 502 或 504 时进入 L4。L4 有独立信号量，上限取 CPU 核数和 2 中较小者，Gecko 兼容适配器串行打开 context。
 - Obscura 样本回退计入 `l3_engine`，显式 Chromium 回放的样本回退计入 `legacy_chromium_requests`。显式 `--engine camoufox` 的样本回放计入 `l4_camoufox`。`/stats` 的 `browser.engine` 和 `l3_browser.engine` 显示实际引擎。
 - 浏览器按需启动，每次渲染使用独立 context。导航等到 `DOMContentLoaded`，上限 15 秒。worker 默认空闲 120 秒，或浏览器进程树 RSS 达到本层回收阈值时，在活动任务完成后回收。普通 worker 的 `--rss-mib` 默认 256 MiB，L4 的 `--l4-memory-mib` 默认 1536 MiB。
-- L4 的 Camoufox 父进程存在 Juggler 内存不回收问题，除水位回收外还会按 `--l4-restart-contexts`（默认 50 个已关闭 context）或 `--l4-restart-seconds`（默认 600 秒）在无活动任务时强制重启，累计次数见 `l4_browser.restart_closures`。Camoufox 启动时写入一组压缩内存的 `user.js` prefs（`dom.ipc.processCount=1`、禁用磁盘/内存缓存、关闭合成动画等）。
+- L4 的 Camoufox 父进程存在 Juggler 内存不回收问题，除水位回收外还会按 `--l4-restart-contexts`（默认 20 个已关闭 context）或 `--l4-restart-seconds`（默认 300 秒）在无活动任务时强制重启，累计次数见 `l4_browser.restart_closures`。Camoufox 启动时写入一组压缩内存的 `user.js` prefs（`dom.ipc.processCount=1`、禁用磁盘/内存缓存、关闭合成动画等）。
 - `/stats` 约每 250 ms 采样一次。`avg_rss_mb` 和 `peak_rss_mb` 统计服务和 L0–L3 的 RSS，`peak_rss_with_l4_mb` 统计服务及全部子进程在同一次采样的总峰值，`l4_peak_rss_mb` 统计 L4 worker 子树的独立峰值。数值均以 MiB 计。RSS 采样读取 `/proc`，仅 Linux 有效；在 Windows 上这四个 RSS 字段恒为 0，其他计数器和 `l4_ratio` 正常统计。
 
 ## Camoufox 硬内存上限

@@ -70,6 +70,9 @@ struct Args {
     /// Main RSS recycle threshold and, when delegated, the main memory ceiling.
     #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     rss_mib: u64,
+    /// Override the L3 context limit (default: CPU cores, capped at 4).
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), global = true)]
+    l3_contexts: Option<u64>,
     /// JSON mapping of authorized target names to URLs and optional transforms.
     #[arg(long, global = true)]
     targets: Option<PathBuf>,
@@ -83,10 +86,10 @@ struct Args {
     #[arg(long, default_value_t = 1536, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     l4_memory_mib: u64,
     /// Restart the L4 browser process after this many closed contexts (0 disables).
-    #[arg(long, default_value_t = 50, global = true)]
+    #[arg(long, default_value_t = 20, global = true)]
     l4_restart_contexts: usize,
     /// Restart the L4 browser process after this many seconds (0 disables).
-    #[arg(long, default_value_t = 600, global = true)]
+    #[arg(long, default_value_t = 300, global = true)]
     l4_restart_seconds: u64,
     /// cfsolve `challenge` binary used by L2.
     #[arg(long, global = true)]
@@ -205,7 +208,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let l3_config = Config {
         fixture_port,
         worker_script,
-        contexts: l3_engine::context_limit(cores),
+        contexts: args
+            .l3_contexts
+            .map_or_else(|| l3_engine::context_limit(cores), |limit| limit as usize),
         idle_seconds: args.idle_seconds,
         rss_mib: args.rss_mib,
         restart_contexts: 0,

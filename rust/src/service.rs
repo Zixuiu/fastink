@@ -12,7 +12,7 @@ use tokio::time::timeout;
 
 use crate::browser::{Browser, Reply};
 use crate::fixtures::Fixtures;
-use crate::l0_cache::{Cache, Entry, Key as CacheKey};
+use crate::l0_cache::{Cache, Entry, Flight, Key as CacheKey};
 use crate::l1_5_js::{valid_output, Stage};
 use crate::l1_http::{
     digest, fetch, fetch_with, main_digest, Client, FetchError, RequestOptions, Validators,
@@ -59,6 +59,7 @@ pub struct Service {
     pub client: Client,
     origin: String,
     cache: Cache,
+    flight: Flight,
     baseline: BTreeMap<String, Sample>,
     thin_bytes: usize,
 }
@@ -110,6 +111,7 @@ impl Service {
             client,
             origin: settings.origin,
             cache: Cache::new(settings.cache_ttl),
+            flight: Flight::new(),
             baseline: settings.baseline,
             thin_bytes: settings.thin_bytes,
         }
@@ -177,6 +179,11 @@ impl Service {
 
     async fn render_target(&self, target: &Target, headers: Option<&HeaderMap>) -> Reply {
         let key = cache_key(target.url.as_str(), headers);
+        if let Some(output) = self.cache.fresh(&key).await {
+            self.stats.count(Event::Cache);
+            return (StatusCode::OK, output);
+        }
+        let _flight = self.flight.acquire(key.clone()).await;
         if let Some(output) = self.cache.fresh(&key).await {
             self.stats.count(Event::Cache);
             return (StatusCode::OK, output);
@@ -352,6 +359,11 @@ impl Service {
         if fixture == "static" {
             let url = format!("{}/{}", self.origin, fixture);
             let key = cache_key(&url, headers);
+            if let Some(output) = self.cache.fresh(&key).await {
+                self.stats.count(Event::Cache);
+                return (StatusCode::OK, output);
+            }
+            let _flight = self.flight.acquire(key.clone()).await;
             if let Some(output) = self.cache.fresh(&key).await {
                 self.stats.count(Event::Cache);
                 return (StatusCode::OK, output);

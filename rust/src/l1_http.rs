@@ -153,9 +153,11 @@ impl Reply {
             .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
     }
 
+    /// True when the body embeds a Turnstile or reCAPTCHA widget that a
+    /// token from L2 can be injected into.
     pub fn captcha_challenge(&self) -> bool {
         let body = self.body.to_ascii_lowercase();
-        [b"captcha".as_slice(), b"recaptcha", b"hcaptcha", b"challenge-form"]
+        CAPTCHA_MARKERS
             .iter()
             .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
     }
