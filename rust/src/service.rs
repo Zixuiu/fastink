@@ -614,7 +614,7 @@ pub async fn serve(
             {
                 Some(target) => {
                     service
-                        .tracked(service.render_target(target, Some(&headers)), 50)
+                        .tracked(service.render_target(target, Some(&headers)), 70)
                         .await
                 }
                 None => (

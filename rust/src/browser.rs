@@ -227,7 +227,7 @@ impl Browser {
             main_selector: target.main_selector.clone(),
             token,
         };
-        timeout(Duration::from_secs(38), self.submit(job))
+        timeout(Duration::from_secs(52), self.submit(job))
             .await
             .unwrap_or_else(|_| {
                 (

@@ -129,12 +129,19 @@ async def launch(camoufox_executable=None, *, obscura_executable=None):
             except ImportError:
                 AsyncNewBrowser = None
             if AsyncNewBrowser is not None:
+                options = {}
+                try:
+                    from camoufox.addons import DefaultAddons
+                    options["exclude_addons"] = [DefaultAddons.UBO]
+                except ImportError:
+                    pass
                 browser = await AsyncNewBrowser(
                     driver,
                     executable_path=camoufox_executable,
                     headless=True,
                     os="linux",
                     i_know_what_im_doing=True,
+                    **options,
                 )
                 camoucat = True
             else:

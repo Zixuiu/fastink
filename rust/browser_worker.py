@@ -365,13 +365,13 @@ async def inspect_document(response):
     return any(marker in lowered for marker in CHALLENGE_DOCUMENT_MARKERS)
 
 
-async def solve_turnstile(page, timeout_seconds=25.0):
+async def solve_turnstile(page, timeout_seconds=40.0):
     """Wait for an embedded Turnstile widget to issue a token, clicking it when needed."""
     loop = asyncio.get_running_loop()
     started = loop.time()
     deadline = started + timeout_seconds
     consent_dismissed = False
-    next_click = started + 4.0
+    next_click = started + 2.2
     absent_since = None
     while loop.time() < deadline:
         try:
@@ -399,7 +399,7 @@ async def solve_turnstile(page, timeout_seconds=25.0):
             except PlaywrightError:
                 consent_dismissed = False
             if consent_dismissed:
-                next_click = max(next_click, loop.time() + 1.2)
+                next_click = max(next_click, loop.time() + 0.8)
         if frame is not None and loop.time() >= next_click:
             try:
                 element = await frame.frame_element()
@@ -412,7 +412,7 @@ async def solve_turnstile(page, timeout_seconds=25.0):
                     await page.mouse.click(x, y)
             except PlaywrightError:
                 pass
-            next_click = loop.time() + 3.0
+            next_click = loop.time() + 2.5
         await page.wait_for_timeout(500)
     return False
 
@@ -533,7 +533,13 @@ async def render(runtime, url, main_selector=None, token=None):
     async with runtime.context(origin, inspect_document=inspector) as context:
         async with resource_guard(runtime, context, origin, inspector, allow_challenge=target):
             page = await context.new_page()
-            response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
+            try:
+                response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
+            except PlaywrightError as error:
+                if "interrupted by another navigation" not in str(error):
+                    raise
+                await page.wait_for_load_state("domcontentloaded", timeout=8_000)
+                response = await page.goto(page.url, wait_until="domcontentloaded", timeout=15_000)
             if response is None:
                 raise ValueError("Missing navigation response")
             if target:
@@ -549,8 +555,13 @@ async def render(runtime, url, main_selector=None, token=None):
             if target and token is not None:
                 await inject_token(page, token)
             elif target:
-                await solve_turnstile(page)
+                obscura = getattr(runtime.instance, "obscura", None) is not None
+                await solve_turnstile(page, 2.0 if obscura else 40.0)
                 if await page.evaluate(CHALLENGE_REMAINING_JS):
+                    if obscura:
+                        # The CDP engine cannot pass Turnstile: escalate to L4
+                        # through the gateway-timeout path.
+                        raise TimeoutError
                     raise AccessUnavailable("The origin denied access")
 
             # Match the reference Playwright output and its DOM ordering of refs.
@@ -604,7 +615,7 @@ async def handle(runtime, origin, reference, request):
                 raise ValueError("Unknown fixture")
             url = f"{origin}/{fixture}"
             operation = render(runtime, url) if reference is None else reference.render_browser(url)
-        result = await asyncio.wait_for(operation, 35)
+        result = await asyncio.wait_for(operation, 50)
         send({"id": request["id"], "status": 200, "body": result, "stats": stats(runtime)})
     except AccessUnavailable as error:
         send({"id": request["id"], "status": 422, "body": {"error": str(error)}})
