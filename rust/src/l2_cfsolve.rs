@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::process::Command;
+
+use crate::browser::BoxFuture;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
@@ -76,6 +78,29 @@ pub struct Stage {
     solved: AtomicU64,
     unsolved: AtomicU64,
     timeouts: AtomicU64,
+}
+
+/// The challenge-solving tier as seen by the service, mockable in tests.
+pub trait Solver: Send + Sync {
+    fn cached_clearance(&self, host: &str) -> Option<Clearance>;
+
+    fn solve<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Outcome>;
+
+    fn report(&self) -> Value;
+}
+
+impl Solver for Stage {
+    fn cached_clearance(&self, host: &str) -> Option<Clearance> {
+        Stage::cached_clearance(self, host)
+    }
+
+    fn solve<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Outcome> {
+        Box::pin(async move { Stage::solve(self, url).await })
+    }
+
+    fn report(&self) -> Value {
+        Stage::report(self)
+    }
 }
 
 impl Stage {

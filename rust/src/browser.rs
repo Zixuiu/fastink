@@ -1,5 +1,7 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::time::Duration;
@@ -8,7 +10,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::l4_camoufox::{Group, Limit};
+use crate::platform::{Group, Limit};
 use crate::targets::Target;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
@@ -17,6 +19,29 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 pub type Reply = (StatusCode, Value);
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A browser tier behind the service. Tests substitute a mock so the
+/// degradation paths run without spawning a browser process.
+pub trait Engine: Send + Sync {
+    fn camoufox(&self) -> bool;
+
+    fn obscura(&self) -> bool;
+
+    fn stats(&self) -> BrowserStats;
+
+    fn worker_pid(&self) -> Option<u32>;
+
+    fn render<'a>(&'a self, fixture: &'a str) -> BoxFuture<'a, Reply>;
+
+    fn render_target<'a>(
+        &'a self,
+        target: &'a Target,
+        token: Option<String>,
+    ) -> BoxFuture<'a, Reply>;
+
+    fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()>;
+}
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct BrowserStats {
@@ -181,7 +206,7 @@ impl Browser {
         self.stats.lock().unwrap().clone()
     }
 
-    pub fn worker_pid(&self) -> MutexGuard<'_, Option<u32>> {
+    fn pid_guard(&self) -> MutexGuard<'_, Option<u32>> {
         self.worker_pid.lock().unwrap()
     }
 
@@ -290,7 +315,7 @@ impl Browser {
         // Publish the worker PID under the same lock used by the RSS sampler.
         // A sample concurrent with spawn can then attribute the entire branch.
         let child = {
-            let mut worker_pid = self.worker_pid();
+            let mut worker_pid = self.pid_guard();
             let child = command.spawn()?;
             if let Some(group) = &group {
                 group.attach_child(&child)?;
@@ -314,6 +339,40 @@ impl Browser {
             drop(input);
             let _ = task.await;
         }
+    }
+}
+
+impl Engine for Browser {
+    fn camoufox(&self) -> bool {
+        Browser::camoufox(self)
+    }
+
+    fn obscura(&self) -> bool {
+        Browser::obscura(self)
+    }
+
+    fn stats(&self) -> BrowserStats {
+        Browser::stats(self)
+    }
+
+    fn worker_pid(&self) -> Option<u32> {
+        *self.pid_guard()
+    }
+
+    fn render<'a>(&'a self, fixture: &'a str) -> BoxFuture<'a, Reply> {
+        Box::pin(async move { Browser::render(self, fixture).await })
+    }
+
+    fn render_target<'a>(
+        &'a self,
+        target: &'a Target,
+        token: Option<String>,
+    ) -> BoxFuture<'a, Reply> {
+        Box::pin(async move { Browser::render_target_with_token(self, target, token).await })
+    }
+
+    fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(async move { Browser::shutdown(self).await })
     }
 }
 

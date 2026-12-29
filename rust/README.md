@@ -17,7 +17,7 @@ cargo build --locked --release
 
 ## 请求层与统计
 
-- L0 是进程内 LRU 缓存，容量 256 个条目，键由 URL、Accept、Accept-Language 和出口 IP 组成，TTL 默认 30 秒（`--cache-ttl-seconds`）。过期后用 ETag 或 Last-Modified 做条件请求，304 时刷新条目并计入 `revalidated_304`；错误或回退时移除条目。当前实现用互斥锁保护缓存，尚未实现跨请求 single-flight，并发过期验证可能各发一次条件请求。
+- L0 是进程内 LRU 缓存，容量 256 个条目，键由 URL、Accept、Accept-Language 和出口 IP 组成，TTL 默认 30 秒（`--cache-ttl-seconds`）。过期后用 ETag 或 Last-Modified 做条件请求，304 时刷新条目并计入 `revalidated_304`；错误或回退时移除条目。缓存读取路径带跨请求 single-flight，同一 key 的并发请求只由一个请求访问上游，其余等待后重查缓存。
 - L1 使用标准 HTTP(S)，响应体上限 1 MiB。状态为 200、内容类型为 HTML 且字节摘要匹配时，复用已批准的快照。短响应计入 `thin_http_responses`。
 - L1.5 使用内嵌的 rquickjs（QuickJS 绑定），不是 veri。每次转换创建独立 QuickJS 上下文，内存上限 16 MiB，脚本时限约 100 ms，转换函数只接收响应正文数据。当前正文摘要和已审核摘要一致，且快照与引用逐字段相等时，才返回转换结果并计入 `l1_5_js`。其他情况交给浏览器渲染。
 - HTTP 拒绝、挑战识别和限流返回 422。配置 `--cfsolve-bin` 与 `--cfsolve-profiles` 后，Cloudflare 挑战页先由 L2 调用 cfsolve 子进程换取 `cf_clearance` 并重试一次 L1，clearance 按 host 与出口 IP 缓存；L2 未能解决时降级到 L3，L3 返回 502/504 再进入 L4。profile 轮换与重录见 [docs/profile-recording.md](docs/profile-recording.md)。
@@ -25,7 +25,8 @@ cargo build --locked --release
 - Obscura 样本回退计入 `l3_engine`，显式 Chromium 回放的样本回退计入 `legacy_chromium_requests`。显式 `--engine camoufox` 的样本回放计入 `l4_camoufox`。`/stats` 的 `browser.engine` 和 `l3_browser.engine` 显示实际引擎。
 - 浏览器按需启动，每次渲染使用独立 context。导航等到 `DOMContentLoaded`，上限 15 秒。worker 默认空闲 120 秒，或浏览器进程树 RSS 达到本层回收阈值时，在活动任务完成后回收。普通 worker 的 `--rss-mib` 默认 256 MiB，L4 的 `--l4-memory-mib` 默认 1536 MiB。
 - L4 的 Camoufox 父进程存在 Juggler 内存不回收问题，除水位回收外还会按 `--l4-restart-contexts`（默认 20 个已关闭 context）或 `--l4-restart-seconds`（默认 300 秒）在无活动任务时强制重启，累计次数见 `l4_browser.restart_closures`。Camoufox 启动时写入一组压缩内存的 `user.js` prefs（`dom.ipc.processCount=1`、禁用磁盘/内存缓存、关闭合成动画等）。
-- `/stats` 约每 250 ms 采样一次。`avg_rss_mb` 和 `peak_rss_mb` 统计服务和 L0–L3 的 RSS，`peak_rss_with_l4_mb` 统计服务及全部子进程在同一次采样的总峰值，`l4_peak_rss_mb` 统计 L4 worker 子树的独立峰值。数值均以 MiB 计。RSS 采样读取 `/proc`，仅 Linux 有效；在 Windows 上这四个 RSS 字段恒为 0，其他计数器和 `l4_ratio` 正常统计。
+- `/stats` 约每 250 ms 采样一次。`avg_rss_mb` 和 `peak_rss_mb` 统计服务和 L0–L3 的 RSS，`peak_rss_with_l4_mb` 统计服务及全部子进程在同一次采样的总峰值，`l4_peak_rss_mb` 统计 L4 worker 子树的独立峰值。数值均以 MiB 计。RSS 采样在 Linux 读取 `/proc`，在 Windows 使用 ToolHelp 进程快照配合 `GetProcessMemoryInfo` 读取工作集。
+- 代码结构：`platform` 收口各平台差异（Linux cgroup v2、Windows Job Object、RSS 采样）；`fallback` 是目标请求的显式降级状态机（HTTP/L2 → L3 → L4），每次状态迁移都是纯函数；`browser::Engine` 与 `l2_cfsolve::Solver` 是浏览器层和解题层的接口，`service.rs` 里的 mock 测试不需要启动真实浏览器。
 
 ## Camoufox 硬内存上限
 

@@ -16,7 +16,7 @@
 
 L4 回退路径（本地 mock worker，非真实 Camoufox）：`requests=2`、`l3_engine=2`、`l4_camoufox=1`、`l4_ratio=0.5`，RSS 字段同样为 0。
 
-RSS 采样读取 `/proc/*/status`，仅 Linux 有效；因此在 Windows 上 `avg_rss_mb`、`peak_rss_mb`、`peak_rss_with_l4_mb`、`l4_peak_rss_mb` 恒为 0。真实内存水位需在 Linux 上运行同一脚本读取：`python3 -B measure_stats.py ./target/release/camoufox-replay`。
+RSS 采样在 Linux 读取 `/proc/*/status`，在 Windows 改用 ToolHelp 进程快照配合 `GetProcessMemoryInfo` 读取工作集，因此 Windows 上 `avg_rss_mb`、`peak_rss_mb`、`peak_rss_with_l4_mb`、`l4_peak_rss_mb` 不再恒为 0。上面记录的 Windows 历史数据是在该修复之前采集的；最新内存水位可用 `python3 -B measure_stats.py ./target/release/camoufox-replay` 复测。
 
 ## aarch64 可编译性
 

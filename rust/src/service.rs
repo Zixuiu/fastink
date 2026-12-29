@@ -10,14 +10,15 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
-use crate::browser::{Browser, Reply};
+use crate::browser::{Engine, Reply};
+use crate::fallback::{after_browser, after_fetch, after_token, BrowserStep, HttpStep, Terms};
 use crate::fixtures::Fixtures;
 use crate::l0_cache::{Cache, Entry, Flight, Key as CacheKey};
 use crate::l1_5_js::{valid_output, Stage};
 use crate::l1_http::{
     digest, fetch, fetch_with, main_digest, Client, FetchError, RequestOptions, Validators,
 };
-use crate::l2_cfsolve::{Outcome, Stage as L2Stage};
+use crate::l2_cfsolve::{Outcome, Solver};
 use crate::stats::{Event, Stats};
 use crate::targets::{Target, Targets};
 
@@ -49,13 +50,13 @@ fn valid_digest(value: &str) -> bool {
 
 pub struct Service {
     pub stats: Stats,
-    browser: Browser,
+    browser: Arc<dyn Engine>,
     pub fixtures: Arc<Fixtures>,
-    secondary_l3: Option<Browser>,
-    fallback_l4: Option<Browser>,
+    secondary_l3: Option<Arc<dyn Engine>>,
+    fallback_l4: Option<Arc<dyn Engine>>,
     pub targets: Targets,
     js: Stage,
-    l2: Option<Arc<L2Stage>>,
+    l2: Option<Arc<dyn Solver>>,
     pub client: Client,
     origin: String,
     cache: Cache,
@@ -81,22 +82,27 @@ fn cache_key(url: &str, headers: Option<&HeaderMap>) -> CacheKey {
     CacheKey::new(url, accept, accept_language)
 }
 
-enum HttpResult {
-    Output(Value, Validators),
-    NotModified(Validators),
-    Fallback,
-    Error(Reply),
+enum Probe {
+    /// The HTTP tiers produced the final reply.
+    Reply(Reply),
+    /// Content needs a browser; a token from L2 may ride along, and `l2_tried`
+    /// records whether the HTTP tier already consulted L2.
+    Browser {
+        token: Option<String>,
+        l2_tried: bool,
+    },
 }
 
 impl Service {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
-        browser: Browser,
-        secondary_l3: Option<Browser>,
-        fallback_l4: Option<Browser>,
+        browser: Arc<dyn Engine>,
+        secondary_l3: Option<Arc<dyn Engine>>,
+        fallback_l4: Option<Arc<dyn Engine>>,
         fixtures: Arc<Fixtures>,
         targets: Targets,
         client: Client,
-        l2: Option<Arc<L2Stage>>,
+        l2: Option<Arc<dyn Solver>>,
         settings: Settings,
     ) -> Self {
         Self {
@@ -126,23 +132,23 @@ impl Service {
         self.tracked(self.resolve(fixture, headers), budget).await
     }
 
-    pub fn l3(&self) -> &Browser {
-        self.secondary_l3.as_ref().unwrap_or(&self.browser)
+    pub fn l3(&self) -> &dyn Engine {
+        self.secondary_l3
+            .as_deref()
+            .unwrap_or(self.browser.as_ref())
     }
 
-    fn l4(&self) -> Option<&Browser> {
-        self.fallback_l4
-            .as_ref()
-            .or_else(|| self.browser.camoufox().then_some(&self.browser))
+    fn l4(&self) -> Option<&dyn Engine> {
+        match &self.fallback_l4 {
+            Some(l4) => Some(l4.as_ref()),
+            None if self.browser.camoufox() => Some(self.browser.as_ref()),
+            None => None,
+        }
     }
 
     pub fn sample_memory(&self) {
-        if let Some(l4) = self.l4() {
-            let worker = l4.worker_pid();
-            self.stats.sample_memory(*worker);
-        } else {
-            self.stats.sample_memory(None);
-        }
+        let pid = self.l4().and_then(|engine| engine.worker_pid());
+        self.stats.sample_memory(pid);
     }
 
     pub async fn shutdown(&self) {
@@ -188,167 +194,264 @@ impl Service {
             self.stats.count(Event::Cache);
             return (StatusCode::OK, output);
         }
-        let host = target.url.host_str().unwrap_or_default().to_owned();
-        let mut options = self
-            .l2
-            .as_ref()
-            .and_then(|stage| stage.cached_clearance(&host))
-            .map(|clearance| RequestOptions::clearance(clearance.cookie, clearance.user_agent));
-        let mut l2_used = options.is_some();
-        let mut l2_tried = false;
-        let mut injected_token: Option<String> = None;
-        let mut reply =
-            match fetch_with(&self.client, target.url.as_str(), None, options.as_ref()).await {
-                Ok(reply) => reply,
-                Err(error) => return fetch_error(error),
-            };
-        let challenge =
-            reply.blocked() && (reply.cloudflare_challenge() || reply.captcha_challenge());
-        if challenge {
-            if let Some(stage) = &self.l2 {
-                l2_tried = true;
-                self.stats.count(Event::L2Attempt);
-                match stage.solve(target.url.as_str()).await {
-                    Outcome::Clearance(clearance) => {
-                        options = Some(RequestOptions::clearance(
-                            clearance.cookie,
-                            clearance.user_agent,
-                        ));
-                        reply = match fetch_with(
-                            &self.client,
-                            target.url.as_str(),
-                            None,
-                            options.as_ref(),
-                        )
-                        .await
-                        {
-                            Ok(retry) => retry,
-                            Err(error) => return fetch_error(error),
-                        };
-                        l2_used = true;
-                    }
-                    Outcome::Token(token) => {
-                        if let Ok(retry) = fetch_with(
-                            &self.client,
-                            target.url.as_str(),
-                            None,
-                            Some(&RequestOptions::token(token.clone())),
-                        )
-                        .await
-                        {
-                            reply = retry;
-                        }
-                        if reply.blocked() {
-                            // The page still needs a browser to accept the
-                            // token, e.g. a cross-origin Turnstile widget.
-                            injected_token = Some(token);
-                        }
-                        l2_used = true;
-                    }
-                    Outcome::Unsolved | Outcome::TimedOut | Outcome::Unavailable => {
-                        self.stats.count(Event::L2Unsolved);
-                    }
-                }
+        match self.probe_http(target, &key).await {
+            Probe::Reply(reply) => reply,
+            Probe::Browser { token, l2_tried } => {
+                self.render_browser(target, token, l2_tried).await
             }
         }
-        if reply.blocked() {
-            if injected_token.is_none() {
-                if l2_used {
-                    self.stats.count(Event::L2Unsolved);
-                }
-                if !(challenge && self.l2.is_some()) {
-                    return (
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        json!({"error": "The origin denied access"}),
-                    );
-                }
-            }
-        } else {
-            if l2_used {
-                self.stats.count(Event::L2);
-            }
-            if reply.status != StatusCode::OK || !reply.is_html() {
-                return (
-                    StatusCode::BAD_GATEWAY,
-                    json!({"error": "Expected a 200 HTML response"}),
-                );
-            }
-            if reply.body.len() < self.thin_bytes {
-                self.stats.count(Event::Thin);
-            }
-            if let Some(sample) = &target.approved {
-                if digest(&reply.body) == sample.sha256 {
-                    if !l2_used {
-                        self.stats.count(Event::Http);
-                    }
-                    self.cache
-                        .insert(key, Entry::new(sample.output.clone(), reply.validators))
-                        .await;
-                    return (StatusCode::OK, sample.output.clone());
-                }
-                if let (Some(source), Some(approved_main)) =
-                    (&target.transform, &sample.main_sha256)
-                {
-                    if main_digest(&reply.body, &target.main_selector).as_ref()
-                        == Some(approved_main)
-                    {
-                        let candidate = self.transform(source, &reply.body).await;
-                        if let Some(output) = candidate.filter(|output| sample.matches(output)) {
-                            self.stats.count(Event::Js);
-                            self.cache
-                                .insert(key, Entry::new(output.clone(), reply.validators))
-                                .await;
-                            return (StatusCode::OK, output);
-                        }
-                    }
-                }
-            }
-        }
+    }
 
-        self.stats.count(Event::BrowserRequest);
-        self.stats.count(Event::L3);
-        if injected_token.is_some() {
-            self.stats.count(Event::L2);
-        }
-        let mut browser_token = injected_token;
-        let mut result = match browser_token.clone() {
-            Some(token) => self.l3().render_target_with_token(target, Some(token)).await,
-            None => self.l3().render_target(target).await,
+    /// HTTP tiers: fetch the target, solve a challenge through L2 if present,
+    /// then classify the reply. Approved fingerprints short-circuit; everything
+    /// else (including a challenge with an injected token) moves to a browser.
+    async fn probe_http(&self, target: &Target, key: &CacheKey) -> Probe {
+        let terms = Terms {
+            l2: self.l2.is_some(),
+            l4: self.l4().is_some(),
         };
-        if result.0 == StatusCode::UNPROCESSABLE_ENTITY && browser_token.is_none() && !l2_tried {
-            if let Some(stage) = &self.l2 {
-                self.stats.count(Event::L2Attempt);
-                match stage.solve(target.url.as_str()).await {
-                    Outcome::Token(token) => {
-                        self.stats.count(Event::L2);
-                        browser_token = Some(token.clone());
-                        result = self.l3().render_target_with_token(target, Some(token)).await;
-                    }
-                    Outcome::Clearance(_)
-                    | Outcome::Unsolved
-                    | Outcome::TimedOut
-                    | Outcome::Unavailable => {
-                        self.stats.count(Event::L2Unsolved);
-                    }
+        let host = target.url.host_str().unwrap_or_default().to_owned();
+        let mut l2_used = false;
+        let mut l2_tried = false;
+        let mut challenge = false;
+        let mut token: Option<String> = None;
+        let mut reply = None;
+        let mut step = HttpStep::Fetch;
+        loop {
+            match step {
+                HttpStep::Fetch => {
+                    let cached = self
+                        .l2
+                        .as_ref()
+                        .and_then(|stage| stage.cached_clearance(&host));
+                    l2_used = cached.is_some();
+                    let options = cached.map(|clearance| {
+                        RequestOptions::clearance(clearance.cookie, clearance.user_agent)
+                    });
+                    let fetched =
+                        match fetch_with(&self.client, target.url.as_str(), None, options.as_ref())
+                            .await
+                        {
+                            Ok(reply) => reply,
+                            Err(error) => return Probe::Reply(fetch_error(error)),
+                        };
+                    challenge = fetched.cloudflare_challenge() || fetched.captcha_challenge();
+                    step = after_fetch(fetched.blocked(), challenge, terms);
+                    reply = Some(fetched);
                 }
+                HttpStep::Solve => {
+                    let Some(stage) = &self.l2 else {
+                        step = HttpStep::Classify;
+                        continue;
+                    };
+                    l2_tried = true;
+                    self.stats.count(Event::L2Attempt);
+                    match stage.solve(target.url.as_str()).await {
+                        Outcome::Clearance(clearance) => {
+                            let options = RequestOptions::clearance(
+                                clearance.cookie,
+                                clearance.user_agent,
+                            );
+                            match fetch_with(
+                                &self.client,
+                                target.url.as_str(),
+                                None,
+                                Some(&options),
+                            )
+                            .await
+                            {
+                                Ok(retry) => reply = Some(retry),
+                                Err(error) => return Probe::Reply(fetch_error(error)),
+                            }
+                            l2_used = true;
+                        }
+                        Outcome::Token(value) => {
+                            let retry = RequestOptions::token(value.clone());
+                            if let Ok(retry) = fetch_with(
+                                &self.client,
+                                target.url.as_str(),
+                                None,
+                                Some(&retry),
+                            )
+                            .await
+                            {
+                                reply = Some(retry);
+                            }
+                            if reply.as_ref().is_some_and(|reply| reply.blocked()) {
+                                // The page still needs a browser to accept the
+                                // token, e.g. a cross-origin Turnstile widget.
+                                token = Some(value);
+                            }
+                            l2_used = true;
+                        }
+                        Outcome::Unsolved | Outcome::TimedOut | Outcome::Unavailable => {
+                            self.stats.count(Event::L2Unsolved);
+                        }
+                    }
+                    step = HttpStep::Classify;
+                }
+                HttpStep::Classify => {
+                    let reply = reply.as_ref().expect("fetched before classification");
+                    if reply.blocked() {
+                        if token.is_none() {
+                            if l2_used {
+                                self.stats.count(Event::L2Unsolved);
+                            }
+                            // A challenge that L2 could not solve degrades to
+                            // the browser tiers; other denials are terminal.
+                            if !(challenge && terms.l2) {
+                                return Probe::Reply((
+                                    StatusCode::UNPROCESSABLE_ENTITY,
+                                    json!({"error": "The origin denied access"}),
+                                ));
+                            }
+                        }
+                    } else {
+                        if l2_used {
+                            self.stats.count(Event::L2);
+                        }
+                        if reply.status != StatusCode::OK || !reply.is_html() {
+                            return Probe::Reply((
+                                StatusCode::BAD_GATEWAY,
+                                json!({"error": "Expected a 200 HTML response"}),
+                            ));
+                        }
+                        if reply.body.len() < self.thin_bytes {
+                            self.stats.count(Event::Thin);
+                        }
+                        if let Some(sample) = &target.approved {
+                            if digest(&reply.body) == sample.sha256 {
+                                if !l2_used {
+                                    self.stats.count(Event::Http);
+                                }
+                                self.cache
+                                    .insert(
+                                        key.clone(),
+                                        Entry::new(
+                                            sample.output.clone(),
+                                            reply.validators.clone(),
+                                        ),
+                                    )
+                                    .await;
+                                return Probe::Reply((StatusCode::OK, sample.output.clone()));
+                            }
+                            if let (Some(source), Some(approved_main)) =
+                                (&target.transform, &sample.main_sha256)
+                            {
+                                if main_digest(&reply.body, &target.main_selector).as_ref()
+                                    == Some(approved_main)
+                                {
+                                    let candidate = self.transform(source, &reply.body).await;
+                                    if let Some(output) =
+                                        candidate.filter(|output| sample.matches(output))
+                                    {
+                                        self.stats.count(Event::Js);
+                                        self.cache
+                                            .insert(
+                                                key.clone(),
+                                                Entry::new(
+                                                    output.clone(),
+                                                    reply.validators.clone(),
+                                                ),
+                                            )
+                                            .await;
+                                        return Probe::Reply((StatusCode::OK, output));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    step = HttpStep::Done;
+                }
+                HttpStep::Done => break,
             }
         }
-        if render_failed(result.0) {
-            if let Some(l4) = self.l4() {
-                self.stats.count(Event::L4);
-                result = match browser_token {
-                    Some(token) => l4.render_target_with_token(target, Some(token)).await,
-                    None => l4.render_target(target).await,
-                };
+        Probe::Browser { token, l2_tried }
+    }
+
+    /// Browser tiers: L3 with an optional token, one L2 token retry on 422,
+    /// then L4 on a 502/504 gateway failure.
+    async fn render_browser(
+        &self,
+        target: &Target,
+        initial_token: Option<String>,
+        l2_tried: bool,
+    ) -> Reply {
+        let terms = Terms {
+            l2: self.l2.is_some(),
+            l4: self.l4().is_some(),
+        };
+        let mut token = initial_token;
+        let mut step = BrowserStep::Primary;
+        let mut reply: Option<Reply> = None;
+        loop {
+            match step {
+                BrowserStep::Primary => {
+                    self.stats.count(Event::BrowserRequest);
+                    self.stats.count(Event::L3);
+                    if token.is_some() {
+                        self.stats.count(Event::L2);
+                    }
+                    let result = self.l3().render_target(target, token.clone()).await;
+                    step = after_browser(
+                        BrowserStep::Primary,
+                        result.0,
+                        token.is_some(),
+                        terms,
+                        l2_tried,
+                    );
+                    reply = Some(result);
+                }
+                BrowserStep::SolveToken => {
+                    self.stats.count(Event::L2Attempt);
+                    let found = match &self.l2 {
+                        Some(stage) => match stage.solve(target.url.as_str()).await {
+                            Outcome::Token(value) => {
+                                self.stats.count(Event::L2);
+                                token = Some(value.clone());
+                                Some(value)
+                            }
+                            Outcome::Clearance(_)
+                            | Outcome::Unsolved
+                            | Outcome::TimedOut
+                            | Outcome::Unavailable => {
+                                self.stats.count(Event::L2Unsolved);
+                                None
+                            }
+                        },
+                        None => None,
+                    };
+                    step = after_token(found);
+                }
+                BrowserStep::RetryPrimary => {
+                    let result = self.l3().render_target(target, token.clone()).await;
+                    step = after_browser(
+                        BrowserStep::RetryPrimary,
+                        result.0,
+                        token.is_some(),
+                        terms,
+                        l2_tried,
+                    );
+                    reply = Some(result);
+                }
+                BrowserStep::Escalate => {
+                    if let Some(l4) = self.l4() {
+                        self.stats.count(Event::L4);
+                        reply = Some(l4.render_target(target, token.clone()).await);
+                    }
+                    step = BrowserStep::Done;
+                }
+                BrowserStep::Done => break,
             }
         }
-        if result.0 == StatusCode::OK {
+        let (status, mut body) = reply.expect("browser tier records a reply before finishing");
+        if status == StatusCode::OK {
             self.stats.count(Event::BrowserHit);
-            if let Some(fields) = result.1.as_object_mut() {
+            if let Some(fields) = body.as_object_mut() {
                 fields.remove("main_sha256");
             }
         }
-        result
+        (status, body)
     }
 
     pub async fn transform(&self, source: &str, html: &[u8]) -> Option<Value> {
@@ -413,7 +516,7 @@ impl Service {
             Event::Legacy
         });
         let mut result = self.browser.render(fixture).await;
-        if render_failed(result.0) {
+        if crate::fallback::render_failed(result.0) {
             if let Some(l4) = &self.fallback_l4 {
                 self.stats.count(Event::L4);
                 result = l4.render(fixture).await;
@@ -462,11 +565,11 @@ impl Service {
     }
 }
 
-fn render_failed(status: StatusCode) -> bool {
-    matches!(
-        status,
-        StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT
-    )
+enum HttpResult {
+    Output(Value, Validators),
+    NotModified(Validators),
+    Fallback,
+    Error(Reply),
 }
 
 fn fetch_error(error: FetchError) -> Reply {
@@ -495,8 +598,8 @@ pub async fn serve(
             StatusCode::OK,
             service.stats.report(
                 service.browser.stats(),
-                service.secondary_l3.as_ref().map(Browser::stats),
-                service.fallback_l4.as_ref().map(Browser::stats),
+                service.secondary_l3.as_deref().map(|engine| engine.stats()),
+                service.fallback_l4.as_deref().map(|engine| engine.stats()),
                 service.browser.camoufox(),
                 service.l2.as_ref().map(|stage| stage.report()),
             ),
@@ -509,7 +612,11 @@ pub async fn serve(
                 .strip_prefix("/render/")
                 .and_then(|name| service.targets.get(name))
             {
-                Some(target) => service.tracked(service.render_target(target, Some(&headers)), 50).await,
+                Some(target) => {
+                    service
+                        .tracked(service.render_target(target, Some(&headers)), 50)
+                        .await
+                }
                 None => (
                     StatusCode::NOT_FOUND,
                     json!({"error": "Unknown fixture or endpoint"}),
@@ -518,4 +625,500 @@ pub async fn serve(
         },
     };
     (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::Mutex as StdMutex;
+
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+    use axum::Router;
+    use tokio::net::TcpListener;
+
+    use super::*;
+    use crate::browser::{BoxFuture, BrowserStats};
+    use crate::l1_http::CONTENT_TYPE;
+    use crate::l2_cfsolve::Clearance;
+
+    const APPROVED_HTML: &str = "<html><main><h1>Approved</h1></main></html>";
+
+    struct MockEngine {
+        camoufox: bool,
+        calls: StdMutex<Vec<(String, Option<String>)>>,
+        replies: StdMutex<VecDeque<Reply>>,
+    }
+
+    impl MockEngine {
+        fn new(camoufox: bool) -> Arc<Self> {
+            Arc::new(Self {
+                camoufox,
+                calls: StdMutex::new(Vec::new()),
+                replies: StdMutex::new(VecDeque::new()),
+            })
+        }
+
+        fn reply(&self, status: StatusCode, body: Value) {
+            self.replies.lock().unwrap().push_back((status, body));
+        }
+
+        fn calls(&self) -> Vec<(String, Option<String>)> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        fn next(&self) -> Reply {
+            self.replies.lock().unwrap().pop_front().unwrap_or((
+                StatusCode::OK,
+                json!({"snapshot": "default", "refs": {}}),
+            ))
+        }
+    }
+
+    impl Engine for MockEngine {
+        fn camoufox(&self) -> bool {
+            self.camoufox
+        }
+
+        fn obscura(&self) -> bool {
+            false
+        }
+
+        fn stats(&self) -> BrowserStats {
+            BrowserStats::default()
+        }
+
+        fn worker_pid(&self) -> Option<u32> {
+            None
+        }
+
+        fn render<'a>(&'a self, fixture: &'a str) -> BoxFuture<'a, Reply> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push((fixture.to_owned(), None));
+                self.next()
+            })
+        }
+
+        fn render_target<'a>(
+            &'a self,
+            target: &'a Target,
+            token: Option<String>,
+        ) -> BoxFuture<'a, Reply> {
+            Box::pin(async move {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push((target.url.to_string(), token));
+                self.next()
+            })
+        }
+
+        fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    struct MockSolver {
+        clearance: StdMutex<Option<Clearance>>,
+        outcomes: StdMutex<VecDeque<Outcome>>,
+        solves: StdMutex<usize>,
+    }
+
+    impl MockSolver {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                clearance: StdMutex::new(None),
+                outcomes: StdMutex::new(VecDeque::new()),
+                solves: StdMutex::new(0),
+            })
+        }
+
+        fn queue(&self, outcome: Outcome) {
+            self.outcomes.lock().unwrap().push_back(outcome);
+        }
+    }
+
+    impl Solver for MockSolver {
+        fn cached_clearance(&self, _host: &str) -> Option<Clearance> {
+            self.clearance.lock().unwrap().clone()
+        }
+
+        fn solve<'a>(&'a self, _url: &'a str) -> BoxFuture<'a, Outcome> {
+            Box::pin(async move {
+                *self.solves.lock().unwrap() += 1;
+                self.outcomes
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or(Outcome::Unsolved)
+            })
+        }
+
+        fn report(&self) -> Value {
+            json!({"attempts": *self.solves.lock().unwrap()})
+        }
+    }
+
+    fn service(
+        origin: &str,
+        l3: &Arc<MockEngine>,
+        l4: Option<&Arc<MockEngine>>,
+        l2: Option<&Arc<MockSolver>>,
+    ) -> Service {
+        let engine: Arc<dyn Engine> = Arc::clone(l3) as Arc<dyn Engine>;
+        let fallback: Option<Arc<dyn Engine>> =
+            l4.map(|engine| Arc::clone(engine) as Arc<dyn Engine>);
+        let solver: Option<Arc<dyn Solver>> =
+            l2.map(|solver| Arc::clone(solver) as Arc<dyn Solver>);
+        Service::new(
+            engine,
+            None,
+            fallback,
+            Arc::new(BTreeMap::new()),
+            BTreeMap::new(),
+            crate::l1_http::client().unwrap(),
+            solver,
+            Settings {
+                origin: origin.to_owned(),
+                cache_ttl: Duration::from_secs(30),
+                baseline: BTreeMap::new(),
+                thin_bytes: 10,
+            },
+        )
+    }
+
+    fn target(url: &str) -> Target {
+        Target {
+            url: reqwest::Url::parse(url).unwrap(),
+            main_selector: "main".into(),
+            approved: None,
+            transform: None,
+        }
+    }
+
+    fn approved_sample() -> Sample {
+        Sample {
+            sha256: digest(APPROVED_HTML.as_bytes()),
+            main_sha256: None,
+            output: json!({"snapshot": "approved", "refs": {}}),
+        }
+    }
+
+    async fn spawn(router: Router) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    async fn html_page() -> impl IntoResponse {
+        (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, CONTENT_TYPE)],
+            "<html><main><h1>Plain</h1></main></html>",
+        )
+    }
+
+    async fn approved_page() -> impl IntoResponse {
+        (StatusCode::OK, [(header::CONTENT_TYPE, CONTENT_TYPE)], APPROVED_HTML)
+    }
+
+    async fn denied_page() -> impl IntoResponse {
+        (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, CONTENT_TYPE)],
+            "<h1>Access denied</h1>",
+        )
+    }
+
+    async fn challenge_page() -> impl IntoResponse {
+        (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, CONTENT_TYPE)],
+            "<title>Just a moment</title>",
+        )
+    }
+
+    async fn gated_page(headers: HeaderMap) -> Response {
+        let cleared = headers
+            .get(header::COOKIE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains("cf_clearance=good"));
+        let body = if cleared {
+            APPROVED_HTML
+        } else {
+            "<title>Just a moment</title>"
+        };
+        (StatusCode::OK, [(header::CONTENT_TYPE, CONTENT_TYPE)], body).into_response()
+    }
+
+    fn report(service: &Service, l2: Option<&Arc<MockSolver>>) -> Value {
+        service.stats.report(
+            BrowserStats::default(),
+            None,
+            None,
+            false,
+            l2.map(|solver| solver.report()),
+        )
+    }
+
+    #[tokio::test]
+    async fn denied_http_returns_422_without_browser() {
+        let origin = spawn(Router::new().route("/denied", get(denied_page))).await;
+        let l3 = MockEngine::new(false);
+        let service = service(&origin, &l3, None, None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/denied")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(l3.calls().is_empty());
+        assert_eq!(report(&service, None)["blocked"], 1);
+    }
+
+    #[tokio::test]
+    async fn challenge_without_l2_is_denied() {
+        let origin = spawn(Router::new().route("/challenge", get(challenge_page))).await;
+        let l3 = MockEngine::new(false);
+        let service = service(&origin, &l3, None, None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/challenge")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(l3.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn approved_http_response_short_circuits_browser() {
+        let origin = spawn(Router::new().route("/approved", get(approved_page))).await;
+        let l3 = MockEngine::new(false);
+        let service = service(&origin, &l3, None, None);
+        let mut target = target(&format!("{origin}/approved"));
+        target.approved = Some(approved_sample());
+        let reply = service
+            .tracked(service.render_target(&target, None), 5)
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(reply.1["snapshot"], "approved");
+        assert!(l3.calls().is_empty());
+        assert_eq!(report(&service, None)["l1_http"], 1);
+    }
+
+    #[tokio::test]
+    async fn primary_failure_escalates_to_l4() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(StatusCode::BAD_GATEWAY, json!({"error": "RuntimeError"}));
+        let l4 = MockEngine::new(true);
+        l4.reply(
+            StatusCode::OK,
+            json!({"snapshot": "from-l4", "refs": {}, "main_sha256": "abc"}),
+        );
+        let service = service(&origin, &l3, Some(&l4), None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/page")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(reply.1["snapshot"], "from-l4");
+        assert!(reply.1.get("main_sha256").is_none());
+        assert_eq!(l3.calls().len(), 1);
+        assert_eq!(l4.calls().len(), 1);
+        let stats = report(&service, None);
+        assert_eq!(stats["l3_engine"], 1);
+        assert_eq!(stats["l4_camoufox"], 1);
+        assert_eq!(stats["browser_hits"], 1);
+    }
+
+    #[tokio::test]
+    async fn primary_success_does_not_touch_l4() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(
+            StatusCode::OK,
+            json!({"snapshot": "from-l3", "refs": {}, "main_sha256": "abc"}),
+        );
+        let l4 = MockEngine::new(true);
+        let service = service(&origin, &l3, Some(&l4), None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/page")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(reply.1["snapshot"], "from-l3");
+        assert!(reply.1.get("main_sha256").is_none());
+        assert!(l4.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn primary_422_without_l2_does_not_escalate() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "The page denied access"}),
+        );
+        let l4 = MockEngine::new(true);
+        let service = service(&origin, &l3, Some(&l4), None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/page")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(l4.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn l3_422_retries_with_l2_token() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "The page denied access"}),
+        );
+        l3.reply(StatusCode::OK, json!({"snapshot": "retried", "refs": {}}));
+        let l2 = MockSolver::new();
+        l2.queue(Outcome::Token("turnstile-token".into()));
+        let service = service(&origin, &l3, None, Some(&l2));
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/page")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(reply.1["snapshot"], "retried");
+        let calls = l3.calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].1, None);
+        assert_eq!(calls[1].1.as_deref(), Some("turnstile-token"));
+        let stats = report(&service, Some(&l2));
+        assert_eq!(stats["l2_cfsolve"], 1);
+        assert_eq!(stats["l2"]["attempts"], 1);
+    }
+
+    #[tokio::test]
+    async fn l4_receives_token_after_retry_failure() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "The page denied access"}),
+        );
+        l3.reply(StatusCode::BAD_GATEWAY, json!({"error": "RuntimeError"}));
+        let l2 = MockSolver::new();
+        l2.queue(Outcome::Token("turnstile-token".into()));
+        let l4 = MockEngine::new(true);
+        l4.reply(StatusCode::OK, json!({"snapshot": "from-l4", "refs": {}}));
+        let service = service(&origin, &l3, Some(&l4), Some(&l2));
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/page")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(reply.1["snapshot"], "from-l4");
+        let calls = l4.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1.as_deref(), Some("turnstile-token"));
+    }
+
+    #[tokio::test]
+    async fn l2_clearance_solves_http_challenge() {
+        let origin = spawn(Router::new().route("/gated", get(gated_page))).await;
+        let l3 = MockEngine::new(false);
+        let l2 = MockSolver::new();
+        l2.queue(Outcome::Clearance(Clearance {
+            cookie: "cf_clearance=good".into(),
+            user_agent: Some("UA/1".into()),
+        }));
+        let service = service(&origin, &l3, None, Some(&l2));
+        let mut target = target(&format!("{origin}/gated"));
+        target.approved = Some(approved_sample());
+        let reply = service
+            .tracked(service.render_target(&target, None), 5)
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(reply.1["snapshot"], "approved");
+        assert!(l3.calls().is_empty());
+        let stats = report(&service, Some(&l2));
+        assert_eq!(stats["l2_cfsolve"], 1);
+        assert_eq!(stats["l2"]["attempts"], 1);
+        assert_eq!(stats["l1_http"], 0);
+    }
+
+    #[tokio::test]
+    async fn fixture_failure_escalates_to_l4() {
+        let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(StatusCode::BAD_GATEWAY, json!({"error": "RuntimeError"}));
+        let l4 = MockEngine::new(true);
+        l4.reply(StatusCode::OK, json!({"snapshot": "fixture-l4", "refs": {}}));
+        let service = service(&origin, &l3, Some(&l4), None);
+        let reply = service.tracked(service.render("dynamic"), 5).await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(reply.1["snapshot"], "fixture-l4");
+        assert_eq!(l4.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn unsolved_l2_challenge_degrades_to_l3() {
+        let origin = spawn(Router::new().route("/challenge", get(challenge_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(StatusCode::OK, json!({"snapshot": "degraded", "refs": {}}));
+        let l2 = MockSolver::new();
+        l2.queue(Outcome::Unsolved);
+        let service = service(&origin, &l3, None, Some(&l2));
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/challenge")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(reply.1["snapshot"], "degraded");
+        assert_eq!(l3.calls().len(), 1);
+        let stats = report(&service, Some(&l2));
+        assert_eq!(stats["l2"]["attempts"], 1);
+        assert_eq!(stats["l2"]["unsolved"], 1);
+    }
+
+    #[tokio::test]
+    async fn l2_is_not_asked_twice_after_http_challenge() {
+        let origin = spawn(Router::new().route("/challenge", get(challenge_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "The page denied access"}),
+        );
+        let l2 = MockSolver::new();
+        l2.queue(Outcome::Unsolved);
+        let service = service(&origin, &l3, None, Some(&l2));
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/challenge")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(l3.calls().len(), 1);
+        let stats = report(&service, Some(&l2));
+        assert_eq!(stats["l2"]["attempts"], 1);
+        assert_eq!(stats["l2"]["solver"]["attempts"], 1);
+    }
 }
