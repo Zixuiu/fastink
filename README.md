@@ -2,7 +2,7 @@
 
 FastInk 是一个基于 Camoufox 修改的开源浏览器项目。
 
-Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox 设置 cgroup v2 内存上限。构建、配置和验收见 [rust/README.md](rust/README.md)。
+Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox 设置 cgroup v2 内存上限。L1.5 的 JavaScript 转换使用 rquickjs（QuickJS），不是 veri。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
 ## 本地浏览器回放原型
 
