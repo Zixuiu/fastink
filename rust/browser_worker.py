@@ -1,11 +1,14 @@
-"""Loopback fixture renderer for the Rust replay service, using private stdio."""
+"""Fixture and configured-origin renderer for the Rust replay service, using private stdio."""
 
 import argparse
 import asyncio
 from contextlib import suppress
+from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import sys
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -13,22 +16,42 @@ from browser_runtime import BrowserRuntime, launch
 from mvp import AccessUnavailable, FIXTURES, ReplayService, Reply
 
 
-async def render(runtime, origin, fixture):
-    async with runtime.context(("http", origin.removeprefix("http://"))) as context:
+async def inspect_document(response):
+    header = response.headers.get("cf-mitigated", "").lower()
+    if header == "challenge" or Reply(response.status, "", b"").blocked:
+        return True
+    if response.status != 200 or "text/html" not in response.headers.get("content-type", "").lower():
+        return False
+    body = await response.body()
+    if len(body) > 1_048_576:
+        raise ValueError("Navigation response exceeded the HTML limit")
+    return Reply(response.status, "", body).blocked
+
+
+async def render(runtime, url, main_selector=None):
+    parts = urlsplit(url)
+    target = main_selector is not None
+    inspector = inspect_document if target else None
+    async with runtime.context((parts.scheme, parts.netloc), inspect_document=inspector) as context:
         page = await context.new_page()
-        response = await page.goto(
-            f"{origin}/{fixture}", wait_until="domcontentloaded", timeout=15_000
-        )
+        response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
         if response is None:
             raise ValueError("Missing navigation response")
-        reply = Reply(response.status, "", await response.body())
-        if reply.blocked:
+        if target:
+            if await response.header_value("cf-mitigated") == "challenge":
+                raise AccessUnavailable("The origin denied access")
+            content_type = await response.header_value("content-type")
+            if not content_type or content_type.split(";", 1)[0].strip().lower() != "text/html":
+                raise ValueError("Expected an HTML document")
+        elif Reply(response.status, "", await response.body()).blocked:
             raise AccessUnavailable("The fixture denied access during navigation")
-        if reply.status != 200:
-            raise ValueError(f"Navigation returned HTTP {reply.status}")
+        if response.status != 200:
+            raise ValueError(f"Navigation returned HTTP {response.status}")
 
         # Match the reference Playwright output and its DOM ordering of refs.
         snapshot = await page.locator("body").aria_snapshot(timeout=5_000)
+        if target and not snapshot.strip():
+            raise ValueError("Empty browser snapshot")
         entries = await page.locator("a[href], button").evaluate_all(
             """elements => elements.map(element => ({
                 role: element.tagName === 'A' ? 'link' : 'button',
@@ -36,7 +59,21 @@ async def render(runtime, origin, fixture):
             }))"""
         )
         refs = {f"e{index}": entry for index, entry in enumerate(entries, start=1)}
-        return {"snapshot": snapshot, "refs": refs}
+        result = {"snapshot": snapshot, "refs": refs}
+        if target:
+            text = await page.evaluate(
+                """selector => {
+                    const node = document.querySelector(selector)?.cloneNode(true);
+                    if (!node) return null;
+                    node.querySelectorAll('script, style, template, noscript')
+                        .forEach(element => element.remove());
+                    return node.textContent;
+                }""",
+                main_selector,
+            )
+            normalized = re.sub(r"[ \t\n\r\f]+", " ", text).strip(" ") if text is not None else ""
+            result["main_sha256"] = sha256(normalized.encode()).hexdigest() if normalized else None
+        return result
 
 
 def send(message):
@@ -50,14 +87,16 @@ async def report(runtime):
 
 
 async def handle(runtime, origin, reference, request):
+    target = request["target"]
     try:
-        fixture = request["fixture"]
-        if fixture not in FIXTURES:
-            raise ValueError("Unknown fixture")
-        if reference is None:
-            operation = render(runtime, origin, fixture)
+        if target["kind"] == "target":
+            operation = render(runtime, target["url"], target["main_selector"])
         else:
-            operation = reference.render_browser(f"{origin}/{fixture}")
+            fixture = target["fixture"]
+            if fixture not in FIXTURES:
+                raise ValueError("Unknown fixture")
+            url = f"{origin}/{fixture}"
+            operation = render(runtime, url) if reference is None else reference.render_browser(url)
         result = await asyncio.wait_for(operation, 20)
         send({"id": request["id"], "status": 200, "body": result, "stats": runtime.stats()})
     except AccessUnavailable as error:
@@ -66,9 +105,10 @@ async def handle(runtime, origin, reference, request):
         send({"id": request["id"], "status": 504, "body": {"error": "Render timed out"}})
     except Exception as error:
         name = type(error).__name__
-        message = str(error).splitlines()
-        if message:
-            print(f"Fixture browser error: {message[0]}", file=sys.stderr, flush=True)
+        if target["kind"] == "fixture":
+            message = str(error).splitlines()
+            if message:
+                print(f"Fixture browser error: {message[0]}", file=sys.stderr, flush=True)
         send({"id": request["id"], "status": 502, "body": {"error": name}})
 
 
@@ -81,7 +121,7 @@ async def main(args):
         contexts=args.contexts,
     )
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=4096)
+    reader = asyncio.StreamReader(limit=16384)
     transport, _ = await loop.connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
     )

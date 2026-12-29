@@ -139,7 +139,7 @@ class BrowserRuntime:
         return self.closing or (not self.recycling and self.active < limit)
 
     @asynccontextmanager
-    async def context(self, origin):
+    async def context(self, origin, *, inspect_document=None):
         async with self.condition:
             await self.condition.wait_for(self.can_open_context)
             if self.closing:
@@ -164,9 +164,36 @@ class BrowserRuntime:
                         "image", "media", "font",
                     }:
                         await route.abort()
-                    else:
+                        return
+                    if inspect_document is None:
                         await route.continue_()
+                        return
+                    # Playwright only invokes the route for the first URL in
+                    # a redirect chain. Stop redirects before a second request.
+                    try:
+                        response = await route.fetch(max_redirects=0)
+                        try:
+                            if 300 <= response.status < 400 and response.status != 304:
+                                await route.abort()
+                            elif route.request.resource_type == "document" and await inspect_document(response):
+                                await route.fulfill(
+                                    status=response.status,
+                                    headers={"cf-mitigated": "challenge"},
+                                    body="",
+                                )
+                            else:
+                                await route.fulfill(response=response)
+                        finally:
+                            await response.dispose()
+                    except (PlaywrightError, ValueError):
+                        with suppress(PlaywrightError):
+                            await route.abort()
 
+                if inspect_document is not None:
+                    async def close_websocket(socket):
+                        await socket.close()
+
+                    await context.route_web_socket("**/*", close_websocket)
                 await context.route("**/*", filter_request)
                 yield context
             finally:

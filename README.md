@@ -2,11 +2,11 @@
 
 FastInk 是一个基于 Camoufox 修改的开源浏览器项目。
 
-Rust 分层抓取原型的构建和验收说明见 [rust/README.md](rust/README.md)。
+Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox 设置 cgroup v2 内存上限。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
 ## 本地浏览器回放原型
 
-本原型只接受内置样本名，服务和样本站均绑定 `127.0.0.1`。正式服务入口、真实请求录制和既有 refs 格式需要从原仓库接入。原型返回示例格式 `{"snapshot": "...", "refs": {...}}`。
+下文的 Python 原型接受内置样本名，服务和样本站均绑定 `127.0.0.1`。原型返回示例格式 `{"snapshot": "...", "refs": {...}}`。
 
 ## 运行
 

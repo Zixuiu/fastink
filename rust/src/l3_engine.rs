@@ -1,7 +1,5 @@
-//! L3 lightweight engine boundary.
-//!
-//! The current worker boundary is the single place where a future lightweight
-//! engine can replace the Playwright call without changing the HTTP service.
+//! Chromium handles ordinary rendering before the optional Camoufox stage.
 
-#[allow(dead_code)]
-pub const ENABLED: bool = true;
+pub fn context_limit(cores: usize) -> usize {
+    cores.min(4)
+}

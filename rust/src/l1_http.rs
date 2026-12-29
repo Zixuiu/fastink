@@ -24,6 +24,7 @@ pub struct Reply {
     pub validators: Validators,
     pub body: Vec<u8>,
     content_type: Option<HeaderValue>,
+    challenge: bool,
 }
 
 #[derive(Debug)]
@@ -46,13 +47,21 @@ pub fn digest(data: &[u8]) -> String {
 
 impl Reply {
     pub fn blocked(&self) -> bool {
-        if DENIED_STATUSES.contains(&self.status.as_u16()) {
+        if self.challenge || DENIED_STATUSES.contains(&self.status.as_u16()) {
             return true;
         }
         let body = self.body.to_ascii_lowercase();
         CHALLENGE_MARKERS
             .iter()
             .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
+    }
+
+    pub fn is_html(&self) -> bool {
+        self.content_type
+            .as_ref()
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("text/html"))
     }
 
     pub fn fingerprint(&self) -> Option<String> {
@@ -80,14 +89,22 @@ pub async fn fetch(
     }
     let mut response = request.send().await.map_err(|_| FetchError::Transport)?;
     let status = response.status();
+    let challenge = response
+        .headers()
+        .get("cf-mitigated")
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"challenge"));
     let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
     let validators = Validators {
         etag: response.headers().get(header::ETAG).cloned(),
         last_modified: response.headers().get(header::LAST_MODIFIED).cloned(),
     };
 
+    // Denial is terminal even when the response body exceeds the HTML budget.
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| FetchError::Transport)? {
+    while !challenge && !DENIED_STATUSES.contains(&status.as_u16()) {
+        let Some(chunk) = response.chunk().await.map_err(|_| FetchError::Transport)? else {
+            break;
+        };
         if chunk.len() > MAX_HTML_BYTES - body.len() {
             return Err(FetchError::TooLarge);
         }
@@ -98,5 +115,6 @@ pub async fn fetch(
         validators,
         body,
         content_type,
+        challenge,
     })
 }

@@ -9,6 +9,7 @@ mod l4_camoufox;
 mod recorder;
 mod service;
 mod stats;
+mod targets;
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -34,8 +35,12 @@ enum Engine {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Compare wrapper outputs with the original Python browser renderer.
-    Record,
+    /// Compare fixtures or a configured target with a browser reference.
+    Record {
+        /// Select one configured target by name.
+        #[arg(long)]
+        target: Option<String>,
+    },
 }
 
 #[derive(Parser)]
@@ -57,6 +62,15 @@ struct Args {
     idle_seconds: u64,
     #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..), global = true)]
     rss_mib: u64,
+    /// JSON mapping of authorized target names to URLs and optional transforms.
+    #[arg(long, global = true)]
+    targets: Option<PathBuf>,
+    /// Writable cgroup v2 parent with its memory controller enabled.
+    #[arg(long, global = true)]
+    l4_cgroup_root: Option<PathBuf>,
+    /// Hard memory ceiling for each L4 worker and its descendants.
+    #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
+    l4_memory_mib: u64,
     #[command(subcommand)]
     action: Option<Action>,
 }
@@ -85,31 +99,76 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let fixtures = Arc::new(fixtures::load()?);
     let site = TcpListener::bind(("127.0.0.1", 0)).await?;
     let fixture_port = site.local_addr()?.port();
-    let context_limit = if camoufox_executable.is_some() { 2 } else { 4 };
+    let targets = args
+        .targets
+        .as_deref()
+        .map(targets::load)
+        .transpose()?
+        .unwrap_or_default();
+    if targets.keys().any(|name| fixtures.contains_key(name)) {
+        return Err("Configured target names cannot override built-in fixtures".into());
+    }
+    let cgroup = match args.l4_cgroup_root {
+        Some(root) if camoufox_executable.is_some() => {
+            let limit = l4_camoufox::Limit {
+                root: root.canonicalize()?,
+                bytes: args.l4_memory_mib * 1024 * 1024,
+            };
+            l4_camoufox::Group::probe(&limit)
+                .await
+                .map_err(|error| format!("Cannot configure the L4 cgroup: {error}"))?;
+            Some(limit)
+        }
+        Some(_) => return Err("--l4-cgroup-root requires --engine camoufox".into()),
+        None => None,
+    };
     let cores = std::thread::available_parallelism()?.get();
+    let l3_contexts = l3_engine::context_limit(cores);
     let config = Config {
         fixture_port,
         worker_script,
+        contexts: if camoufox_executable.is_some() {
+            cores.min(2)
+        } else {
+            l3_contexts
+        },
         camoufox_executable,
-        contexts: context_limit.min(cores),
         idle_seconds: args.idle_seconds,
         rss_mib: args.rss_mib,
         reference: false,
+        cgroup,
     };
+    let chromium = (config.camoufox_executable.is_some() && !targets.is_empty()).then(|| {
+        Browser::new(Config {
+            camoufox_executable: None,
+            contexts: l3_contexts,
+            cgroup: None,
+            ..config.clone()
+        })
+    });
     let service = Arc::new(Service::new(
         Browser::new(config.clone()),
+        chromium,
         Arc::clone(&fixtures),
+        targets,
         l1_http::client()?,
-        format!("http://127.0.0.1:{fixture_port}"),
-        Duration::from_secs(args.cache_ttl_seconds),
-        baseline,
-        args.thin_bytes,
+        service::Settings {
+            origin: format!("http://127.0.0.1:{fixture_port}"),
+            cache_ttl: Duration::from_secs(args.cache_ttl_seconds),
+            baseline,
+            thin_bytes: args.thin_bytes,
+        },
     ));
     let fixture_router = Router::new().fallback(fixtures::serve).with_state(fixtures);
     let fixture_server = tokio::spawn(async move { axum::serve(site, fixture_router).await });
 
     let result = match args.action {
-        Some(Action::Record) => {
+        Some(Action::Record { target: Some(name) }) => match service.targets.get(&name) {
+            Some(target) if recorder::record_target(&service, &name, target).await => Ok(()),
+            Some(_) => Err("Target recording differs from the browser reference".into()),
+            None => Err("Unknown configured target".into()),
+        },
+        Some(Action::Record { target: None }) => {
             let reference = Browser::new(Config {
                 reference: true,
                 ..config
@@ -125,6 +184,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         None => web_server(args.port, Arc::clone(&service)).await,
     };
     service.browser.shutdown().await;
+    if let Some(chromium) = &service.chromium {
+        chromium.shutdown().await;
+    }
     fixture_server.abort();
     result
 }

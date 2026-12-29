@@ -19,6 +19,10 @@ struct Counters {
     requests: u64,
     l0: u64,
     l1: u64,
+    js: u64,
+    l3: u64,
+    l4: u64,
+    legacy: u64,
     revalidated: u64,
     thin: u64,
     browser_requests: u64,
@@ -38,6 +42,10 @@ pub enum Event {
     Request,
     Cache,
     Http,
+    Js,
+    L3,
+    L4,
+    Legacy,
     Revalidated,
     Thin,
     BrowserRequest,
@@ -53,6 +61,10 @@ impl Stats {
             Event::Request => counters.requests += 1,
             Event::Cache => counters.l0 += 1,
             Event::Http => counters.l1 += 1,
+            Event::Js => counters.js += 1,
+            Event::L3 => counters.l3 += 1,
+            Event::L4 => counters.l4 += 1,
+            Event::Legacy => counters.legacy += 1,
             Event::Revalidated => {
                 counters.l1 += 1;
                 counters.revalidated += 1;
@@ -73,7 +85,12 @@ impl Stats {
         memory.peak = memory.peak.max(bytes);
     }
 
-    pub fn report(&self, browser: BrowserStats, camoufox: bool) -> Value {
+    pub fn report(
+        &self,
+        browser: BrowserStats,
+        chromium: Option<BrowserStats>,
+        camoufox: bool,
+    ) -> Value {
         let counters = self.counters.lock().unwrap();
         let memory = self.memory.lock().unwrap();
         let ratio = |count| {
@@ -83,11 +100,8 @@ impl Stats {
                 count as f64 / counters.requests as f64
             }
         };
-        let l4 = if camoufox {
-            counters.browser_requests
-        } else {
-            0
-        };
+        let active_targets =
+            browser.active_contexts() + chromium.as_ref().map_or(0, BrowserStats::active_contexts);
         json!({
             "requests": counters.requests,
             "http_hits": counters.l1,
@@ -100,17 +114,18 @@ impl Stats {
             "browser": browser,
             "l0_cache": counters.l0,
             "l1_http": counters.l1,
-            "l1_5_js": 0,
+            "l1_5_js": counters.js,
             "l2_cfsolve": 0,
-            "l3_engine": 0,
-            "l4_camoufox": l4,
-            "l4_ratio": ratio(l4),
-            "legacy_chromium_requests": if camoufox { 0 } else { counters.browser_requests },
+            "l3_engine": counters.l3,
+            "l4_camoufox": counters.l4,
+            "l4_ratio": ratio(counters.l4),
+            "legacy_chromium_requests": counters.legacy,
+            "l3_browser": chromium.as_ref().or_else(|| (!camoufox).then_some(&browser)),
             "revalidated_304": counters.revalidated,
             "thin_http_responses": counters.thin,
             "avg_rss_mb": memory.sum as f64 / memory.count.max(1) as f64 / MIB,
             "peak_rss_mb": memory.peak as f64 / MIB,
-            "active_targets": browser.active_contexts(),
+            "active_targets": active_targets,
         })
     }
 }

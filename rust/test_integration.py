@@ -3,16 +3,22 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 from pathlib import Path
 import select
-from subprocess import PIPE, Popen, TimeoutExpired
+from subprocess import PIPE, Popen, TimeoutExpired, run
+import sys
+from tempfile import TemporaryDirectory
 import time
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 
 
 PROJECT = Path(__file__).resolve().parent
+sys.path.insert(0, str(PROJECT.parent))
+
+from mvp import CONTENT_TYPE, DYNAMIC, STATIC, Handler, running_server
 
 
 @contextmanager
@@ -114,9 +120,127 @@ def check(binary, executable):
         }, indent=2))
 
 
+def check_targets(binary):
+    unwanted_visits = []
+
+    class Site(Handler):
+        def do_GET(self):
+            if self.path == "/approved":
+                self.reply(200, CONTENT_TYPE, STATIC.replace(b"</main>", b"<script>/* ignore */</script></main>"))
+            elif self.path == "/dynamic":
+                self.reply(200, CONTENT_TYPE, DYNAMIC.replace(b"</html>", b'<script src="/redirect"></script></html>'))
+            elif self.path == "/shell":
+                self.reply(200, CONTENT_TYPE, b"<!doctype html><html><body></body></html>")
+            elif self.path == "/redirect":
+                self.send_response(302)
+                self.send_header("Location", "/unwanted")
+                self.end_headers()
+            elif self.path == "/blocked":
+                self.send_response(200)
+                self.send_header("cf-mitigated", "challenge")
+                self.end_headers()
+            else:
+                unwanted_visits.append(1)
+                self.reply(404, CONTENT_TYPE, b"")
+
+    with running_server(0, Site) as port, TemporaryDirectory() as directory:
+        path = Path(directory) / "targets.json"
+        url = f"http://127.0.0.1:{port}"
+        baseline = json.loads((PROJECT.parent / "baseline.chromium.json").read_text())["static"]
+        baseline["sha256"] = sha256(STATIC.replace(b"</main>", b"<script>/* ignore */</script></main>")).hexdigest()
+        transform = """html => html.includes('Version 1') ? {snapshot: 'Transformed', refs: {}} : null"""
+        path.write_text(json.dumps({
+            "approved": {"url": url + "/approved", "approved": baseline},
+            "transform": {"url": url + "/approved", "transform": transform},
+            "browser": {"url": url + "/dynamic", "transform": "() => null"},
+            "shell": {"url": url + "/shell"},
+            "blocked": {"url": url + "/blocked", "transform": transform},
+        }))
+        args = ["--targets", str(path)]
+        with run_service(binary, args) as origin:
+            assert get(origin, "/render/approved") == (200, baseline["output"])
+            assert get(origin, "/render/transform") == (200, {"snapshot": "Transformed", "refs": {}})
+            assert get(origin, "/render/blocked")[0] == 422
+            stats = get(origin, "/stats")[1]
+            assert (stats["l1_http"], stats["l1_5_js"], stats["blocked"]) == (1, 1, 1), stats
+            assert stats["browser"]["launches"] == 0
+            status, rendered = get(origin, "/render/browser")
+            assert status == 200 and "Rendered by JavaScript" in rendered["snapshot"], rendered
+            assert set(rendered) == {"snapshot", "refs"}
+            stats = get(origin, "/stats")[1]
+            assert stats["l3_engine"] == 1 and stats["l4_camoufox"] == 0, stats
+            assert 1 <= stats["l3_browser"]["context_limit"] <= 4
+            assert get(origin, "/render/shell")[0] == 502
+            stats = get(origin, "/stats")[1]
+            assert (stats["l3_engine"], stats["browser_hits"]) == (2, 1)
+
+        for name, expected_fields in (
+            ("approved", []),
+            ("browser", ["main_region"]),
+            ("blocked", ["access_denied"]),
+        ):
+            result = run([binary, *args, "record", "--target", name], capture_output=True, text=True, timeout=40)
+            report = json.loads(result.stdout)
+            assert report["matched"] == (not expected_fields), report
+            assert report["different_fields"] == expected_fields, report
+            assert result.returncode == bool(expected_fields), result.returncode
+            assert url not in result.stdout and "Version 1" not in result.stdout
+            if name == "approved":
+                assert report["http_main_sha256"] == report["browser_main_sha256"]
+        assert not unwanted_visits
+        print("Configured targets passed L1, L1.5, L3, redirect and recording checks.")
+
+
+def check_l4_route(binary, executable):
+    class Site(Handler):
+        def do_GET(self):
+            self.reply(200, CONTENT_TYPE, STATIC)
+
+    with running_server(0, Site) as port, TemporaryDirectory() as directory:
+        path = Path(directory) / "targets.json"
+        worker = Path(directory) / "fallback_worker.py"
+        worker.write_text(
+            """import json
+import sys
+
+camoufox = "--camoufox-executable" in sys.argv
+for line in sys.stdin:
+    job = json.loads(line)
+    denied = job["target"]["url"].endswith("/deny")
+    status = 200 if camoufox else (422 if denied else 502)
+    body = {"snapshot": "L4 result", "refs": {}} if status == 200 else {"error": "Fixture error"}
+    print(json.dumps({"id": job["id"], "status": status, "body": body}), flush=True)
+"""
+        )
+        path.write_text(json.dumps({
+            "fallback": {"url": f"http://127.0.0.1:{port}/fallback"},
+            "denial": {"url": f"http://127.0.0.1:{port}/deny"},
+        }))
+        args = ["--engine", "camoufox", "--camoufox-executable", executable,
+                "--worker-script", str(worker), "--targets", str(path)]
+        with run_service(binary, args) as origin:
+            assert get(origin, "/render/fallback") == (200, {"snapshot": "L4 result", "refs": {}})
+            assert get(origin, "/render/denial")[0] == 422
+            stats = get(origin, "/stats")[1]
+            assert (stats["l3_engine"], stats["l4_camoufox"], stats["l4_ratio"]) == (2, 1, 0.5)
+            assert 1 <= stats["browser"]["context_limit"] <= 2
+            assert 1 <= stats["l3_browser"]["context_limit"] <= 4
+
+        rejected = run([binary, *args, "--l4-cgroup-root", directory],
+                       capture_output=True, text=True, timeout=8)
+        assert rejected.returncode != 0 and "must be on cgroup v2" in rejected.stderr
+        print("L4 fallback, terminal browser denials and invalid cgroup checks passed.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--camoufox-executable", type=Path)
     args = parser.parse_args()
-    check(str(args.binary.resolve()), None if args.camoufox_executable is None else str(args.camoufox_executable.resolve()))
+    binary = str(args.binary.resolve())
+    executable = None if args.camoufox_executable is None else str(args.camoufox_executable.resolve())
+    check(binary, executable)
+    if executable is None:
+        check_targets(binary)
+    else:
+        check_l4_route(binary, executable)

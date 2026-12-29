@@ -1,8 +1,113 @@
-//! L4 Camoufox boundary.
-//!
-//! Camoufox is lazy and starts only after an L1 miss when the CLI selects the
-//! Camoufox engine. Browser contexts are closed after every request and the
-//! worker recycles after idle time or its configured RSS water mark.
+//! A per-worker cgroup v2. The Python worker and all descendants inherit it.
 
-#[allow(dead_code)]
-pub const ENABLED: bool = true;
+use std::ffi::CString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::mem::MaybeUninit;
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use tokio::process::Command;
+
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone)]
+pub struct Limit {
+    pub root: PathBuf,
+    pub bytes: u64,
+}
+
+pub struct Group(PathBuf);
+
+impl Group {
+    pub fn create(limit: &Limit) -> io::Result<Self> {
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        let path = limit
+            .root
+            .join(format!("fastink-{}-{serial}", std::process::id()));
+        fs::create_dir(&path)?;
+        let group = Self(path);
+        fs::write(group.0.join("memory.max"), limit.bytes.to_string())?;
+        fs::write(group.0.join("memory.oom.group"), "1")?;
+        group.membership()?;
+        OpenOptions::new()
+            .write(true)
+            .open(group.0.join("cgroup.kill"))?;
+        Ok(group)
+    }
+
+    fn membership(&self) -> io::Result<File> {
+        OpenOptions::new()
+            .write(true)
+            .open(self.0.join("cgroup.procs"))
+    }
+
+    pub fn attach_command(&self, command: &mut Command) -> io::Result<()> {
+        let membership = self.membership()?;
+        // The kernel treats 0 as the calling process, so the worker is
+        // attached before exec and cannot launch an unrestricted child.
+        unsafe { command.pre_exec(move || (&membership).write_all(b"0")) };
+        Ok(())
+    }
+
+    pub fn oom_kills(&self) -> u64 {
+        fs::read_to_string(self.0.join("memory.events"))
+            .ok()
+            .and_then(|events| {
+                events
+                    .lines()
+                    .find_map(|line| line.strip_prefix("oom_group_kill ")?.parse().ok())
+                    .or_else(|| {
+                        events
+                            .lines()
+                            .find_map(|line| line.strip_prefix("oom_kill ")?.parse().ok())
+                    })
+            })
+            .unwrap_or(0)
+    }
+
+    pub async fn probe(limit: &Limit) -> io::Result<()> {
+        let path = CString::new(limit.root.as_os_str().as_bytes())?;
+        let mut info = MaybeUninit::<libc::statfs>::uninit();
+        // statfs initializes the structure on success.
+        if unsafe { libc::statfs(path.as_ptr(), info.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if unsafe { info.assume_init() }.f_type != libc::CGROUP2_SUPER_MAGIC {
+            return Err(io::Error::other("the L4 parent must be on cgroup v2"));
+        }
+        let controllers = fs::read_to_string(limit.root.join("cgroup.subtree_control"))?;
+        if !controllers.split_whitespace().any(|name| name == "memory") {
+            return Err(io::Error::other(
+                "the delegated cgroup must enable the memory controller",
+            ));
+        }
+        let group = Self::create(limit)?;
+        let mut command = Command::new("/bin/true");
+        group.attach_command(&mut command)?;
+        if !command.status().await?.success() {
+            return Err(io::Error::other(
+                "the L4 worker could not join the delegated cgroup",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir(&self.0) {
+            if error.raw_os_error() == Some(libc::EBUSY) {
+                let _ = fs::write(self.0.join("cgroup.kill"), "1");
+                for _ in 0..25 {
+                    if fs::remove_dir(&self.0).is_ok() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            eprintln!("L4 cgroup cleanup failed: {error}");
+        }
+    }
+}

@@ -7,9 +7,12 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::l4_camoufox::{Group, Limit};
+use crate::targets::Target;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{mpsc, oneshot, Mutex, Semaphore};
+use tokio::sync::{mpsc, oneshot, Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -24,6 +27,12 @@ pub struct BrowserStats {
     peak_rss_bytes: u64,
     idle_closures: u64,
     rss_closures: u64,
+    #[serde(default)]
+    cgroup_oom_kills: u64,
+    #[serde(default)]
+    context_limit: usize,
+    #[serde(default)]
+    memory_max_bytes: Option<u64>,
 }
 
 impl BrowserStats {
@@ -31,6 +40,9 @@ impl BrowserStats {
         self.launches += previous.launches;
         self.idle_closures += previous.idle_closures;
         self.rss_closures += previous.rss_closures;
+        self.cgroup_oom_kills += previous.cgroup_oom_kills;
+        self.context_limit = previous.context_limit;
+        self.memory_max_bytes = previous.memory_max_bytes;
         self.peak_rss_bytes = self.peak_rss_bytes.max(previous.peak_rss_bytes);
     }
 
@@ -48,13 +60,14 @@ pub struct Config {
     pub idle_seconds: u64,
     pub rss_mib: u64,
     pub reference: bool,
+    pub cgroup: Option<Limit>,
 }
 
 pub struct Browser {
     config: Config,
     worker: Mutex<Option<Worker>>,
     stats: Arc<StdMutex<BrowserStats>>,
-    slots: Semaphore,
+    slots: Arc<Semaphore>,
 }
 
 struct Worker {
@@ -63,8 +76,20 @@ struct Worker {
 }
 
 struct Job {
-    fixture: String,
+    target: JobTarget,
+    response: PendingReply,
+}
+
+struct PendingReply {
     reply: oneshot::Sender<Reply>,
+    _slot: OwnedSemaphorePermit,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum JobTarget {
+    Fixture { fixture: String },
+    Target { url: String, main_selector: String },
 }
 
 #[derive(Deserialize)]
@@ -83,11 +108,16 @@ enum Message {
 
 impl Browser {
     pub fn new(config: Config) -> Self {
+        let stats = BrowserStats {
+            context_limit: config.contexts,
+            memory_max_bytes: config.cgroup.as_ref().map(|limit| limit.bytes),
+            ..BrowserStats::default()
+        };
         Self {
-            slots: Semaphore::new(config.contexts),
+            slots: Arc::new(Semaphore::new(config.contexts)),
             config,
             worker: Mutex::new(None),
-            stats: Arc::new(StdMutex::new(BrowserStats::default())),
+            stats: Arc::new(StdMutex::new(stats)),
         }
     }
 
@@ -100,9 +130,29 @@ impl Browser {
     }
 
     pub async fn render(&self, fixture: &str) -> Reply {
-        // Hold a slot until the worker responds. The worker also caps contexts
-        // so a canceled HTTP request cannot increase browser concurrency.
-        let Ok(_slot) = self.slots.acquire().await else {
+        self.submit(JobTarget::Fixture {
+            fixture: fixture.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn render_target(&self, target: &Target) -> Reply {
+        let job = JobTarget::Target {
+            url: target.url.to_string(),
+            main_selector: target.main_selector.clone(),
+        };
+        timeout(Duration::from_secs(22), self.submit(job))
+            .await
+            .unwrap_or_else(|_| {
+                (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    json!({"error": "Render timed out"}),
+                )
+            })
+    }
+
+    async fn submit(&self, target: JobTarget) -> Reply {
+        let Ok(slot) = self.slots.clone().acquire_owned().await else {
             return unavailable();
         };
         let input = {
@@ -111,6 +161,9 @@ impl Browser {
                 .as_ref()
                 .is_none_or(|worker| worker.input.is_closed())
             {
+                if let Some(previous) = worker.take() {
+                    let _ = previous.task.await;
+                }
                 match self.start() {
                     Ok(new_worker) => *worker = Some(new_worker),
                     Err(error) => {
@@ -124,8 +177,8 @@ impl Browser {
         let (reply, response) = oneshot::channel();
         if input
             .send(Job {
-                fixture: fixture.to_owned(),
-                reply,
+                target,
+                response: PendingReply { reply, _slot: slot },
             })
             .await
             .is_err()
@@ -158,10 +211,14 @@ impl Browser {
         if config.reference {
             command.arg("--reference");
         }
+        let group = config.cgroup.as_ref().map(Group::create).transpose()?;
+        if let Some(group) = &group {
+            group.attach_command(&mut command)?;
+        }
         let child = command.spawn()?;
         let (input, pending) = mpsc::channel(config.contexts);
         let stats = Arc::clone(&self.stats);
-        let task = tokio::spawn(run_worker(child, pending, stats));
+        let task = tokio::spawn(run_worker(child, pending, stats, group));
         Ok(Worker { input, task })
     }
 
@@ -182,6 +239,7 @@ async fn run_worker(
     mut child: Child,
     mut pending: mpsc::Receiver<Job>,
     stats: Arc<StdMutex<BrowserStats>>,
+    group: Option<Group>,
 ) {
     let mut input = child.stdin.take().expect("piped browser worker stdin");
     let mut output =
@@ -193,12 +251,15 @@ async fn run_worker(
         tokio::select! {
             job = pending.recv() => {
                 let Some(job) = job else { break };
+                if job.response.reply.is_closed() {
+                    continue;
+                }
                 next_id += 1;
-                let line = json!({"id": next_id, "fixture": job.fixture}).to_string() + "\n";
+                let line = json!({"id": next_id, "target": job.target}).to_string() + "\n";
                 if input.write_all(line.as_bytes()).await.is_err() {
                     break;
                 }
-                replies.insert(next_id, job.reply);
+                replies.insert(next_id, job.response);
             }
             line = output.next_line() => {
                 let Ok(Some(line)) = line else { break };
@@ -214,7 +275,7 @@ async fn run_worker(
                         }
                         if let Some(reply) = replies.remove(&id) {
                             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
-                            let _ = reply.send((status, body));
+                            let _ = reply.reply.send((status, body));
                         }
                     }
                     Err(error) => {
@@ -233,7 +294,6 @@ async fn run_worker(
     }
     pending.close();
     drop(input);
-    drop(replies);
     // Continue draining stdout while Python closes the driver and any browser.
     let drain = async { while let Ok(Some(_)) = output.next_line().await {} };
     if timeout(Duration::from_secs(32), async {
@@ -244,4 +304,9 @@ async fn run_worker(
     {
         let _ = child.kill().await;
     }
+    if let Some(group) = group {
+        stats.lock().unwrap().cgroup_oom_kills += group.oom_kills();
+        drop(group);
+    }
+    drop(replies);
 }
