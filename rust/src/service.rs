@@ -174,7 +174,8 @@ impl Service {
                 Ok(reply) => reply,
                 Err(error) => return fetch_error(error),
             };
-        if reply.blocked() && reply.cloudflare_challenge() {
+        let challenge = reply.blocked() && reply.cloudflare_challenge();
+        if challenge {
             if let Some(stage) = &self.l2 {
                 self.stats.count(Event::L2Attempt);
                 match stage.solve(target.url.as_str()).await {
@@ -221,36 +222,43 @@ impl Service {
             if l2_used {
                 self.stats.count(Event::L2Unsolved);
             }
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                json!({"error": "The origin denied access"}),
-            );
-        }
-        if l2_used {
-            self.stats.count(Event::L2);
-        }
-        if reply.status != StatusCode::OK || !reply.is_html() {
-            return (
-                StatusCode::BAD_GATEWAY,
-                json!({"error": "Expected a 200 HTML response"}),
-            );
-        }
-        if reply.body.len() < self.thin_bytes {
-            self.stats.count(Event::Thin);
-        }
-        if let Some(sample) = &target.approved {
-            if digest(&reply.body) == sample.sha256 {
-                if !l2_used {
-                    self.stats.count(Event::Http);
-                }
-                return (StatusCode::OK, sample.output.clone());
+            if !(challenge && self.l2.is_some()) {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error": "The origin denied access"}),
+                );
             }
-            if let (Some(source), Some(approved_main)) = (&target.transform, &sample.main_sha256) {
-                if main_digest(&reply.body, &target.main_selector).as_ref() == Some(approved_main) {
-                    let candidate = self.transform(source, &reply.body).await;
-                    if let Some(output) = candidate.filter(|output| sample.matches(output)) {
-                        self.stats.count(Event::Js);
-                        return (StatusCode::OK, output);
+        } else {
+            if l2_used {
+                self.stats.count(Event::L2);
+            }
+            if reply.status != StatusCode::OK || !reply.is_html() {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    json!({"error": "Expected a 200 HTML response"}),
+                );
+            }
+            if reply.body.len() < self.thin_bytes {
+                self.stats.count(Event::Thin);
+            }
+            if let Some(sample) = &target.approved {
+                if digest(&reply.body) == sample.sha256 {
+                    if !l2_used {
+                        self.stats.count(Event::Http);
+                    }
+                    return (StatusCode::OK, sample.output.clone());
+                }
+                if let (Some(source), Some(approved_main)) =
+                    (&target.transform, &sample.main_sha256)
+                {
+                    if main_digest(&reply.body, &target.main_selector).as_ref()
+                        == Some(approved_main)
+                    {
+                        let candidate = self.transform(source, &reply.body).await;
+                        if let Some(output) = candidate.filter(|output| sample.matches(output)) {
+                            self.stats.count(Event::Js);
+                            return (StatusCode::OK, output);
+                        }
                     }
                 }
             }

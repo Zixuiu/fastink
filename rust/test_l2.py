@@ -114,12 +114,13 @@ def check(binary):
                 assert "--solve" in calls.read_text()
                 assert "--fingerprint" in calls.read_text()
 
-                # Failure falls back without crashing and flags the profile.
+                # An unsolved challenge degrades to L3, which also denies it.
                 status, _ = get(origin, "/render/blocked")
                 assert status == 422, status
                 stats = get(origin, "/stats")[1]
                 assert stats["l2"]["unsolved"] >= 1, stats
                 assert stats["l2"]["solver"]["profiles"][0]["needs_recording"] is True, stats
+                assert stats["browser_requests"] >= 1, stats
                 print("L2 cfsolve integration passed.")
             finally:
                 process.terminate()
