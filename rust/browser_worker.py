@@ -122,24 +122,21 @@ async def main(args):
         restart_contexts=args.restart_contexts,
         restart_seconds=args.restart_seconds,
     )
-    loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=16384)
-    transport, _ = await loop.connect_read_pipe(
-        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
-    )
     origin = f"http://127.0.0.1:{args.fixture_port}"
     reference = ReplayService(origin, runtime, {}) if args.reference else None
     async with runtime:
         status_task = asyncio.create_task(report(runtime))
         active = set()
         try:
-            while line := await reader.readline():
+            while True:
+                line = await asyncio.to_thread(sys.stdin.buffer.readline)
+                if not line:
+                    break
                 request = json.loads(line)
                 task = asyncio.create_task(handle(runtime, origin, reference, request))
                 active.add(task)
                 task.add_done_callback(active.discard)
         finally:
-            transport.close()
             if active:
                 await asyncio.gather(*active, return_exceptions=True)
             status_task.cancel()

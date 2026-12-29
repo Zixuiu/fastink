@@ -217,7 +217,11 @@ impl Browser {
 
     fn start(&self) -> std::io::Result<Worker> {
         let config = &self.config;
-        let mut command = Command::new("python3");
+        #[cfg(windows)]
+        const PYTHON: &str = "python";
+        #[cfg(not(windows))]
+        const PYTHON: &str = "python3";
+        let mut command = Command::new(PYTHON);
         command
             .arg("-B")
             .arg(&config.worker_script)
