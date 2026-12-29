@@ -39,6 +39,8 @@ pub struct Target {
     pub approved: Option<Sample>,
     pub transform: Option<String>,
     pub actions: Option<Vec<Action>>,
+    #[serde(default)]
+    pub allow_images: bool,
 }
 
 fn parse_url<'de, D: Deserializer<'de>>(input: D) -> Result<Url, D::Error> {

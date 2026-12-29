@@ -578,7 +578,7 @@ async def run_actions(page, actions):
             await page.wait_for_timeout(int(action["wait_ms"]))
 
 
-async def render(runtime, url, main_selector=None, token=None, actions=None):
+async def render(runtime, url, main_selector=None, token=None, actions=None, allow_images=False):
     parts = urlsplit(url)
     origin = (parts.scheme, parts.netloc)
     target = main_selector is not None
@@ -589,7 +589,7 @@ async def render(runtime, url, main_selector=None, token=None, actions=None):
         else None
     )
     async with runtime.context(origin, inspect_document=inspector) as context:
-        async with resource_guard(runtime, context, origin, inspector, allow_challenge=target, allow_images=target):
+        async with resource_guard(runtime, context, origin, inspector, allow_challenge=target, allow_images=bool(allow_images)):
             page = await context.new_page()
             try:
                 response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
@@ -684,6 +684,7 @@ async def handle(runtime, origin, reference, request):
                 target["main_selector"],
                 token=target.get("token"),
                 actions=target.get("actions"),
+                allow_images=target.get("allow_images", False),
             )
         else:
             fixture = target["fixture"]

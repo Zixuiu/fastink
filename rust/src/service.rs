@@ -826,6 +826,7 @@ mod tests {
             approved: None,
             transform: None,
             actions: None,
+            allow_images: false,
         }
     }
 

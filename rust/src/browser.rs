@@ -160,6 +160,8 @@ enum JobTarget {
         token: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         actions: Option<Vec<Action>>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        allow_images: bool,
     },
 }
 
@@ -241,6 +243,7 @@ impl Browser {
             main_selector: target.main_selector.clone(),
             token,
             actions: target.actions.clone(),
+            allow_images: target.allow_images,
         };
         timeout(Duration::from_secs(52), self.submit(job))
             .await
