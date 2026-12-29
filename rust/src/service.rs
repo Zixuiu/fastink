@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
@@ -63,6 +63,7 @@ pub struct Service {
     flight: Flight,
     baseline: BTreeMap<String, Sample>,
     thin_bytes: usize,
+    skip_primary: Mutex<HashMap<String, Instant>>,
 }
 
 pub struct Settings {
@@ -120,6 +121,7 @@ impl Service {
             flight: Flight::new(),
             baseline: settings.baseline,
             thin_bytes: settings.thin_bytes,
+            skip_primary: Mutex::new(HashMap::new()),
         }
     }
 
@@ -382,7 +384,19 @@ impl Service {
             l4: self.l4().is_some(),
         };
         let mut token = initial_token;
-        let mut step = BrowserStep::Primary;
+        let skip_primary = token.is_none()
+            && terms.l4
+            && self
+                .skip_primary
+                .lock()
+                .unwrap()
+                .get(target.url.as_str())
+                .is_some_and(|since| since.elapsed() < Duration::from_secs(600));
+        let mut step = if skip_primary {
+            BrowserStep::Escalate
+        } else {
+            BrowserStep::Primary
+        };
         let mut reply: Option<Reply> = None;
         loop {
             match step {
@@ -393,6 +407,12 @@ impl Service {
                         self.stats.count(Event::L2);
                     }
                     let result = self.l3().render_target(target, token.clone()).await;
+                    if result.0 == StatusCode::GATEWAY_TIMEOUT && terms.l4 {
+                        self.skip_primary
+                            .lock()
+                            .unwrap()
+                            .insert(target.url.to_string(), Instant::now());
+                    }
                     step = after_browser(
                         BrowserStep::Primary,
                         result.0,
