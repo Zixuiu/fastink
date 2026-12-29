@@ -79,7 +79,7 @@ pub async fn record_target(
                 report["different_fields"] = json!(["http_response"]);
             } else {
                 let http_main = main_digest(&http.body, &target.main_selector);
-                let l3 = service.l3().render_target(target).await;
+                let l3 = service.l3().render_target(target, None).await;
                 let mut fields = Vec::new();
                 let (browser_status, browser) = if let Some(reference) = chromium_reference {
                     let expected = reference.render_target(target).await;

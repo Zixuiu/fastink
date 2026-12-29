@@ -1,11 +1,11 @@
 mod browser;
+mod fallback;
 mod fixtures;
 mod l0_cache;
 mod l1_5_js;
 mod l1_http;
 mod l2_cfsolve;
-mod l3_engine;
-mod l4_camoufox;
+mod platform;
 mod recorder;
 mod service;
 mod stats;
@@ -176,11 +176,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         return Err("The L4 cgroup parent must be the parent of --main-cgroup".into());
                     }
                 }
-                let limit = l4_camoufox::Limit {
+                let limit = platform::Limit {
                     root,
                     bytes: args.l4_memory_mib * 1024 * 1024,
                 };
-                l4_camoufox::Group::probe(&limit)
+                platform::Group::probe(&limit)
                     .await
                     .map_err(|error| format!("Cannot configure the L4 cgroup: {error}"))?;
                 Some(limit)
@@ -191,7 +191,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     #[cfg(unix)]
     if let Some(main) = args.main_cgroup.as_deref().map(Path::canonicalize).transpose()? {
-        l3_engine::configure_memory_cap(&main, args.rss_mib * 1024 * 1024)
+        platform::configure_memory_cap(&main, args.rss_mib * 1024 * 1024)
             .map_err(|error| format!("Cannot configure the main cgroup: {error}"))?;
     }
     #[cfg(not(unix))]
@@ -199,7 +199,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         if args.l4_cgroup_root.is_some() || args.main_cgroup.is_some() {
             return Err("cgroup v2 options are only available on Linux".into());
         }
-        camoufox_executable.as_ref().map(|_| l4_camoufox::Limit {
+        camoufox_executable.as_ref().map(|_| platform::Limit {
             root: PathBuf::new(),
             bytes: args.l4_memory_mib * 1024 * 1024,
         })
@@ -210,7 +210,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         worker_script,
         contexts: args
             .l3_contexts
-            .map_or_else(|| l3_engine::context_limit(cores), |limit| limit as usize),
+            .map_or_else(|| platform::context_limit(cores), |limit| limit as usize),
         idle_seconds: args.idle_seconds,
         rss_mib: args.rss_mib,
         restart_contexts: 0,
@@ -238,7 +238,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Engine::Obscura | Engine::Chromium => (l3_config.clone(), None),
     };
-    let l2 = match (args.cfsolve_bin, args.cfsolve_profiles) {
+    let l2: Option<Arc<dyn l2_cfsolve::Solver>> = match (args.cfsolve_bin, args.cfsolve_profiles) {
         (Some(binary), Some(profiles)) => {
             if !executable(&binary) {
                 return Err("--cfsolve-bin must point to an executable file".into());
@@ -258,9 +258,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         _ => return Err("--cfsolve-bin and --cfsolve-profiles must be supplied together".into()),
     };
     let service = Arc::new(Service::new(
-        Browser::new(config.clone()),
-        secondary_l3,
-        l4_config.map(Browser::new),
+        Arc::new(Browser::new(config.clone())) as Arc<dyn browser::Engine>,
+        secondary_l3.map(|browser| Arc::new(browser) as Arc<dyn browser::Engine>),
+        l4_config.map(|config| Arc::new(Browser::new(config)) as Arc<dyn browser::Engine>),
         Arc::clone(&fixtures),
         targets,
         l1_http::client()?,

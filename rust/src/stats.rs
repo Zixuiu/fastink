@@ -1,10 +1,9 @@
-use std::collections::HashSet;
-use std::fs;
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
 use crate::browser::BrowserStats;
+use crate::platform::process_tree_rss;
 
 const MIB: f64 = 1_048_576.0;
 
@@ -158,40 +157,3 @@ impl Stats {
     }
 }
 
-fn process_tree_rss(l4_worker: Option<u32>) -> (u64, u64) {
-    let mut pending = vec![(std::process::id(), false)];
-    let mut seen = HashSet::new();
-    let mut kib = [0_u64; 2];
-    while let Some((pid, parent_in_l4)) = pending.pop() {
-        if !seen.insert(pid) {
-            continue;
-        }
-        let in_l4 = parent_in_l4 || l4_worker == Some(pid);
-        if let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) {
-            if let Some(value) = status.lines().find_map(|line| line.strip_prefix("VmRSS:")) {
-                if let Some(amount) = value
-                    .split_whitespace()
-                    .next()
-                    .and_then(|n| n.parse::<u64>().ok())
-                {
-                    kib[usize::from(in_l4)] += amount;
-                }
-            }
-        }
-        // Linux tracks children per thread. The Tokio worker that launched
-        // Python need not be the process's main thread.
-        if let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) {
-            for task in tasks.flatten() {
-                if let Ok(children) = fs::read_to_string(task.path().join("children")) {
-                    pending.extend(
-                        children
-                            .split_whitespace()
-                            .filter_map(|id| id.parse::<u32>().ok())
-                            .map(|child| (child, in_l4)),
-                    );
-                }
-            }
-        }
-    }
-    (kib[0] * 1024, kib[1] * 1024)
-}
