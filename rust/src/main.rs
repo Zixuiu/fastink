@@ -12,6 +12,7 @@ mod stats;
 mod targets;
 
 use std::error::Error;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use std::time::Duration;
 use axum::Router;
 use clap::{Parser, Subcommand, ValueEnum};
 use tokio::net::TcpListener;
+#[cfg(unix)]
 use tokio::signal::unix::{signal, SignalKind};
 
 use browser::{Browser, Config};
@@ -299,8 +301,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn executable(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
+    path.metadata().is_ok_and(|info| {
+        info.is_file() && {
+            #[cfg(unix)]
+            {
+                info.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
+    })
 }
 
 fn find_obscura() -> Option<PathBuf> {
@@ -322,7 +334,9 @@ fn default_worker_path() -> std::io::Result<PathBuf> {
 }
 
 async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Error>> {
+    #[cfg(unix)]
     let mut interrupt = signal(SignalKind::interrupt())?;
+    #[cfg(unix)]
     let mut terminate = signal(SignalKind::terminate())?;
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     service.sample_memory();
@@ -340,9 +354,16 @@ async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Erro
     let api = Router::new().fallback(service::serve).with_state(service);
     let result = axum::serve(listener, api)
         .with_graceful_shutdown(async move {
-            tokio::select! {
-                _ = interrupt.recv() => {}
-                _ = terminate.recv() => {}
+            #[cfg(unix)]
+            {
+                tokio::select! {
+                    _ = interrupt.recv() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = tokio::signal::ctrl_c().await;
             }
         })
         .await;

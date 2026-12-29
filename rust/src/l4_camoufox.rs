@@ -1,9 +1,14 @@
 //! A per-worker cgroup v2. The Python worker and all descendants inherit it.
 
+#[cfg(unix)]
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+#[cfg(unix)]
+use std::io::Write;
+use std::io;
+#[cfg(unix)]
 use std::mem::MaybeUninit;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +17,7 @@ use tokio::process::Command;
 
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(unix)]
 pub fn validate_cgroup_v2(root: &Path) -> io::Result<()> {
     let path = CString::new(root.as_os_str().as_bytes())?;
     let mut info = MaybeUninit::<libc::statfs>::uninit();
@@ -23,6 +29,11 @@ pub fn validate_cgroup_v2(root: &Path) -> io::Result<()> {
         return Err(io::Error::other("the delegated path must be on cgroup v2"));
     }
     Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn validate_cgroup_v2(_root: &Path) -> io::Result<()> {
+    Err(io::Error::other("cgroup v2 is only available on Linux"))
 }
 
 #[derive(Clone)]
@@ -56,12 +67,18 @@ impl Group {
             .open(self.0.join("cgroup.procs"))
     }
 
+    #[cfg(unix)]
     pub fn attach_command(&self, command: &mut Command) -> io::Result<()> {
         let membership = self.membership()?;
         // The kernel treats 0 as the calling process, so the worker is
         // attached before exec and cannot launch an unrestricted child.
         unsafe { command.pre_exec(move || (&membership).write_all(b"0")) };
         Ok(())
+    }
+
+    #[cfg(not(unix))]
+    pub fn attach_command(&self, _command: &mut Command) -> io::Result<()> {
+        Err(io::Error::other("cgroup v2 is only available on Linux"))
     }
 
     pub fn oom_kills(&self) -> u64 {
