@@ -155,7 +155,7 @@ impl Reply {
 
     pub fn captcha_challenge(&self) -> bool {
         let body = self.body.to_ascii_lowercase();
-        [b"captcha".as_slice(), b"recaptcha", b"hcaptcha", b"challenge-form"]
+        [b"captcha".as_slice(), b"turnstile", b"recaptcha", b"hcaptcha", b"challenge-form"]
             .iter()
             .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
     }
