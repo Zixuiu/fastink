@@ -116,7 +116,11 @@ async def launch(camoufox_executable=None, *, obscura_executable=None):
             obscura, endpoint = await ObscuraServer.launch(obscura_executable)
             browser = await driver.chromium.connect_over_cdp(endpoint, timeout=5_000)
         elif camoufox_executable is not None:
-            browser = await driver.firefox.launch(executable_path=camoufox_executable, headless=True)
+            browser = await driver.firefox.launch(
+                executable_path=camoufox_executable,
+                headless=True,
+                firefox_user_prefs=CAMOUFOX_PREFS,
+            )
         else:
             browser = await driver.chromium.launch(headless=True)
         return LaunchedBrowser(
@@ -136,13 +140,44 @@ async def launch(camoufox_executable=None, *, obscura_executable=None):
         raise
 
 
+CAMOUFOX_PREFS = {
+    # Juggler in Camoufox predates the upstream cycle-collector fix, so the
+    # parent process RSS grows with every page. Restarting it periodically is
+    # the real fix; these prefs only slow the growth and cap renderer memory.
+    "dom.ipc.processCount": 1,
+    "dom.ipc.processPrelaunch.fission.number": 0,
+    "browser.cache.memory.capacity": 0,
+    "browser.cache.disk.enable": False,
+    "layers.acceleration.disabled": True,
+    "toolkit.cosmeticAnimations.enabled": False,
+    "media.memory_cache_max_size": 8192,
+    "javascript.options.mem.gc_incremental_slice_ms": 1,
+    "javascript.options.mem.gc_free_decay_ms": 100,
+}
+
+
 class BrowserRuntime:
-    def __init__(self, opener, *, idle=120, limit=256 * 1024**2, poll=1, contexts=4):
+    def __init__(
+        self,
+        opener,
+        *,
+        idle=120,
+        limit=256 * 1024**2,
+        poll=1,
+        contexts=4,
+        restart_contexts=0,
+        restart_seconds=0,
+    ):
         self.opener = opener
         self.idle = idle
         self.limit = limit
         self.poll = poll
         self.contexts = contexts
+        self.restart_contexts = restart_contexts
+        self.restart_seconds = restart_seconds
+        self.contexts_closed = 0
+        self.launched_at = None
+        self.restart_closures = 0
         self.condition = asyncio.Condition()
         self.instance = None
         self.checker = None
@@ -176,6 +211,8 @@ class BrowserRuntime:
         self.instance = None
         self.recycling = False
         self.last_rss = None
+        self.launched_at = None
+        self.contexts_closed = 0
         try:
             if instance is not None:
                 await instance.close()
@@ -191,6 +228,17 @@ class BrowserRuntime:
             self.peak_rss = max(self.peak_rss, self.last_rss)
             self.recycling |= self.last_rss >= self.limit
 
+    def should_restart(self, now):
+        if self.instance is None:
+            return False
+        if self.restart_contexts and self.contexts_closed >= self.restart_contexts:
+            return True
+        return (
+            bool(self.restart_seconds)
+            and self.launched_at is not None
+            and now - self.launched_at >= self.restart_seconds
+        )
+
     async def monitor(self):
         while True:
             await asyncio.sleep(self.poll)
@@ -200,10 +248,14 @@ class BrowserRuntime:
                 self.sample()
                 if self.active:
                     continue
+                now = asyncio.get_running_loop().time()
                 if self.recycling:
                     self.rss_closures += 1
                     await self.stop()
-                elif asyncio.get_running_loop().time() - self.last_idle >= self.idle:
+                elif self.should_restart(now):
+                    self.restart_closures += 1
+                    await self.stop()
+                elif now - self.last_idle >= self.idle:
                     self.idle_closures += 1
                     await self.stop()
 
@@ -227,6 +279,8 @@ class BrowserRuntime:
             if self.instance is None:
                 self.instance = await self.opener()
                 self.launches += 1
+                self.contexts_closed = 0
+                self.launched_at = asyncio.get_running_loop().time()
             self.active += 1
         try:
             # Older Gecko protocols reject newer Playwright viewport fields.
@@ -295,14 +349,19 @@ class BrowserRuntime:
                 finally:
                     if request_context is not None:
                         await request_context.dispose()
+                    self.contexts_closed += 1
         finally:
             async with self.condition:
                 self.active -= 1
                 self.sample()
                 if self.active == 0:
-                    self.last_idle = asyncio.get_running_loop().time()
+                    now = asyncio.get_running_loop().time()
+                    self.last_idle = now
                     if self.recycling:
                         self.rss_closures += 1
+                        await self.stop()
+                    elif self.should_restart(now):
+                        self.restart_closures += 1
                         await self.stop()
                 self.condition.notify_all()
 
@@ -315,4 +374,5 @@ class BrowserRuntime:
             "peak_rss_bytes": self.peak_rss,
             "idle_closures": self.idle_closures,
             "rss_closures": self.rss_closures,
+            "restart_closures": self.restart_closures,
         }

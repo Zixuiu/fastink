@@ -14,7 +14,10 @@ use crate::browser::{Browser, Reply};
 use crate::fixtures::Fixtures;
 use crate::l0_cache::{Cache, Entry};
 use crate::l1_5_js::{valid_output, Stage};
-use crate::l1_http::{digest, fetch, main_digest, FetchError, Validators};
+use crate::l1_http::{
+    digest, fetch, fetch_with, main_digest, FetchError, RequestOptions, Validators,
+};
+use crate::l2_cfsolve::{Outcome, Stage as L2Stage};
 use crate::stats::{Event, Stats};
 use crate::targets::{Target, Targets};
 
@@ -52,6 +55,7 @@ pub struct Service {
     fallback_l4: Option<Browser>,
     pub targets: Targets,
     js: Stage,
+    l2: Option<Arc<L2Stage>>,
     pub client: reqwest::Client,
     origin: String,
     cache: Cache,
@@ -81,6 +85,7 @@ impl Service {
         fixtures: Arc<Fixtures>,
         targets: Targets,
         client: reqwest::Client,
+        l2: Option<Arc<L2Stage>>,
         settings: Settings,
     ) -> Self {
         Self {
@@ -91,6 +96,7 @@ impl Service {
             secondary_l3,
             fallback_l4,
             js: Stage::new(),
+            l2,
             client,
             origin: settings.origin,
             cache: Cache::new(settings.cache_ttl),
@@ -156,15 +162,72 @@ impl Service {
     }
 
     async fn render_target(&self, target: &Target) -> Reply {
-        let reply = match fetch(&self.client, target.url.as_str(), None).await {
-            Ok(reply) => reply,
-            Err(error) => return fetch_error(error),
-        };
+        let host = target.url.host_str().unwrap_or_default().to_owned();
+        let mut options = self
+            .l2
+            .as_ref()
+            .and_then(|stage| stage.cached_clearance(&host))
+            .map(|clearance| RequestOptions::clearance(clearance.cookie, clearance.user_agent));
+        let mut l2_used = options.is_some();
+        let mut reply =
+            match fetch_with(&self.client, target.url.as_str(), None, options.as_ref()).await {
+                Ok(reply) => reply,
+                Err(error) => return fetch_error(error),
+            };
+        if reply.blocked() && reply.cloudflare_challenge() {
+            if let Some(stage) = &self.l2 {
+                self.stats.count(Event::L2Attempt);
+                match stage.solve(target.url.as_str()).await {
+                    Outcome::Clearance(clearance) => {
+                        options = Some(RequestOptions::clearance(
+                            clearance.cookie,
+                            clearance.user_agent,
+                        ));
+                        reply = match fetch_with(
+                            &self.client,
+                            target.url.as_str(),
+                            None,
+                            options.as_ref(),
+                        )
+                        .await
+                        {
+                            Ok(retry) => retry,
+                            Err(error) => return fetch_error(error),
+                        };
+                        l2_used = true;
+                    }
+                    Outcome::Token(token) => {
+                        let token_options = RequestOptions::token(token);
+                        reply = match fetch_with(
+                            &self.client,
+                            target.url.as_str(),
+                            None,
+                            Some(&token_options),
+                        )
+                        .await
+                        {
+                            Ok(retry) => retry,
+                            Err(error) => return fetch_error(error),
+                        };
+                        l2_used = true;
+                    }
+                    Outcome::Unsolved | Outcome::TimedOut | Outcome::Unavailable => {
+                        self.stats.count(Event::L2Unsolved);
+                    }
+                }
+            }
+        }
         if reply.blocked() {
+            if l2_used {
+                self.stats.count(Event::L2Unsolved);
+            }
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({"error": "The origin denied access"}),
             );
+        }
+        if l2_used {
+            self.stats.count(Event::L2);
         }
         if reply.status != StatusCode::OK || !reply.is_html() {
             return (
@@ -177,7 +240,9 @@ impl Service {
         }
         if let Some(sample) = &target.approved {
             if digest(&reply.body) == sample.sha256 {
-                self.stats.count(Event::Http);
+                if !l2_used {
+                    self.stats.count(Event::Http);
+                }
                 return (StatusCode::OK, sample.output.clone());
             }
             if let (Some(source), Some(approved_main)) = (&target.transform, &sample.main_sha256) {
@@ -344,6 +409,7 @@ pub async fn serve(State(service): State<Arc<Service>>, uri: Uri, method: Method
                 service.secondary_l3.as_ref().map(Browser::stats),
                 service.fallback_l4.as_ref().map(Browser::stats),
                 service.browser.camoufox(),
+                service.l2.as_ref().map(|stage| stage.report()),
             ),
         ),
         _ => match path.strip_prefix("/render/") {

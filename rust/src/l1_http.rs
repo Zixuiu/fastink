@@ -7,12 +7,51 @@ use sha2::{Digest, Sha256};
 pub const CONTENT_TYPE: &str = "text/html; charset=utf-8";
 const MAX_HTML_BYTES: usize = 1_048_576;
 const DENIED_STATUSES: [u16; 5] = [401, 403, 407, 429, 451];
-const CHALLENGE_MARKERS: [&[u8]; 4] = [
+const CHALLENGE_MARKERS: [&[u8]; 11] = [
     b"cf-browser-verification",
+    b"challenge-platform",
     b"just a moment",
     b"turnstile",
     b"captcha",
+    b"datadome",
+    b"geo.captcha-delivery",
+    b"incapsula",
+    b"perimeterx",
+    b"px-captcha",
+    b"access denied",
 ];
+
+const CLOUDFLARE_MARKERS: [&[u8]; 5] = [
+    b"cf-browser-verification",
+    b"challenge-platform",
+    b"just a moment",
+    b"turnstile",
+    b"cf-chl",
+];
+
+#[derive(Clone, Default)]
+pub struct RequestOptions {
+    pub cookie: Option<String>,
+    pub user_agent: Option<String>,
+    pub token: Option<String>,
+}
+
+impl RequestOptions {
+    pub fn clearance(cookie: impl Into<String>, user_agent: Option<String>) -> Self {
+        Self {
+            cookie: Some(cookie.into()),
+            user_agent,
+            token: None,
+        }
+    }
+
+    pub fn token(token: impl Into<String>) -> Self {
+        Self {
+            token: Some(token.into()),
+            ..Self::default()
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Validators {
@@ -85,6 +124,16 @@ impl Reply {
             .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
     }
 
+    pub fn cloudflare_challenge(&self) -> bool {
+        if self.challenge {
+            return true;
+        }
+        let body = self.body.to_ascii_lowercase();
+        CLOUDFLARE_MARKERS
+            .iter()
+            .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
+    }
+
     pub fn is_html(&self) -> bool {
         self.content_type
             .as_ref()
@@ -107,6 +156,15 @@ pub async fn fetch(
     url: &str,
     validators: Option<&Validators>,
 ) -> Result<Reply, FetchError> {
+    fetch_with(client, url, validators, None).await
+}
+
+pub async fn fetch_with(
+    client: &reqwest::Client,
+    url: &str,
+    validators: Option<&Validators>,
+    options: Option<&RequestOptions>,
+) -> Result<Reply, FetchError> {
     let mut request = client.get(url);
     if let Some(validators) = validators {
         if let Some(etag) = &validators.etag {
@@ -114,6 +172,17 @@ pub async fn fetch(
         }
         if let Some(last_modified) = &validators.last_modified {
             request = request.header(header::IF_MODIFIED_SINCE, last_modified);
+        }
+    }
+    if let Some(options) = options {
+        if let Some(cookie) = &options.cookie {
+            request = request.header(header::COOKIE, cookie.as_str());
+        }
+        if let Some(user_agent) = &options.user_agent {
+            request = request.header(header::USER_AGENT, user_agent.as_str());
+        }
+        if let Some(token) = &options.token {
+            request = request.header("cf-turnstile-response", token.as_str());
         }
     }
     let mut response = request.send().await.map_err(|_| FetchError::Transport)?;

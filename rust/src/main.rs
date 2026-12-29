@@ -80,6 +80,26 @@ struct Args {
     /// L4 RSS recycle threshold and, when delegated, its cgroup memory ceiling.
     #[arg(long, default_value_t = 1536, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     l4_memory_mib: u64,
+    /// Restart the L4 browser process after this many closed contexts (0 disables).
+    #[arg(long, default_value_t = 50, global = true)]
+    l4_restart_contexts: usize,
+    /// Restart the L4 browser process after this many seconds (0 disables).
+    #[arg(long, default_value_t = 600, global = true)]
+    l4_restart_seconds: u64,
+    /// cfsolve `challenge` binary used by L2.
+    #[arg(long, global = true)]
+    cfsolve_bin: Option<PathBuf>,
+    /// Directory or file with cfsolve browser profiles.
+    #[arg(long, global = true)]
+    cfsolve_profiles: Option<PathBuf>,
+    #[arg(long, default_value_t = 45, global = true)]
+    cfsolve_timeout_seconds: u64,
+    #[arg(long, default_value_t = 1200, global = true)]
+    cfsolve_clearance_ttl_seconds: u64,
+    #[arg(long, default_value_t = 3, global = true)]
+    cfsolve_unsolved_limit: u32,
+    #[arg(long, default_value_t = 2, global = true)]
+    cfsolve_concurrency: usize,
     #[command(subcommand)]
     action: Option<Action>,
 }
@@ -171,6 +191,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         contexts: l3_engine::context_limit(cores),
         idle_seconds: args.idle_seconds,
         rss_mib: args.rss_mib,
+        restart_contexts: 0,
+        restart_seconds: 0,
         camoufox_executable: None,
         obscura_executable,
         reference: false,
@@ -179,6 +201,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut l4_config = camoufox_executable.map(|path| Config {
         contexts: cores.min(2),
         rss_mib: args.l4_memory_mib,
+        restart_contexts: args.l4_restart_contexts,
+        restart_seconds: args.l4_restart_seconds,
         camoufox_executable: Some(path),
         obscura_executable: None,
         cgroup,
@@ -192,6 +216,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Engine::Obscura | Engine::Chromium => (l3_config.clone(), None),
     };
+    let l2 = match (args.cfsolve_bin, args.cfsolve_profiles) {
+        (Some(binary), Some(profiles)) => {
+            if !executable(&binary) {
+                return Err("--cfsolve-bin must point to an executable file".into());
+            }
+            let stage = l2_cfsolve::Stage::new(l2_cfsolve::Config {
+                binary: binary.canonicalize()?,
+                profiles: profiles.canonicalize()?,
+                timeout: Duration::from_secs(args.cfsolve_timeout_seconds),
+                clearance_ttl: Duration::from_secs(args.cfsolve_clearance_ttl_seconds),
+                unsolved_limit: args.cfsolve_unsolved_limit,
+                concurrency: args.cfsolve_concurrency,
+            })
+            .map_err(|error| format!("Cannot configure L2 cfsolve: {error}"))?;
+            Some(Arc::new(stage))
+        }
+        (None, None) => None,
+        _ => return Err("--cfsolve-bin and --cfsolve-profiles must be supplied together".into()),
+    };
     let service = Arc::new(Service::new(
         Browser::new(config.clone()),
         secondary_l3,
@@ -199,6 +242,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Arc::clone(&fixtures),
         targets,
         l1_http::client()?,
+        l2,
         service::Settings {
             origin: format!("http://127.0.0.1:{fixture_port}"),
             cache_ttl: Duration::from_secs(args.cache_ttl_seconds),

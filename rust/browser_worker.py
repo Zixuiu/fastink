@@ -119,6 +119,8 @@ async def main(args):
         limit=args.rss_mib * 1024**2,
         poll=0.25,
         contexts=args.contexts,
+        restart_contexts=args.restart_contexts,
+        restart_seconds=args.restart_seconds,
     )
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader(limit=16384)
@@ -151,6 +153,8 @@ if __name__ == "__main__":
     parser.add_argument("--contexts", type=int, required=True)
     parser.add_argument("--idle-seconds", type=float, required=True)
     parser.add_argument("--rss-mib", type=int, required=True)
+    parser.add_argument("--restart-contexts", type=int, default=0)
+    parser.add_argument("--restart-seconds", type=float, default=0)
     engines = parser.add_mutually_exclusive_group()
     engines.add_argument("--camoufox-executable", type=Path)
     engines.add_argument("--obscura-executable", type=Path)

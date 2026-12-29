@@ -30,6 +30,8 @@ pub struct BrowserStats {
     idle_closures: u64,
     rss_closures: u64,
     #[serde(default)]
+    restart_closures: u64,
+    #[serde(default)]
     cgroup_oom_kills: u64,
     #[serde(default)]
     context_limit: usize,
@@ -42,6 +44,7 @@ impl BrowserStats {
         self.launches += previous.launches;
         self.idle_closures += previous.idle_closures;
         self.rss_closures += previous.rss_closures;
+        self.restart_closures += previous.restart_closures;
         self.cgroup_oom_kills += previous.cgroup_oom_kills;
         self.engine.clone_from(&previous.engine);
         self.context_limit = previous.context_limit;
@@ -63,6 +66,8 @@ pub struct Config {
     pub contexts: usize,
     pub idle_seconds: u64,
     pub rss_mib: u64,
+    pub restart_contexts: usize,
+    pub restart_seconds: u64,
     pub reference: bool,
     pub cgroup: Option<Limit>,
 }
@@ -224,6 +229,10 @@ impl Browser {
             .arg(config.idle_seconds.to_string())
             .arg("--rss-mib")
             .arg(config.rss_mib.to_string())
+            .arg("--restart-contexts")
+            .arg(config.restart_contexts.to_string())
+            .arg("--restart-seconds")
+            .arg(config.restart_seconds.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
