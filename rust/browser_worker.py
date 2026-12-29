@@ -2,7 +2,8 @@
 
 import argparse
 import asyncio
-from contextlib import suppress
+from collections import Counter
+from contextlib import asynccontextmanager, suppress
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,8 +13,308 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
 from browser_runtime import BrowserRuntime, launch
 from mvp import AccessUnavailable, FIXTURES, ReplayService, Reply
+
+TOKEN_FIELD_SELECTOR = (
+    'input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"], '
+    'input[name="g-recaptcha-response"], textarea[name="g-recaptcha-response"], '
+    'input[name="h-captcha-response"], textarea[name="h-captcha-response"], '
+    'input[id$="_response"], textarea[id$="_response"]'
+)
+
+PREPARE_TOKEN_JS = f"""token => {{
+    const fields = Array.from(document.querySelectorAll({json.dumps(TOKEN_FIELD_SELECTOR)}));
+    for (const field of fields) {{
+        field.value = token;
+        field.dispatchEvent(new Event('input', {{bubbles: true}}));
+        field.dispatchEvent(new Event('change', {{bubbles: true}}));
+    }}
+    const form = fields.map(field => field.form || field.closest('form')).find(Boolean) || null;
+    return {{fields: fields.length, form: Boolean(form)}};
+}}"""
+
+SUBMIT_TOKEN_JS = f"""() => {{
+    const field = document.querySelector({json.dumps(TOKEN_FIELD_SELECTOR)});
+    const form = field ? (field.form || field.closest('form')) : null;
+    if (form) {{
+        const button = form.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
+        if (button) form.requestSubmit(button);
+        else if (typeof form.requestSubmit === 'function') form.requestSubmit();
+        else form.submit();
+        return 'form';
+    }}
+    const button = document.querySelector('button[type="submit"], input[type="submit"]');
+    if (button) {{
+        button.click();
+        return 'button';
+    }}
+    return 'none';
+}}"""
+
+CHALLENGE_REMAINING_JS = """() => {
+    const title = (document.title || '').toLowerCase();
+    const text = (document.body ? document.body.innerText : '').toLowerCase();
+    const markers = [
+        'just a moment', 'checking your browser', 'verify you are human',
+        'verifying you are human', 'cf-browser-verification', 'challenge-platform',
+    ];
+    if (markers.some(marker => title.includes(marker) || text.includes(marker))) return true;
+    const fields = Array.from(document.querySelectorAll(
+        '[name="cf-turnstile-response"], [name="g-recaptcha-response"], [name="h-captcha-response"]'
+    ));
+    return fields.length > 0 && fields.every(field => !field.value);
+}"""
+
+
+async def inject_token(page, token):
+    prepared = await page.evaluate(PREPARE_TOKEN_JS, token)
+    if not prepared["fields"]:
+        raise AccessUnavailable("The challenge has no token field to inject")
+    if prepared["form"]:
+        try:
+            async with page.expect_navigation(wait_until="domcontentloaded", timeout=8_000):
+                await page.evaluate(SUBMIT_TOKEN_JS)
+        except PlaywrightTimeoutError:
+            pass
+    else:
+        submitted = await page.evaluate(SUBMIT_TOKEN_JS)
+        if submitted != "none":
+            try:
+                await page.wait_for_load_state("domcontentloaded", timeout=3_000)
+            except PlaywrightTimeoutError:
+                pass
+    if await page.evaluate(CHALLENGE_REMAINING_JS):
+        raise AccessUnavailable("The origin denied access")
+
+
+BLOCKS = Counter()
+
+TRACKER_DOMAINS = (
+    "google-analytics.com",
+    "googletagmanager.com",
+    "googletagservices.com",
+    "doubleclick.net",
+    "googleadservices.com",
+    "googlesyndication.com",
+    "adservice.google.com",
+    "connect.facebook.net",
+    "facebook.net",
+    "analytics.twitter.com",
+    "ads-twitter.com",
+    "static.ads-twitter.com",
+    "hotjar.com",
+    "mixpanel.com",
+    "segment.com",
+    "segment.io",
+    "amplitude.com",
+    "sentry.io",
+    "newrelic.com",
+    "nr-data.net",
+    "clarity.ms",
+    "hm.baidu.com",
+    "eclick.baidu.com",
+    "pos.baidu.com",
+    "cpro.baidu.com",
+    "cnzz.com",
+    "umeng.com",
+    "plausible.io",
+    "matomo.cloud",
+    "statcounter.com",
+    "quantserve.com",
+    "scorecardresearch.com",
+    "mc.yandex.ru",
+    "top-fwz1.mail.ru",
+    "branch.io",
+    "appsflyer.com",
+    "adjust.com",
+    "kochava.com",
+    "flurry.com",
+    "criteo.com",
+    "criteo.net",
+    "taboola.com",
+    "outbrain.com",
+    "adnxs.com",
+    "adsafeprotected.com",
+    "cloudflareinsights.com",
+    "bugsnag.com",
+    "rollbar.com",
+    "logrocket.com",
+    "fullstory.com",
+    "mouseflow.com",
+    "crazyegg.com",
+    "luckyorange.com",
+    "hs-analytics.net",
+    "hsforms.com",
+    "hubspot.com",
+    "marketo.net",
+    "pardot.com",
+    "onesignal.com",
+    "intercom.io",
+    "gdt.qq.com",
+    "e.qq.com",
+    "log.snssdk.com",
+    "mcs.zijieapi.com",
+    "mon.snssdk.com",
+    "51.la",
+    "aldwx.com",
+)
+
+TRACKER_LABELS = {
+    "analytics",
+    "telemetry",
+    "tracking",
+    "tracker",
+    "adservice",
+    "adserver",
+    "advertising",
+    "beacon",
+}
+
+BINARY_CONTENT_TYPES = {
+    "application/pdf",
+    "application/octet-stream",
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/gzip",
+    "application/x-gzip",
+    "application/x-tar",
+    "application/x-7z-compressed",
+    "application/x-rar-compressed",
+    "application/vnd.rar",
+    "application/x-bzip2",
+    "application/x-xz",
+    "application/x-msdownload",
+    "application/x-msdos-program",
+    "application/x-apple-diskimage",
+    "application/x-iso9660-image",
+    "application/vnd.android.package-archive",
+    "application/vnd.amazon.ebook",
+    "application/epub+zip",
+    "application/msword",
+    "application/vnd.ms-excel",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/font-woff",
+    "font/woff",
+    "font/woff2",
+    "font/ttf",
+    "font/otf",
+}
+
+BINARY_EXTENSIONS = {
+    ".pdf",
+    ".zip",
+    ".gz",
+    ".tgz",
+    ".tar",
+    ".rar",
+    ".7z",
+    ".bz2",
+    ".xz",
+    ".exe",
+    ".msi",
+    ".dmg",
+    ".pkg",
+    ".iso",
+    ".bin",
+    ".apk",
+    ".deb",
+    ".rpm",
+    ".mp4",
+    ".m4v",
+    ".webm",
+    ".mkv",
+    ".mov",
+    ".avi",
+    ".wmv",
+    ".flv",
+    ".mp3",
+    ".wav",
+    ".flac",
+    ".ogg",
+    ".m4a",
+    ".aac",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".eot",
+    ".doc",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".ppt",
+    ".pptx",
+}
+
+BINARY_SIZE_LIMIT = 1_048_576
+TEXTUAL_CONTENT_TYPES = (
+    "text/",
+    "application/json",
+    "application/javascript",
+    "application/x-javascript",
+    "application/xml",
+    "application/xhtml+xml",
+    "application/rss+xml",
+    "application/atom+xml",
+)
+ALWAYS_INSPECT_RESOURCES = {"document", "fetch", "xhr", "other", "eventsource"}
+
+
+def is_tracker_url(url):
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    if any(host == domain or host.endswith("." + domain) for domain in TRACKER_DOMAINS):
+        return True
+    return any(label in TRACKER_LABELS for label in host.split("."))
+
+
+def wants_binary(headers):
+    accept = headers.get("accept", "").lower()
+    return any(
+        marker in accept
+        for marker in ("application/pdf", "application/octet-stream", "video/", "audio/")
+    )
+
+
+def is_binary_url(url):
+    path = urlsplit(url).path.lower()
+    name = path.rsplit("/", 1)[-1]
+    return "." in name and name[name.rfind("."):] in BINARY_EXTENSIONS
+
+
+def is_binary_content_type(value):
+    media = value.split(";", 1)[0].strip().lower()
+    if not media:
+        return False
+    if media.startswith(("video/", "audio/", "image/")):
+        return True
+    return media in BINARY_CONTENT_TYPES
+
+
+def is_large_binary(response, content_type):
+    media = content_type.split(";", 1)[0].strip().lower()
+    if media.startswith(TEXTUAL_CONTENT_TYPES):
+        return False
+    length = response.headers.get("content-length", "")
+    try:
+        return int(length) > BINARY_SIZE_LIMIT
+    except ValueError:
+        return False
+
+
+def same_websocket_origin(parts, origin):
+    scheme, netloc = origin
+    schemes = {"http": {"http", "ws"}, "https": {"https", "wss"}}.get(scheme, {scheme})
+    return parts.netloc == netloc and parts.scheme in schemes
 
 
 async def inspect_document(response):
@@ -28,52 +329,145 @@ async def inspect_document(response):
     return Reply(response.status, "", body).blocked
 
 
-async def render(runtime, url, main_selector=None):
-    parts = urlsplit(url)
-    target = main_selector is not None
-    inspector = inspect_document if target else None
-    async with runtime.context((parts.scheme, parts.netloc), inspect_document=inspector) as context:
-        page = await context.new_page()
-        response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
-        if response is None:
-            raise ValueError("Missing navigation response")
-        if target:
-            if await response.header_value("cf-mitigated") == "challenge":
-                raise AccessUnavailable("The origin denied access")
-            content_type = await response.header_value("content-type")
-            if not content_type or content_type.split(";", 1)[0].strip().lower() != "text/html":
-                raise ValueError("Expected an HTML document")
-        elif Reply(response.status, "", await response.body()).blocked:
-            raise AccessUnavailable("The fixture denied access during navigation")
-        if response.status != 200:
-            raise ValueError(f"Navigation returned HTTP {response.status}")
+@asynccontextmanager
+async def resource_guard(runtime, context, origin, inspect):
+    request_context = None
+    if runtime.instance is not None and runtime.instance.obscura is not None:
+        request_context = await runtime.instance.driver.request.new_context()
 
-        # Match the reference Playwright output and its DOM ordering of refs.
-        snapshot = await page.locator("body").aria_snapshot(timeout=5_000)
-        if target and not snapshot.strip():
-            raise ValueError("Empty browser snapshot")
-        entries = await page.locator("a[href], button").evaluate_all(
-            """elements => elements.map(element => ({
-                role: element.tagName === 'A' ? 'link' : 'button',
-                name: element.innerText.trim()
-            }))"""
-        )
-        refs = {f"e{index}": entry for index, entry in enumerate(entries, start=1)}
-        result = {"snapshot": snapshot, "refs": refs}
-        if target:
-            text = await page.evaluate(
-                """selector => {
-                    const node = document.querySelector(selector)?.cloneNode(true);
-                    if (!node) return null;
-                    node.querySelectorAll('script, style, template, noscript')
-                        .forEach(element => element.remove());
-                    return node.textContent;
-                }""",
-                main_selector,
+    async def abort(route, reason):
+        BLOCKS[reason] += 1
+        with suppress(PlaywrightError):
+            await route.abort()
+
+    async def guard_request(route):
+        request = route.request
+        parts = urlsplit(request.url)
+        if is_tracker_url(request.url):
+            await abort(route, "blocked_trackers")
+            return
+        if (parts.scheme, parts.netloc) != origin:
+            await abort(route, "blocked_external")
+            return
+        resource = request.resource_type
+        if resource in {"image", "media", "font"}:
+            reason = {"image": "blocked_images", "media": "blocked_media", "font": "blocked_fonts"}
+            await abort(route, reason[resource])
+            return
+        if is_binary_url(request.url) or wants_binary(request.headers):
+            await abort(route, "blocked_binary")
+            return
+        if (
+            inspect is None
+            and request_context is None
+            and resource not in ALWAYS_INSPECT_RESOURCES
+        ):
+            await route.continue_()
+            return
+        try:
+            if request_context is None:
+                response = await route.fetch(max_redirects=0)
+            else:
+                response = await request_context.fetch(
+                    request, max_redirects=0, timeout=12_000
+                )
+            try:
+                content_type = response.headers.get("content-type", "")
+                if is_binary_content_type(content_type) or is_large_binary(response, content_type):
+                    await abort(route, "blocked_binary")
+                elif 300 <= response.status < 400 and response.status != 304:
+                    await abort(route, "blocked_redirect")
+                elif (
+                    inspect is not None
+                    and resource == "document"
+                    and await inspect(response)
+                ):
+                    await route.fulfill(
+                        status=response.status,
+                        headers={"cf-mitigated": "challenge"},
+                        body="",
+                    )
+                else:
+                    await route.fulfill(response=response)
+            finally:
+                await response.dispose()
+        except (PlaywrightError, ValueError):
+            with suppress(PlaywrightError):
+                await route.abort()
+
+    async def guard_socket(socket):
+        parts = urlsplit(socket.url)
+        if same_websocket_origin(parts, origin) and not is_tracker_url(socket.url):
+            socket.connect_to_server()
+        else:
+            BLOCKS["blocked_websockets"] += 1
+            await socket.close()
+
+    try:
+        await context.route_web_socket("**/*", guard_socket)
+        await context.route("**/*", guard_request)
+        yield context
+    finally:
+        if request_context is not None:
+            await request_context.dispose()
+
+
+def stats(runtime):
+    snapshot = runtime.stats()
+    snapshot.update(BLOCKS)
+    return snapshot
+
+
+async def render(runtime, url, main_selector=None, token=None):
+    parts = urlsplit(url)
+    origin = (parts.scheme, parts.netloc)
+    target = main_selector is not None
+    inspector = inspect_document if target and token is None else None
+    async with runtime.context(origin, inspect_document=inspector) as context:
+        async with resource_guard(runtime, context, origin, inspector):
+            page = await context.new_page()
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
+            if response is None:
+                raise ValueError("Missing navigation response")
+            if target:
+                if token is None and await response.header_value("cf-mitigated") == "challenge":
+                    raise AccessUnavailable("The origin denied access")
+                content_type = await response.header_value("content-type")
+                if not content_type or content_type.split(";", 1)[0].strip().lower() != "text/html":
+                    raise ValueError("Expected an HTML document")
+            elif Reply(response.status, "", await response.body()).blocked:
+                raise AccessUnavailable("The fixture denied access during navigation")
+            if response.status != 200:
+                raise ValueError(f"Navigation returned HTTP {response.status}")
+            if target and token is not None:
+                await inject_token(page, token)
+
+            # Match the reference Playwright output and its DOM ordering of refs.
+            snapshot = await page.locator("body").aria_snapshot(timeout=5_000)
+            if target and not snapshot.strip():
+                raise ValueError("Empty browser snapshot")
+            entries = await page.locator("a[href], button").evaluate_all(
+                """elements => elements.map(element => ({
+                    role: element.tagName === 'A' ? 'link' : 'button',
+                    name: element.innerText.trim()
+                }))"""
             )
-            normalized = re.sub(r"[ \t\n\r\f]+", " ", text).strip(" ") if text is not None else ""
-            result["main_sha256"] = sha256(normalized.encode()).hexdigest() if normalized else None
-        return result
+            refs = {f"e{index}": entry for index, entry in enumerate(entries, start=1)}
+            result = {"snapshot": snapshot, "refs": refs}
+            if target:
+                text = await page.evaluate(
+                    """selector => {
+                        const node = document.querySelector(selector)?.cloneNode(true);
+                        if (!node) return null;
+                        node.querySelectorAll('script, style, template, noscript')
+                            .forEach(element => element.remove());
+                        return node.textContent;
+                    }""",
+                    main_selector,
+                )
+                normalized = re.sub(r"[ \t\n\r\f]+", " ", text).strip(" ") if text is not None else ""
+                result["main_sha256"] = sha256(normalized.encode()).hexdigest() if normalized else None
+            return result
 
 
 def send(message):
@@ -82,7 +476,7 @@ def send(message):
 
 async def report(runtime):
     while True:
-        send({"stats": runtime.stats()})
+        send({"stats": stats(runtime)})
         await asyncio.sleep(0.25)
 
 
@@ -90,7 +484,9 @@ async def handle(runtime, origin, reference, request):
     target = request["target"]
     try:
         if target["kind"] == "target":
-            operation = render(runtime, target["url"], target["main_selector"])
+            operation = render(
+                runtime, target["url"], target["main_selector"], token=target.get("token")
+            )
         else:
             fixture = target["fixture"]
             if fixture not in FIXTURES:
@@ -98,7 +494,7 @@ async def handle(runtime, origin, reference, request):
             url = f"{origin}/{fixture}"
             operation = render(runtime, url) if reference is None else reference.render_browser(url)
         result = await asyncio.wait_for(operation, 20)
-        send({"id": request["id"], "status": 200, "body": result, "stats": runtime.stats()})
+        send({"id": request["id"], "status": 200, "body": result, "stats": stats(runtime)})
     except AccessUnavailable as error:
         send({"id": request["id"], "status": 422, "body": {"error": str(error)}})
     except TimeoutError:
