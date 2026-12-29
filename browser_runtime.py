@@ -311,7 +311,8 @@ class BrowserRuntime:
         return self.closing or (not self.recycling and self.active < limit)
 
     @asynccontextmanager
-    async def context(self, origin, *, inspect_document=None):
+    async def slot(self):
+        """Reserve a concurrency slot and make sure a browser instance exists."""
         async with self.condition:
             await self.condition.wait_for(self.can_open_context)
             if self.closing:
@@ -327,17 +328,36 @@ class BrowserRuntime:
                 self.launched_at = asyncio.get_running_loop().time()
             self.active += 1
         try:
+            yield self.instance
+        finally:
+            async with self.condition:
+                self.active -= 1
+                self.sample()
+                if self.active == 0:
+                    now = asyncio.get_running_loop().time()
+                    self.last_idle = now
+                    if self.recycling:
+                        self.rss_closures += 1
+                        await self.stop()
+                    elif self.should_restart(now):
+                        self.restart_closures += 1
+                        await self.stop()
+                self.condition.notify_all()
+
+    @asynccontextmanager
+    async def context(self, origin, *, inspect_document=None):
+        async with self.slot() as instance:
             # Older Gecko protocols reject newer Playwright viewport fields.
-            context = await self.instance.new_context(
-                service_workers="block", no_viewport=self.instance.no_viewport
+            context = await instance.new_context(
+                service_workers="block", no_viewport=instance.no_viewport
             )
             request_context = None
             try:
-                if self.instance.obscura is not None:
+                if instance.obscura is not None:
                     # Using the browser context's HTTP client waits on CDP during
                     # a paused Obscura navigation. An independent client can
                     # fetch and inspect the response before the browser sees it.
-                    request_context = await self.instance.driver.request.new_context()
+                    request_context = await instance.driver.request.new_context()
 
                 async def filter_request(route):
                     url = urlsplit(route.request.url)
@@ -406,20 +426,6 @@ class BrowserRuntime:
                     if request_context is not None:
                         await request_context.dispose()
                     self.contexts_closed += 1
-        finally:
-            async with self.condition:
-                self.active -= 1
-                self.sample()
-                if self.active == 0:
-                    now = asyncio.get_running_loop().time()
-                    self.last_idle = now
-                    if self.recycling:
-                        self.rss_closures += 1
-                        await self.stop()
-                    elif self.should_restart(now):
-                        self.restart_closures += 1
-                        await self.stop()
-                self.condition.notify_all()
 
     def stats(self):
         return {

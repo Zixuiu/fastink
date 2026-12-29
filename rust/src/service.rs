@@ -209,7 +209,13 @@ impl Service {
         match self.probe_http(target, &key).await {
             Probe::Reply(reply) => reply,
             Probe::Browser { token, l2_tried } => {
-                self.render_browser(target, token, l2_tried).await
+                let reply = self.render_browser(target, token, l2_tried).await;
+                if reply.0 == StatusCode::OK {
+                    self.cache
+                        .insert(key, Entry::new(reply.1.clone(), Validators::default()))
+                        .await;
+                }
+                reply
             }
         }
     }

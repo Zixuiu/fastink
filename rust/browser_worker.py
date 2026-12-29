@@ -655,6 +655,78 @@ async def render(runtime, url, main_selector=None, token=None, actions=None, all
             return result
 
 
+async def fixture_snapshot(page, url):
+    response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
+    if response is None:
+        raise ValueError("Missing navigation response")
+    if Reply(response.status, "", await response.body()).blocked:
+        raise AccessUnavailable("The fixture denied access during navigation")
+    if response.status != 200:
+        raise ValueError(f"Navigation returned HTTP {response.status}")
+    snapshot = await page.locator("body").aria_snapshot(timeout=5_000)
+    entries = await page.locator("a[href], button").evaluate_all(
+        """elements => elements.map(element => ({
+            role: element.tagName === 'A' ? 'link' : 'button',
+            name: element.innerText.trim()
+        }))"""
+    )
+    refs = {f"e{index}": entry for index, entry in enumerate(entries, start=1)}
+    return {"snapshot": snapshot, "refs": refs}
+
+
+PAGE_RENDERS = 4
+
+
+class FixturePool:
+    """Keep one browser context and warm pages for repeated local fixture renders."""
+
+    def __init__(self, runtime, origin):
+        self.runtime = runtime
+        parts = urlsplit(origin)
+        self.origin = (parts.scheme, parts.netloc)
+        self.instance = None
+        self.context = None
+        self.guard = None
+        self.idle = []
+
+    async def page(self, instance):
+        if self.instance is not instance:
+            self.instance = instance
+            self.context = None
+            self.guard = None
+            self.idle.clear()
+        if self.context is None:
+            self.context = await instance.new_context(
+                service_workers="block", no_viewport=instance.no_viewport
+            )
+            self.guard = resource_guard(self.runtime, self.context, self.origin, None)
+            await self.guard.__aenter__()
+        if self.idle:
+            page, uses = self.idle.pop()
+            return page, uses
+        return await self.context.new_page(), 0
+
+    async def render(self, url):
+        async with self.runtime.slot() as instance:
+            page, uses = await self.page(instance)
+            try:
+                result = await fixture_snapshot(page, url)
+            except BaseException:
+                with suppress(PlaywrightError):
+                    await page.close()
+                raise
+            else:
+                uses += 1
+                if uses >= PAGE_RENDERS:
+                    with suppress(PlaywrightError):
+                        await page.close()
+                else:
+                    self.idle.append((page, uses))
+                return result
+            finally:
+                self.runtime.contexts_closed += 1
+
+
 def send(message):
     print(json.dumps(message, ensure_ascii=True, separators=(",", ":")), flush=True)
 
@@ -665,7 +737,7 @@ async def report(runtime):
         await asyncio.sleep(0.25)
 
 
-async def handle(runtime, origin, reference, request):
+async def handle(runtime, origin, reference, pool, request):
     target = request["target"]
     try:
         if target["kind"] == "warmup":
@@ -691,7 +763,12 @@ async def handle(runtime, origin, reference, request):
             if fixture not in FIXTURES:
                 raise ValueError("Unknown fixture")
             url = f"{origin}/{fixture}"
-            operation = render(runtime, url) if reference is None else reference.render_browser(url)
+            if reference is not None:
+                operation = reference.render_browser(url)
+            elif pool is not None:
+                operation = pool.render(url)
+            else:
+                operation = render(runtime, url)
         result = await asyncio.wait_for(operation, 50)
         send({"id": request["id"], "status": 200, "body": result, "stats": stats(runtime)})
     except AccessUnavailable as error:
@@ -720,6 +797,11 @@ async def main(args):
     )
     origin = f"http://127.0.0.1:{args.fixture_port}"
     reference = ReplayService(origin, runtime, {}) if args.reference else None
+    pool = (
+        FixturePool(runtime, origin)
+        if reference is None and args.obscura_executable is None
+        else None
+    )
     async with runtime:
         status_task = asyncio.create_task(report(runtime))
         active = set()
@@ -729,7 +811,7 @@ async def main(args):
                 if not line:
                     break
                 request = json.loads(line)
-                task = asyncio.create_task(handle(runtime, origin, reference, request))
+                task = asyncio.create_task(handle(runtime, origin, reference, pool, request))
                 active.add(task)
                 task.add_done_callback(active.discard)
         finally:

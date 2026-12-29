@@ -68,11 +68,17 @@ struct Args {
     #[arg(long, default_value_t = 120, global = true)]
     idle_seconds: u64,
     /// Main RSS recycle threshold and, when delegated, the main memory ceiling.
-    #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
-    rss_mib: u64,
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
+    rss_mib: Option<u64>,
     /// Override the L3 context limit (default: CPU cores, capped at 4).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), global = true)]
     l3_contexts: Option<u64>,
+    /// Restart the L3 browser process after this many closed contexts (0 disables).
+    #[arg(long, default_value_t = 50, global = true)]
+    l3_restart_contexts: usize,
+    /// Restart the L3 browser process after this many seconds (0 disables).
+    #[arg(long, default_value_t = 600, global = true)]
+    l3_restart_seconds: u64,
     /// JSON mapping of authorized target names to URLs and optional transforms.
     #[arg(long, global = true)]
     targets: Option<PathBuf>,
@@ -112,6 +118,9 @@ struct Args {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
+    let rss_mib = args
+        .rss_mib
+        .unwrap_or(if cfg!(windows) { 512 } else { 256 });
     let obscura_executable = match (args.engine, args.obscura_executable) {
         (Some(Engine::Chromium), Some(_)) => {
             return Err("--engine chromium and --obscura-executable are mutually exclusive".into());
@@ -191,7 +200,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     #[cfg(unix)]
     if let Some(main) = args.main_cgroup.as_deref().map(Path::canonicalize).transpose()? {
-        platform::configure_memory_cap(&main, args.rss_mib * 1024 * 1024)
+        platform::configure_memory_cap(&main, rss_mib * 1024 * 1024)
             .map_err(|error| format!("Cannot configure the main cgroup: {error}"))?;
     }
     #[cfg(not(unix))]
@@ -212,9 +221,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .l3_contexts
             .map_or_else(|| platform::context_limit(cores), |limit| limit as usize),
         idle_seconds: args.idle_seconds,
-        rss_mib: args.rss_mib,
-        restart_contexts: 0,
-        restart_seconds: 0,
+        rss_mib,
+        restart_contexts: args.l3_restart_contexts,
+        restart_seconds: args.l3_restart_seconds,
         camoufox_executable: None,
         obscura_executable,
         reference: false,
