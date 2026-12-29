@@ -134,6 +134,16 @@ impl Service {
         self.tracked(self.resolve(fixture, headers), budget).await
     }
 
+    pub fn l4_configured(&self) -> bool {
+        self.fallback_l4.is_some()
+    }
+
+    pub async fn warmup(&self) {
+        if let Some(l4) = self.l4() {
+            let _ = l4.warmup().await;
+        }
+    }
+
     pub fn l3(&self) -> &dyn Engine {
         self.secondary_l3
             .as_deref()

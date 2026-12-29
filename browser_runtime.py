@@ -237,6 +237,18 @@ class BrowserRuntime:
         with suppress(asyncio.CancelledError):
             await self.checker
 
+    async def warm(self):
+        async with self.condition:
+            await self.condition.wait_for(self.can_open_context)
+            if self.closing:
+                raise RuntimeError("Browser runtime is closing")
+            if self.instance is None:
+                self.instance = await self.opener()
+                self.launches += 1
+                self.contexts_closed = 0
+                self.launched_at = asyncio.get_running_loop().time()
+                self.sample()
+
     async def stop(self):
         # Callers hold the condition and have drained the active contexts.
         instance = self.instance

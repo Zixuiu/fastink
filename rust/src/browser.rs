@@ -40,6 +40,10 @@ pub trait Engine: Send + Sync {
         token: Option<String>,
     ) -> BoxFuture<'a, Reply>;
 
+    fn warmup<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
     fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()>;
 }
 
@@ -147,6 +151,7 @@ struct PendingReply {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum JobTarget {
+    Warmup,
     Fixture { fixture: String },
     Target {
         url: String,
@@ -217,6 +222,13 @@ impl Browser {
             fixture: fixture.to_owned(),
         })
         .await
+    }
+
+    pub async fn warmup(&self) -> bool {
+        let reply = timeout(Duration::from_secs(45), self.submit(JobTarget::Warmup))
+            .await
+            .unwrap_or((StatusCode::GATEWAY_TIMEOUT, json!({})));
+        reply.0 == StatusCode::OK
     }
 
     pub async fn render_target(&self, target: &Target) -> Reply {
@@ -372,6 +384,12 @@ impl Engine for Browser {
         token: Option<String>,
     ) -> BoxFuture<'a, Reply> {
         Box::pin(async move { Browser::render_target_with_token(self, target, token).await })
+    }
+
+    fn warmup<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            Browser::warmup(self).await;
+        })
     }
 
     fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()> {

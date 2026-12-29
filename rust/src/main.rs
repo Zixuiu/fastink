@@ -274,6 +274,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ));
     let fixture_router = Router::new().fallback(fixtures::serve).with_state(fixtures);
     let fixture_server = tokio::spawn(async move { axum::serve(site, fixture_router).await });
+    if service.l4_configured() {
+        let warm = Arc::clone(&service);
+        tokio::spawn(async move { warm.warmup().await; });
+    }
 
     let result = match args.action {
         Some(Action::Record { target: Some(name) }) => {

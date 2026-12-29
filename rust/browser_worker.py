@@ -448,7 +448,7 @@ async def wait_challenge_clear(page, timeout_seconds=10.0):
 
 
 @asynccontextmanager
-async def resource_guard(runtime, context, origin, inspect, allow_challenge=False):
+async def resource_guard(runtime, context, origin, inspect, allow_challenge=False, allow_images=False):
     request_context = None
     if runtime.instance is not None and runtime.instance.obscura is not None:
         request_context = await runtime.instance.driver.request.new_context()
@@ -480,6 +480,9 @@ async def resource_guard(runtime, context, origin, inspect, allow_challenge=Fals
             await abort(route, "blocked_external")
             return
         resource = request.resource_type
+        if resource == "image" and allow_images:
+            await route.continue_()
+            return
         if resource in {"image", "media", "font"}:
             reason = {"image": "blocked_images", "media": "blocked_media", "font": "blocked_fonts"}
             await abort(route, reason[resource])
@@ -586,7 +589,7 @@ async def render(runtime, url, main_selector=None, token=None, actions=None):
         else None
     )
     async with runtime.context(origin, inspect_document=inspector) as context:
-        async with resource_guard(runtime, context, origin, inspector, allow_challenge=target):
+        async with resource_guard(runtime, context, origin, inspector, allow_challenge=target, allow_images=target):
             page = await context.new_page()
             try:
                 response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
@@ -665,6 +668,15 @@ async def report(runtime):
 async def handle(runtime, origin, reference, request):
     target = request["target"]
     try:
+        if target["kind"] == "warmup":
+            await asyncio.wait_for(runtime.warm(), 40)
+            send({
+                "id": request["id"],
+                "status": 200,
+                "body": {"snapshot": "", "refs": {}},
+                "stats": stats(runtime),
+            })
+            return
         if target["kind"] == "target":
             operation = render(
                 runtime,
