@@ -1,0 +1,247 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, oneshot, Mutex, Semaphore};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+pub type Reply = (StatusCode, Value);
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+pub struct BrowserStats {
+    launches: u64,
+    running: bool,
+    active_contexts: u64,
+    process_tree_rss_bytes: Option<u64>,
+    peak_rss_bytes: u64,
+    idle_closures: u64,
+    rss_closures: u64,
+}
+
+impl BrowserStats {
+    fn append_history(&mut self, previous: &Self) {
+        self.launches += previous.launches;
+        self.idle_closures += previous.idle_closures;
+        self.rss_closures += previous.rss_closures;
+        self.peak_rss_bytes = self.peak_rss_bytes.max(previous.peak_rss_bytes);
+    }
+
+    pub fn active_contexts(&self) -> u64 {
+        self.active_contexts
+    }
+}
+
+#[derive(Clone)]
+pub struct Config {
+    pub fixture_port: u16,
+    pub worker_script: PathBuf,
+    pub camoufox_executable: Option<PathBuf>,
+    pub contexts: usize,
+    pub idle_seconds: u64,
+    pub rss_mib: u64,
+    pub reference: bool,
+}
+
+pub struct Browser {
+    config: Config,
+    worker: Mutex<Option<Worker>>,
+    stats: Arc<StdMutex<BrowserStats>>,
+    slots: Semaphore,
+}
+
+struct Worker {
+    input: mpsc::Sender<Job>,
+    task: JoinHandle<()>,
+}
+
+struct Job {
+    fixture: String,
+    reply: oneshot::Sender<Reply>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Message {
+    Render {
+        id: u64,
+        status: u16,
+        body: Value,
+        stats: Option<BrowserStats>,
+    },
+    Stats {
+        stats: BrowserStats,
+    },
+}
+
+impl Browser {
+    pub fn new(config: Config) -> Self {
+        Self {
+            slots: Semaphore::new(config.contexts),
+            config,
+            worker: Mutex::new(None),
+            stats: Arc::new(StdMutex::new(BrowserStats::default())),
+        }
+    }
+
+    pub fn camoufox(&self) -> bool {
+        self.config.camoufox_executable.is_some()
+    }
+
+    pub fn stats(&self) -> BrowserStats {
+        self.stats.lock().unwrap().clone()
+    }
+
+    pub async fn render(&self, fixture: &str) -> Reply {
+        // Hold a slot until the worker responds. The worker also caps contexts
+        // so a canceled HTTP request cannot increase browser concurrency.
+        let Ok(_slot) = self.slots.acquire().await else {
+            return unavailable();
+        };
+        let input = {
+            let mut worker = self.worker.lock().await;
+            if worker
+                .as_ref()
+                .is_none_or(|worker| worker.input.is_closed())
+            {
+                match self.start() {
+                    Ok(new_worker) => *worker = Some(new_worker),
+                    Err(error) => {
+                        eprintln!("Browser worker failed to start: {error}");
+                        return unavailable();
+                    }
+                }
+            }
+            worker.as_ref().unwrap().input.clone()
+        };
+        let (reply, response) = oneshot::channel();
+        if input
+            .send(Job {
+                fixture: fixture.to_owned(),
+                reply,
+            })
+            .await
+            .is_err()
+        {
+            return unavailable();
+        }
+        response.await.unwrap_or_else(|_| unavailable())
+    }
+
+    fn start(&self) -> std::io::Result<Worker> {
+        let config = &self.config;
+        let mut command = Command::new("python3");
+        command
+            .arg("-B")
+            .arg(&config.worker_script)
+            .arg("--fixture-port")
+            .arg(config.fixture_port.to_string())
+            .arg("--contexts")
+            .arg(config.contexts.to_string())
+            .arg("--idle-seconds")
+            .arg(config.idle_seconds.to_string())
+            .arg("--rss-mib")
+            .arg(config.rss_mib.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true);
+        if let Some(executable) = &config.camoufox_executable {
+            command.arg("--camoufox-executable").arg(executable);
+        }
+        if config.reference {
+            command.arg("--reference");
+        }
+        let child = command.spawn()?;
+        let (input, pending) = mpsc::channel(config.contexts);
+        let stats = Arc::clone(&self.stats);
+        let task = tokio::spawn(run_worker(child, pending, stats));
+        Ok(Worker { input, task })
+    }
+
+    pub async fn shutdown(&self) {
+        if let Some(Worker { input, task }) = self.worker.lock().await.take() {
+            // EOF tells Python to drain its render tasks and close Playwright.
+            drop(input);
+            let _ = task.await;
+        }
+    }
+}
+
+fn unavailable() -> Reply {
+    (StatusCode::BAD_GATEWAY, json!({"error": "RuntimeError"}))
+}
+
+async fn run_worker(
+    mut child: Child,
+    mut pending: mpsc::Receiver<Job>,
+    stats: Arc<StdMutex<BrowserStats>>,
+) {
+    let mut input = child.stdin.take().expect("piped browser worker stdin");
+    let mut output =
+        BufReader::new(child.stdout.take().expect("piped browser worker stdout")).lines();
+    let mut next_id = 0_u64;
+    let mut replies = HashMap::new();
+    let history = stats.lock().unwrap().clone();
+    loop {
+        tokio::select! {
+            job = pending.recv() => {
+                let Some(job) = job else { break };
+                next_id += 1;
+                let line = json!({"id": next_id, "fixture": job.fixture}).to_string() + "\n";
+                if input.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+                replies.insert(next_id, job.reply);
+            }
+            line = output.next_line() => {
+                let Ok(Some(line)) = line else { break };
+                match serde_json::from_str(&line) {
+                    Ok(Message::Stats { stats: mut sample }) => {
+                        sample.append_history(&history);
+                        *stats.lock().unwrap() = sample;
+                    }
+                    Ok(Message::Render { id, status, body, stats: sample }) => {
+                        if let Some(mut sample) = sample {
+                            sample.append_history(&history);
+                            *stats.lock().unwrap() = sample;
+                        }
+                        if let Some(reply) = replies.remove(&id) {
+                            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+                            let _ = reply.send((status, body));
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Invalid browser worker response: {error}");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    {
+        let mut latest = stats.lock().unwrap();
+        latest.running = false;
+        latest.active_contexts = 0;
+        latest.process_tree_rss_bytes = None;
+    }
+    pending.close();
+    drop(input);
+    drop(replies);
+    // Continue draining stdout while Python closes the driver and any browser.
+    let drain = async { while let Ok(Some(_)) = output.next_line().await {} };
+    if timeout(Duration::from_secs(32), async {
+        tokio::join!(child.wait(), drain)
+    })
+    .await
+    .is_err()
+    {
+        let _ = child.kill().await;
+    }
+}

@@ -1,0 +1,102 @@
+use std::time::Duration;
+
+use axum::http::{header, HeaderValue, StatusCode};
+use sha2::{Digest, Sha256};
+
+pub const CONTENT_TYPE: &str = "text/html; charset=utf-8";
+const MAX_HTML_BYTES: usize = 1_048_576;
+const DENIED_STATUSES: [u16; 5] = [401, 403, 407, 429, 451];
+const CHALLENGE_MARKERS: [&[u8]; 4] = [
+    b"cf-browser-verification",
+    b"just a moment",
+    b"turnstile",
+    b"captcha",
+];
+
+#[derive(Clone)]
+pub struct Validators {
+    pub etag: Option<HeaderValue>,
+    pub last_modified: Option<HeaderValue>,
+}
+
+pub struct Reply {
+    pub status: StatusCode,
+    pub validators: Validators,
+    pub body: Vec<u8>,
+    content_type: Option<HeaderValue>,
+}
+
+#[derive(Debug)]
+pub enum FetchError {
+    Transport,
+    TooLarge,
+}
+
+pub fn client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(3))
+        .build()
+}
+
+pub fn digest(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+impl Reply {
+    pub fn blocked(&self) -> bool {
+        if DENIED_STATUSES.contains(&self.status.as_u16()) {
+            return true;
+        }
+        let body = self.body.to_ascii_lowercase();
+        CHALLENGE_MARKERS
+            .iter()
+            .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
+    }
+
+    pub fn fingerprint(&self) -> Option<String> {
+        let content_type = self.content_type.as_ref()?.to_str().ok()?;
+        (self.status == StatusCode::OK
+            && content_type.eq_ignore_ascii_case(CONTENT_TYPE)
+            && !self.body.is_empty())
+        .then(|| digest(&self.body))
+    }
+}
+
+pub async fn fetch(
+    client: &reqwest::Client,
+    url: &str,
+    validators: Option<&Validators>,
+) -> Result<Reply, FetchError> {
+    let mut request = client.get(url);
+    if let Some(validators) = validators {
+        if let Some(etag) = &validators.etag {
+            request = request.header(header::IF_NONE_MATCH, etag);
+        }
+        if let Some(last_modified) = &validators.last_modified {
+            request = request.header(header::IF_MODIFIED_SINCE, last_modified);
+        }
+    }
+    let mut response = request.send().await.map_err(|_| FetchError::Transport)?;
+    let status = response.status();
+    let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
+    let validators = Validators {
+        etag: response.headers().get(header::ETAG).cloned(),
+        last_modified: response.headers().get(header::LAST_MODIFIED).cloned(),
+    };
+
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| FetchError::Transport)? {
+        if chunk.len() > MAX_HTML_BYTES - body.len() {
+            return Err(FetchError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Reply {
+        status,
+        validators,
+        body,
+        content_type,
+    })
+}

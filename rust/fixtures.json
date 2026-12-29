@@ -1,0 +1,26 @@
+{
+  "static": {
+    "status": 200,
+    "html": "<!doctype html><html lang=\"en\"><title>Release</title>\n<main><h1>Release notes</h1><p>Version 1 is ready.</p>\n<a href=\"#details\">Details</a></main></html>"
+  },
+  "changed": {
+    "status": 200,
+    "html": "<!doctype html><html lang=\"en\"><title>Release</title>\n<main><h1>Release notes</h1><p>Version 2 is ready.</p>\n<a href=\"#details\">Details</a></main></html>"
+  },
+  "dynamic": {
+    "status": 200,
+    "html": "<!doctype html><html lang=\"en\"><title>Runtime</title>\n<main><h1 id=\"title\">Loading</h1><button>Refresh</button></main>\n<script>document.querySelector('#title').textContent = 'Rendered by JavaScript';</script>\n</html>"
+  },
+  "denied": {
+    "status": 403,
+    "html": "<h1>Access denied</h1>"
+  },
+  "challenge": {
+    "status": 200,
+    "html": "<title>Just a moment</title><h1>Verify access</h1>"
+  },
+  "busy": {
+    "status": 429,
+    "html": "<h1>Rate limit</h1>"
+  }
+}

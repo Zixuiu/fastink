@@ -9,10 +9,12 @@ from playwright.async_api import Error as PlaywrightError, async_playwright
 
 
 class LaunchedBrowser:
-    def __init__(self, driver, browser, process):
+    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None):
         self.driver = driver
         self.browser = browser
         self.process = process
+        self.no_viewport = no_viewport
+        self.context_limit = context_limit
 
     async def close(self):
         try:
@@ -46,7 +48,13 @@ async def launch(camoufox_executable=None):
             browser = await driver.firefox.launch(executable_path=camoufox_executable, headless=True)
         else:
             browser = await driver.chromium.launch(headless=True)
-        return LaunchedBrowser(driver, browser, driver_process)
+        return LaunchedBrowser(
+            driver,
+            browser,
+            driver_process,
+            no_viewport=camoufox_executable is not None,
+            context_limit=1 if camoufox_executable is not None else None,
+        )
     except BaseException:
         await driver.stop()
         raise
@@ -123,12 +131,17 @@ class BrowserRuntime:
                     self.idle_closures += 1
                     await self.stop()
 
+    def can_open_context(self):
+        limit = self.contexts
+        # The legacy Gecko worker can stall when opening a page in a second context.
+        if self.instance is not None and self.instance.context_limit is not None:
+            limit = min(limit, self.instance.context_limit)
+        return self.closing or (not self.recycling and self.active < limit)
+
     @asynccontextmanager
     async def context(self, origin):
         async with self.condition:
-            await self.condition.wait_for(
-                lambda: self.closing or (not self.recycling and self.active < self.contexts)
-            )
+            await self.condition.wait_for(self.can_open_context)
             if self.closing:
                 raise RuntimeError("Browser runtime is closing")
             if self.instance is not None and not self.instance.browser.is_connected():
@@ -140,7 +153,10 @@ class BrowserRuntime:
                 self.launches += 1
             self.active += 1
         try:
-            context = await self.instance.browser.new_context(service_workers="block")
+            # Older Gecko protocols reject newer Playwright viewport fields.
+            context = await self.instance.browser.new_context(
+                service_workers="block", no_viewport=self.instance.no_viewport
+            )
             try:
                 async def filter_request(route):
                     url = urlsplit(route.request.url)
