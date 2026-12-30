@@ -52,11 +52,12 @@ Non-stealth builds are untouched: every branch is gated on `__obscura_stealth`.
 Two non-stealth fixes in the same patch keep the `Function.prototype.toString`
 override from leaking across realms and into stack traces:
 
-- `_nativeFns` / `_nativeStr` / `_accessorNames` now live in a hidden
-  `__obscura_native_registry` on the top window, shared by same-origin iframes.
-  CreepJS's phantom-iframe lie detector calls `scope.Function.prototype.toString`
-  on the main-realm replacement; with a per-realm WeakSet it returned the
-  replacement's source (`failed toString`) and tripped `hasToStringProxy`.
+- CreepJS's phantom-iframe lie detector calls `scope.Function.prototype.toString`
+  on the main-realm replacement. The native-function marks live in a per-realm
+  WeakSet, so the iframe's replacement returned the replacement's source
+  (`failed toString`) and tripped `hasToStringProxy`; `_functionToString` now
+  delegates to the top realm's replacement when called from a same-origin
+  iframe on a function this realm does not know.
 - the replacement's own `name` is blanked so V8's
   `Function.prototype[Symbol.hasInstance]` stack frame reads
   `at Function.[Symbol.hasInstance]` instead of `at toString.[Symbol.hasInstance]`
