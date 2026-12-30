@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Patch Obscura's bootstrap.js so the stealth build answers canvas / speech /
-font probes from the kernel instead of needing a page-level spoof init script.
+"""Patch Obscura's V8 bootstrap, WebGL layer and fingerprint-seed op so the
+stealth build answers canvas / speech / font probes and keeps one identity per
+browser process (session) instead of rolling a new one on every navigation.
 
-Usage: python3 kernel_patch.py /root/obscura/crates/obscura-js/js/bootstrap.js
+Usage:
+  python3 kernel_patch.py <bootstrap.js> [<webgl.js> [<ops.rs>]]
 """
 import sys
 
@@ -339,11 +341,71 @@ WEBGL_PATCHES = [
     ("webgl", ANCHOR_WEBGL_GETPARAM, NEW_WEBGL_GETPARAM),
 ]
 
+# Obscura derives _fpSeed from op_fingerprint_seed(), which returned -1 when
+# OBSCURA_FINGERPRINT_SEED was unset, so bootstrap.js re-randomized hardware,
+# memory, screen and canvas on every navigation. Cache one random seed per
+# browser process instead: a context reload keeps its identity, and a new
+# session (process) or an explicit seed gets a different one.
+ANCHOR_OPS_SEED = """#[op2(fast)]
+fn op_fingerprint_seed() -> f64 {
+    static SEED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    SEED.get_or_init(|| {
+        match std::env::var("OBSCURA_FINGERPRINT_SEED") {
+            Ok(value) => {
+                if let Ok(seed) = value.trim().parse::<u32>() {
+                    return Some(seed);
+                }
+            }
+            Err(std::env::VarError::NotPresent) => return None,
+            Err(std::env::VarError::NotUnicode(_)) => {}
+        }
+        tracing::warn!("Ignoring invalid OBSCURA_FINGERPRINT_SEED; expected an unsigned 32-bit decimal integer");
+        None
+    }).map_or(-1.0, f64::from)
+}"""
 
-def apply(path, patches):
+NEW_OPS_SEED = """#[op2(fast)]
+fn op_fingerprint_seed() -> f64 {
+    // One identity per browser process (session): every page, frame and worker
+    // keeps the same seed across navigations; a new process gets a fresh random
+    // seed unless OBSCURA_FINGERPRINT_SEED pins it.
+    static SEED: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *SEED.get_or_init(|| {
+        match std::env::var("OBSCURA_FINGERPRINT_SEED") {
+            Ok(value) => {
+                if let Ok(seed) = value.trim().parse::<u32>() {
+                    return f64::from(seed);
+                }
+            }
+            Err(std::env::VarError::NotPresent) => {}
+            Err(std::env::VarError::NotUnicode(_)) => {}
+        }
+        if std::env::var_os("OBSCURA_FINGERPRINT_SEED").is_some() {
+            tracing::warn!("Ignoring invalid OBSCURA_FINGERPRINT_SEED; expected an unsigned 32-bit decimal integer");
+        }
+        let mut bytes = [0u8; 4];
+        if getrandom::getrandom(&mut bytes).is_err() {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64);
+            bytes = ((nanos as u32) ^ (std::process::id())).to_le_bytes();
+        }
+        f64::from(u32::from_le_bytes(bytes))
+    })
+}"""
+
+OPS_PATCHES = [
+    ("seed", ANCHOR_OPS_SEED, NEW_OPS_SEED),
+]
+
+JS_MARKERS = ("_obscuraIdentityFonts", "_obscuraIdentityLocale", "_obscuraWebGLVendor()")
+OPS_MARKERS = ("One identity per browser process (session)",)
+
+
+def apply(path, patches, markers=JS_MARKERS):
     with open(path, "r", encoding="utf-8") as fh:
         src = fh.read()
-    if "_obscuraIdentityFonts" in src or "_obscuraIdentityLocale" in src or "_obscuraWebGLVendor()" in src:
+    if any(marker in src for marker in markers):
         print(f"already patched: {path}")
         return 0
     for name, anchor, repl in patches:
@@ -364,6 +426,10 @@ def main():
         return rc
     if len(sys.argv) > 2:
         rc = apply(sys.argv[2], WEBGL_PATCHES)
+        if rc:
+            return rc
+    if len(sys.argv) > 3:
+        rc = apply(sys.argv[3], OPS_PATCHES, OPS_MARKERS)
     print("done")
     return rc
 

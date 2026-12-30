@@ -30,9 +30,14 @@ checked anchors:
 | `speechSynthesis.getVoices()` | 5-voice OS table (Windows / macOS / Linux) matching `__obscura_ua_platform` | — |
 | `FontFaceSet.check()` / legacy `Document.fonts.check` | answers from a seeded subset (~half) of a per-platform font pool | `7000+` |
 
-Already seeded by upstream stealth and unchanged: `hardwareConcurrency`,
-`deviceMemory`, screen pool, GPU pool, `AudioContext` sampleRate/baseLatency and
-compressor parameters.
+Already seeded by upstream stealth: `hardwareConcurrency`, `deviceMemory`,
+screen pool, GPU pool, `AudioContext` sampleRate/baseLatency and compressor
+parameters. The patch also changes `op_fingerprint_seed` in
+`crates/obscura-js/src/ops.rs`: when `OBSCURA_FINGERPRINT_SEED` is unset it now
+draws one random seed per browser process (session) instead of returning `-1`
+(which made `bootstrap.js` re-randomize all of the above on every navigation).
+A context reload keeps the same values; a new session or a different
+`OBSCURA_FINGERPRINT_SEED` gets a new identity.
 
 `crates/obscura-js/js/webgl.js` (compiled only with `native-webgl`)
 
@@ -48,7 +53,7 @@ Apply + build:
 
 ```bash
 SRC=/root/obscura rust/obscura-kernel/build.sh --patch
-# == python3 kernel_patch.py $SRC/crates/obscura-js/js/bootstrap.js $SRC/crates/obscura-js/js/webgl.js
+# == python3 kernel_patch.py $SRC/crates/obscura-js/js/bootstrap.js $SRC/crates/obscura-js/js/webgl.js $SRC/crates/obscura-js/src/ops.rs
 #    cargo build --release -p obscura-cli --bins --features render,stealth,native-webgl -j 4
 ```
 
