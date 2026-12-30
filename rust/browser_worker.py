@@ -77,6 +77,12 @@ TURNSTILE_TOKEN_JS = """() => {
     return Math.max(...fields.map(field => (field.value || '').length));
 }"""
 
+TURNSTILE_READY_JS = f"() => ({TURNSTILE_TOKEN_JS})() > 0"
+
+CHALLENGE_TITLE_JS = (
+    "() => /just a moment|checking your browser|verify you are human/i.test(document.title || '')"
+)
+
 DISMISS_CONSENT_JS = """() => {
     const labels = ['got it', 'accept all', 'accept cookies', 'accept', 'i agree', 'agree',
         '同意', '我同意', '接受', '知道了'];
@@ -366,13 +372,25 @@ async def inspect_document(response):
     return any(marker in lowered for marker in CHALLENGE_DOCUMENT_MARKERS)
 
 
+async def wait_for_turnstile_token(page, timeout_ms):
+    try:
+        await page.wait_for_function(
+            TURNSTILE_READY_JS, polling=100, timeout=max(1, int(timeout_ms))
+        )
+        return True
+    except PlaywrightTimeoutError:
+        return False
+    except PlaywrightError:
+        return False
+
+
 async def solve_turnstile(page, timeout_seconds=40.0):
     """Wait for an embedded Turnstile widget to issue a token, clicking it when needed."""
     loop = asyncio.get_running_loop()
     started = loop.time()
     deadline = started + timeout_seconds
     consent_dismissed = False
-    next_click = started + 2.2
+    next_click = started + 1.2
     absent_since = None
     while loop.time() < deadline:
         try:
@@ -384,23 +402,20 @@ async def solve_turnstile(page, timeout_seconds=40.0):
         frame = next(
             (f for f in page.frames if "challenges.cloudflare.com" in f.url), None
         )
-        challenge_title = await page.evaluate(
-            "() => /just a moment|checking your browser|verify you are human/i.test(document.title || '')"
-        )
-        if isinstance(length, int) and length >= 0 or frame is not None or challenge_title:
+        challenge_title = await page.evaluate(CHALLENGE_TITLE_JS)
+        if (isinstance(length, int) and length >= 0) or frame is not None or challenge_title:
             absent_since = None
-        else:
-            if absent_since is None:
-                absent_since = loop.time()
-            elif loop.time() - absent_since >= 1.5:
-                return False
-        if not consent_dismissed and loop.time() >= started + 2.5:
+        elif absent_since is None:
+            absent_since = loop.time()
+        elif loop.time() - absent_since >= 1.5:
+            return False
+        if not consent_dismissed and loop.time() >= started + 1.2:
             try:
                 consent_dismissed = bool(await page.evaluate(DISMISS_CONSENT_JS))
             except PlaywrightError:
                 consent_dismissed = False
             if consent_dismissed:
-                next_click = max(next_click, loop.time() + 0.8)
+                next_click = max(next_click, loop.time() + 0.5)
         if frame is not None and loop.time() >= next_click:
             handled = False
             for selector in (
@@ -429,8 +444,18 @@ async def solve_turnstile(page, timeout_seconds=40.0):
                         await page.mouse.click(x, y)
                 except PlaywrightError:
                     pass
-            next_click = loop.time() + 2.5
-        await page.wait_for_timeout(500)
+            next_click = loop.time() + 2.0
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            break
+        if frame is not None and next_click > loop.time():
+            wait_seconds = min(next_click - loop.time(), remaining)
+        elif frame is not None:
+            wait_seconds = min(0.05, remaining)
+        else:
+            wait_seconds = min(0.5, remaining)
+        if await wait_for_turnstile_token(page, wait_seconds * 1000):
+            return True
     return False
 
 

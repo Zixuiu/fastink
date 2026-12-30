@@ -63,6 +63,8 @@ struct Args {
     worker_script: Option<PathBuf>,
     #[arg(long, default_value_t = 30)]
     cache_ttl_seconds: u64,
+    #[arg(long, default_value_t = 45)]
+    target_cache_ttl_seconds: u64,
     #[arg(long, default_value_t = 200)]
     thin_bytes: usize,
     #[arg(long, default_value_t = 120, global = true)]
@@ -268,6 +270,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         service::Settings {
             origin: format!("http://127.0.0.1:{fixture_port}"),
             cache_ttl: Duration::from_secs(args.cache_ttl_seconds),
+            target_ttl: Duration::from_secs(args.target_cache_ttl_seconds),
             baseline,
             thin_bytes: args.thin_bytes,
         },

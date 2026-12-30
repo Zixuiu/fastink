@@ -48,6 +48,53 @@ fn valid_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
+struct Snapshots {
+    ttl: Duration,
+    entries: Mutex<HashMap<String, (Instant, Value)>>,
+}
+
+impl Snapshots {
+    fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn fresh(&self, key: &str) -> Option<Value> {
+        if self.ttl.is_zero() {
+            return None;
+        }
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let expired = entries
+            .get(key)
+            .is_none_or(|(saved, _)| saved.elapsed() >= self.ttl);
+        if expired {
+            entries.remove(key);
+            return None;
+        }
+        entries.get(key).map(|(_, value)| value.clone())
+    }
+
+    fn insert(&self, key: &str, value: Value) {
+        if self.ttl.is_zero() {
+            return;
+        }
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        entries.retain(|_, (saved, _)| saved.elapsed() < self.ttl);
+        if entries.len() >= 64 && !entries.contains_key(key) {
+            entries.clear();
+        }
+        entries.insert(key.to_owned(), (Instant::now(), value));
+    }
+}
+
 pub struct Service {
     pub stats: Stats,
     browser: Arc<dyn Engine>,
@@ -61,6 +108,8 @@ pub struct Service {
     origin: String,
     cache: Cache,
     flight: Flight,
+    snapshots: Snapshots,
+    snapshot_flight: Flight,
     baseline: BTreeMap<String, Sample>,
     thin_bytes: usize,
     skip_primary: Mutex<HashMap<String, Instant>>,
@@ -69,6 +118,7 @@ pub struct Service {
 pub struct Settings {
     pub origin: String,
     pub cache_ttl: Duration,
+    pub target_ttl: Duration,
     pub baseline: BTreeMap<String, Sample>,
     pub thin_bytes: usize,
 }
@@ -119,6 +169,8 @@ impl Service {
             origin: settings.origin,
             cache: Cache::new(settings.cache_ttl),
             flight: Flight::new(),
+            snapshots: Snapshots::new(settings.target_ttl),
+            snapshot_flight: Flight::new(),
             baseline: settings.baseline,
             thin_bytes: settings.thin_bytes,
             skip_primary: Mutex::new(HashMap::new()),
@@ -193,6 +245,33 @@ impl Service {
             self.stats.count(Event::Failed);
         }
         (status, body)
+    }
+
+    /// Short-lived snapshot cache for configured targets, keyed by endpoint and
+    /// query string, with single-flight dedup for concurrent identical calls.
+    async fn render_target_cached(
+        &self,
+        path: &str,
+        target: &Target,
+        headers: Option<&HeaderMap>,
+    ) -> Reply {
+        if let Some(output) = self.snapshots.fresh(path) {
+            self.stats.count(Event::Cache);
+            return (StatusCode::OK, output);
+        }
+        let _flight = self
+            .snapshot_flight
+            .acquire(CacheKey::new(path.to_owned(), None, None))
+            .await;
+        if let Some(output) = self.snapshots.fresh(path) {
+            self.stats.count(Event::Cache);
+            return (StatusCode::OK, output);
+        }
+        let reply = self.render_target(target, headers).await;
+        if reply.0 == StatusCode::OK {
+            self.snapshots.insert(path, reply.1.clone());
+        }
+        reply
     }
 
     async fn render_target(&self, target: &Target, headers: Option<&HeaderMap>) -> Reply {
@@ -645,7 +724,10 @@ pub async fn serve(
             {
                 Some(target) => {
                     service
-                        .tracked(service.render_target(target, Some(&headers)), 70)
+                        .tracked(
+                            service.render_target_cached(path, target, Some(&headers)),
+                            70,
+                        )
                         .await
                 }
                 None => (
@@ -813,6 +895,7 @@ mod tests {
             Settings {
                 origin: origin.to_owned(),
                 cache_ttl: Duration::from_secs(30),
+                target_ttl: Duration::from_secs(30),
                 baseline: BTreeMap::new(),
                 thin_bytes: 10,
             },
@@ -1129,6 +1212,29 @@ mod tests {
         let stats = report(&service, Some(&l2));
         assert_eq!(stats["l2"]["attempts"], 1);
         assert_eq!(stats["l2"]["unsolved"], 1);
+    }
+
+    #[tokio::test]
+    async fn cached_target_snapshot_short_circuits_browser() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(StatusCode::OK, json!({"snapshot": "first", "refs": {}}));
+        l3.reply(StatusCode::OK, json!({"snapshot": "second", "refs": {}}));
+        let service = service(&origin, &l3, None, None);
+        let target = target(&format!("{origin}/page"));
+        let first = service
+            .render_target_cached("/render/t", &target, None)
+            .await;
+        let second = service
+            .render_target_cached("/render/t", &target, None)
+            .await;
+        let other = service
+            .render_target_cached("/render/t?fresh=1", &target, None)
+            .await;
+        assert_eq!(first.1["snapshot"], "first");
+        assert_eq!(second.1["snapshot"], "first");
+        assert_eq!(other.1["snapshot"], "second");
+        assert_eq!(l3.calls().len(), 2);
     }
 
     #[tokio::test]
