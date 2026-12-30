@@ -1,12 +1,12 @@
 # FastInk
 
-FastInk 是一个基于 Camoufox 修改的开源浏览器项目。
+FastInk 是 Obscura 轻量引擎 + 伪装内核的结合体：渲染由轻量的 Obscura 内核完成，配合伪装内核给每个会话生成随机且自洽的浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声等），两者直接组合，不做多引擎之间的分层调度或降级。
 
-Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox 设置 cgroup v2 内存上限。L1.5 的 JavaScript 转换使用 rquickjs（QuickJS），不是 veri。构建、配置和验收见 [rust/README.md](rust/README.md)。
+Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子进程设置 cgroup v2 内存上限。L4 Camoufox 回退层已弃用，默认关闭；需要时用 `--enable-l4` 显式开启（仍需 `--camoufox-executable`）。L1.5 的 JavaScript 转换使用 rquickjs（QuickJS），不是 veri。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
 ## 目前的实测性能
 
-统一口径（指标、样本数、并发档位、复现命令）见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)，Windows 与 Linux 都用同一个脚本 `rust/bench_render.py` 采集：每路由预热 1 次后串行采样（static 30 次、dynamic 20 次），并发档位 4×12、8×16，判定为 HTTP 200 且快照内容校验通过。跨平台对照时请连同 L3 引擎和 `browser.context_limit` 一起看。
+统一口径（指标、样本数、并发档位、复现命令）见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)，Windows 与 Linux 都用同一个脚本 `rust/bench_render.py` 采集：每路由预热 1 次后串行采样（static 30 次、dynamic 20 次），并发档位 4×12、8×16，判定为 HTTP 200 且快照内容校验通过。跨平台对照时请连同实际渲染引擎和 `browser.context_limit` 一起看。
 
 ### Linux 基线（2026-12-30 15:30 UTC，云电脑 x86_64 共享宿主机，L3=Obscura，`--base-url http://127.0.0.1:8793`）
 

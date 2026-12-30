@@ -604,6 +604,7 @@ INIT_SCRIPT = r"""
 
   /* ---- WebGL ---- */
   var glMeta = new WeakMap();
+  var glOverrides = null;
   var GL_CONSTANTS = {
     VENDOR: 0x1F00, RENDERER: 0x1F01, VERSION: 0x1F02, SHADING_LANGUAGE_VERSION: 0x8B8C,
     EXTENSIONS: 0x1F03, MAX_TEXTURE_SIZE: 0x0D33, MAX_VIEWPORT_DIMS: 0x0D3A,
@@ -622,7 +623,15 @@ INIT_SCRIPT = r"""
     FRAGMENT_SHADER: 0x8B30, VERTEX_SHADER: 0x8B31, COMPILE_STATUS: 0x8B81, LINK_STATUS: 0x8B82,
     VALIDATE_STATUS: 0x8B83, DELETE_STATUS: 0x8B80, ACTIVE_UNIFORMS: 0x8B86, ACTIVE_ATTRIBUTES: 0x8B89,
     HIGH_FLOAT: 0x8DF2, MEDIUM_FLOAT: 0x8DF1, LOW_FLOAT: 0x8DF0, HIGH_INT: 0x8DF5, MEDIUM_INT: 0x8DF4, LOW_INT: 0x8DF3,
-    FRAMEBUFFER_COMPLETE: 0x8CD5, NO_ERROR: 0, UNMASKED_VENDOR_WEBGL: 0x9245, UNMASKED_RENDERER_WEBGL: 0x9246
+    FRAMEBUFFER_COMPLETE: 0x8CD5, NO_ERROR: 0, UNMASKED_VENDOR_WEBGL: 0x9245, UNMASKED_RENDERER_WEBGL: 0x9246,
+    ARRAY_BUFFER: 0x8892, ELEMENT_ARRAY_BUFFER: 0x8893, BUFFER_SIZE: 0x8764, BUFFER_USAGE: 0x8765,
+    STATIC_DRAW: 0x88E4, DYNAMIC_DRAW: 0x88E8, STREAM_DRAW: 0x88E0,
+    TEXTURE_2D: 0x0DE1, TEXTURE_CUBE_MAP: 0x8513, TEXTURE0: 0x84C0, ACTIVE_TEXTURE: 0x84E0,
+    RGBA: 0x1908, UNSIGNED_BYTE: 0x1401, FLOAT: 0x1406, TRIANGLES: 0x0004, TRIANGLE_STRIP: 0x0005,
+    POINTS: 0x0000, LINES: 0x0001, COLOR_BUFFER_BIT: 0x4000, DEPTH_BUFFER_BIT: 0x0100, STENCIL_BUFFER_BIT: 0x0400,
+    FRAMEBUFFER: 0x8D40, RENDERBUFFER: 0x8D41, VERTEX_ATTRIB_ARRAY_ENABLED: 0x8622,
+    VERTEX_ATTRIB_ARRAY_SIZE: 0x8623, VERTEX_ATTRIB_ARRAY_TYPE: 0x8624, VERTEX_ATTRIB_ARRAY_NORMALIZED: 0x886A,
+    VERTEX_ATTRIB_ARRAY_STRIDE: 0x8624, VERTEX_ATTRIB_ARRAY_POINTER: 0x8645, CURRENT_PROGRAM: 0x8B8D
   };
   var GL_EXT_BASE = ['ANGLE_instanced_arrays', 'EXT_blend_minmax', 'EXT_clip_control', 'EXT_color_buffer_half_float',
     'EXT_depth_clamp', 'EXT_float_blend', 'EXT_frag_depth', 'EXT_shader_texture_lod',
@@ -641,6 +650,7 @@ INIT_SCRIPT = r"""
     }
     return out;
   }
+  function glNoop(name) { return mark(function () {}, name); }
   function glExtension(meta, name) {
     if (glSupported(meta).indexOf(name) === -1) return null;
     if (name === 'WEBGL_debug_renderer_info') {
@@ -651,20 +661,49 @@ INIT_SCRIPT = r"""
     }
     if (name === 'WEBGL_draw_buffers') {
       return { MAX_DRAW_BUFFERS_WEBGL: 0x8824, MAX_COLOR_ATTACHMENTS_WEBGL: 0x8CDF,
-        COLOR_ATTACHMENT0_WEBGL: 0x8CE0, DRAW_BUFFER0_WEBGL: 0x8825 };
+        COLOR_ATTACHMENT0_WEBGL: 0x8CE0, DRAW_BUFFER0_WEBGL: 0x8825,
+        drawBuffersWEBGL: glNoop('drawBuffersWEBGL') };
     }
     if (name === 'WEBGL_lose_context') {
       return {
-        loseContext: mark(function loseContext() {}, 'loseContext'),
-        restoreContext: mark(function restoreContext() {}, 'restoreContext'),
+        loseContext: glNoop('loseContext'),
+        restoreContext: glNoop('restoreContext'),
       };
+    }
+    if (name === 'ANGLE_instanced_arrays') {
+      return {
+        VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE: 0x88FE,
+        drawArraysInstancedANGLE: glNoop('drawArraysInstancedANGLE'),
+        drawElementsInstancedANGLE: glNoop('drawElementsInstancedANGLE'),
+        vertexAttribDivisorANGLE: glNoop('vertexAttribDivisorANGLE'),
+      };
+    }
+    if (name === 'OES_vertex_array_object') {
+      return {
+        VERTEX_ARRAY_BINDING_OES: 0x85B5,
+        createVertexArrayOES: mark(function createVertexArrayOES() { return { __glVertexArray: true }; }, 'createVertexArrayOES'),
+        bindVertexArrayOES: glNoop('bindVertexArrayOES'),
+        deleteVertexArrayOES: glNoop('deleteVertexArrayOES'),
+        isVertexArrayOES: mark(function isVertexArrayOES() { return false; }, 'isVertexArrayOES'),
+      };
+    }
+    if (name === 'WEBGL_multi_draw') {
+      return {
+        multiDrawArraysWEBGL: glNoop('multiDrawArraysWEBGL'),
+        multiDrawElementsWEBGL: glNoop('multiDrawElementsWEBGL'),
+      };
+    }
+    if (name === 'KHR_parallel_shader_compile') {
+      return { COMPLETION_STATUS_KHR: 0x91B1 };
     }
     return {};
   }
   function glParameter(meta, pname) {
     switch (pname >>> 0) {
-      case 0x1F00: case 0x9245: return I.webgl.vendor;
-      case 0x1F01: case 0x9246: return I.webgl.renderer;
+      case 0x1F00: return 'WebKit';
+      case 0x1F01: return 'WebKit WebGL';
+      case 0x9245: return I.webgl.vendor;
+      case 0x9246: return I.webgl.renderer;
       case 0x1F02: case 0x7938: return meta.version;
       case 0x8B8C: case 0x35724: return meta.slVersion;
       case 0x1F03: return glSupported(meta).slice();
@@ -779,12 +818,6 @@ INIT_SCRIPT = r"""
       createProgram: function () { return { __glProgram: true, linked: false }; },
       linkProgram: function (program) { if (program) program.linked = true; },
       validateProgram: function () {},
-      getProgramParameter: function (program, pname) {
-        pname = pname >>> 0;
-        if (pname === 0x8B82 || pname === 0x8B83) return true;
-        if (pname === 0x8B80) return false;
-        return 0;
-      },
       getProgramInfoLog: function () { return ''; },
       getAttachedShaders: function () { return []; },
       useProgram: function () {}, deleteProgram: function () {},
@@ -810,7 +843,8 @@ INIT_SCRIPT = r"""
       depthRange: function () {}, colorMask: function () {}, cullFace: function () {}, frontFace: function () {},
       lineWidth: function () {}, polygonOffset: function () {}, stencilFunc: function () {},
       stencilMask: function () {}, stencilOp: function () {}, finish: function () {}, flush: function () {},
-      getUniformLocation: function () { return null; }, getAttribLocation: function () { return -1; },
+      getUniformLocation: function (program, name) { return { __glUniform: true, name: String(name) }; },
+      getAttribLocation: function () { return 0; },
       createSampler: function () { return {}; }, bindSampler: function () {}, deleteSampler: function () {},
       drawArrays: function () {}, drawElements: function () {}, drawArraysInstanced: function () {},
       drawElementsInstanced: function () {}, vertexAttribPointer: function () {},
@@ -820,10 +854,50 @@ INIT_SCRIPT = r"""
       uniform2fv: function () {}, uniform3fv: function () {}, uniform4fv: function () {},
       uniformMatrix4fv: function () {},
       readPixels: function (x, y, w, h, format, type, pixels) {
-        if (pixels && pixels.length) for (var i = 0; i < pixels.length; i++) pixels[i] = 0;
+        if (!pixels || !pixels.length) return;
+        var seed = (I.canvas_seed || 1) ^ 0x5F356495;
+        var width = Math.max(1, w | 0);
+        for (var i = 0; i + 3 < pixels.length; i += 4) {
+          var px = i >> 2;
+          var cx = (x | 0) + (px % width);
+          var cy = (y | 0) + Math.floor(px / width);
+          pixels[i] = Math.floor(hashUnit(seed, cx, cy, 0) * 256) & 255;
+          pixels[i + 1] = Math.floor(hashUnit(seed, cx, cy, 1) * 256) & 255;
+          pixels[i + 2] = Math.floor(hashUnit(seed, cx, cy, 2) * 256) & 255;
+          pixels[i + 3] = 255;
+        }
       },
-      getBufferParameter: function () { return null; },
+      getBufferParameter: function (target, pname) {
+        pname = pname >>> 0;
+        if (pname === 0x8764) return 0;
+        return null;
+      },
+      getVertexAttrib: function (index, pname) {
+        pname = pname >>> 0;
+        if (pname === 0x8622) return true;
+        if (pname === 0x8626) return 4;
+        if (pname === 0x886A) return 0;
+        return null;
+      },
+      getTexParameter: function () { return null; },
+      getRenderbufferParameter: function () { return null; },
+      getFramebufferAttachmentParameter: function () { return null; },
+      getQuery: function () { return null; },
+      createQuery: function () { return { __glQuery: true }; },
+      deleteQuery: function () {},
+      beginQuery: function () {}, endQuery: function () {},
+      getActiveAttrib: function () { return null; },
+      getActiveUniform: function () { return null; },
+      getUniform: function () { return null; },
+      getUniformBlockIndex: function () { return 0; },
+      getProgramParameter: function (program, pname) {
+        pname = pname >>> 0;
+        if (pname === 0x8B82 || pname === 0x8B83) return true;
+        if (pname === 0x8B80) return false;
+        return 0;
+      },
     };
+    if (!glOverrides) glOverrides = overrides;
     Object.keys(overrides).forEach(function (name) {
       var hasNative = typeof proto[name] === 'function';
       if (hasNative && name !== 'getParameter' && name !== 'getSupportedExtensions' &&
@@ -844,6 +918,21 @@ INIT_SCRIPT = r"""
       slVersion: is2 ? I.webgl.shading_language_version2 : I.webgl.shading_language_version,
     };
     glMeta.set(ctx, meta);
+    if (glOverrides) {
+      Object.keys(glOverrides).forEach(function (name) {
+        try {
+          Object.defineProperty(ctx, name, {
+            value: mark(glOverrides[name], name), configurable: true, writable: true,
+          });
+        } catch (e) {}
+      });
+    }
+    try {
+      Object.defineProperty(ctx, Symbol.toStringTag, {
+        value: is2 ? 'WebGL2RenderingContext' : 'WebGLRenderingContext',
+        configurable: true,
+      });
+    } catch (e) {}
     var props = {
       canvas: function () { return canvas; },
       drawingBufferWidth: function () { return Math.max(1, canvas.width || 300); },
@@ -870,6 +959,11 @@ INIT_SCRIPT = r"""
       var isGL = kind === 'webgl' || kind === 'experimental-webgl' || kind === 'webgl2';
       var result = null;
       try { result = origGetContext.apply(this, arguments); } catch (e) {}
+      if (result && isGL) {
+        try {
+          if (typeof result.isContextLost === 'function' && result.isContextLost()) result = null;
+        } catch (e) {}
+      }
       if (result || !isGL) return result;
       var key = kind === 'webgl2' ? 'webgl2' : 'webgl';
       var store = canvasContexts.get(this);

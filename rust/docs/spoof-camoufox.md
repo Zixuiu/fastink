@@ -21,7 +21,7 @@ Camoufox 的伪装分三层：Python 侧生成配置（`CAMOU_CONFIG`）、启�
 
 | 伪装项 | Camoufox 做法 | 源码位置 | Obscura 0.3.0 现状 | FastInk 这一层能否照做 |
 | --- | --- | --- | --- | --- |
-| 每上下文随机身份 | `generate_context_fingerprint` 用 fpgen/preset 生成 UA、platform、hardwareConcurrency、screen；`identity_salt` 固定种子 | `camoucat/fingerprints.py`（`generate_context_fingerprint`、`from_preset`、`from_fpgen`） | `profiles.rs` 8 个 Chrome UA，默认固定 profile 0，`OBSCURA_ROTATE_PROFILE=1` 才轮换；`__obscura_*` 指纹池按进程种子（`op_fingerprint_seed`，未设 `OBSCURA_FINGERPRINT_SEED` 时每个浏览器进程抽一次），同一 context 刷新不变、新会话换一份 | 可以：每 context 随机一份身份，跨页稳定 |
+| 每上下文随机身份 | `generate_context_fingerprint` 用 fpgen/preset 生成 UA、platform、hardwareConcurrency、screen；`identity_salt` 固定种子 | `camoucat/fingerprints.py`（`generate_context_fingerprint`、`from_preset`、`from_fpgen`） | `profiles.rs` 8 个 Chrome UA，默认固定 profile 0，`OBSCURA_ROTATE_PROFILE=1` 才轮换；`__obscura_*` 指纹池按 context 种子（每个 browser context 抽一次，未设 `OBSCURA_FINGERPRINT_SEED` 时同进程不同 context 也互不相同），同一 context 刷新不变、新 context 换一份 | 可以：每 context 随机一份身份，跨页稳定 |
 | UA / platform / Client Hints | `navigator.userAgent`、`navigator.platform`、`navigator.oscpu`、`navigator.appVersion`；`fpgen.yml` 映射 | `camoucat/fpgen.yml`、`_build_init_script`、`launcher/fingerprints.py` | 已有：stealth 下 UA/平台/UA-CH brands 自洽（`bootstrap.js` `_uaBrands`） | 可以：覆盖 UA/platform/UA-CH 高熵值 |
 | 屏幕 / 窗口 | `screen.width/height/availWidth/availHeight/colorDepth`、`window.outerWidth/outerHeight/screenX/screenY`（不映射 inner/DPR） | `fpgen.yml`、`fingerprints.py` | 有屏幕池（8 个尺寸，按种子取）；窗口尺寸跟 Playwright viewport | 可以：按身份覆盖 screen 与 window，并与 viewport 对齐 |
 | 时区 | `timezone` 配置 + `setTimezone`（C++，同时影响 Intl 与 Date）；geoip 或显式传入 | `fingerprints.py`、`bootstrap.js` 注释 | **没有**：内置只读宿主 TZ（默认 Europe/Berlin/Asia/Shanghai 之类），CDP `Emulation.setTimezoneOverride` 未实现（`emulation.rs` 落到 `_ => Ok({})`） | 可以：init script 改 `Intl.DateTimeFormat`、`Date.getTimezoneOffset/toString/toTimeString` |
@@ -87,7 +87,7 @@ Camoufox 列未验证：本机 Camoucat 159 浏览器在 Playwright 1.49 下启�
 
 ## 差距 / 未做
 
-- **WebGL**：Obscura Windows 标准构建没有 WebGL 上下文，伪装层没法补；需要 Linux `native-webgl` 预览构建或内核补。
+- **WebGL**：标准构建没有原生 WebGL 上下文；伪装层现在会自己建假 WebGL 上下文并补齐 `WebKit`/`WebKit WebGL` 外观、扩展方法、`toStringTag` 和按 seed 的 `readPixels` 噪声（见 `rust/docs/webgl-software-rendering.md`）。真实 SwiftShader 渲染走 Linux `native-webgl` 预览构建 + 运行时；在本机实测上下文/参数/着色器可用，但绘制与回读会触发 SwiftShader 段错误。
 - **Obscura 内核内伪装**：本机缺 MSVC（`v8` crate 的 Windows 预编译只针对 `x86_64-pc-windows-msvc`），无法在本机编译 Obscura；临时编译机上 apt 安装与回传通道不稳定，尚未完成内核补丁的编译验证。拟在 Obscura 内核里补的项：`Emulation.setTimezoneOverride` / `setLocaleOverride` 落到 `Date` 与请求头、`Screen`/窗口与 `hardwareConcurrency` 的每 context 种子、canvas 像素噪声、语音/媒体设备列表（`crates/obscura-js/js/bootstrap.js` 与 `crates/obscura-cdp/src/domains/emulation.rs`）。
 - **Camoufox 对照列**：未验证（见上）。
 - 字体表同时约束 `document.fonts.check`、canvas `measureText` 与 JS 可读的 DOM 宽度（F3/F4，2026-12-30）：`measureText` 按字体系数与逐字符前进宽度直接算，不再乘宿主字宽；单行文本元素的 `offsetWidth`/`clientWidth`/`scrollWidth`、`getBoundingClientRect`/`getClientRects`、`Range` 同组方法用同一模型返回（含内边距与边框），非身份字体按通用兜底族算。页面实际绘制字形仍由宿主字体渲染，不在引擎内替换。

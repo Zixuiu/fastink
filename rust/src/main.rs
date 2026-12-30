@@ -65,6 +65,9 @@ struct Args {
     obscura_executable: Option<PathBuf>,
     #[arg(long, global = true)]
     camoufox_executable: Option<PathBuf>,
+    /// Enable the L4 Camoufox fallback tier (off by default; Camoufox is deprecated).
+    #[arg(long, global = true)]
+    enable_l4: bool,
     #[arg(long, global = true)]
     worker_script: Option<PathBuf>,
     /// Start the L3 Obscura server with its stealth feature enabled.
@@ -73,6 +76,7 @@ struct Args {
     /// Per-context fingerprint spoofing for the L3 engine.
     #[arg(long, value_enum, default_value = "none", global = true)]
     spoof: Spoof,
+    /// L0 result cache TTL in seconds; 0 disables the L0 cache.
     #[arg(long, default_value_t = 30)]
     cache_ttl_seconds: u64,
     #[arg(long, default_value_t = 200)]
@@ -109,6 +113,9 @@ struct Args {
     /// Restart the L4 browser process after this many seconds (0 disables).
     #[arg(long, default_value_t = 300, global = true)]
     l4_restart_seconds: u64,
+    /// Skip warming the L3 and L4 browsers when the HTTP service starts.
+    #[arg(long, global = true)]
+    no_prewarm: bool,
     /// cfsolve `challenge` binary used by L2.
     #[arg(long, global = true)]
     cfsolve_bin: Option<PathBuf>,
@@ -152,10 +159,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if matches!(engine, Engine::Obscura) && obscura_executable.is_none() {
         return Err("--engine obscura requires Obscura in PATH or --obscura-executable".into());
     }
-    let camoufox_executable = match (engine, args.camoufox_executable) {
-        (_, Some(path)) if executable(&path) => Some(path.canonicalize()?),
-        (Engine::Obscura | Engine::Chromium, None) => None,
-        _ => return Err("--camoufox-executable must point to an installed browser".into()),
+    let l4_enabled = matches!(engine, Engine::Camoufox) || args.enable_l4;
+    let camoufox_executable = match (l4_enabled, args.camoufox_executable) {
+        (false, Some(_)) => {
+            eprintln!("L4 is disabled by default; ignoring --camoufox-executable (pass --enable-l4 to enable L4)");
+            None
+        }
+        (false, None) => None,
+        (true, Some(path)) if executable(&path) => Some(path.canonicalize()?),
+        (true, _) => {
+            return Err("--enable-l4 requires --camoufox-executable pointing to an installed browser".into())
+        }
     };
     let baseline = match engine {
         Engine::Obscura | Engine::Chromium => CHROMIUM_BASELINE,
@@ -300,11 +314,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ));
     let fixture_router = Router::new().fallback(fixtures::serve).with_state(fixtures);
     let fixture_server = tokio::spawn(async move { axum::serve(site, fixture_router).await });
-    if service.l4_configured() {
-        let warm = Arc::clone(&service);
-        tokio::spawn(async move { warm.warmup().await; });
-    }
-
     let result = match args.action {
         Some(Action::Record { target: Some(name) }) => {
             if let Some(target) = service.targets.get(&name) {
@@ -343,7 +352,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 Err("Replay differs from the reference".into())
             }
         }
-        None => web_server(args.port, Arc::clone(&service)).await,
+        None => {
+            if !args.no_prewarm {
+                let warm = Arc::clone(&service);
+                tokio::spawn(async move { warm.warmup().await; });
+            }
+            web_server(args.port, Arc::clone(&service)).await
+        }
     };
     service.shutdown().await;
     fixture_server.abort();
