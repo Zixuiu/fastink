@@ -21,6 +21,19 @@ Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox �
 
 `/stats` 增量：requests +108、l0_cache +58、l1_http +1、l3_engine +49、l4_camoufox +0、failed +0；`avg_rss_mb` 190.6、`peak_rss_mb` 239.7、`browser.launches` 2、`context_limit` 1。
 
+### Obscura 内核轻量化（2026-12-30 22:05 UTC，云电脑 x86_64，load ~364/160 核，CPU 时间口径）
+
+单次冷启动 `obscura fetch --quiet --eval <canvas/font/voice 探针> data:text/html,...`，交替采样 12 次（剔除宿主机排队噪声后看进程 CPU 时间与峰值 RSS）：
+
+| 变体 | CPU p50 | 峰值 RSS p50 / max | 二进制大小 |
+| --- | --- | --- | --- |
+| 基线 release（`/root/obscura-base`） | 133.8 ms | 44.5 / 48.9 MB | 131.6 MiB |
+| release-dist（`opt-level=s` + `lto=fat` + `strip`） | 140.0 ms | 45.1 / 47.8 MB | 82.0 MiB（-37.7%） |
+| release-dist + `--v8-flags="--max-old-space-size=1024 --max-semi-space-size=1 --optimize-for-size"` | 140.5 ms | 42.7 / 45.2 MB | 82.0 MiB |
+
+- V8 内存参数把峰值 RSS 再降 5.3%（对比同二进制默认），启动 CPU 时间基本不变；`--jitless` 可再降到约 35 MB，但会拖慢页面 JS，未采用。`browser_runtime.py` 启动 Obscura 时默认带上上述 `--v8-flags`。
+- 上一轮（CAPY-144）同机测得默认峰值 52–55 MB、加参数 48.2 MB（-13%）；本次 release-dist 二进制体积从 131.6 MiB 降到 82.0 MiB，加参数后峰值 RSS 42.7 MB。
+
 ### Windows 基线（2026-12-30 15:33 UTC，本机 x86_64，release 二进制，L3=Chromium，`--engine chromium --rss-mib 2048`）
 
 | 路由 | 模式 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |
