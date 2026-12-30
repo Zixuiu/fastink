@@ -34,6 +34,11 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 - V8 内存参数把峰值 RSS 再降 5.3%（对比同二进制默认），启动 CPU 时间基本不变；`--jitless` 可再降到约 35 MB，但会拖慢页面 JS，未采用。`browser_runtime.py` 启动 Obscura 时默认带上上述 `--v8-flags`。
 - 上一轮（CAPY-144）同机测得默认峰值 52–55 MB、加参数 48.2 MB（-13%）；本次 release-dist 二进制体积从 131.6 MiB 降到 82.0 MiB，加参数后峰值 RSS 42.7 MB。
 
+### 同进程多 context 并行（2026-12-30 23:23 UTC，云电脑 x86_64，4 vCPU，L3=Obscura）
+
+- 单条 CDP 连接上的多个 context 不会并行：Obscura 每条 CDP 连接独占一个渲染线程与 V8 isolate。改为同一个 Obscura 进程内每个并发槽位开一条 CDP 连接（`--max-connections N`，仍是单个浏览器进程）后，`/render/dynamic` 并发 4 吞吐 1.18 → 2.08 rps（p50 2968.9 → 1549.1 ms），并发 8 吞吐 1.09 → 3.42 rps（p50 6247.8 → 1950.7 ms）；串行 p50 在宿主机波动范围内，avg RSS 218.9 → 241.1 MB、peak RSS 253.3 → 299.8 MB。
+- 机制、直接对比和复现命令见 [rust/docs/multi-context-concurrency.md](rust/docs/multi-context-concurrency.md)。
+
 ### Windows 基线（2026-12-30 15:33 UTC，本机 x86_64，release 二进制，L3=Chromium，`--engine chromium --rss-mib 2048`）
 
 | 路由 | 模式 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |

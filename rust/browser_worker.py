@@ -806,9 +806,10 @@ async def handle(runtime, origin, reference, pool, request):
     target = request["target"]
     try:
         if target["kind"] == "warmup":
-            await asyncio.wait_for(runtime.warm(), 40)
             if pool is not None:
                 await asyncio.wait_for(pool.warm(), 40)
+            else:
+                await asyncio.wait_for(runtime.warm(), 40)
             send({
                 "id": request["id"],
                 "status": 200,
