@@ -655,21 +655,119 @@ INIT_SCRIPT = r"""
   }
 
   /* ---- fonts ---- */
+  var GENERIC_FONT_FAMILIES = {
+    'serif': 1, 'sans-serif': 1, 'monospace': 1, 'cursive': 1, 'fantasy': 1,
+    'system-ui': 1, 'ui-serif': 1, 'ui-sans-serif': 1, 'ui-monospace': 1,
+    'ui-rounded': 1, 'emoji': 1, 'math': 1, 'fangsong': 1,
+    '-apple-system': 1, 'blinkmacsystemfont': 1
+  };
   var fontSet = {};
-  for (var fi = 0; fi < I.fonts.length; fi++) fontSet[I.fonts[fi].toLowerCase()] = true;
+  var fontScale = {};
+  function fontMetricScale(name) {
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < name.length; i++) {
+      h ^= name.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    var step = h % 37;
+    if (step === 14) step = 15;
+    return 0.86 + step / 100;
+  }
+  for (var fi = 0; fi < I.fonts.length; fi++) {
+    var fontName = String(I.fonts[fi]);
+    var fontKey = fontName.toLowerCase();
+    fontSet[fontKey] = true;
+    fontScale[fontKey] = fontMetricScale(fontName);
+  }
+  function splitFontSpec(spec) {
+    var text = String(spec || '').trim();
+    var match = text.match(/^(.*?\d+(?:\.\d+)?(?:px|pt|em|rem|%|ex|ch|cm|mm|in|pc|q)(?:\s*\/\s*\S+)?\s+)(.+)$/i);
+    if (!match) return null;
+    var parts = match[2].split(',');
+    var families = [];
+    for (var i = 0; i < parts.length; i++) {
+      var family = parts[i].trim().replace(/^['"]|['"]$/g, '').trim();
+      if (family) families.push(family);
+    }
+    if (!families.length) return null;
+    return { prefix: match[1], families: families };
+  }
   function familyFromSpec(spec) {
+    var parsed = splitFontSpec(spec);
+    if (parsed) return parsed.families[0];
     var text = String(spec || '').trim();
     var match = text.match(/(?:^|\s)\d+(?:\.\d+)?(?:px|pt|em|rem|%)(?:\/\S+)?\s+(.+)$/);
     if (match) text = match[1];
     text = text.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
     return text;
   }
+  function scaleTextMetrics(metrics, factor) {
+    if (!metrics) return metrics;
+    var out = {};
+    var keys = ['width', 'actualBoundingBoxLeft', 'actualBoundingBoxRight', 'actualBoundingBoxAscent', 'actualBoundingBoxDescent', 'fontBoundingBoxAscent', 'fontBoundingBoxDescent', 'emHeightAscent', 'emHeightDescent', 'hangingBaseline', 'alphabeticBaseline', 'ideographicBaseline'];
+    for (var i = 0; i < keys.length; i++) {
+      try { if (typeof metrics[keys[i]] === 'number') out[keys[i]] = metrics[keys[i]] * factor; } catch (e) {}
+    }
+    try { if (typeof metrics.width === 'number') out.width = metrics.width * factor; } catch (e) {}
+    return out;
+  }
+  function patchMeasureText(proto) {
+    if (!proto || typeof proto.measureText !== 'function') return;
+    var originalMeasure = proto.measureText;
+    if (originalMeasure.__fastinkFontSpoof) return;
+    var measure = mark(function measureText(text) {
+      var spec = null;
+      try { spec = this.font; } catch (e) {}
+      var parsed = spec ? splitFontSpec(spec) : null;
+      if (!parsed) return originalMeasure.call(this, text);
+      var primary = parsed.families[0];
+      var key = primary.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(fontSet, key)) {
+        return scaleTextMetrics(originalMeasure.call(this, text), fontScale[key]);
+      }
+      if (GENERIC_FONT_FAMILIES[key]) return originalMeasure.call(this, text);
+      var fallback = null;
+      for (var i = 1; i < parsed.families.length; i++) {
+        if (GENERIC_FONT_FAMILIES[parsed.families[i].toLowerCase()]) { fallback = parsed.families[i]; break; }
+      }
+      var previous = spec;
+      try {
+        this.font = parsed.prefix + (fallback || 'sans-serif');
+        return originalMeasure.call(this, text);
+      } catch (e) {
+        return originalMeasure.call(this, text);
+      } finally {
+        try { this.font = previous; } catch (e) {}
+      }
+    }, 'measureText');
+    try { Object.defineProperty(measure, '__fastinkFontSpoof', { value: true }); } catch (e) {}
+    try { Object.defineProperty(proto, 'measureText', { value: measure, configurable: true, writable: true }); } catch (e) {}
+  }
+  function patchCanvasMeasureText() {
+    var patched = false;
+    try {
+      var canvas = g.document && g.document.createElement ? g.document.createElement('canvas') : null;
+      var context = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      var owner = context ? protoOwner(context, 'measureText') : null;
+      if (owner && owner !== Object.prototype) {
+        patchMeasureText(owner);
+        patched = true;
+      }
+    } catch (e) {}
+    if (!patched && g.CanvasRenderingContext2D && g.CanvasRenderingContext2D.prototype) {
+      patchMeasureText(g.CanvasRenderingContext2D.prototype);
+    }
+    if (g.OffscreenCanvasRenderingContext2D && g.OffscreenCanvasRenderingContext2D.prototype) {
+      patchMeasureText(g.OffscreenCanvasRenderingContext2D.prototype);
+    }
+  }
+  patchCanvasMeasureText();
   if (g.FontFaceSet && g.FontFaceSet.prototype.check) {
     var checkFont = mark(function check(font, text) {
       try {
-        var family = familyFromSpec(font);
-        if (family.toLowerCase() in fontSet) return true;
-        return false;
+        var family = familyFromSpec(font).toLowerCase();
+        if (!family || GENERIC_FONT_FAMILIES[family]) return true;
+        return family in fontSet;
       } catch (e) { return true; }
     }, 'check');
     try { Object.defineProperty(g.FontFaceSet.prototype, 'check', { value: checkFont, configurable: true, writable: true }); } catch (e) {}
