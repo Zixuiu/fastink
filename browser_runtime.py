@@ -17,14 +17,20 @@ class ObscuraServer:
         self.directory = directory
 
     @classmethod
-    async def launch(cls, executable):
+    async def launch(cls, executable, *, stealth=False):
         directory = TemporaryDirectory(prefix="fastink-obscura-")
         ready = Path(directory.name, "ready.json")
+        arguments = [
+            executable, "serve", "--host", "127.0.0.1", "--port", "0",
+            "--max-connections", "1", "--ready-file", str(ready),
+            "--storage-dir", str(ready.with_name("storage")), "--quiet",
+            "--allow-private-network",
+        ]
+        if stealth:
+            arguments.insert(2, "--stealth")
         try:
             process = await asyncio.create_subprocess_exec(
-                executable, "serve", "--host", "127.0.0.1", "--port", "0",
-                "--max-connections", "1", "--ready-file", str(ready),
-                "--storage-dir", str(ready.with_name("storage")), "--quiet",
+                *arguments,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
@@ -58,11 +64,12 @@ class ObscuraServer:
                         self.process.kill()
                     await self.process.wait()
         finally:
-            self.directory.cleanup()
+            with suppress(Exception):
+                self.directory.cleanup()
 
 
 class LaunchedBrowser:
-    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False):
+    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False, spoof=None):
         self.driver = driver
         self.browser = browser
         self.process = process
@@ -70,11 +77,20 @@ class LaunchedBrowser:
         self.context_limit = context_limit
         self.obscura = obscura
         self.camoucat = camoucat
+        self.spoof = spoof
 
     async def new_context(self, **kwargs):
         if self.camoucat:
             from camoufox.async_api import AsyncNewContext
             return await AsyncNewContext(self.browser, os="linux", **kwargs)
+        if self.spoof == "camoufox":
+            import camoufox_spoof
+            identity = camoufox_spoof.generate_identity()
+            options = camoufox_spoof.context_options(identity)
+            options.update(kwargs)
+            context = await self.browser.new_context(**options)
+            await context.add_init_script(camoufox_spoof.init_script(identity))
+            return context
         return await self.browser.new_context(**kwargs)
 
     async def close(self):
@@ -109,7 +125,7 @@ class LaunchedBrowser:
         return total
 
 
-async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=None):
+async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=None, obscura_stealth=False, spoof=None):
     # The demo owns its Python process. Identify the driver without using
     # Playwright internals or counting browser processes outside this driver.
     process = psutil.Process()
@@ -120,7 +136,7 @@ async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=
         children = set(process.children()) - existing
         driver_process = children.pop() if len(children) == 1 else None
         if obscura_executable is not None:
-            obscura, endpoint = await ObscuraServer.launch(obscura_executable)
+            obscura, endpoint = await ObscuraServer.launch(obscura_executable, stealth=obscura_stealth)
             browser = await driver.chromium.connect_over_cdp(endpoint, timeout=5_000)
         elif camoufox_executable is not None:
             camoucat = None
@@ -165,6 +181,7 @@ async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=
             context_limit=1 if camoufox_executable is not None else None,
             obscura=obscura,
             camoucat=bool(camoufox_executable) and camoucat,
+            spoof=spoof if obscura_executable is not None else None,
         )
     except BaseException:
         try:
