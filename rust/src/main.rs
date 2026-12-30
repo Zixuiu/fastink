@@ -73,6 +73,7 @@ struct Args {
     /// Per-context fingerprint spoofing for the L3 engine.
     #[arg(long, value_enum, default_value = "none", global = true)]
     spoof: Spoof,
+    /// L0 result cache TTL in seconds; 0 disables the L0 cache.
     #[arg(long, default_value_t = 30)]
     cache_ttl_seconds: u64,
     #[arg(long, default_value_t = 200)]

@@ -83,6 +83,33 @@ fn cache_key(url: &str, headers: Option<&HeaderMap>) -> CacheKey {
     CacheKey::new(url, accept, accept_language)
 }
 
+fn bypass_cache(headers: Option<&HeaderMap>) -> bool {
+    let Some(headers) = headers else {
+        return false;
+    };
+    let no_cache = headers
+        .get(header::CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(',').any(|token| {
+                token.trim().eq_ignore_ascii_case("no-cache")
+                    || token.trim().eq_ignore_ascii_case("no-store")
+            })
+        });
+    let pragma = headers
+        .get(header::PRAGMA)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("no-cache"));
+    no_cache || pragma
+}
+
+fn entry_for(target: &Target, output: Value, validators: Validators) -> Entry {
+    match target.ttl_seconds {
+        Some(ttl) => Entry::with_ttl(output, validators, Duration::from_secs(ttl)),
+        None => Entry::new(output, validators),
+    }
+}
+
 enum Probe {
     /// The HTTP tiers produced the final reply.
     Reply(Reply),
@@ -197,23 +224,35 @@ impl Service {
 
     async fn render_target(&self, target: &Target, headers: Option<&HeaderMap>) -> Reply {
         let key = cache_key(target.url.as_str(), headers);
-        if let Some(output) = self.cache.fresh(&key).await {
-            self.stats.count(Event::Cache);
-            return (StatusCode::OK, output);
+        let refresh = bypass_cache(headers);
+        if !refresh {
+            if let Some(output) = self.cache.fresh(&key).await {
+                self.stats.count(Event::Cache);
+                return (StatusCode::OK, output);
+            }
         }
         let _flight = self.flight.acquire(key.clone()).await;
-        if let Some(output) = self.cache.fresh(&key).await {
-            self.stats.count(Event::Cache);
-            return (StatusCode::OK, output);
+        if !refresh {
+            if let Some(output) = self.cache.fresh(&key).await {
+                self.stats.count(Event::Cache);
+                return (StatusCode::OK, output);
+            }
         }
         match self.probe_http(target, &key).await {
-            Probe::Reply(reply) => reply,
+            Probe::Reply(reply) => {
+                if refresh && reply.0 != StatusCode::OK {
+                    self.cache.remove(&key).await;
+                }
+                reply
+            }
             Probe::Browser { token, l2_tried } => {
                 let reply = self.render_browser(target, token, l2_tried).await;
                 if reply.0 == StatusCode::OK {
-                    self.cache
-                        .insert(key, Entry::new(reply.1.clone(), Validators::default()))
-                        .await;
+                    let entry =
+                        entry_for(target, reply.1.clone(), Validators::default());
+                    self.cache.insert(key, entry).await;
+                } else if refresh {
+                    self.cache.remove(&key).await;
                 }
                 reply
             }
@@ -345,7 +384,8 @@ impl Service {
                                 self.cache
                                     .insert(
                                         key.clone(),
-                                        Entry::new(
+                                        entry_for(
+                                            target,
                                             sample.output.clone(),
                                             reply.validators.clone(),
                                         ),
@@ -367,7 +407,8 @@ impl Service {
                                         self.cache
                                             .insert(
                                                 key.clone(),
-                                                Entry::new(
+                                                entry_for(
+                                                    target,
                                                     output.clone(),
                                                     reply.validators.clone(),
                                                 ),
@@ -496,51 +537,50 @@ impl Service {
     }
 
     async fn resolve(&self, fixture: &str, headers: Option<&HeaderMap>) -> Reply {
-        if fixture == "static" {
-            let url = format!("{}/{}", self.origin, fixture);
-            let key = cache_key(&url, headers);
+        let url = format!("{}/{}", self.origin, fixture);
+        let key = cache_key(&url, headers);
+        let refresh = bypass_cache(headers);
+        if !refresh {
             if let Some(output) = self.cache.fresh(&key).await {
                 self.stats.count(Event::Cache);
                 return (StatusCode::OK, output);
             }
-            let _flight = self.flight.acquire(key.clone()).await;
+        }
+        let _flight = self.flight.acquire(key.clone()).await;
+        if !refresh {
             if let Some(output) = self.cache.fresh(&key).await {
                 self.stats.count(Event::Cache);
                 return (StatusCode::OK, output);
             }
-            let validators = self.cache.validators(&key).await;
-            match self.http(fixture, validators.as_ref()).await {
-                HttpResult::Output(output, validators) => {
-                    self.stats.count(Event::Http);
-                    self.cache
-                        .insert(key, Entry::new(output.clone(), validators))
-                        .await;
-                    return (StatusCode::OK, output);
-                }
-                HttpResult::NotModified(validators) => {
-                    if let Some(output) = self.cache.revalidate(&key, validators).await {
-                        self.stats.count(Event::Revalidated);
-                        return (StatusCode::OK, output);
-                    }
-                    return (StatusCode::BAD_GATEWAY, json!({"error": "ValueError"}));
-                }
-                HttpResult::Error(error) => {
-                    self.cache.remove(&key).await;
-                    return error;
-                }
-                HttpResult::Fallback => self.cache.remove(&key).await,
-            }
+        }
+        let validators = if fixture == "static" {
+            self.cache.validators(&key).await
         } else {
-            match self.http(fixture, None).await {
-                HttpResult::Output(output, _) => {
-                    self.stats.count(Event::Http);
+            None
+        };
+        match self.http(fixture, validators.as_ref()).await {
+            HttpResult::Output(output, validators) => {
+                self.stats.count(Event::Http);
+                self.cache
+                    .insert(key, Entry::new(output.clone(), validators))
+                    .await;
+                return (StatusCode::OK, output);
+            }
+            HttpResult::NotModified(validators) => {
+                if let Some(output) = self.cache.revalidate(&key, validators).await {
+                    self.stats.count(Event::Revalidated);
                     return (StatusCode::OK, output);
                 }
-                HttpResult::NotModified(_) => {
-                    return (StatusCode::BAD_GATEWAY, json!({"error": "ValueError"}));
+                return (StatusCode::BAD_GATEWAY, json!({"error": "ValueError"}));
+            }
+            HttpResult::Error(error) => {
+                self.cache.remove(&key).await;
+                return error;
+            }
+            HttpResult::Fallback => {
+                if fixture == "static" {
+                    self.cache.remove(&key).await;
                 }
-                HttpResult::Error(error) => return error,
-                HttpResult::Fallback => {}
             }
         }
 
@@ -561,6 +601,14 @@ impl Service {
         }
         if result.0 == StatusCode::OK {
             self.stats.count(Event::BrowserHit);
+            self.cache
+                .insert(
+                    key,
+                    Entry::new(result.1.clone(), Validators::default()),
+                )
+                .await;
+        } else if refresh {
+            self.cache.remove(&key).await;
         }
         result
     }
@@ -623,6 +671,21 @@ pub async fn serve(
     method: Method,
     headers: HeaderMap,
 ) -> Response {
+    if method == Method::POST && uri.path() == "/cache/invalidate" {
+        let target = uri.query().and_then(|query| {
+            query.split('&').find_map(|pair| {
+                let (name, value) = pair.split_once('=')?;
+                (name == "url").then(|| percent_decode(value))
+            })
+        });
+        let invalidated = service.cache.invalidate(target.as_deref()).await;
+        return (
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({"invalidated": invalidated})),
+        )
+            .into_response();
+    }
     if method != Method::GET {
         return StatusCode::NOT_IMPLEMENTED.into_response();
     }
@@ -631,16 +694,19 @@ pub async fn serve(
         .map_or(uri.path(), |value| value.as_str());
     let (status, body) = match path {
         "/api/health" => (StatusCode::OK, json!({"ok": true})),
-        "/stats" => (
-            StatusCode::OK,
-            service.stats.report(
+        "/stats" => {
+            let mut report = service.stats.report(
                 service.browser.stats(),
                 service.secondary_l3.as_deref().map(|engine| engine.stats()),
                 service.fallback_l4.as_deref().map(|engine| engine.stats()),
                 service.browser.camoufox(),
                 service.l2.as_ref().map(|stage| stage.report()),
-            ),
-        ),
+            );
+            if let Some(fields) = report.as_object_mut() {
+                fields.insert("cache".to_owned(), service.cache.report().await);
+            }
+            (StatusCode::OK, report)
+        }
         _ => match path.strip_prefix("/render/") {
             Some(fixture) if service.fixtures.contains_key(fixture) => {
                 service.render_with(fixture, Some(&headers)).await
@@ -662,6 +728,35 @@ pub async fn serve(
         },
     };
     (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
+                if let Some(byte) = hex.and_then(|value| u8::from_str_radix(value, 16).ok()) {
+                    output.push(byte);
+                    index += 3;
+                    continue;
+                }
+                output.push(b'%');
+                index += 1;
+            }
+            b'+' => {
+                output.push(b' ');
+                index += 1;
+            }
+            byte => {
+                output.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&output).into_owned()
 }
 
 #[cfg(test)]
@@ -833,6 +928,7 @@ mod tests {
             transform: None,
             actions: None,
             allow_images: false,
+            ttl_seconds: None,
         }
     }
 
@@ -894,14 +990,18 @@ mod tests {
         (StatusCode::OK, [(header::CONTENT_TYPE, CONTENT_TYPE)], body).into_response()
     }
 
-    fn report(service: &Service, l2: Option<&Arc<MockSolver>>) -> Value {
-        service.stats.report(
+    async fn report(service: &Service, l2: Option<&Arc<MockSolver>>) -> Value {
+        let mut report = service.stats.report(
             BrowserStats::default(),
             None,
             None,
             false,
             l2.map(|solver| solver.report()),
-        )
+        );
+        if let Some(fields) = report.as_object_mut() {
+            fields.insert("cache".to_owned(), service.cache.report().await);
+        }
+        report
     }
 
     #[tokio::test]
@@ -917,7 +1017,7 @@ mod tests {
             .await;
         assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(l3.calls().is_empty());
-        assert_eq!(report(&service, None)["blocked"], 1);
+        assert_eq!(report(&service, None).await["blocked"], 1);
     }
 
     #[tokio::test]
@@ -948,7 +1048,96 @@ mod tests {
         assert_eq!(reply.0, StatusCode::OK);
         assert_eq!(reply.1["snapshot"], "approved");
         assert!(l3.calls().is_empty());
-        assert_eq!(report(&service, None)["l1_http"], 1);
+        assert_eq!(report(&service, None).await["l1_http"], 1);
+    }
+
+    #[tokio::test]
+    async fn dynamic_fixture_result_is_cached() {
+        let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        let service = service(&origin, &l3, None, None);
+        let first = service.render_with("dynamic", None).await;
+        let second = service.render_with("dynamic", None).await;
+        assert_eq!(first.0, StatusCode::OK);
+        assert_eq!(first.1, second.1);
+        assert_eq!(l3.calls().len(), 1);
+        let report = report(&service, None).await;
+        assert_eq!(report["l0_cache"], 1);
+        assert_eq!(report["cache"]["entries"], 1);
+        assert!(report["cache"]["approx_bytes"].as_u64().unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn cache_control_no_cache_refreshes_cached_result() {
+        let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        l3.reply(StatusCode::OK, json!({"snapshot": "one", "refs": {}}));
+        l3.reply(StatusCode::OK, json!({"snapshot": "two", "refs": {}}));
+        let service = service(&origin, &l3, None, None);
+        let first = service.render_with("dynamic", None).await;
+        assert_eq!(first.1["snapshot"], "one");
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+        let refreshed = service.render_with("dynamic", Some(&headers)).await;
+        assert_eq!(refreshed.1["snapshot"], "two");
+        assert_eq!(l3.calls().len(), 2);
+        let cached = service.render_with("dynamic", None).await;
+        assert_eq!(cached.1["snapshot"], "two");
+        assert_eq!(l3.calls().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn target_ttl_zero_disables_caching() {
+        let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        let service = service(&origin, &l3, None, None);
+        let mut target = target(&format!("{origin}/dynamic"));
+        target.ttl_seconds = Some(0);
+        assert_eq!(
+            service
+                .tracked(service.render_target(&target, None), 5)
+                .await
+                .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            service
+                .tracked(service.render_target(&target, None), 5)
+                .await
+                .0,
+            StatusCode::OK
+        );
+        assert_eq!(l3.calls().len(), 2);
+        assert_eq!(report(&service, None).await["cache"]["entries"], 0);
+    }
+
+    #[tokio::test]
+    async fn invalidate_endpoint_drops_cached_entries() {
+        let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
+        let l3 = MockEngine::new(false);
+        let service = Arc::new(service(&origin, &l3, None, None));
+        let api = spawn(Router::new().fallback(serve).with_state(Arc::clone(&service))).await;
+        assert_eq!(service.render_with("dynamic", None).await.0, StatusCode::OK);
+        assert_eq!(l3.calls().len(), 1);
+        let client = reqwest::Client::new();
+        let url = reqwest::Url::parse_with_params(
+            &format!("{api}/cache/invalidate"),
+            &[("url", format!("{origin}/dynamic"))],
+        )
+        .unwrap();
+        let response = client.post(url).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["invalidated"], 1);
+        assert_eq!(service.render_with("dynamic", None).await.0, StatusCode::OK);
+        assert_eq!(l3.calls().len(), 2);
+        let clear = client
+            .post(format!("{api}/cache/invalidate"))
+            .send()
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&clear.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["invalidated"], 1);
     }
 
     #[tokio::test]
@@ -973,7 +1162,7 @@ mod tests {
         assert!(reply.1.get("main_sha256").is_none());
         assert_eq!(l3.calls().len(), 1);
         assert_eq!(l4.calls().len(), 1);
-        let stats = report(&service, None);
+        let stats = report(&service, None).await;
         assert_eq!(stats["l3_engine"], 1);
         assert_eq!(stats["l4_camoufox"], 1);
         assert_eq!(stats["browser_hits"], 1);
@@ -1045,7 +1234,7 @@ mod tests {
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].1, None);
         assert_eq!(calls[1].1.as_deref(), Some("turnstile-token"));
-        let stats = report(&service, Some(&l2));
+        let stats = report(&service, Some(&l2)).await;
         assert_eq!(stats["l2_cfsolve"], 1);
         assert_eq!(stats["l2"]["attempts"], 1);
     }
@@ -1095,7 +1284,7 @@ mod tests {
         assert_eq!(reply.0, StatusCode::OK);
         assert_eq!(reply.1["snapshot"], "approved");
         assert!(l3.calls().is_empty());
-        let stats = report(&service, Some(&l2));
+        let stats = report(&service, Some(&l2)).await;
         assert_eq!(stats["l2_cfsolve"], 1);
         assert_eq!(stats["l2"]["attempts"], 1);
         assert_eq!(stats["l1_http"], 0);
@@ -1132,7 +1321,7 @@ mod tests {
         assert_eq!(reply.0, StatusCode::OK);
         assert_eq!(reply.1["snapshot"], "degraded");
         assert_eq!(l3.calls().len(), 1);
-        let stats = report(&service, Some(&l2));
+        let stats = report(&service, Some(&l2)).await;
         assert_eq!(stats["l2"]["attempts"], 1);
         assert_eq!(stats["l2"]["unsolved"], 1);
     }
@@ -1156,7 +1345,7 @@ mod tests {
             .await;
         assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(l3.calls().len(), 1);
-        let stats = report(&service, Some(&l2));
+        let stats = report(&service, Some(&l2)).await;
         assert_eq!(stats["l2"]["attempts"], 1);
         assert_eq!(stats["l2"]["solver"]["attempts"], 1);
     }

@@ -53,6 +53,7 @@ python3 -B bench_render.py --base-url http://127.0.0.1:8793 --json /tmp/bench.js
 - Windows 默认 `--rss-mib` 对 Chromium 是 512 MiB，采样中浏览器会反复回收重启（本轮实测 `browser.launches` 达 28，static p50 约 10 ms、dynamic p50 约 748 ms）；固定 `--rss-mib 2048` 后 `launches=1`，才是可对照的热命中基线。
 - Linux 容器里 L3 并发上限由 CPU 核数决定（1.25 核容器 `context_limit=1`），并发档 dynamic 会排队，p50 随客户端数线性上升；Windows 本机 `context_limit=4`。对照并发数字时要同时看 `/stats` 的 `browser.context_limit`。
 - `--worker rust` 的 L4 尝试值（Linux 曾测出 15946 ms，已回滚）不进入正式基线。正式基线只用默认 `--worker auto`。
+- L0 缓存默认 30 秒（`--cache-ttl-seconds`）；同一路由的重复请求（含 `/render/dynamic`）在 TTL 内直接命中缓存、不再访问上游或浏览器。只比较引擎渲染耗时（不复用缓存结果）时，启动服务加 `--cache-ttl-seconds 0` 关闭 L0。
 - 共享宿主机负载会显著放大 p95/p99；每次复跑都记录日期、宿主负载和 `/stats` 快照。
 
 ## 2026-12-30 基线对照
@@ -108,3 +109,17 @@ python3 -B bench_render.py --base-url http://127.0.0.1:8793 --json /tmp/bench.js
 - 查清 Obscura 比 Chromium 慢约 6 倍的原因，或统一两边引擎。
 - 修 `--worker rust` 每次冷启动浏览器的问题。
 - 两边都做浏览器预热池。
+
+## L0 缓存命中实测（2026-12-30，设备 5e664cc90d01，L3=Obscura）
+
+同一 URL（`/render/dynamic`）在 30 秒 TTL 内的重复请求：预热 1 次后连续请求 50 次，对比关闭缓存（`--cache-ttl-seconds 0`）与开启缓存（默认 30 秒）。CPU 为服务进程树（含浏览器子进程）的 `/proc` utime+stime 增量，RSS 取 `/stats` 的进程树采样。
+
+| 模式 | 样本 | p50 | p95 | 每请求 CPU | L3 渲染次数 | L0 命中 | 峰值 RSS | 平均 RSS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 关闭缓存（`--cache-ttl-seconds 0`） | 50 | 139.5 ms | 228.6 ms | 19.8 ms | 50 | 0 | 258.5 MB | 212.6 MB |
+| 开启缓存（TTL 30 秒） | 50 | 1.28 ms | 2.25 ms | 0.6 ms | 0 | 50 | 226.3 MB | 99.1 MB |
+
+- 命中时延 p50 从 139.5 ms 降到 1.28 ms（约 109 倍），p95 228.6 → 2.25 ms；重复请求不再触发 L3 浏览器（50 → 0），每请求进程树 CPU 约降到 1/30（共享宿主机上 CPU 绝对值波动较大，同一轮另测到关闭缓存 88.0 ms/请求、开启 1.0 ms/请求）。
+- 缓存条目很小（该页 `approx_bytes` 145），/stats 的 `cache` 字段：`entries` 1、`approx_bytes` 145、`ttl_seconds` 30、`evictions` 0。
+- 失效验证（TTL 2 秒的实测）：第二次请求命中缓存（`l3_engine` 不变）；带 `Cache-Control: no-cache` 立即重新渲染；TTL 到期后重新渲染；`POST /cache/invalidate?url=<URL 编码>` 返回 `{"invalidated":1}` 且下一次请求重新渲染。
+- 复现脚本：`/root/.capy/work/cache-bench.py <release 二进制> <obscura 二进制> 50`（设备本地脚本，未入库）。
