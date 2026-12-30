@@ -209,14 +209,35 @@ window.__probePromise = (async () => {
     const defaultSans = baseWidth("sans-serif");
     const defaultSerif = baseWidth("serif");
     const defaultMono = baseWidth("monospace");
+    const domWidth = (f) => {
+      const el = document.createElement("span");
+      el.style.cssText = "position:absolute;left:-9999px;top:-9999px;visibility:hidden;white-space:nowrap;font-size:72px;font-family:" + f;
+      el.textContent = base;
+      document.body.appendChild(el);
+      const w = el.getBoundingClientRect().width;
+      const ow = el.offsetWidth;
+      el.remove();
+      return { rect: w, offset: ow };
+    };
+    const domSans = domWidth("sans-serif");
+    const domMono = domWidth("monospace");
     for (const f of fontList) {
       const w = baseWidth(`'${f}'`);
       const w2 = baseWidth(`'${f}', monospace`);
-      const detected = w !== baseWidth("sans-serif") || w2 !== defaultMono;
+      const detected = w !== defaultSans || w2 !== defaultMono;
+      const d = domWidth(`'${f}'`);
+      const d2 = domWidth(`'${f}', monospace`);
+      const domDetected = d.offset !== domSans.offset || d.rect !== domSans.rect ||
+        d2.offset !== domMono.offset || d2.rect !== domMono.rect;
       const check = document.fonts && document.fonts.check ? document.fonts.check(`16px '${f}'`) : null;
-      fontResult[f] = { measured: detected, fontsCheck: check };
+      fontResult[f] = {
+        measured: detected,
+        domMeasured: domDetected,
+        domMatchesCanvas: Math.abs(d.rect - w) <= 1 && Math.abs(d2.rect - w2) <= 1,
+        fontsCheck: check,
+      };
     }
-    raw.fontDefaults = { sans: defaultSans, serif: defaultSerif, mono: defaultMono };
+    raw.fontDefaults = { sans: defaultSans, serif: defaultSerif, mono: defaultMono, domSans: domSans.rect, domMono: domMono.rect };
   } catch (e) {
     fontResult.error = e.message;
   }

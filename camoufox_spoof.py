@@ -1042,17 +1042,31 @@ INIT_SCRIPT = r"""
     'ui-rounded': 1, 'emoji': 1, 'math': 1, 'fangsong': 1,
     '-apple-system': 1, 'blinkmacsystemfont': 1
   };
+  var GENERIC_FONT_SCALE = {
+    'serif': 1.01, 'sans-serif': 0.93, 'monospace': 1.13, 'cursive': 1.05,
+    'fantasy': 1.07, 'system-ui': 0.93, 'ui-serif': 1.01, 'ui-sans-serif': 0.93,
+    'ui-monospace': 1.13, 'ui-rounded': 1.05, 'emoji': 1, 'math': 1,
+    'fangsong': 1.01, '-apple-system': 0.93, 'blinkmacsystemfont': 0.93
+  };
+  var DEFAULT_GENERIC_SCALE = 0.93;
   var fontSet = {};
   var fontScale = {};
+  function isGenericScale(value) {
+    for (var gk in GENERIC_FONT_SCALE) {
+      if (GENERIC_FONT_SCALE[gk] === value) return true;
+    }
+    return false;
+  }
   function fontMetricScale(name) {
     var h = 2166136261 >>> 0;
     for (var i = 0; i < name.length; i++) {
       h ^= name.charCodeAt(i);
       h = Math.imul(h, 16777619) >>> 0;
     }
-    var step = h % 37;
-    if (step === 14) step = 15;
-    return 0.86 + step / 100;
+    var step = h % 41;
+    var scale = 0.88 + step / 100;
+    if (scale === 1 || isGenericScale(scale)) scale = 0.87;
+    return scale;
   }
   for (var fi = 0; fi < I.fonts.length; fi++) {
     var fontName = String(I.fonts[fi]);
@@ -1060,37 +1074,141 @@ INIT_SCRIPT = r"""
     fontSet[fontKey] = true;
     fontScale[fontKey] = fontMetricScale(fontName);
   }
-  function splitFontSpec(spec) {
-    var text = String(spec || '').trim();
-    var match = text.match(/^(.*?\d+(?:\.\d+)?(?:px|pt|em|rem|%|ex|ch|cm|mm|in|pc|q)(?:\s*\/\s*\S+)?\s+)(.+)$/i);
-    if (!match) return null;
-    var parts = match[2].split(',');
+  function splitFamilies(css) {
+    var parts = String(css || '').split(',');
     var families = [];
     for (var i = 0; i < parts.length; i++) {
       var family = parts[i].trim().replace(/^['"]|['"]$/g, '').trim();
       if (family) families.push(family);
     }
+    return families;
+  }
+  function splitFontSpec(spec) {
+    var text = String(spec || '').trim();
+    var match = text.match(/^(.*?\d+(?:\.\d+)?(?:px|pt|em|rem|%|ex|ch|cm|mm|in|pc|q)(?:\s*\/\s*\S+)?\s+)(.+)$/i);
+    if (!match) return null;
+    var families = splitFamilies(match[2]);
     if (!families.length) return null;
     return { prefix: match[1], families: families };
   }
   function familyFromSpec(spec) {
     var parsed = splitFontSpec(spec);
     if (parsed) return parsed.families[0];
-    var text = String(spec || '').trim();
-    var match = text.match(/(?:^|\s)\d+(?:\.\d+)?(?:px|pt|em|rem|%)(?:\/\S+)?\s+(.+)$/);
-    if (match) text = match[1];
-    text = text.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
-    return text;
+    var families = splitFamilies(spec);
+    return families.length ? families[0] : '';
   }
-  function scaleTextMetrics(metrics, factor) {
-    if (!metrics) return metrics;
-    var out = {};
-    var keys = ['width', 'actualBoundingBoxLeft', 'actualBoundingBoxRight', 'actualBoundingBoxAscent', 'actualBoundingBoxDescent', 'fontBoundingBoxAscent', 'fontBoundingBoxDescent', 'emHeightAscent', 'emHeightDescent', 'hangingBaseline', 'alphabeticBaseline', 'ideographicBaseline'];
-    for (var i = 0; i < keys.length; i++) {
-      try { if (typeof metrics[keys[i]] === 'number') out[keys[i]] = metrics[keys[i]] * factor; } catch (e) {}
+  function resolveFontFamilies(families) {
+    for (var i = 0; i < families.length; i++) {
+      var key = String(families[i] || '').toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(fontSet, key)) {
+        return { key: key, scale: fontScale[key] };
+      }
+      if (GENERIC_FONT_FAMILIES[key]) {
+        return { key: key, scale: GENERIC_FONT_SCALE[key] || DEFAULT_GENERIC_SCALE };
+      }
     }
-    try { if (typeof metrics.width === 'number') out.width = metrics.width * factor; } catch (e) {}
-    return out;
+    return { key: 'sans-serif', scale: DEFAULT_GENERIC_SCALE };
+  }
+  function pxSizeFromPrefix(prefix) {
+    var match = String(prefix || '').match(/(\d+(?:\.\d+)?)\s*(px|pt|em|rem|%|ex|ch|cm|mm|in|pc|q)/i);
+    if (!match) return 10;
+    var value = parseFloat(match[1]);
+    var unit = match[2].toLowerCase();
+    var units = {
+      px: 1, pt: 4 / 3, em: 16, rem: 16, '%': 0.16, ex: 8, ch: 8,
+      cm: 37.7952755906, mm: 3.779527559, 'in': 96, pc: 16, q: 0.9448818898
+    };
+    var px = value * (units[unit] || 1);
+    return px > 0 ? px : 10;
+  }
+  function styleFactor(weight, italic) {
+    var factor = 1;
+    if (weight >= 600) factor *= 1.04;
+    else if (weight && weight <= 300) factor *= 0.97;
+    if (italic) factor *= 1.02;
+    return factor;
+  }
+  function charAdvanceEm(ch) {
+    var code = ch.charCodeAt(0);
+    if (code === 32 || code === 160) return 0.28;
+    if (code === 9) return 1.12;
+    if (code < 32) return 0;
+    if (code >= 0x2E80 && code <= 0xA4CF) return 1;
+    if (code >= 0xAC00 && code <= 0xD7A3) return 1;
+    if (code >= 0xF900 && code <= 0xFAFF) return 1;
+    if (code >= 0xFF01 && code <= 0xFF60) return 1;
+    if (code >= 0xFFE0 && code <= 0xFFE6) return 1;
+    if (code >= 0x2000 && code <= 0x206F) return 0.45;
+    if (code >= 0x2190 && code <= 0x27BF) return 0.85;
+    var c = String.fromCharCode(code);
+    if ('iljtfrI.,;:\'!|`'.indexOf(c) >= 0) return 0.3;
+    if ('mwMW'.indexOf(c) >= 0) return 0.86;
+    if (c === '1') return 0.55;
+    if (code >= 48 && code <= 57) return 0.56;
+    if (code >= 65 && code <= 90) return 0.68;
+    if (code >= 97 && code <= 122) return 0.54;
+    if (c === '-') return 0.36;
+    return 0.58;
+  }
+  function textWidthPx(text, sizePx, scale, weight, italic) {
+    var str = String(text == null ? '' : text);
+    var total = 0;
+    var factor = styleFactor(weight, italic);
+    for (var i = 0; i < str.length; i++) {
+      var code = str.charCodeAt(i);
+      if (code >= 0xD800 && code <= 0xDBFF) {
+        total += 1;
+        if (i + 1 < str.length) {
+          var next = str.charCodeAt(i + 1);
+          if (next >= 0xDC00 && next <= 0xDFFF) i++;
+        }
+        continue;
+      }
+      if (code === 10 || code === 13) continue;
+      total += charAdvanceEm(str.charAt(i));
+    }
+    return total * sizePx * scale * factor;
+  }
+  function parseCanvasFont(spec) {
+    var parsed = splitFontSpec(spec);
+    if (!parsed) parsed = { prefix: '10px ', families: ['sans-serif'] };
+    var prefix = parsed.prefix;
+    var lower = prefix.toLowerCase();
+    var weight = 400;
+    if (lower.indexOf('bold') >= 0) weight = 700;
+    var weightMatch = prefix.match(/(?:^|\s)([1-9]00)(?:\s|$)/);
+    if (weightMatch) weight = parseInt(weightMatch[1], 10);
+    var italic = lower.indexOf('italic') >= 0 || lower.indexOf('oblique') >= 0;
+    return {
+      resolved: resolveFontFamilies(parsed.families),
+      sizePx: pxSizeFromPrefix(prefix),
+      weight: weight,
+      italic: italic
+    };
+  }
+  function makeMetrics(width, sizePx, proto) {
+    var metrics = proto ? Object.create(proto) : {};
+    var ascent = Math.max(1, sizePx) * 0.8;
+    var descent = Math.max(1, sizePx) * 0.2;
+    var values = {
+      width: width,
+      actualBoundingBoxLeft: 0,
+      actualBoundingBoxRight: width,
+      actualBoundingBoxAscent: ascent,
+      actualBoundingBoxDescent: descent,
+      fontBoundingBoxAscent: ascent * 1.12,
+      fontBoundingBoxDescent: descent * 1.18,
+      emHeightAscent: ascent,
+      emHeightDescent: descent,
+      hangingBaseline: ascent * 0.8,
+      alphabeticBaseline: 0,
+      ideographicBaseline: -descent
+    };
+    for (var k in values) {
+      try { Object.defineProperty(metrics, k, { value: values[k], enumerable: true, configurable: true }); }
+      catch (e) { try { metrics[k] = values[k]; } catch (e2) {} }
+    }
+    return metrics;
   }
   function patchMeasureText(proto) {
     if (!proto || typeof proto.measureText !== 'function') return;
@@ -1099,27 +1217,14 @@ INIT_SCRIPT = r"""
     var measure = mark(function measureText(text) {
       var spec = null;
       try { spec = this.font; } catch (e) {}
-      var parsed = spec ? splitFontSpec(spec) : null;
-      if (!parsed) return originalMeasure.call(this, text);
-      var primary = parsed.families[0];
-      var key = primary.toLowerCase();
-      if (Object.prototype.hasOwnProperty.call(fontSet, key)) {
-        return scaleTextMetrics(originalMeasure.call(this, text), fontScale[key]);
-      }
-      if (GENERIC_FONT_FAMILIES[key]) return originalMeasure.call(this, text);
-      var fallback = null;
-      for (var i = 1; i < parsed.families.length; i++) {
-        if (GENERIC_FONT_FAMILIES[parsed.families[i].toLowerCase()]) { fallback = parsed.families[i]; break; }
-      }
-      var previous = spec;
+      var info = parseCanvasFont(spec);
+      var width = textWidthPx(text, info.sizePx, info.resolved.scale, info.weight, info.italic);
+      var metricProto = null;
       try {
-        this.font = parsed.prefix + (fallback || 'sans-serif');
-        return originalMeasure.call(this, text);
-      } catch (e) {
-        return originalMeasure.call(this, text);
-      } finally {
-        try { this.font = previous; } catch (e) {}
-      }
+        var hostMetrics = originalMeasure.call(this, text);
+        if (hostMetrics) metricProto = Object.getPrototypeOf(hostMetrics);
+      } catch (e) {}
+      return makeMetrics(width, info.sizePx, metricProto);
     }, 'measureText');
     try { Object.defineProperty(measure, '__fastinkFontSpoof', { value: true }); } catch (e) {}
     try { Object.defineProperty(proto, 'measureText', { value: measure, configurable: true, writable: true }); } catch (e) {}
@@ -1153,6 +1258,236 @@ INIT_SCRIPT = r"""
     }, 'check');
     try { Object.defineProperty(g.FontFaceSet.prototype, 'check', { value: checkFont, configurable: true, writable: true }); } catch (e) {}
   }
+
+  /* ---- layout metrics ---- */
+  var INLINE_DISPLAYS = {
+    'inline': 1, 'inline-block': 1, 'inline-flex': 1, 'inline-grid': 1, 'inline-table': 1, 'ruby': 1
+  };
+  function computedStyle(el) {
+    try { return g.getComputedStyle ? g.getComputedStyle(el) : null; } catch (e) { return null; }
+  }
+  function pxValue(value) {
+    var n = parseFloat(value);
+    return isFinite(n) ? n : 0;
+  }
+  function elementFontInfo(el) {
+    var style = computedStyle(el);
+    if (!style) return null;
+    var families = splitFamilies(style.fontFamily);
+    if (!families.length) return null;
+    var weight = 400;
+    var fw = String(style.fontWeight || '');
+    if (fw === 'bold' || fw === 'bolder') weight = 700;
+    else if (fw === 'normal' || fw === 'lighter') weight = 400;
+    else {
+      var parsedWeight = parseInt(fw, 10);
+      if (isFinite(parsedWeight)) weight = parsedWeight;
+    }
+    var fs = String(style.fontStyle || '');
+    return {
+      families: families,
+      sizePx: pxValue(style.fontSize) || 16,
+      weight: weight,
+      italic: fs.indexOf('italic') >= 0 || fs.indexOf('oblique') >= 0,
+      letterSpacing: pxValue(style.letterSpacing),
+      wordSpacing: pxValue(style.wordSpacing)
+    };
+  }
+  function ownText(el) {
+    var out = '';
+    var nodes = el && el.childNodes;
+    if (!nodes) return '';
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node.nodeType === 3) out += node.nodeValue || '';
+      else if (node.nodeType === 8) continue;
+      else return null;
+    }
+    return out;
+  }
+  function modelTextWidth(el, text) {
+    var info = elementFontInfo(el);
+    if (!info) return null;
+    var resolved = resolveFontFamilies(info.families);
+    var width = textWidthPx(text, info.sizePx, resolved.scale, info.weight, info.italic);
+    if (info.letterSpacing) width += info.letterSpacing * text.length;
+    if (info.wordSpacing) width += info.wordSpacing * Math.max(0, text.split(' ').length - 1);
+    return width;
+  }
+  function adjustedBoxWidth(el, hostWidth, hostHeight, forScroll) {
+    if (!el || el.nodeType !== 1) return null;
+    var style = computedStyle(el);
+    if (!style) return null;
+    var display = String(style.display || '');
+    if (!INLINE_DISPLAYS[display]) return null;
+    if (forScroll && display === 'inline') return null;
+    var text = ownText(el);
+    if (!text || text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) return null;
+    var lineHeight = pxValue(style.lineHeight);
+    if (!lineHeight) lineHeight = pxValue(style.fontSize) * 1.2 || 19.2;
+    if (hostHeight > lineHeight * 1.6 + 2) return null;
+    var content = modelTextWidth(el, text);
+    if (content == null) return null;
+    var box = content + pxValue(style.paddingLeft) + pxValue(style.paddingRight) +
+      pxValue(style.borderLeftWidth) + pxValue(style.borderRightWidth);
+    if (!(box >= 0) || !isFinite(box)) return null;
+    return box;
+  }
+  function makeRectLike(proto, left, top, width, height) {
+    var rect = proto ? Object.create(proto) : {};
+    var values = {
+      x: left, y: top, width: width, height: height,
+      left: left, top: top, right: left + width, bottom: top + height
+    };
+    for (var k in values) {
+      try { Object.defineProperty(rect, k, { value: values[k], enumerable: true, configurable: true }); }
+      catch (e) { try { rect[k] = values[k]; } catch (e2) {} }
+    }
+    try {
+      Object.defineProperty(rect, 'toJSON', {
+        value: function () { return { x: left, y: top, width: width, height: height, top: top, right: left + width, bottom: top + height, left: left }; },
+        configurable: true
+      });
+    } catch (e) {}
+    return rect;
+  }
+  function adjustRect(rect, box, style) {
+    var rtl = style && String(style.direction || '').toLowerCase() === 'rtl';
+    var left = rtl ? rect.right - box : rect.left;
+    return makeRectLike(rect && Object.getPrototypeOf(rect), left, rect.top, box, rect.height);
+  }
+  function makeRectList(rects) {
+    var list = [];
+    for (var i = 0; i < rects.length; i++) list.push(rects[i]);
+    list.item = function (index) { return this[index] || null; };
+    return list;
+  }
+  function patchDomMetrics() {
+    if (!g.document || !g.document.createElement) return;
+    var probe;
+    try { probe = g.document.createElement('div'); } catch (e) { return; }
+    var rectOwner = protoOwner(probe, 'getBoundingClientRect');
+    var rectDesc = rectOwner ? Object.getOwnPropertyDescriptor(rectOwner, 'getBoundingClientRect') : null;
+    var originalGetRect = rectDesc && typeof rectDesc.value === 'function' ? rectDesc.value : null;
+    var rectsOwner = protoOwner(probe, 'getClientRects');
+    var rectsDesc = rectsOwner ? Object.getOwnPropertyDescriptor(rectsOwner, 'getClientRects') : null;
+    var originalGetRects = rectsDesc && typeof rectsDesc.value === 'function' ? rectsDesc.value : null;
+    var widthProps = ['offsetWidth', 'clientWidth', 'scrollWidth'];
+    for (var i = 0; i < widthProps.length; i++) {
+      (function (prop) {
+        var owner = protoOwner(probe, prop);
+        if (!owner) return;
+        var desc = null;
+        try { desc = Object.getOwnPropertyDescriptor(owner, prop); } catch (e) {}
+        if (!desc || typeof desc.get !== 'function' || desc.get.__fastinkFontSpoof) return;
+        var originalGetter = desc.get;
+        var getter = mark(function () {
+          var host = originalGetter.call(this);
+          try {
+            var height = 20;
+            if (originalGetRect) {
+              var rect = originalGetRect.call(this);
+              height = rect ? rect.height : height;
+            }
+            var box = adjustedBoxWidth(this, host, height, prop !== 'offsetWidth');
+            if (box != null) return Math.round(box);
+          } catch (e) {}
+          return host;
+        }, prop);
+        try { Object.defineProperty(getter, '__fastinkFontSpoof', { value: true }); } catch (e) {}
+        try { Object.defineProperty(owner, prop, { get: getter, configurable: true, enumerable: desc.enumerable }); } catch (e) {}
+      })(widthProps[i]);
+    }
+    if (rectOwner && originalGetRect && !originalGetRect.__fastinkFontSpoof) {
+      var getRect = mark(function getBoundingClientRect() {
+        var rect = originalGetRect.apply(this, arguments);
+        try {
+          var style = computedStyle(this);
+          if (!style || !INLINE_DISPLAYS[String(style.display || '')]) return rect;
+          var box = adjustedBoxWidth(this, rect.width, rect.height, false);
+          if (box == null) return rect;
+          return adjustRect(rect, box, style);
+        } catch (e) { return rect; }
+      }, 'getBoundingClientRect');
+      try { Object.defineProperty(getRect, '__fastinkFontSpoof', { value: true }); } catch (e) {}
+      try { Object.defineProperty(rectOwner, 'getBoundingClientRect', { value: getRect, configurable: true, writable: true }); } catch (e) {}
+    }
+    if (rectsOwner && originalGetRects && !originalGetRects.__fastinkFontSpoof) {
+      var getRects = mark(function getClientRects() {
+        var rects = originalGetRects.apply(this, arguments);
+        try {
+          if (!rects || rects.length !== 1) return rects;
+          var style = computedStyle(this);
+          if (!style || !INLINE_DISPLAYS[String(style.display || '')]) return rects;
+          var rect = rects[0];
+          var box = adjustedBoxWidth(this, rect.width, rect.height, false);
+          if (box == null) return rects;
+          return makeRectList([adjustRect(rect, box, style)]);
+        } catch (e) { return rects; }
+      }, 'getClientRects');
+      try { Object.defineProperty(getRects, '__fastinkFontSpoof', { value: true }); } catch (e) {}
+      try { Object.defineProperty(rectsOwner, 'getClientRects', { value: getRects, configurable: true, writable: true }); } catch (e) {}
+    }
+    if (g.Range && g.Range.prototype) {
+      var rangeProto = g.Range.prototype;
+      var rangeText = function (range) {
+        try {
+          if (range.startContainer !== range.endContainer) return null;
+          var node = range.startContainer;
+          if (node.nodeType === 3) {
+            var text = String(node.nodeValue || '').slice(range.startOffset, range.endOffset);
+            return { text: text, el: node.parentElement };
+          }
+          if (node.nodeType === 1) {
+            return { text: String(node.textContent || ''), el: node };
+          }
+        } catch (e) {}
+        return null;
+      };
+      var applyRangeBox = function (range, rect) {
+        var info = rangeText(range);
+        if (!info || !info.el || !info.text) return null;
+        var style = computedStyle(info.el);
+        if (!style || !INLINE_DISPLAYS[String(style.display || '')]) return null;
+        if (info.text.indexOf('\n') >= 0 || info.text.indexOf('\r') >= 0) return null;
+        var lineHeight = pxValue(style.lineHeight);
+        if (!lineHeight) lineHeight = pxValue(style.fontSize) * 1.2 || 19.2;
+        if (rect.height > lineHeight * 1.6 + 2) return null;
+        var content = modelTextWidth(info.el, info.text);
+        if (content == null) return null;
+        return { box: content, style: style };
+      };
+      if (typeof rangeProto.getBoundingClientRect === 'function') {
+        var origRangeRect = rangeProto.getBoundingClientRect;
+        var rangeRectFn = mark(function getBoundingClientRect() {
+          var rect = origRangeRect.apply(this, arguments);
+          try {
+            var applied = applyRangeBox(this, rect);
+            if (!applied) return rect;
+            return adjustRect(rect, applied.box, applied.style);
+          } catch (e) { return rect; }
+        }, 'getBoundingClientRect');
+        try { Object.defineProperty(rangeRectFn, '__fastinkFontSpoof', { value: true }); } catch (e) {}
+        try { Object.defineProperty(rangeProto, 'getBoundingClientRect', { value: rangeRectFn, configurable: true, writable: true }); } catch (e) {}
+      }
+      if (typeof rangeProto.getClientRects === 'function') {
+        var origRangeRects = rangeProto.getClientRects;
+        var rangeRectsFn = mark(function getClientRects() {
+          var rects = origRangeRects.apply(this, arguments);
+          try {
+            if (!rects || rects.length !== 1) return rects;
+            var rect = rects[0];
+            var applied = applyRangeBox(this, rect);
+            if (!applied) return rects;
+            return makeRectList([adjustRect(rect, applied.box, applied.style)]);
+          } catch (e) { return rects; }
+        }, 'getClientRects');
+        try { Object.defineProperty(rangeRectsFn, '__fastinkFontSpoof', { value: true }); } catch (e) {}
+        try { Object.defineProperty(rangeProto, 'getClientRects', { value: rangeRectsFn, configurable: true, writable: true }); } catch (e) {}
+      }
+    }
+  }
+  patchDomMetrics();
 
   /* ---- speech voices ---- */
   if (g.speechSynthesis) {
