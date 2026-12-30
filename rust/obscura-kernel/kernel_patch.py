@@ -326,8 +326,40 @@ NEW_WEBGL_GETPARAM = """    getParameter(pname) {
         if (pname === 0x1F03) return '';
       }"""
 
+ANCHOR_FTOSTRING_NAME = "_nativeFnAdd(_functionToString);\n"
+
+NEW_FTOSTRING_NAME = """_nativeFnAdd(_functionToString);
+// V8 names the Function.prototype[Symbol.hasInstance] stack frame after the
+// receiver's own `name`; a JS replacement called "toString" produced
+// `at toString.[Symbol.hasInstance]` and tripped CreepJS hasToStringProxy.
+Object.defineProperty(_functionToString, 'name', { value: '', configurable: true });
+"""
+
+ANCHOR_CROSS_REALM_TOSTRING = """    if (_nativeFnHas(this)) {
+      return `function ${this.name || ''}() { [native code] }`;
+    }
+    return _origToString.call(this);"""
+
+NEW_CROSS_REALM_TOSTRING = """    if (_nativeFnHas(this)) {
+      return `function ${this.name || ''}() { [native code] }`;
+    }
+    // The native-function marks are per realm; when a same-origin iframe's
+    // Function.prototype.toString is called on a function patched in this
+    // (ancestor) realm, delegate to the top realm's replacement before
+    // falling back to the raw source.
+    try {
+      const top = globalThis.top;
+      if (top && top !== globalThis && top.Function && top.Function.prototype) {
+        const topToString = top.Function.prototype.toString;
+        if (topToString && topToString !== _functionToString) return topToString.call(this);
+      }
+    } catch (e) {}
+    return _origToString.call(this);"""
+
 PATCHES = [
     ("helpers", ANCHOR_HELPERS, ANCHOR_HELPERS + HELPERS),
+    ("function.toString name", ANCHOR_FTOSTRING_NAME, NEW_FTOSTRING_NAME),
+    ("cross-realm toString", ANCHOR_CROSS_REALM_TOSTRING, NEW_CROSS_REALM_TOSTRING),
     ("getImageData", ANCHOR_GETIMAGEDATA_END, NEW_GETIMAGEDATA_END),
     ("toDataURL", ANCHOR_TODATAURL, NEW_TODATAURL),
     ("toBlob", ANCHOR_TOBLOB, NEW_TOBLOB),
