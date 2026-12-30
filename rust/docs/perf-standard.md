@@ -1,0 +1,92 @@
+# 渲染性能测试标准（Linux / Windows 通用）
+
+本标准定义 FastInk 本地内置样本的渲染性能验收口径，Windows 与 Linux 使用同一套指标、同一套采样参数和同一个脚本 `rust/bench_render.py`。两边只差构建方式、启动方式和 L3 引擎（Linux 默认 Obscura，Windows 默认 Chromium）。
+
+## 指标定义
+
+- 延迟：客户端从发出请求到读完响应体的耗时（毫秒）。p50/p95/p99 用 nearest-rank 计算，即升序第 `ceil(p/100 × N)` 个样本。
+- 串行：每条路由先预热 1 次（不计入样本），再逐条请求、无间隔。
+- 并发：固定客户端数 N，一次性发出 M 个请求；报告 p50/p95/p99 和吞吐 `rps = M / 总耗时`。
+- 成功判定：HTTP 200 且快照正文包含路由标记——`/render/static` 包含 `Version 1`，`/render/dynamic` 包含 `Rendered by JavaScript`。
+- `/stats` 口径：采样前后各读一次，对比 `requests`、`l0_cache`、`l1_http`、`l3_engine`、`l4_camoufox`、`failed`、`avg_rss_mb`、`peak_rss_mb`、`l4_ratio`、`browser.launches`、`browser.context_limit`。RSS 数值以 MiB 计（Linux 读 `/proc`，Windows 用 ToolHelp 进程工作集）。
+
+## 采样参数
+
+| 项目 | 固定值 |
+| --- | --- |
+| 预热 | 每路由 1 次，不计入统计 |
+| 串行样本 | `/render/static` 30 次，`/render/dynamic` 20 次 |
+| 并发档位 | 4 客户端 × 12 请求、8 客户端 × 16 请求（每路由） |
+| 请求顺序 | 先串行（static → dynamic），再按档位并发；同一档位内 static → dynamic |
+| 缓存 TTL | 服务默认 30 秒（walk 期间重访走 L0） |
+| 引擎 | 按平台默认：Linux `obscura`，Windows `chromium` |
+| 服务参数 | 脚本拉起时默认 `--port 0`；为保持浏览器热复用，Windows 建议再传 `--rss-mib 2048` |
+
+## 可复现命令
+
+脚本会用 `--port 0` 拉起内置样本服务，不会占用固定端口。
+
+Linux（在 `rust/` 目录，release 二进制）：
+
+```sh
+cargo build --locked --release
+python3 -B bench_render.py ./target/release/camoufox-replay --engine obscura \
+  --json /tmp/linux-bench.json
+```
+
+Windows（PowerShell 或 Git Bash，release 二进制）：
+
+```powershell
+cargo build --locked --release
+python -B bench_render.py .\target\release\camoufox-replay.exe --engine chromium `
+  --service-arg=--rss-mib --service-arg=2048 --json $env:TEMP\win-bench.json
+```
+
+同时给 Windows 和 Linux 写同一份 JSON 便于对照，也可直接指向已运行的服务（例如 8793）：
+
+```sh
+python3 -B bench_render.py --base-url http://127.0.0.1:8793 --json /tmp/bench.json
+```
+
+注意：
+
+- Windows 默认 `--rss-mib` 对 Chromium 是 512 MiB，采样中浏览器会反复回收重启（本轮实测 `browser.launches` 达 28，static p50 约 10 ms、dynamic p50 约 748 ms）；固定 `--rss-mib 2048` 后 `launches=1`，才是可对照的热命中基线。
+- Linux 容器里 L3 并发上限由 CPU 核数决定（1.25 核容器 `context_limit=1`），并发档 dynamic 会排队，p50 随客户端数线性上升；Windows 本机 `context_limit=4`。对照并发数字时要同时看 `/stats` 的 `browser.context_limit`。
+- `--worker rust` 的 L4 尝试值（Linux 曾测出 15946 ms，已回滚）不进入正式基线。正式基线只用默认 `--worker auto`。
+- 共享宿主机负载会显著放大 p95/p99；每次复跑都记录日期、宿主负载和 `/stats` 快照。
+
+## 2026-12-30 基线对照
+
+### Linux（云电脑 x86_64，共享宿主机，L3=Obscura，`--base-url http://127.0.0.1:8793`）
+
+| 路由 | 模式 | 样本数 | p50 | p95 | p99 | min / max | 成功率 | 内容校验 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/render/static` | 串行 | 30 | 0.7 ms | 3.3 ms | 4.1 ms | 0.3 / 4.1 ms | 30/30 200 | 30/30 |
+| `/render/dynamic` | 串行 | 20 | 230.9 ms | 339.8 ms | 380.4 ms | 144.5 / 380.4 ms | 20/20 200 | 20/20 |
+| `/render/static` | 并发 4 | 12 | 1.7 ms | 5.2 ms | 5.2 ms | 0.8 / 5.2 ms | 12/12 200 | 12/12 |
+| `/render/dynamic` | 并发 4 | 12 | 636.8 ms | 839.4 ms | 839.4 ms | 334.5 / 839.4 ms | 12/12 200 | 12/12 |
+| `/render/static` | 并发 8 | 16 | 8.1 ms | 14.8 ms | 14.8 ms | 2.8 / 14.8 ms | 16/16 200 | 16/16 |
+| `/render/dynamic` | 并发 8 | 16 | 1857.4 ms | 3033.7 ms | 3033.7 ms | 322.0 / 3033.7 ms | 16/16 200 | 16/16 |
+
+`/stats` 增量：requests +108、l0_cache +58、l1_http +1、l3_engine +49、l4_camoufox +0、failed +0；`avg_rss_mb` 190.6、`peak_rss_mb` 239.7、`browser.launches` 2、`browser.context_limit` 1。与前次 wave2 记录的 dynamic p50 230.6 ms 一致。
+
+### Windows（本机 x86_64，release 二进制，`--engine chromium --rss-mib 2048`）
+
+| 路由 | 模式 | 样本数 | p50 | p95 | p99 | min / max | 成功率 | 内容校验 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/render/static` | 串行 | 30 | 0.4 ms | 0.6 ms | 0.6 ms | 0.4 / 0.6 ms | 30/30 200 | 30/30 |
+| `/render/dynamic` | 串行 | 20 | 39.0 ms | 136.2 ms | 141.1 ms | 28.9 / 141.1 ms | 20/20 200 | 20/20 |
+| `/render/static` | 并发 4 | 12 | 1.6 ms | 8.9 ms | 8.9 ms | 1.2 / 8.9 ms | 12/12 200 | 12/12 |
+| `/render/dynamic` | 并发 4 | 12 | 101.9 ms | 244.9 ms | 244.9 ms | 59.1 / 244.9 ms | 12/12 200 | 12/12 |
+| `/render/static` | 并发 8 | 16 | 2.6 ms | 4.5 ms | 4.5 ms | 1.2 / 4.5 ms | 16/16 200 | 16/16 |
+| `/render/dynamic` | 并发 8 | 16 | 235.1 ms | 355.8 ms | 355.8 ms | 136.0 / 355.8 ms | 16/16 200 | 16/16 |
+
+`/stats` 增量：requests +108、l0_cache +58、l1_http +1、l3_engine +0（Chromium 回放计入 `legacy_chromium_requests`）、l4_camoufox +0、failed +0；`avg_rss_mb` 1024.1、`peak_rss_mb` 1712.9、`browser.launches` 1、`browser.context_limit` 4。
+
+### 两边对照要点
+
+- static 两边都是 L0 命中：Linux 0.7 ms、Windows 0.4 ms，同一量级；p95 受调度抖动影响。
+- dynamic 串行：Linux Obscura p50 230.9 ms，Windows Chromium p50 39.0 ms（同机热页面复用）；不能跨引擎直接比较，只与同一引擎的历史值比。
+- 并发 dynamic：Linux `context_limit=1` 全部串行排队（并发 8 时 p50 1.86 s），Windows `context_limit=4` 时 8 客户端 p50 235 ms。
+- 内存：Windows 的 `avg_rss_mb`/`peak_rss_mb` 含 Chromium 进程工作集（本轮 avg 1024 MB、peak 1713 MB）；Linux 本轮 avg 191 MB、peak 240 MB（服务 + Obscura）。两边都按同一 `/stats` 字段读取，但进程组成不同。
+- L4 / 真实公网站点不在本标准内，单独按 README 的 CAPY-117 记录；不要把尝试性的 `--worker rust` L4 数据写进基线。

@@ -58,7 +58,19 @@ python3 -B test_integration.py ./target/debug/camoufox-replay \
 
 集成测试使用本地授权站点，覆盖缓存再验证、浏览器回收、授权目标录制及层级统计。线上命中率和回退比例需要在部署后读取 `/stats`。
 
-本地样本的 `/stats` 验收数据（含 `avg_rss_mb`、`peak_rss_mb`、`l4_ratio` 等）可用 `python -B measure_stats.py ./target/release/camoufox-replay` 复现，实测结果与 aarch64 检查记录见 [docs/acceptance.md](docs/acceptance.md)。这些数字来自本地固定样本，不是真实流量。
+本地样本的 `/stats` 验收数据（含 `avg_rss_mb`、`peak_rss_mb`、`l4_ratio` 等）可用 `python -B measure_stats.py ./target/release/camoufox-replay` 复现（不传二进制时按平台自动取 `target/release/camoufox-replay[.exe]`），实测结果与 aarch64 检查记录见 [docs/acceptance.md](docs/acceptance.md)。这些数字来自本地固定样本，不是真实流量。
+
+## 性能验收
+
+渲染延迟（static/dynamic 串行 p50/p95/p99、并发 4/8 档位、`/stats` 增量）统一按 [docs/perf-standard.md](docs/perf-standard.md) 测量，Windows 与 Linux 共用同一套参数和 JSON 输出：
+
+```sh
+python3 -B bench_render.py ./target/release/camoufox-replay --engine obscura --json /tmp/linux-bench.json
+python -B bench_render.py .\target\release\camoufox-replay.exe --engine chromium --service-arg=--rss-mib --service-arg=2048 --json %TEMP%\win-bench.json
+python3 -B bench_render.py --base-url http://127.0.0.1:8793 --json /tmp/bench.json
+```
+
+脚本用 `--port 0` 拉起内置样本服务（或加 `--base-url` 指向现有服务），不占用固定端口。Windows 与 Linux 的实测基线见 [docs/perf-standard.md](docs/perf-standard.md) 与根 README 的「目前的实测性能」。
 
 ## Windows
 
