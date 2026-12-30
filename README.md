@@ -13,14 +13,14 @@ Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox �
 | `GET /render/static`（L0/L1 直出） | 30 | 2.0 ms | 33.4 ms | 54.4 ms | 0.9 / 56.9 ms | 30/30 200，内容校验通过 |
 | `GET /render/dynamic`（L3 Obscura 渲染） | 20 | 360 ms | 415 ms | 458 ms | 276 / 469 ms | 20/20 200，内容校验通过 |
 
-- 多次复跑波动范围：static p50 2–3 ms；dynamic p50 360–497 ms、p95 415–603 ms（共享宿主机负载会放大 p95/p99）。
+- 多次复跑波动范围（共享宿主机 load 约 90–170，CAPY-116 优化前）：static p50 2–16 ms；dynamic p50 360–909 ms、p95 415–1143 ms。load 约 90 时约 360–500 ms，load 100 以上实测 600–909 ms，宿主机负载会显著放大 p95/p99。
 - 2026-12-30T10:33Z（线程 CAPY-116）：移除请求路径里同步的 RSS 采样（改为后台 1 Hz 线程采样），并为 L3 Obscura 的本地样本渲染复用热页面（不再每请求 `new_page` + `page.close`）。同机交叉 A/B 串行 dynamic p50 404.1 → 197.9 ms（-51%，各 10 次），live 8 次交叉采样 p50 187.3 ms（load ~108）。
 - 冷启动：空闲后首次 `/render/static` 约 10–13 ms，首次 `/render/dynamic`（唤起 L3 浏览器）约 0.6–2.1 s，之后进入上表的热请求区间。
-- 并发 4（每路由 12 个请求）：static ≥180 rps（p50 2.7–14.4 ms）；dynamic 2.4–2.9 rps（p50 1.2–1.7 s，L3 并发上限 1 时请求排队串行）。
-- 资源：服务进程树 RSS 峰值约 347–380 MB（稳态约 150 → 340–370 MB，含常驻 L3 worker），请求期间进程树平均 CPU 约 12%；预热的 L4 Camoufox 子树独立峰值约 1.2 GB。
-- 层计数（`/stats` 增量，最近一次 76 个请求）：`l0_cache` 42、`l1_http` 1、`l3_engine` 33、`l4_camoufox` 0、`failed` 0。
+- 并发 4（每路由 12 个请求）：static 141–1096 rps（p50 2.7–14.4 ms）；dynamic 1.1–2.9 rps（p50 1.2–3.5 s，L3 并发上限 1 时请求排队串行）。
+- 资源：服务进程树 RSS 峰值约 347–384 MB（稳态约 150 → 340–380 MB，含常驻 L3 worker），请求期间进程树平均 CPU 约 12–14%；预热的 L4 Camoufox 子树独立峰值约 1.2 GB，L4 浏览器常驻时整棵进程树约 790–844 MB（此时串行 dynamic 更慢，p50 约 900 ms）。
+- 层计数（`/stats` 增量，最近一次 116 个采样请求）：`l0_cache` 65、`l1_http` 2、`l3_engine` 55、`l4_camoufox` 0、`failed` 0。
 - 成功率：所有采样请求均返回 200 且快照内容校验通过（100%，`failed` 计数 0）；响应体约 static 195 B、dynamic 145 B。
-- 并发 8（每路由 16 个请求）：static 215 rps（p50 7.7 ms）；dynamic 2.3 rps（p50 3.3 s，L3 串行排队，单次约 0.4–0.6 s）。
+- 并发 8（每路由 16 个请求）：static 215–1012 rps（p50 3.7–7.7 ms）；dynamic 0.8–2.3 rps（p50 3.3–9.5 s，L3 串行排队，单次约 0.4–0.6 s）。
 - 稳定性：连续 40 次 dynamic 采样后进程树 RSS 335 → 323 MB，无上涨、无失败、无 OOM（`cgroup_oom_kills` 0）。
 - 与优化前对比：`/render/dynamic` p50 1025.6 → 496.5 ms（-51.6%）、p95 1676.2 → 583.8 ms（-65.2%）；`/render/static` p50 7.0 → 3.0 ms；RSS 峰值 429.9 → 368.5 MB。
 - 真实公网授权目标（本机出口 IP，L4 走 Camoufox）：Pirten 登录页 `/render/pirten-login` 连续两次 200，首跳 17.2 s、热 context 复用后 12.1 s；L4 进程树约 766 MB，L4 子树峰值约 1.53 GB。Cloudflare 演示页 `/render/nopecha-cf`、`/render/coingecko-cf` 返回 422（origin denied，约 3.8–14.9 s），该出口 IP 被拦时无法通过；本地 `/render/l4-check` 1.7 s 200（L3）。
