@@ -317,8 +317,10 @@ NEW_WEBGL_GETPARAM = """    getParameter(pname) {
       pname >>>= 0;
       if (!alive(s)) return null;
       if (globalThis.__obscura_stealth) {
-        if (pname === 0x9245 || pname === 0x1F00) return _obscuraWebGLVendor();
-        if (pname === 0x9246 || pname === 0x1F01) return _obscuraWebGLRenderer();
+        if (pname === 0x9245) return _obscuraWebGLVendor();
+        if (pname === 0x9246) return _obscuraWebGLRenderer();
+        if (pname === 0x1F00) return 'WebKit';
+        if (pname === 0x1F01) return 'WebKit WebGL';
         if (pname === 0x1F02) return s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)';
         if (pname === 0x8B8C) return s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.00 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.00 Chromium)';
         if (pname === 0x1F03) return '';
@@ -430,8 +432,45 @@ OPS_PATCHES = [
     ("seed", ANCHOR_OPS_SEED, NEW_OPS_SEED),
 ]
 
+ANCHOR_WEBGL_SANDBOX_FN = """fn sandbox_for(helper: &Path, runtime: &Path, gpu: Option<&radv::Device>) -> Command {
+    let mut command = Command::new("bwrap");"""
+
+NEW_WEBGL_SANDBOX_FN = """fn sandbox_for(helper: &Path, runtime: &Path, gpu: Option<&radv::Device>) -> Command {
+    // Opt-in for hosts whose container blocks unprivileged user namespaces
+    // (bwrap fails): run the seccomp-restricted software helper directly.
+    if gpu.is_none()
+        && std::env::var_os("OBSCURA_WEBGL_UNSANDBOXED").is_some_and(|value| value == "1")
+    {
+        let mut command = Command::new(helper);
+        command.args(["--session", "--runtime-dir"]).arg(runtime);
+        return command;
+    }
+    let mut command = Command::new("bwrap");"""
+
+ANCHOR_WEBGL_SANDBOX_ARGS = """            let mut command = sandbox_for(&helper, &runtime, gpu);
+            let mode = if gpu.is_some() { "--session-radv" } else { "--session" };
+            let child = command
+                .args([mode, "--runtime-dir", "/runtime"])
+                .env_clear()"""
+
+NEW_WEBGL_SANDBOX_ARGS = """            let mut command = sandbox_for(&helper, &runtime, gpu);
+            let mode = if gpu.is_some() { "--session-radv" } else { "--session" };
+            if gpu.is_some()
+                || std::env::var_os("OBSCURA_WEBGL_UNSANDBOXED").map_or(true, |value| value != "1")
+            {
+                command.args([mode, "--runtime-dir", "/runtime"]);
+            }
+            let child = command
+                .env_clear()"""
+
+WEBGL_SANDBOX_PATCHES = [
+    ("sandbox_for", ANCHOR_WEBGL_SANDBOX_FN, NEW_WEBGL_SANDBOX_FN),
+    ("sandbox_args", ANCHOR_WEBGL_SANDBOX_ARGS, NEW_WEBGL_SANDBOX_ARGS),
+]
+
 JS_MARKERS = ("_obscuraIdentityFonts", "_obscuraIdentityLocale", "_obscuraWebGLVendor()")
 OPS_MARKERS = ("One identity per browser process (session)",)
+WEBGL_SANDBOX_MARKERS = ("OBSCURA_WEBGL_UNSANDBOXED",)
 
 
 def apply(path, patches, markers=JS_MARKERS):
@@ -462,6 +501,10 @@ def main():
             return rc
     if len(sys.argv) > 3:
         rc = apply(sys.argv[3], OPS_PATCHES, OPS_MARKERS)
+        if rc:
+            return rc
+    if len(sys.argv) > 4:
+        rc = apply(sys.argv[4], WEBGL_SANDBOX_PATCHES, WEBGL_SANDBOX_MARKERS)
     print("done")
     return rc
 

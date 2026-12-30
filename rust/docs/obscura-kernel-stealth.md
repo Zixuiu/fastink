@@ -14,7 +14,7 @@ rustup stable 1.101).
 
 ## What the patch changes
 
-`rust/obscura-kernel/kernel_patch.py` patches two files, idempotently, with
+`rust/obscura-kernel/kernel_patch.py` patches four files, idempotently, with
 checked anchors:
 
 `crates/obscura-js/js/bootstrap.js`
@@ -33,6 +33,16 @@ checked anchors:
 Already seeded by upstream stealth: `hardwareConcurrency`, `deviceMemory`,
 screen pool, GPU pool, `AudioContext` sampleRate/baseLatency and compressor
 parameters. The patch also changes `op_fingerprint_seed` in
+`crates/obscura-webgl/src/process.rs` (only the `native-webgl` build)
+
+The sandboxed software helper normally runs through `bubblewrap`, which needs
+unprivileged user namespaces. When `OBSCURA_WEBGL_UNSANDBOXED=1` is set and the
+software backend is selected, `sandbox_for` spawns the helper directly with the
+runtime directory path (the helper still clears its environment and installs
+its own seccomp filter). This makes WebGL usable in containers that deny
+`unshare -U` (EPERM). Runtime download and test results: see
+[webgl-software-rendering.md](webgl-software-rendering.md).
+
 `crates/obscura-js/src/ops.rs`: when `OBSCURA_FINGERPRINT_SEED` is unset it now
 draws one random seed per browser process (session) instead of returning `-1`
 (which made `bootstrap.js` re-randomize all of the above on every navigation).
@@ -43,9 +53,9 @@ A context reload keeps the same values; a new session or a different
 
 | Surface | Behaviour |
 | --- | --- |
-| `getParameter(VENDOR/RENDERER/UNMASKED_*)` | returns the seeded per-platform GPU vendor/renderer from `_getFp` (matches `google inc.` style ANGLE strings) |
+| `getParameter(UNMASKED_VENDOR/RENDERER_WEBGL)` | returns the seeded per-platform GPU vendor/renderer from `_getFp` (matches `google inc.` style ANGLE strings) |
+| `getParameter(VENDOR/RENDERER)` | Chrome-style `WebKit` / `WebKit WebGL` (only the UNMASKED parameters expose the GPU) |
 | `getParameter(VERSION/SHADING_LANGUAGE_VERSION)` | Chrome-style `WebGL 1.0 (OpenGL ES 2.0 Chromium)` / `WebGL GLSL ES 1.0 ...` strings |
-| `getParameter(RENDERER)` when `getImageData`... | see above |
 
 Non-stealth builds are untouched: every branch is gated on `__obscura_stealth`.
 

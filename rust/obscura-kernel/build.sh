@@ -10,7 +10,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${SRC:-/root/obscura}"
 if [ "${1:-}" = "--patch" ]; then
-  python3 "$HERE/kernel_patch.py" "$SRC/crates/obscura-js/js/bootstrap.js" "$SRC/crates/obscura-js/js/webgl.js" "$SRC/crates/obscura-js/src/ops.rs"
+  python3 "$HERE/kernel_patch.py" "$SRC/crates/obscura-js/js/bootstrap.js" "$SRC/crates/obscura-js/js/webgl.js" "$SRC/crates/obscura-js/src/ops.rs" "$SRC/crates/obscura-webgl/src/process.rs"
 fi
 cd "$SRC"
 export PATH="${CARGO_BIN_DIR:-/root/.cargo/bin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
