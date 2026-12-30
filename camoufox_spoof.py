@@ -1,0 +1,705 @@
+"""Per-context Camoufox-style fingerprint spoofing for the L3 browser engine.
+
+Every browser context gets one coherent, randomized desktop identity (Chrome
+User-Agent, Client Hints, platform, screen, window, timezone, locale, fonts,
+GPU, speech voices, media devices) plus deterministic canvas and audio noise
+derived from a per-context seed. The identity is applied through Playwright
+context options and a document-start init script, so the engine itself is not
+rebuilt.
+
+The property set follows what Camoufox/Camoucat exposes through its
+fingerprint config (MIT licensed, github.com/daijro/camoufox); the generator
+and the init script here are written from scratch for FastInk's CDP engines.
+"""
+
+import json
+import random
+import secrets
+
+__all__ = ["generate_identity", "context_options", "init_script"]
+
+
+CHROME_VERSIONS = (143, 144, 145, 146)
+
+OS_PROFILES = {
+    "windows": {
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36",
+        "platform": "Win32",
+        "ua_platform": "Windows",
+        "ua_platform_version": "15.0.0",
+        "weight": 70,
+    },
+    "macos": {
+        "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36",
+        "platform": "MacIntel",
+        "ua_platform": "macOS",
+        "ua_platform_version": "14.5.0",
+        "weight": 15,
+    },
+    "linux": {
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36",
+        "platform": "Linux x86_64",
+        "ua_platform": "Linux",
+        "ua_platform_version": "6.6.0",
+        "weight": 15,
+    },
+}
+
+SCREENS = {
+    "windows": [
+        (1920, 1080, 1040, 1.0),
+        (1366, 768, 728, 1.0),
+        (1536, 864, 824, 1.25),
+        (1440, 900, 860, 1.0),
+        (1680, 1050, 1010, 1.0),
+        (2560, 1440, 1400, 1.25),
+        (1600, 900, 860, 1.0),
+        (1920, 1080, 1040, 1.25),
+        (1280, 720, 680, 1.0),
+        (2560, 1080, 1040, 1.0),
+        (3840, 2160, 2120, 1.5),
+    ],
+    "macos": [
+        (1440, 900, 875, 2.0),
+        (1728, 1117, 1092, 2.0),
+        (1512, 982, 957, 2.0),
+        (2560, 1440, 1415, 2.0),
+        (1920, 1080, 1055, 1.0),
+    ],
+    "linux": [
+        (1920, 1080, 1080, 1.0),
+        (1366, 768, 768, 1.0),
+        (2560, 1440, 1440, 1.0),
+        (1920, 1200, 1200, 1.0),
+        (1920, 1080, 1080, 1.25),
+    ],
+}
+
+HARDWARE_CONCURRENCY = (4, 6, 8, 8, 12, 16)
+DEVICE_MEMORY = (4, 8, 8)
+
+LOCALE_PROFILES = [
+    ("en-US", "America/New_York", ["en-US", "en"]),
+    ("en-US", "America/Chicago", ["en-US", "en"]),
+    ("en-US", "America/Los_Angeles", ["en-US", "en"]),
+    ("en-US", "America/Denver", ["en-US", "en"]),
+    ("en-GB", "Europe/London", ["en-GB", "en"]),
+    ("en-CA", "America/Toronto", ["en-CA", "en", "fr-CA"]),
+    ("en-AU", "Australia/Sydney", ["en-AU", "en"]),
+    ("en-IN", "Asia/Kolkata", ["en-IN", "en"]),
+    ("de-DE", "Europe/Berlin", ["de-DE", "de", "en"]),
+    ("fr-FR", "Europe/Paris", ["fr-FR", "fr", "en"]),
+    ("es-ES", "Europe/Madrid", ["es-ES", "es"]),
+    ("pt-BR", "America/Sao_Paulo", ["pt-BR", "pt"]),
+    ("ja-JP", "Asia/Tokyo", ["ja-JP", "ja"]),
+    ("zh-CN", "Asia/Shanghai", ["zh-CN", "zh"]),
+    ("ru-RU", "Europe/Moscow", ["ru-RU", "ru"]),
+]
+
+GPU_POOLS = {
+    "windows": [
+        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 5700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+    ],
+    "macos": [
+        ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)"),
+        ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)"),
+        ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)"),
+        ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)"),
+        ("Google Inc. (Intel Inc.)", "ANGLE (Intel Inc., ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics, Unspecified Version)"),
+    ],
+    "linux": [
+        ("Google Inc. (Intel)", "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)"),
+        ("Google Inc. (Intel)", "ANGLE (Intel, Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2), OpenGL 4.6)"),
+        ("Google Inc. (Intel)", "ANGLE (Intel, Mesa Intel(R) UHD Graphics 770 (RPL-S), OpenGL 4.6)"),
+        ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 6700 XT (navi22, LLVM 16.0.6, DRM 3.54, LLVM 16.0.6), OpenGL 4.6)"),
+        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 OpenGL 4.6)"),
+        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 OpenGL 4.6)"),
+    ],
+}
+
+FONT_POOLS = {
+    "windows": [
+        "Arial", "Arial Black", "Bahnschrift", "Calibri", "Cambria", "Cambria Math",
+        "Candara", "Comic Sans MS", "Consolas", "Constantia", "Corbel", "Courier New",
+        "Ebrima", "Franklin Gothic Medium", "Gabriola", "Gadugi", "Georgia",
+        "Impact", "Ink Free", "Javanese Text", "Leelawadee UI", "Lucida Console",
+        "Lucida Sans Unicode", "Malgun Gothic", "Microsoft Himalaya", "Microsoft JhengHei",
+        "Microsoft YaHei", "Microsoft Yi Baiti", "MingLiU-ExtB", "Mongolian Baiti",
+        "MS Gothic", "MV Boli", "Myanmar Text", "Nirmala UI", "Palatino Linotype",
+        "Segoe Print", "Segoe Script", "Segoe UI", "SimSun", "Sitka", "Sylfaen",
+        "Symbol", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana", "Webdings",
+        "Wingdings", "Yu Gothic", "SimHei", "KaiTi", "FangSong",
+    ],
+    "macos": [
+        "American Typewriter", "Andale Mono", "Apple Braille", "Apple Color Emoji",
+        "Apple SD Gothic Neo", "Arial", "Arial Black", "Arial Hebrew", "Arial Unicode MS",
+        "Avenir", "Avenir Next", "Baskerville", "Chalkboard", "Cochin", "Comic Sans MS",
+        "Copperplate", "Courier", "Courier New", "Didot", "Futura", "Geneva", "Georgia",
+        "Helvetica", "Helvetica Neue", "Herculanum", "Hiragino Sans", "Impact",
+        "Lucida Grande", "Menlo", "Monaco", "Optima", "Palatino", "Papyrus", "SF Pro Text",
+        "Skia", "Snell Roundhand", "Tahoma", "Times", "Times New Roman", "Trebuchet MS",
+        "Verdana", "Zapfino", "PingFang SC", "Hiragino Sans GB",
+    ],
+    "linux": [
+        "Arial", "Cantarell", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif",
+        "FreeMono", "FreeSans", "FreeSerif", "Liberation Mono", "Liberation Sans",
+        "Liberation Serif", "Noto Color Emoji", "Noto Mono", "Noto Sans", "Noto Serif",
+        "Open Sans", "Roboto", "Ubuntu", "Ubuntu Condensed", "Ubuntu Mono",
+        "Times New Roman", "Courier New", "Verdana", "Georgia",
+    ],
+}
+
+VOICES = {
+    "windows": [
+        {"name": "Microsoft David - English (United States)", "lang": "en-US", "localService": True, "default": True, "voiceURI": "Microsoft David - English (United States)"},
+        {"name": "Microsoft Mark - English (United States)", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Microsoft Mark - English (United States)"},
+        {"name": "Microsoft Zira - English (United States)", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Microsoft Zira - English (United States)"},
+        {"name": "Microsoft David Desktop - English (United States)", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Microsoft David Desktop - English (United States)"},
+        {"name": "Microsoft Zira Desktop - English (United States)", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Microsoft Zira Desktop - English (United States)"},
+    ],
+    "macos": [
+        {"name": "Alex", "lang": "en-US", "localService": True, "default": True, "voiceURI": "Alex"},
+        {"name": "Samantha", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Samantha"},
+        {"name": "Daniel", "lang": "en-GB", "localService": True, "default": False, "voiceURI": "Daniel"},
+        {"name": "Karen", "lang": "en-AU", "localService": True, "default": False, "voiceURI": "Karen"},
+    ],
+    "linux": [
+        {"name": "English (United States)", "lang": "en-US", "localService": True, "default": True, "voiceURI": "English (United States)"},
+        {"name": "English (United Kingdom)", "lang": "en-GB", "localService": True, "default": False, "voiceURI": "English (United Kingdom)"},
+    ],
+}
+
+MEDIA_DEVICES = {
+    "windows": [
+        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
+        {"deviceId": "communications", "kind": "audioinput", "label": "", "groupId": "communications"},
+        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
+        {"deviceId": "communications", "kind": "audiooutput", "label": "", "groupId": "communications"},
+        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
+    ],
+    "macos": [
+        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
+        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
+        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
+    ],
+    "linux": [
+        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
+        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
+        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
+    ],
+}
+
+GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"]
+GREASE_VERSIONS = ["8", "99", "24"]
+BRAND_PERMUTATIONS = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)]
+
+
+def _brands(major):
+    grease = {
+        "brand": "Not" + GREASE_CHARS[major % 11] + "A" + GREASE_CHARS[(major + 1) % 11] + "Brand",
+        "version": GREASE_VERSIONS[major % 3],
+    }
+    ordered = [
+        grease,
+        {"brand": "Chromium", "version": str(major)},
+        {"brand": "Google Chrome", "version": str(major)},
+    ]
+    order = BRAND_PERMUTATIONS[major % 6]
+    return [ordered[order[0]], ordered[order[1]], ordered[order[2]]]
+
+
+def _pick(rng, weighted):
+    total = sum(item[-1] for item in weighted)
+    roll = rng.random() * total
+    for *value, weight in weighted:
+        roll -= weight
+        if roll <= 0:
+            return value
+    return [v for *v, _ in weighted][-1]
+
+
+def generate_identity(seed=None, os_name=None):
+    """Build one coherent desktop browser identity."""
+    rng = random.Random(seed if seed is not None else secrets.randbits(64))
+    if os_name is None:
+        os_name = _pick(rng, [[name, profile["weight"]] for name, profile in OS_PROFILES.items()])[0]
+    profile = OS_PROFILES[os_name]
+    major = rng.choice(CHROME_VERSIONS)
+    user_agent = profile["ua"].format(version=major)
+    width, height, avail_height, dpr = rng.choice(SCREENS[os_name])
+    locale, timezone_id, languages = rng.choice(LOCALE_PROFILES)
+
+    taskbar_room = max(360, min(avail_height - 60, 1080))
+    inner_width = max(800, min(width - rng.choice([0, 100, 180, 240]), 1920))
+    inner_height = max(520, min(taskbar_room - 85, 1000))
+    outer_width = inner_width + rng.choice([0, 0, 16])
+    outer_height = inner_height + 85
+    screen_x = rng.choice([0, 0, 0, 40, 80])
+    screen_y = rng.choice([0, 0, 0, 20, 40])
+
+    webgl_vendor, webgl_renderer = rng.choice(GPU_POOLS[os_name])
+    fonts = sorted(rng.sample(FONT_POOLS[os_name], k=max(20, min(len(FONT_POOLS[os_name]), rng.randint(24, 32)))))
+
+    identity = {
+        "os": os_name,
+        "chrome_major": major,
+        "user_agent": user_agent,
+        "app_version": user_agent[len("Mozilla/"):],
+        "platform": profile["platform"],
+        "ua_platform": profile["ua_platform"],
+        "ua_platform_version": profile["ua_platform_version"],
+        "brands": _brands(major),
+        "full_version_list": [
+            {"brand": "Google Chrome", "version": "%d.0.%d.%d" % (major, rng.randint(60, 120), rng.randint(10, 200))},
+            {"brand": "Chromium", "version": "%d.0.%d.%d" % (major, rng.randint(60, 120), rng.randint(10, 200))},
+        ],
+        "hardware_concurrency": rng.choice(HARDWARE_CONCURRENCY),
+        "device_memory": rng.choice(DEVICE_MEMORY),
+        "max_touch_points": 0,
+        "locale": locale,
+        "timezone": timezone_id,
+        "languages": languages,
+        "screen": {
+            "width": width,
+            "height": height,
+            "avail_width": width,
+            "avail_height": avail_height,
+            "avail_left": 0,
+            "avail_top": 0,
+            "color_depth": 24,
+            "pixel_depth": 24,
+            "dpr": dpr,
+        },
+        "window": {
+            "inner_width": inner_width,
+            "inner_height": inner_height,
+            "outer_width": outer_width,
+            "outer_height": outer_height,
+            "screen_x": screen_x,
+            "screen_y": screen_y,
+        },
+        "webgl": {
+            "vendor": webgl_vendor,
+            "renderer": webgl_renderer,
+            "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+            "shading_language_version": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.00 Chromium)",
+            "version2": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+            "shading_language_version2": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.00 Chromium)",
+        },
+        "fonts": fonts,
+        "voices": VOICES[os_name],
+        "media_devices": MEDIA_DEVICES[os_name],
+        "canvas_seed": rng.getrandbits(31),
+        "audio_seed": rng.getrandbits(31),
+    }
+    return identity
+
+
+def context_options(identity):
+    """Playwright context options carrying the parts the engine can apply natively."""
+    return {
+        "user_agent": identity["user_agent"],
+        "viewport": {
+            "width": identity["window"]["inner_width"],
+            "height": identity["window"]["inner_height"],
+        },
+        "screen": {
+            "width": identity["screen"]["width"],
+            "height": identity["screen"]["height"],
+        },
+        "device_scale_factor": identity["screen"]["dpr"],
+        "locale": identity["locale"],
+        "timezone_id": identity["timezone"],
+        "extra_http_headers": {
+            "accept-language": "%s,%s;q=0.9" % (
+                identity["locale"],
+                identity["languages"][1] if len(identity["languages"]) > 1 else "en",
+            ),
+        },
+    }
+
+
+INIT_SCRIPT = r"""
+(function () {
+  'use strict';
+  var I = __IDENTITY__;
+  var g = globalThis;
+  var nativeNames = new WeakMap();
+  var originalToString = Function.prototype.toString;
+  var mark = function (fn, name) {
+    try { nativeNames.set(fn, name || 'value'); } catch (e) {}
+    return fn;
+  };
+  try {
+    var patchedToString = function toString() {
+      try {
+        var name = nativeNames.get(this);
+        if (name) return 'function ' + name + '() { [native code] }';
+      } catch (e) {}
+      return originalToString.apply(this, arguments);
+    };
+    nativeNames.set(patchedToString, 'toString');
+    Object.defineProperty(Function.prototype, 'toString', { value: patchedToString, configurable: true, writable: true, enumerable: false });
+  } catch (e) {}
+  function protoOwner(obj, prop) {
+    var t = obj;
+    while (t && !Object.getOwnPropertyDescriptor(t, prop)) t = Object.getPrototypeOf(t);
+    return t || obj;
+  }
+  function overrideProtoGetter(obj, prop, getter, name) {
+    var owner = protoOwner(obj, prop);
+    mark(getter, name || prop);
+    try { Object.defineProperty(owner, prop, { get: getter, configurable: true, enumerable: true }); }
+    catch (e) {
+      try { Object.defineProperty(obj, prop, { get: getter, configurable: true, enumerable: true }); } catch (e2) {}
+    }
+  }
+
+  /* ---- navigator ---- */
+  var nav = g.navigator;
+  if (nav) {
+    var navProto = Object.getPrototypeOf(nav);
+    function navValue(name, value) {
+      try { delete nav[name]; } catch (e) {}
+      var fn = function () { return value; };
+      mark(fn, name);
+      try { Object.defineProperty(navProto, name, { get: fn, configurable: true, enumerable: true }); }
+      catch (e) { try { Object.defineProperty(nav, name, { get: fn, configurable: true, enumerable: true }); } catch (e2) {} }
+    }
+    navValue('userAgent', I.user_agent);
+    navValue('appVersion', I.app_version);
+    navValue('platform', I.platform);
+    navValue('vendor', 'Google Inc.');
+    navValue('hardwareConcurrency', I.hardware_concurrency);
+    navValue('deviceMemory', I.device_memory);
+    navValue('maxTouchPoints', I.max_touch_points);
+    navValue('webdriver', false);
+    navValue('language', I.languages[0]);
+    var languages = I.languages.slice();
+    navValue('languages', Object.freeze(languages));
+
+    var uaData = {
+      get brands() { return I.brands.map(function (b) { return { brand: b.brand, version: b.version }; }); },
+      get mobile() { return false; },
+      get platform() { return I.ua_platform; },
+      getHighEntropyValues: function (hints) {
+        return Promise.resolve({
+          architecture: 'x86',
+          bitness: '64',
+          brands: uaData.brands,
+          fullVersionList: I.full_version_list,
+          mobile: false,
+          model: '',
+          platform: I.ua_platform,
+          platformVersion: I.ua_platform_version,
+          uaFullVersion: I.full_version_list[0].version,
+          wow64: false,
+        });
+      },
+      toJSON: function () { return { brands: uaData.brands, mobile: false, platform: I.ua_platform }; },
+    };
+    try { delete nav.userAgentData; } catch (e) {}
+    try {
+      mark(function () { return uaData; }, 'userAgentData');
+      Object.defineProperty(navProto, 'userAgentData', { get: function () { return uaData; }, configurable: true, enumerable: true });
+    } catch (e) {}
+
+    if (nav.mediaDevices && nav.mediaDevices.enumerateDevices) {
+      var enumerate = function enumerateDevices() {
+        return Promise.resolve(I.media_devices.map(function (d) { return { deviceId: d.deviceId, kind: d.kind, label: d.label, groupId: d.groupId }; }));
+      };
+      mark(enumerate, 'enumerateDevices');
+      try { Object.defineProperty(nav.mediaDevices, 'enumerateDevices', { value: enumerate, configurable: true, writable: true }); } catch (e) {}
+    }
+  }
+
+  /* ---- screen / window ---- */
+  if (g.screen) {
+    var scr = g.screen;
+    var screenValues = {
+      width: I.screen.width, height: I.screen.height,
+      availWidth: I.screen.avail_width, availHeight: I.screen.avail_height,
+      availLeft: I.screen.avail_left, availTop: I.screen.avail_top,
+      colorDepth: I.screen.color_depth, pixelDepth: I.screen.pixel_depth,
+    };
+    Object.keys(screenValues).forEach(function (prop) {
+      overrideProtoGetter(scr, prop, function () { return screenValues[prop]; }, prop);
+    });
+    if (!scr.orientation) {
+      try {
+        Object.defineProperty(scr, 'orientation', { value: { type: 'landscape-primary', angle: 0, addEventListener: function () {}, removeEventListener: function () {} }, configurable: true });
+      } catch (e) {}
+    }
+  }
+  var windowValues = {
+    outerWidth: I.window.outer_width, outerHeight: I.window.outer_height,
+    screenX: I.window.screen_x, screenY: I.window.screen_y,
+    devicePixelRatio: I.screen.dpr,
+  };
+  Object.keys(windowValues).forEach(function (prop) {
+    var fn = mark(function () { return windowValues[prop]; }, prop);
+    try { Object.defineProperty(g, prop, { get: fn, configurable: true, enumerable: true }); } catch (e) {}
+  });
+
+  /* ---- timezone / locale ---- */
+  var OrigDTF = Intl.DateTimeFormat;
+  function dtfOptions(options) {
+    var opts = {};
+    if (options && typeof options === 'object') {
+      for (var k in options) opts[k] = options[k];
+    }
+    if (!opts.timeZone) opts.timeZone = I.timezone;
+    return opts;
+  }
+  var DTFProxy = new Proxy(OrigDTF, {
+    construct: function (target, args) {
+      return new target(args[0] === undefined ? I.locale : args[0], dtfOptions(args[1]));
+    },
+    apply: function (target, thisArg, args) {
+      return new target(args[0] === undefined ? I.locale : args[0], dtfOptions(args[1]));
+    },
+  });
+  try { Intl.DateTimeFormat = DTFProxy; } catch (e) {}
+
+  var tzFormatter = null;
+  function tzOffsetMinutes(date) {
+    try {
+      if (!tzFormatter) {
+        tzFormatter = new OrigDTF('en-US', {
+          timeZone: I.timezone, hourCycle: 'h23',
+          year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit',
+        });
+      }
+      var parts = tzFormatter.formatToParts(date);
+      var map = {};
+      for (var i = 0; i < parts.length; i++) map[parts[i].type] = parts[i].value;
+      var asUTC = Date.UTC(+map.year, +map.month - 1, +map.day, +map.hour, +map.minute, +map.second);
+      return -Math.round((asUTC - (date.getTime() - date.getMilliseconds())) / 60000);
+    } catch (e) {
+      return date.getTimezoneOffset();
+    }
+  }
+  var getTZO = mark(function getTimezoneOffset() { return tzOffsetMinutes(this); }, 'getTimezoneOffset');
+  try { Object.defineProperty(Date.prototype, 'getTimezoneOffset', { value: getTZO, configurable: true, writable: true }); } catch (e) {}
+
+  var originalDateToString = Date.prototype.toString;
+  var originalTimeString = Date.prototype.toTimeString;
+  function localDateParts(date) {
+    var parts = new OrigDTF('en-US', {
+      timeZone: I.timezone, hourCycle: 'h23', weekday: 'short', month: 'short',
+      day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+      second: '2-digit', timeZoneName: 'long',
+    }).formatToParts(date);
+    var map = {};
+    for (var i = 0; i < parts.length; i++) map[parts[i].type] = parts[i].value;
+    return map;
+  }
+  function gmtSuffix(date) {
+    var offset = tzOffsetMinutes(date);
+    var sign = offset <= 0 ? '+' : '-';
+    var abs = Math.abs(offset);
+    return 'GMT' + sign + String(Math.floor(abs / 60)).padStart(2, '0') + String(abs % 60).padStart(2, '0');
+  }
+  var dateToString = mark(function toString() {
+    try {
+      var map = localDateParts(this);
+      return map.weekday + ' ' + map.month + ' ' + map.day + ' ' + map.year + ' ' +
+        map.hour + ':' + map.minute + ':' + map.second + ' ' + gmtSuffix(this) +
+        ' (' + (map.timeZoneName || I.timezone) + ')';
+    } catch (e) { return originalDateToString.apply(this, arguments); }
+  }, 'toString');
+  try { Object.defineProperty(Date.prototype, 'toString', { value: dateToString, configurable: true, writable: true }); } catch (e) {}
+  var timeToString = mark(function toTimeString() {
+    try {
+      var map = localDateParts(this);
+      return map.hour + ':' + map.minute + ':' + map.second + ' ' + gmtSuffix(this) +
+        ' (' + (map.timeZoneName || I.timezone) + ')';
+    } catch (e) { return originalTimeString.apply(this, arguments); }
+  }, 'toTimeString');
+  try { Object.defineProperty(Date.prototype, 'toTimeString', { value: timeToString, configurable: true, writable: true }); } catch (e) {}
+
+  /* ---- canvas noise ---- */
+  function hashUnit(seed, x, y, c) {
+    var h = (seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c | 0, 2246822519)) >>> 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+  function perturbPixels(data, width, height, seed) {
+    var stride = Math.max(1, Math.floor((width * height) / 512));
+    for (var index = 0; index < width * height; index += stride) {
+      var x = index % width, y = (index / width) | 0;
+      var base = index * 4;
+      for (var channel = 0; channel < 3; channel++) {
+        var value = data[base + channel];
+        if (value === 0 && data[base + 3] === 0) continue;
+        var delta = hashUnit(seed, x, y, channel) > 0.5 ? 1 : -1;
+        data[base + channel] = Math.max(0, Math.min(255, value + delta));
+      }
+    }
+  }
+  var C2DProto = null;
+  try {
+    var declared2D = g.CanvasRenderingContext2D && g.CanvasRenderingContext2D.prototype;
+    if (declared2D && declared2D.getImageData) {
+      C2DProto = declared2D;
+    } else {
+      var probeCanvas = document.createElement('canvas');
+      var probeContext = probeCanvas.getContext && probeCanvas.getContext('2d');
+      if (probeContext) C2DProto = Object.getPrototypeOf(probeContext);
+    }
+  } catch (e) {}
+  var origGetImageData = null;
+  if (C2DProto && C2DProto.getImageData) {
+    origGetImageData = C2DProto.getImageData;
+    var noisyGetImageData = mark(function getImageData(x, y, w, h) {
+      var image = origGetImageData.apply(this, arguments);
+      try { perturbPixels(image.data, image.width, image.height, I.canvas_seed); } catch (e) {}
+      return image;
+    }, 'getImageData');
+    try { Object.defineProperty(C2DProto, 'getImageData', { value: noisyGetImageData, configurable: true, writable: true }); } catch (e) {}
+  }
+  if (g.HTMLCanvasElement && g.HTMLCanvasElement.prototype.toDataURL) {
+    var origToDataURL = g.HTMLCanvasElement.prototype.toDataURL;
+    var noisyToDataURL = mark(function toDataURL(type, quality) {
+      try {
+        if (origGetImageData && this.width > 0 && this.height > 0 && this.width <= 4096 && this.height <= 4096) {
+          var copy = document.createElement('canvas');
+          copy.width = this.width;
+          copy.height = this.height;
+          var ctx = copy.getContext('2d');
+          ctx.drawImage(this, 0, 0);
+          var image = origGetImageData.call(ctx, 0, 0, copy.width, copy.height);
+          perturbPixels(image.data, image.width, image.height, I.canvas_seed);
+          ctx.putImageData(image, 0, 0);
+          return origToDataURL.call(copy, type, quality);
+        }
+      } catch (e) {}
+      return origToDataURL.apply(this, arguments);
+    }, 'toDataURL');
+    try { Object.defineProperty(g.HTMLCanvasElement.prototype, 'toDataURL', { value: noisyToDataURL, configurable: true, writable: true }); } catch (e) {}
+  }
+
+  /* ---- WebGL ---- */
+  function wrapGetParameter(cls, version, slVersion) {
+    var proto = cls && cls.prototype;
+    if (!proto || !proto.getParameter) return;
+    var original = proto.getParameter;
+    var wrapped = mark(function getParameter(pname) {
+      pname = pname >>> 0;
+      switch (pname) {
+        case 0x1F00: case 0x9245: return I.webgl.vendor;
+        case 0x1F01: case 0x9246: return I.webgl.renderer;
+        case 0x1F02: case 0x7938: return version;
+        case 0x8B8C: case 0x35724: return slVersion;
+        case 0x1F03: return '';
+        case 0x0D33: return 16384;
+        case 0x851C: return 16384;
+        case 0x8DFB: return 4096;
+        case 0x8DFC: return 256;
+        case 0x8DFD: return 1024;
+        default: return original.apply(this, arguments);
+      }
+    }, 'getParameter');
+    try { Object.defineProperty(proto, 'getParameter', { value: wrapped, configurable: true, writable: true }); } catch (e) {}
+    if (proto.getSupportedExtensions) {
+      var originalSupported = proto.getSupportedExtensions;
+      var supported = mark(function getSupportedExtensions() {
+        var base = [];
+        try { base = originalSupported.apply(this, arguments) || []; } catch (e) {}
+        var common = ['ANGLE_instanced_arrays', 'EXT_blend_minmax', 'EXT_color_buffer_half_float',
+          'EXT_depth_clamp', 'EXT_float_blend', 'EXT_frag_depth', 'EXT_shader_texture_lod',
+          'EXT_texture_compression_bptc', 'EXT_texture_compression_rgtc', 'EXT_texture_filter_anisotropic',
+          'EXT_texture_norm16', 'KHR_parallel_shader_compile', 'OES_element_index_uint',
+          'OES_fbo_render_mipmap', 'OES_standard_derivatives', 'OES_texture_float',
+          'OES_texture_float_linear', 'OES_texture_half_float', 'OES_texture_half_float_linear',
+          'OES_vertex_array_object', 'WEBGL_color_buffer_float', 'WEBGL_compressed_texture_s3tc',
+          'WEBGL_debug_renderer_info', 'WEBGL_debug_shaders', 'WEBGL_depth_texture',
+          'WEBGL_draw_buffers', 'WEBGL_lose_context', 'WEBGL_multi_draw'];
+        var out = base.slice();
+        for (var i = 0; i < common.length; i++) if (out.indexOf(common[i]) === -1) out.push(common[i]);
+        return out;
+      }, 'getSupportedExtensions');
+      try { Object.defineProperty(proto, 'getSupportedExtensions', { value: supported, configurable: true, writable: true }); } catch (e) {}
+    }
+  }
+  wrapGetParameter(g.WebGLRenderingContext, I.webgl.version, I.webgl.shading_language_version);
+  wrapGetParameter(g.WebGL2RenderingContext, I.webgl.version2, I.webgl.shading_language_version2);
+
+  /* ---- audio noise ---- */
+  var OAC = g.OfflineAudioContext || g.webkitOfflineAudioContext;
+  if (OAC && OAC.prototype.startRendering) {
+    var originalStart = OAC.prototype.startRendering;
+    var noisyStart = mark(function startRendering() {
+      return originalStart.apply(this, arguments).then(function (buffer) {
+        try {
+          var channel = buffer.getChannelData(0);
+          var count = Math.min(channel.length, 4096);
+          for (var i = 0; i < count; i++) {
+            channel[i] = channel[i] + (hashUnit(I.audio_seed, i, 0, 0) - 0.5) * 2e-5;
+          }
+        } catch (e) {}
+        return buffer;
+      });
+    }, 'startRendering');
+    try { Object.defineProperty(OAC.prototype, 'startRendering', { value: noisyStart, configurable: true, writable: true }); } catch (e) {}
+  }
+
+  /* ---- fonts ---- */
+  var fontSet = {};
+  for (var fi = 0; fi < I.fonts.length; fi++) fontSet[I.fonts[fi].toLowerCase()] = true;
+  function familyFromSpec(spec) {
+    var text = String(spec || '').trim();
+    var match = text.match(/(?:^|\s)\d+(?:\.\d+)?(?:px|pt|em|rem|%)(?:\/\S+)?\s+(.+)$/);
+    if (match) text = match[1];
+    text = text.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+    return text;
+  }
+  if (g.FontFaceSet && g.FontFaceSet.prototype.check) {
+    var checkFont = mark(function check(font, text) {
+      try {
+        var family = familyFromSpec(font);
+        if (family.toLowerCase() in fontSet) return true;
+        return false;
+      } catch (e) { return true; }
+    }, 'check');
+    try { Object.defineProperty(g.FontFaceSet.prototype, 'check', { value: checkFont, configurable: true, writable: true }); } catch (e) {}
+  }
+
+  /* ---- speech voices ---- */
+  if (g.speechSynthesis) {
+    var voiceList = I.voices.map(function (v) {
+      return { name: v.name, lang: v.lang, localService: v.localService, default: v['default'], voiceURI: v.voiceURI };
+    });
+    var getVoices = mark(function getVoices() { return voiceList.slice(); }, 'getVoices');
+    try { Object.defineProperty(g.speechSynthesis, 'getVoices', { value: getVoices, configurable: true, writable: true }); } catch (e) {}
+  }
+
+  /* ---- chrome object ---- */
+  if (!g.chrome) {
+    try {
+      g.chrome = {
+        app: { isInstalled: false },
+        runtime: {},
+        loadTimes: function () { return { requestTime: Date.now() / 1000, startLoadTime: Date.now() / 1000 }; },
+        csi: function () { return { startE: Date.now(), onloadT: Date.now() }; },
+      };
+    } catch (e) {}
+  }
+})();
+"""
+
+
+def init_script(identity):
+    """Build the document-start script for one identity."""
+    payload = json.dumps(identity, separators=(",", ":"))
+    return INIT_SCRIPT.replace("__IDENTITY__", payload)

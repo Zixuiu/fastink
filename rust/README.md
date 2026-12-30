@@ -15,6 +15,8 @@ cargo build --locked --release
 
 用 `--port 0` 让系统分配空闲端口。Camoufox 模式需要已安装的 Camoufox 可执行文件。
 
+L3 伪装：`--obscura-stealth` 用带 stealth 特性的 Obscura 启动 `--stealth`；`--spoof camoufox` 给每个 L3 context 生成随机且自洽的身份（UA/Client Hints、屏幕/窗口、时区/语言、字体、语音、媒体设备、canvas/音频噪声），默认关闭，详见 [docs/spoof-camoufox.md](docs/spoof-camoufox.md)。
+
 ## 请求层与统计
 
 - L0 是进程内 LRU 缓存，容量 256 个条目，键由 URL、Accept、Accept-Language 和出口 IP 组成，TTL 默认 30 秒（`--cache-ttl-seconds`）。过期后用 ETag 或 Last-Modified 做条件请求，304 时刷新条目并计入 `revalidated_304`；错误或回退时移除条目。缓存读取路径带跨请求 single-flight，同一 key 的并发请求只由一个请求访问上游，其余等待后重查缓存。授权目标走浏览器渲染成功（200）的结果也会写回同一个 L0 缓存，TTL 内重复请求直接命中缓存、不再进入浏览器。

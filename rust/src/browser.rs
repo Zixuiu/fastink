@@ -123,6 +123,8 @@ pub struct Config {
     pub restart_contexts: usize,
     pub restart_seconds: u64,
     pub reference: bool,
+    pub obscura_stealth: bool,
+    pub spoof: Option<String>,
     pub cgroup: Option<Limit>,
 }
 
@@ -325,6 +327,12 @@ impl Browser {
         }
         if let Some(executable) = &config.obscura_executable {
             command.arg("--obscura-executable").arg(executable);
+        }
+        if config.obscura_stealth {
+            command.arg("--obscura-stealth");
+        }
+        if let Some(spoof) = &config.spoof {
+            command.arg("--spoof").arg(spoof);
         }
         if config.reference {
             command.arg("--reference");

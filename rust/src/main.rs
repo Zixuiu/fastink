@@ -37,6 +37,12 @@ enum Engine {
     Camoufox,
 }
 
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum Spoof {
+    None,
+    Camoufox,
+}
+
 #[derive(Subcommand)]
 enum Action {
     /// Compare fixtures or a configured target with a browser reference.
@@ -61,6 +67,12 @@ struct Args {
     camoufox_executable: Option<PathBuf>,
     #[arg(long, global = true)]
     worker_script: Option<PathBuf>,
+    /// Start the L3 Obscura server with its stealth feature enabled.
+    #[arg(long, global = true)]
+    obscura_stealth: bool,
+    /// Per-context fingerprint spoofing for the L3 engine.
+    #[arg(long, value_enum, default_value = "none", global = true)]
+    spoof: Spoof,
     #[arg(long, default_value_t = 30)]
     cache_ttl_seconds: u64,
     #[arg(long, default_value_t = 200)]
@@ -228,6 +240,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         camoufox_executable: None,
         obscura_executable,
         reference: false,
+        obscura_stealth: args.obscura_stealth,
+        spoof: (args.spoof == Spoof::Camoufox).then(|| "camoufox".to_string()),
         cgroup: None,
     };
     let mut l4_config = camoufox_executable.map(|path| Config {
@@ -238,6 +252,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         restart_seconds: args.l4_restart_seconds,
         camoufox_executable: Some(path),
         obscura_executable: None,
+        spoof: None,
         cgroup,
         ..l3_config.clone()
     });
