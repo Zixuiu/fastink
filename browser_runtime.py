@@ -24,13 +24,13 @@ class ObscuraServer:
         self.directory = directory
 
     @classmethod
-    async def launch(cls, executable, *, stealth=False):
+    async def launch(cls, executable, *, stealth=False, connections=1):
         directory = TemporaryDirectory(prefix="fastink-obscura-")
         ready = Path(directory.name, "ready.json")
         arguments = [
             executable, "--v8-flags", OBSCURA_V8_FLAGS, "serve",
             "--host", "127.0.0.1", "--port", "0",
-            "--max-connections", "1", "--ready-file", str(ready),
+            "--max-connections", str(max(1, connections)), "--ready-file", str(ready),
             "--storage-dir", str(ready.with_name("storage")), "--quiet",
             "--allow-private-network",
         ]
@@ -84,9 +84,11 @@ class ObscuraServer:
 
 
 class LaunchedBrowser:
-    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False, spoof=None):
+    def __init__(self, driver, browsers, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False, spoof=None):
         self.driver = driver
-        self.browser = browser
+        self.browsers = list(browsers)
+        self.browser = self.browsers[0]
+        self.next_browser = 0
         self.process = process
         self.no_viewport = no_viewport
         self.context_limit = context_limit
@@ -94,24 +96,30 @@ class LaunchedBrowser:
         self.camoucat = camoucat
         self.spoof = spoof
 
+    def is_connected(self):
+        return all(browser.is_connected() for browser in self.browsers)
+
     async def new_context(self, **kwargs):
+        browser = self.browsers[self.next_browser % len(self.browsers)]
+        self.next_browser += 1
         if self.camoucat:
             from camoufox.async_api import AsyncNewContext
-            return await AsyncNewContext(self.browser, os="linux", **kwargs)
+            return await AsyncNewContext(browser, os="linux", **kwargs)
         if self.spoof == "camoufox":
             import camoufox_spoof
             identity = camoufox_spoof.generate_identity()
             options = camoufox_spoof.context_options(identity)
             options.update(kwargs)
-            context = await self.browser.new_context(**options)
+            context = await browser.new_context(**options)
             await context.add_init_script(camoufox_spoof.init_script(identity))
             return context
-        return await self.browser.new_context(**kwargs)
+        return await browser.new_context(**kwargs)
 
     async def close(self):
         try:
-            with suppress(PlaywrightError, TimeoutError):
-                await asyncio.wait_for(self.browser.close(), 8)
+            for browser in self.browsers:
+                with suppress(PlaywrightError, TimeoutError):
+                    await asyncio.wait_for(browser.close(), 8)
         finally:
             try:
                 await self.driver.stop()
@@ -140,7 +148,7 @@ class LaunchedBrowser:
         return total
 
 
-async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=None, obscura_stealth=False, spoof=None):
+async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=None, obscura_stealth=False, spoof=None, connections=1):
     # The demo owns its Python process. Identify the driver without using
     # Playwright internals or counting browser processes outside this driver.
     process = psutil.Process()
@@ -150,9 +158,14 @@ async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=
     try:
         children = set(process.children()) - existing
         driver_process = children.pop() if len(children) == 1 else None
+        browsers = []
         if obscura_executable is not None:
-            obscura, endpoint = await ObscuraServer.launch(obscura_executable, stealth=obscura_stealth)
-            browser = await driver.chromium.connect_over_cdp(endpoint, timeout=5_000)
+            obscura, endpoint = await ObscuraServer.launch(
+                obscura_executable, stealth=obscura_stealth, connections=connections
+            )
+            for _ in range(max(1, connections)):
+                browsers.append(await driver.chromium.connect_over_cdp(endpoint, timeout=5_000))
+            browser = browsers[0]
         elif camoufox_executable is not None:
             camoucat = None
             try:
@@ -181,6 +194,7 @@ async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=
                     headless=True,
                     firefox_user_prefs=CAMOUFOX_PREFS,
                 )
+            browsers.append(browser)
         else:
             options = {"headless": True}
             if cdp_port is not None:
@@ -188,9 +202,10 @@ async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=
                     raise ValueError("Invalid CDP port")
                 options["args"] = [f"--remote-debugging-port={cdp_port}"]
             browser = await driver.chromium.launch(**options)
+            browsers.append(browser)
         return LaunchedBrowser(
             driver,
-            browser,
+            browsers,
             driver_process,
             no_viewport=camoufox_executable is not None,
             context_limit=1 if camoufox_executable is not None else None,
@@ -221,6 +236,11 @@ CAMOUFOX_PREFS = {
     "javascript.options.mem.gc_incremental_slice_ms": 1,
     "javascript.options.mem.gc_free_decay_ms": 100,
 }
+
+
+def instance_connected(instance):
+    check = getattr(instance, "is_connected", None)
+    return check() if check is not None else instance.browser.is_connected()
 
 
 class BrowserRuntime:
@@ -356,7 +376,7 @@ class BrowserRuntime:
             await self.condition.wait_for(self.can_open_context)
             if self.closing:
                 raise RuntimeError("Browser runtime is closing")
-            if self.instance is not None and not self.instance.browser.is_connected():
+            if self.instance is not None and not instance_connected(self.instance):
                 if self.active:
                     raise RuntimeError("The browser closed with active contexts")
                 await self.stop()
