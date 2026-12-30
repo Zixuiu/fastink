@@ -797,14 +797,28 @@ async def main(args):
     )
     origin = f"http://127.0.0.1:{args.fixture_port}"
     reference = ReplayService(origin, runtime, {}) if args.reference else None
-    pool = (
-        FixturePool(runtime, origin)
-        if reference is None and args.obscura_executable is None
-        else None
-    )
+    pool = FixturePool(runtime, origin) if reference is None else None
     async with runtime:
         status_task = asyncio.create_task(report(runtime))
         active = set()
+
+        worker_idle = args.worker_idle_seconds or (
+            60 if args.camoufox_executable is not None else 0
+        )
+
+        async def exit_when_idle():
+            idle_since = None
+            while True:
+                await asyncio.sleep(min(worker_idle, 5.0))
+                if runtime.instance is not None or runtime.active or active:
+                    idle_since = None
+                elif idle_since is None:
+                    idle_since = asyncio.get_running_loop().time()
+                elif asyncio.get_running_loop().time() - idle_since >= worker_idle:
+                    os._exit(0)
+
+        if worker_idle > 0:
+            asyncio.create_task(exit_when_idle())
         try:
             while True:
                 line = await asyncio.to_thread(sys.stdin.buffer.readline)
@@ -830,6 +844,7 @@ if __name__ == "__main__":
     parser.add_argument("--rss-mib", type=int, required=True)
     parser.add_argument("--restart-contexts", type=int, default=0)
     parser.add_argument("--restart-seconds", type=float, default=0)
+    parser.add_argument("--worker-idle-seconds", type=float, default=0)
     engines = parser.add_mutually_exclusive_group()
     engines.add_argument("--camoufox-executable", type=Path)
     engines.add_argument("--obscura-executable", type=Path)

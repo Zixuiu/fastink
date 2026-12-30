@@ -243,10 +243,12 @@ class BrowserRuntime:
             if self.closing:
                 raise RuntimeError("Browser runtime is closing")
             if self.instance is None:
+                now = asyncio.get_running_loop().time()
                 self.instance = await self.opener()
                 self.launches += 1
                 self.contexts_closed = 0
-                self.launched_at = asyncio.get_running_loop().time()
+                self.launched_at = now
+                self.last_idle = now
                 self.sample()
 
     async def stop(self):

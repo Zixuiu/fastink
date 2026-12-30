@@ -221,6 +221,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .l3_contexts
             .map_or_else(|| platform::context_limit(cores), |limit| limit as usize),
         idle_seconds: args.idle_seconds,
+        worker_idle_seconds: 0,
         rss_mib,
         restart_contexts: args.l3_restart_contexts,
         restart_seconds: args.l3_restart_seconds,
@@ -231,6 +232,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let mut l4_config = camoufox_executable.map(|path| Config {
         contexts: cores.min(2),
+        worker_idle_seconds: 60,
         rss_mib: args.l4_memory_mib,
         restart_contexts: args.l4_restart_contexts,
         restart_seconds: args.l4_restart_seconds,

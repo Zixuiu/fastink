@@ -118,6 +118,7 @@ pub struct Config {
     pub obscura_executable: Option<PathBuf>,
     pub contexts: usize,
     pub idle_seconds: u64,
+    pub worker_idle_seconds: u64,
     pub rss_mib: u64,
     pub restart_contexts: usize,
     pub restart_seconds: u64,
@@ -308,6 +309,8 @@ impl Browser {
             .arg(config.contexts.to_string())
             .arg("--idle-seconds")
             .arg(config.idle_seconds.to_string())
+            .arg("--worker-idle-seconds")
+            .arg(config.worker_idle_seconds.to_string())
             .arg("--rss-mib")
             .arg(config.rss_mib.to_string())
             .arg("--restart-contexts")
