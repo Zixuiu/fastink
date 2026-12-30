@@ -368,12 +368,21 @@ INIT_SCRIPT = r"""
   var nav = g.navigator;
   if (nav) {
     var navProto = Object.getPrototypeOf(nav);
+    var navCtorProto = g.Navigator && g.Navigator.prototype;
     function navValue(name, value) {
       try { delete nav[name]; } catch (e) {}
-      var fn = function () { return value; };
-      mark(fn, name);
-      try { Object.defineProperty(navProto, name, { get: fn, configurable: true, enumerable: true }); }
-      catch (e) { try { Object.defineProperty(nav, name, { get: fn, configurable: true, enumerable: true }); } catch (e2) {} }
+      var fn = mark(function () { return value; }, name);
+      var desc = { get: fn, configurable: true, enumerable: true };
+      var placed = false;
+      if (navCtorProto) {
+        try { Object.defineProperty(navCtorProto, name, desc); placed = true; } catch (e) {}
+      }
+      if (navProto && navProto !== navCtorProto) {
+        try { Object.defineProperty(navProto, name, desc); } catch (e) {}
+      }
+      if (!placed) {
+        try { Object.defineProperty(nav, name, desc); } catch (e2) {}
+      }
     }
     navValue('userAgent', I.user_agent);
     navValue('appVersion', I.app_version);
@@ -409,8 +418,12 @@ INIT_SCRIPT = r"""
     };
     try { delete nav.userAgentData; } catch (e) {}
     try {
-      mark(function () { return uaData; }, 'userAgentData');
-      Object.defineProperty(navProto, 'userAgentData', { get: function () { return uaData; }, configurable: true, enumerable: true });
+      var uaDataGetter = mark(function () { return uaData; }, 'userAgentData');
+      var uaDataDesc = { get: uaDataGetter, configurable: true, enumerable: true };
+      if (navProto) { try { Object.defineProperty(navProto, 'userAgentData', uaDataDesc); } catch (e) {} }
+      if (navCtorProto && navCtorProto !== navProto) {
+        try { Object.defineProperty(navCtorProto, 'userAgentData', uaDataDesc); } catch (e) {}
+      }
     } catch (e) {}
 
     if (nav.mediaDevices && nav.mediaDevices.enumerateDevices) {
@@ -590,50 +603,324 @@ INIT_SCRIPT = r"""
   }
 
   /* ---- WebGL ---- */
-  function wrapGetParameter(cls, version, slVersion) {
-    var proto = cls && cls.prototype;
-    if (!proto || !proto.getParameter) return;
-    var original = proto.getParameter;
-    var wrapped = mark(function getParameter(pname) {
-      pname = pname >>> 0;
-      switch (pname) {
-        case 0x1F00: case 0x9245: return I.webgl.vendor;
-        case 0x1F01: case 0x9246: return I.webgl.renderer;
-        case 0x1F02: case 0x7938: return version;
-        case 0x8B8C: case 0x35724: return slVersion;
-        case 0x1F03: return '';
-        case 0x0D33: return 16384;
-        case 0x851C: return 16384;
-        case 0x8DFB: return 4096;
-        case 0x8DFC: return 256;
-        case 0x8DFD: return 1024;
-        default: return original.apply(this, arguments);
-      }
-    }, 'getParameter');
-    try { Object.defineProperty(proto, 'getParameter', { value: wrapped, configurable: true, writable: true }); } catch (e) {}
-    if (proto.getSupportedExtensions) {
-      var originalSupported = proto.getSupportedExtensions;
-      var supported = mark(function getSupportedExtensions() {
-        var base = [];
-        try { base = originalSupported.apply(this, arguments) || []; } catch (e) {}
-        var common = ['ANGLE_instanced_arrays', 'EXT_blend_minmax', 'EXT_color_buffer_half_float',
-          'EXT_depth_clamp', 'EXT_float_blend', 'EXT_frag_depth', 'EXT_shader_texture_lod',
-          'EXT_texture_compression_bptc', 'EXT_texture_compression_rgtc', 'EXT_texture_filter_anisotropic',
-          'EXT_texture_norm16', 'KHR_parallel_shader_compile', 'OES_element_index_uint',
-          'OES_fbo_render_mipmap', 'OES_standard_derivatives', 'OES_texture_float',
-          'OES_texture_float_linear', 'OES_texture_half_float', 'OES_texture_half_float_linear',
-          'OES_vertex_array_object', 'WEBGL_color_buffer_float', 'WEBGL_compressed_texture_s3tc',
-          'WEBGL_debug_renderer_info', 'WEBGL_debug_shaders', 'WEBGL_depth_texture',
-          'WEBGL_draw_buffers', 'WEBGL_lose_context', 'WEBGL_multi_draw'];
-        var out = base.slice();
-        for (var i = 0; i < common.length; i++) if (out.indexOf(common[i]) === -1) out.push(common[i]);
-        return out;
-      }, 'getSupportedExtensions');
-      try { Object.defineProperty(proto, 'getSupportedExtensions', { value: supported, configurable: true, writable: true }); } catch (e) {}
+  var glMeta = new WeakMap();
+  var GL_CONSTANTS = {
+    VENDOR: 0x1F00, RENDERER: 0x1F01, VERSION: 0x1F02, SHADING_LANGUAGE_VERSION: 0x8B8C,
+    EXTENSIONS: 0x1F03, MAX_TEXTURE_SIZE: 0x0D33, MAX_VIEWPORT_DIMS: 0x0D3A,
+    MAX_TEXTURE_IMAGE_UNITS: 0x8872, MAX_VERTEX_ATTRIBS: 0x8869, MAX_VERTEX_TEXTURE_IMAGE_UNITS: 0x8B4C,
+    MAX_COMBINED_TEXTURE_IMAGE_UNITS: 0x8B4D, MAX_CUBE_MAP_TEXTURE_SIZE: 0x851C, MAX_RENDERBUFFER_SIZE: 0x84E8,
+    MAX_FRAGMENT_UNIFORM_VECTORS: 0x8DFD, MAX_VARYING_VECTORS: 0x8DFC, MAX_VERTEX_UNIFORM_VECTORS: 0x8DFB,
+    ALIASED_LINE_WIDTH_RANGE: 0x846E, ALIASED_POINT_SIZE_RANGE: 0x846D, VIEWPORT: 0x0BA2, SCISSOR_BOX: 0x0C10,
+    COLOR_CLEAR_VALUE: 0x0C22, COLOR_WRITEMASK: 0x0C23, DEPTH_CLEAR_VALUE: 0x0B73, DEPTH_RANGE: 0x0B70,
+    DEPTH_WRITEMASK: 0x0B72, STENCIL_CLEAR_VALUE: 0x0B91, STENCIL_WRITEMASK: 0x0B98, STENCIL_BACK_WRITEMASK: 0x8CA8,
+    CULL_FACE: 0x0B44, DEPTH_TEST: 0x0B71, DITHER: 0x0BD0, STENCIL_TEST: 0x0B90, BLEND: 0x0BE2,
+    SCISSOR_TEST: 0x0C11, POLYGON_OFFSET_FILL: 0x8037, SAMPLE_ALPHA_TO_COVERAGE: 0x809E, SAMPLE_COVERAGE: 0x80A0,
+    LINE_WIDTH: 0x0B21, MAX_SAMPLES: 0x8D57, MAX_COLOR_ATTACHMENTS: 0x8CDF, MAX_DRAW_BUFFERS: 0x8824,
+    MAX_3D_TEXTURE_SIZE: 0x8073, MAX_ARRAY_TEXTURE_LAYERS: 0x88FF, MAX_ELEMENT_INDEX: 0x8D6B,
+    MAX_TEXTURE_MAX_ANISOTROPY_EXT: 0x84FF, MAX_FRAGMENT_UNIFORM_COMPONENTS: 0x8B49,
+    MAX_VERTEX_UNIFORM_COMPONENTS: 0x8B4A, MAX_VARYING_COMPONENTS: 0x8B4B, COMPRESSED_TEXTURE_FORMATS: 0x86A3,
+    FRAGMENT_SHADER: 0x8B30, VERTEX_SHADER: 0x8B31, COMPILE_STATUS: 0x8B81, LINK_STATUS: 0x8B82,
+    VALIDATE_STATUS: 0x8B83, DELETE_STATUS: 0x8B80, ACTIVE_UNIFORMS: 0x8B86, ACTIVE_ATTRIBUTES: 0x8B89,
+    HIGH_FLOAT: 0x8DF2, MEDIUM_FLOAT: 0x8DF1, LOW_FLOAT: 0x8DF0, HIGH_INT: 0x8DF5, MEDIUM_INT: 0x8DF4, LOW_INT: 0x8DF3,
+    FRAMEBUFFER_COMPLETE: 0x8CD5, NO_ERROR: 0, UNMASKED_VENDOR_WEBGL: 0x9245, UNMASKED_RENDERER_WEBGL: 0x9246
+  };
+  var GL_EXT_BASE = ['ANGLE_instanced_arrays', 'EXT_blend_minmax', 'EXT_clip_control', 'EXT_color_buffer_half_float',
+    'EXT_depth_clamp', 'EXT_float_blend', 'EXT_frag_depth', 'EXT_shader_texture_lod',
+    'EXT_texture_compression_bptc', 'EXT_texture_compression_rgtc', 'EXT_texture_filter_anisotropic',
+    'EXT_texture_norm16', 'KHR_parallel_shader_compile', 'OES_element_index_uint', 'OES_fbo_render_mipmap',
+    'OES_standard_derivatives', 'OES_texture_float', 'OES_texture_float_linear', 'OES_texture_half_float',
+    'OES_texture_half_float_linear', 'OES_vertex_array_object', 'WEBGL_color_buffer_float',
+    'WEBGL_compressed_texture_s3tc', 'WEBGL_debug_renderer_info', 'WEBGL_debug_shaders', 'WEBGL_depth_texture',
+    'WEBGL_draw_buffers', 'WEBGL_lose_context', 'WEBGL_multi_draw'];
+  var GL_EXT_2 = ['EXT_color_buffer_float', 'EXT_conservative_depth', 'EXT_render_snorm', 'OVR_multiview2',
+    'WEBGL_clip_cull_distance', 'WEBGL_provoking_vertex'];
+  function glSupported(meta) {
+    var out = GL_EXT_BASE.slice();
+    if (meta && meta.is2) {
+      for (var i = 0; i < GL_EXT_2.length; i++) if (out.indexOf(GL_EXT_2[i]) === -1) out.push(GL_EXT_2[i]);
+    }
+    return out;
+  }
+  function glExtension(meta, name) {
+    if (glSupported(meta).indexOf(name) === -1) return null;
+    if (name === 'WEBGL_debug_renderer_info') {
+      return { UNMASKED_VENDOR_WEBGL: 0x9245, UNMASKED_RENDERER_WEBGL: 0x9246 };
+    }
+    if (name === 'EXT_texture_filter_anisotropic') {
+      return { TEXTURE_MAX_ANISOTROPY_EXT: 0x84FE, MAX_TEXTURE_MAX_ANISOTROPY_EXT: 0x84FF };
+    }
+    if (name === 'WEBGL_draw_buffers') {
+      return { MAX_DRAW_BUFFERS_WEBGL: 0x8824, MAX_COLOR_ATTACHMENTS_WEBGL: 0x8CDF,
+        COLOR_ATTACHMENT0_WEBGL: 0x8CE0, DRAW_BUFFER0_WEBGL: 0x8825 };
+    }
+    if (name === 'WEBGL_lose_context') {
+      return {
+        loseContext: mark(function loseContext() {}, 'loseContext'),
+        restoreContext: mark(function restoreContext() {}, 'restoreContext'),
+      };
+    }
+    return {};
+  }
+  function glParameter(meta, pname) {
+    switch (pname >>> 0) {
+      case 0x1F00: case 0x9245: return I.webgl.vendor;
+      case 0x1F01: case 0x9246: return I.webgl.renderer;
+      case 0x1F02: case 0x7938: return meta.version;
+      case 0x8B8C: case 0x35724: return meta.slVersion;
+      case 0x1F03: return glSupported(meta).slice();
+      case 0x0D33: return 16384;
+      case 0x0D3A: return new Int32Array([16384, 16384]);
+      case 0x851C: return 16384;
+      case 0x84E8: return 16384;
+      case 0x8DFB: return 4096;
+      case 0x8DFC: return 30;
+      case 0x8DFD: return 1024;
+      case 0x8872: return 16;
+      case 0x8869: return 16;
+      case 0x8B4C: return 16;
+      case 0x8B4D: return 32;
+      case 0x0BA2: case 0x0C10: return new Int32Array([0, 0, meta.width, meta.height]);
+      case 0x846E: return new Float32Array([1, 1]);
+      case 0x846D: return new Float32Array([1, 1024]);
+      case 0x0B21: return 1;
+      case 0x0C22: return new Float32Array([0, 0, 0, 0]);
+      case 0x0C23: return [true, true, true, true];
+      case 0x0B70: return new Float32Array([0, 1]);
+      case 0x0B73: return 1;
+      case 0x0B72: return true;
+      case 0x0B91: return 0;
+      case 0x0B98: case 0x8CA8: return 4294967295;
+      case 0x8D57: return 4;
+      case 0x8CDF: return 4;
+      case 0x8824: return 4;
+      case 0x8073: return 2048;
+      case 0x88FF: return 256;
+      case 0x8D6B: return 4294967295;
+      case 0x84FF: return 16;
+      case 0x8B49: return 1024;
+      case 0x8B4A: return 4096;
+      case 0x8B4B: return 30;
+      case 0x86A3: return new Uint32Array([]);
+      case 0x8B8D: return null;
+      case 0x0B44: case 0x0B71: case 0x0B90: case 0x0BE2: case 0x0C11:
+      case 0x8037: case 0x809E: case 0x80A0: return false;
+      case 0x0BD0: return true;
+      default: return null;
     }
   }
-  wrapGetParameter(g.WebGLRenderingContext, I.webgl.version, I.webgl.shading_language_version);
-  wrapGetParameter(g.WebGL2RenderingContext, I.webgl.version2, I.webgl.shading_language_version2);
+  function glPrecision(shaderType, precisionType) {
+    var p = precisionType >>> 0;
+    if (p === 0x8DF5) return { rangeMin: 31, rangeMax: 30, precision: 0 };
+    if (p === 0x8DF4) return { rangeMin: 15, rangeMax: 14, precision: 0 };
+    if (p === 0x8DF3) return { rangeMin: 7, rangeMax: 6, precision: 0 };
+    if (p === 0x8DF2) return { rangeMin: 127, rangeMax: 127, precision: 23 };
+    if (p === 0x8DF1) return { rangeMin: 15, rangeMax: 15, precision: 10 };
+    if (p === 0x8DF0) return { rangeMin: 7, rangeMax: 7, precision: 8 };
+    return { rangeMin: 127, rangeMax: 127, precision: 23 };
+  }
+  function installWebGL(cls) {
+    var proto = cls && cls.prototype;
+    if (!proto || Object.prototype.hasOwnProperty.call(proto, '__fastinkGl')) return;
+    try { Object.defineProperty(proto, '__fastinkGl', { value: true, configurable: true }); } catch (e) {}
+    for (var key in GL_CONSTANTS) {
+      if (!(key in proto)) {
+        try { Object.defineProperty(proto, key, { value: GL_CONSTANTS[key], configurable: true, enumerable: true }); } catch (e) {}
+      }
+    }
+    var nativeGetParameter = proto.getParameter;
+    var nativeGetSupported = proto.getSupportedExtensions;
+    var nativeGetExtension = proto.getExtension;
+    var nativeGetPrecision = proto.getShaderPrecisionFormat;
+    var overrides = {
+      getParameter: function (pname) {
+        var meta = glMeta.get(this);
+        if (meta) return glParameter(meta, pname);
+        if (nativeGetParameter) return nativeGetParameter.apply(this, arguments);
+        return null;
+      },
+      getSupportedExtensions: function () {
+        var meta = glMeta.get(this);
+        if (meta) return glSupported(meta).slice();
+        if (nativeGetSupported) return nativeGetSupported.apply(this, arguments);
+        return [];
+      },
+      getExtension: function (name) {
+        var meta = glMeta.get(this);
+        if (meta) return glExtension(meta, String(name));
+        if (nativeGetExtension) return nativeGetExtension.apply(this, arguments);
+        return null;
+      },
+      getShaderPrecisionFormat: function (shaderType, precisionType) {
+        if (glMeta.get(this)) return glPrecision(shaderType, precisionType);
+        if (nativeGetPrecision) return nativeGetPrecision.apply(this, arguments);
+        return glPrecision(shaderType, precisionType);
+      },
+      getContextAttributes: function () {
+        return { alpha: true, depth: true, stencil: true, antialias: true, premultipliedAlpha: true,
+          preserveDrawingBuffer: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false,
+          desynchronized: false };
+      },
+      isContextLost: function () { return false; },
+      getError: function () { return 0; },
+      isEnabled: function () { return false; },
+      createShader: function (type) { return { __glShader: true, shaderType: type, source: '', compiled: false }; },
+      shaderSource: function (shader, source) { if (shader) shader.source = String(source); },
+      compileShader: function (shader) { if (shader) shader.compiled = true; },
+      getShaderParameter: function (shader, pname) {
+        pname = pname >>> 0;
+        if (pname === 0x8B81) return true;
+        if (pname === 0x8B80) return false;
+        return null;
+      },
+      getShaderInfoLog: function () { return ''; },
+      getShaderSource: function (shader) { return (shader && shader.source) || ''; },
+      deleteShader: function (shader) { if (shader) shader.deleted = true; },
+      attachShader: function () {}, detachShader: function () {}, bindAttribLocation: function () {},
+      createProgram: function () { return { __glProgram: true, linked: false }; },
+      linkProgram: function (program) { if (program) program.linked = true; },
+      validateProgram: function () {},
+      getProgramParameter: function (program, pname) {
+        pname = pname >>> 0;
+        if (pname === 0x8B82 || pname === 0x8B83) return true;
+        if (pname === 0x8B80) return false;
+        return 0;
+      },
+      getProgramInfoLog: function () { return ''; },
+      getAttachedShaders: function () { return []; },
+      useProgram: function () {}, deleteProgram: function () {},
+      createBuffer: function () { return { __glBuffer: true }; },
+      bindBuffer: function () {}, bufferData: function () {}, bufferSubData: function () {},
+      deleteBuffer: function () {},
+      createTexture: function () { return { __glTexture: true }; },
+      bindTexture: function () {}, activeTexture: function () {}, texImage2D: function () {},
+      texSubImage2D: function () {}, texParameteri: function () {}, texParameterf: function () {},
+      generateMipmap: function () {}, deleteTexture: function () {},
+      pixelStorei: function () {},
+      createFramebuffer: function () { return { __glFramebuffer: true }; },
+      bindFramebuffer: function () {}, framebufferTexture2D: function () {}, framebufferRenderbuffer: function () {},
+      checkFramebufferStatus: function () { return 0x8CD5; }, deleteFramebuffer: function () {},
+      createRenderbuffer: function () { return { __glRenderbuffer: true }; },
+      bindRenderbuffer: function () {}, renderbufferStorage: function () {}, deleteRenderbuffer: function () {},
+      createVertexArray: function () { return { __glVertexArray: true }; },
+      bindVertexArray: function () {}, deleteVertexArray: function () {},
+      viewport: function () {}, scissor: function () {}, clearColor: function () {}, clearDepth: function () {},
+      clearStencil: function () {}, clear: function () {}, enable: function () {}, disable: function () {},
+      blendFunc: function () {}, blendFuncSeparate: function () {}, blendEquation: function () {},
+      blendEquationSeparate: function () {}, depthFunc: function () {}, depthMask: function () {},
+      depthRange: function () {}, colorMask: function () {}, cullFace: function () {}, frontFace: function () {},
+      lineWidth: function () {}, polygonOffset: function () {}, stencilFunc: function () {},
+      stencilMask: function () {}, stencilOp: function () {}, finish: function () {}, flush: function () {},
+      getUniformLocation: function () { return null; }, getAttribLocation: function () { return -1; },
+      createSampler: function () { return {}; }, bindSampler: function () {}, deleteSampler: function () {},
+      drawArrays: function () {}, drawElements: function () {}, drawArraysInstanced: function () {},
+      drawElementsInstanced: function () {}, vertexAttribPointer: function () {},
+      enableVertexAttribArray: function () {}, disableVertexAttribArray: function () {},
+      uniform1i: function () {}, uniform1f: function () {}, uniform2f: function () {},
+      uniform3f: function () {}, uniform4f: function () {}, uniform1fv: function () {},
+      uniform2fv: function () {}, uniform3fv: function () {}, uniform4fv: function () {},
+      uniformMatrix4fv: function () {},
+      readPixels: function (x, y, w, h, format, type, pixels) {
+        if (pixels && pixels.length) for (var i = 0; i < pixels.length; i++) pixels[i] = 0;
+      },
+      getBufferParameter: function () { return null; },
+    };
+    Object.keys(overrides).forEach(function (name) {
+      var hasNative = typeof proto[name] === 'function';
+      if (hasNative && name !== 'getParameter' && name !== 'getSupportedExtensions' &&
+          name !== 'getExtension' && name !== 'getShaderPrecisionFormat') return;
+      var fn = mark(overrides[name], name);
+      try { Object.defineProperty(proto, name, { value: fn, configurable: true, writable: true }); } catch (e) {}
+    });
+  }
+  function makeWebGLContext(canvas, is2) {
+    var cls = is2 && g.WebGL2RenderingContext ? g.WebGL2RenderingContext : g.WebGLRenderingContext;
+    var proto = cls && cls.prototype;
+    if (!proto) return null;
+    var ctx = Object.create(proto);
+    var meta = {
+      canvas: canvas, is2: is2,
+      width: Math.max(1, canvas.width || 300), height: Math.max(1, canvas.height || 150),
+      version: is2 ? I.webgl.version2 : I.webgl.version,
+      slVersion: is2 ? I.webgl.shading_language_version2 : I.webgl.shading_language_version,
+    };
+    glMeta.set(ctx, meta);
+    var props = {
+      canvas: function () { return canvas; },
+      drawingBufferWidth: function () { return Math.max(1, canvas.width || 300); },
+      drawingBufferHeight: function () { return Math.max(1, canvas.height || 150); },
+    };
+    Object.keys(props).forEach(function (name) {
+      try {
+        Object.defineProperty(ctx, name, {
+          get: mark(props[name], name), configurable: true, enumerable: true,
+        });
+      } catch (e) {}
+    });
+    try { Object.defineProperty(ctx, 'drawingBufferColorSpace', { value: 'srgb', configurable: true, enumerable: true }); } catch (e) {}
+    try { Object.defineProperty(ctx, 'unpackColorSpace', { value: 'srgb', configurable: true, enumerable: true }); } catch (e) {}
+    return ctx;
+  }
+  installWebGL(g.WebGLRenderingContext);
+  installWebGL(g.WebGL2RenderingContext);
+  if (g.HTMLCanvasElement && g.HTMLCanvasElement.prototype.getContext) {
+    var origGetContext = g.HTMLCanvasElement.prototype.getContext;
+    var canvasContexts = new WeakMap();
+    var getContext = mark(function getContext(type, attributes) {
+      var kind = String(type || '').toLowerCase();
+      var isGL = kind === 'webgl' || kind === 'experimental-webgl' || kind === 'webgl2';
+      var result = null;
+      try { result = origGetContext.apply(this, arguments); } catch (e) {}
+      if (result || !isGL) return result;
+      var key = kind === 'webgl2' ? 'webgl2' : 'webgl';
+      var store = canvasContexts.get(this);
+      if (!store) { store = {}; canvasContexts.set(this, store); }
+      if (!store[key]) store[key] = makeWebGLContext(this, key === 'webgl2');
+      return store[key];
+    }, 'getContext');
+    try { Object.defineProperty(g.HTMLCanvasElement.prototype, 'getContext', { value: getContext, configurable: true, writable: true }); } catch (e) {}
+  }
+
+  /* ---- offline audio compressor ---- */
+  function audioParam(value, min, max, defaultValue) {
+    return {
+      value: value, minValue: min, maxValue: max, defaultValue: defaultValue,
+      automationRate: 'a-rate',
+      setValueAtTime: function () { return this; },
+      linearRampToValueAtTime: function () { return this; },
+      exponentialRampToValueAtTime: function () { return this; },
+      setTargetAtTime: function () { return this; },
+      setValueCurveAtTime: function () { return this; },
+      cancelScheduledValues: function () { return this; },
+      cancelAndHoldAtTime: function () { return this; },
+    };
+  }
+  function installCompressor(proto) {
+    if (!proto || proto.createDynamicsCompressor) return;
+    var createCompressor = mark(function createDynamicsCompressor() {
+      var ctx = this;
+      var node = null;
+      try { if (typeof ctx.createGain === 'function') node = ctx.createGain(); } catch (e) {}
+      if (!node) {
+        node = {
+          connect: function () { return arguments[0]; },
+          disconnect: function () {},
+          addEventListener: function () {},
+          removeEventListener: function () {},
+        };
+      }
+      try { if (node.gain && typeof node.gain === 'object') node.gain.value = 0.891251; } catch (e) {}
+      node.threshold = audioParam(-24, -100, 0, -24);
+      node.knee = audioParam(30, 0, 40, 30);
+      node.ratio = audioParam(12, 1, 20, 12);
+      node.attack = audioParam(0.003, 0, 1, 0.003);
+      node.release = audioParam(0.25, 0, 1, 0.25);
+      node.reduction = audioParam(0, -20, 0, 0);
+      return node;
+    }, 'createDynamicsCompressor');
+    try { Object.defineProperty(proto, 'createDynamicsCompressor', { value: createCompressor, configurable: true, writable: true }); } catch (e) {}
+  }
+  [g.BaseAudioContext, g.OfflineAudioContext, g.webkitOfflineAudioContext, g.AudioContext, g.webkitAudioContext]
+    .forEach(function (ctor) { if (ctor && ctor.prototype) installCompressor(ctor.prototype); });
 
   /* ---- audio noise ---- */
   var OAC = g.OfflineAudioContext || g.webkitOfflineAudioContext;
