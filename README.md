@@ -25,6 +25,7 @@ Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox �
 - 稳定性：连续 40 次 dynamic 采样后进程树 RSS 335 → 323 MB，无上涨、无失败、无 OOM（`cgroup_oom_kills` 0）。
 - 与优化前对比：`/render/dynamic` p50 1025.6 → 496.5 ms（-51.6%）、p95 1676.2 → 583.8 ms（-65.2%）；`/render/static` p50 7.0 → 3.0 ms；RSS 峰值 429.9 → 368.5 MB。
 - 真实公网授权目标（本机出口 IP，L4 走 Camoufox）：Pirten 登录页 `/render/pirten-login` 连续两次 200，首跳 17.2 s、热 context 复用后 12.1 s；L4 进程树约 766 MB，L4 子树峰值约 1.53 GB。Cloudflare 演示页 `/render/nopecha-cf`、`/render/coingecko-cf` 返回 422（origin denied，约 3.8–14.9 s），该出口 IP 被拦时无法通过；本地 `/render/l4-check` 1.7 s 200（L3）。
+- 2026-12-30T10:55Z（线程 CAPY-117，L4 / 真实站点路径）：内嵌 Turnstile 只在整页质询或带 `actions` 的目标等 token，纯渲染直接取快照；关闭首访同意弹层后等页面内容就绪；Camoufox 首跳不再对 document/xhr/fetch 经 Python 双取；热 context 内复用同一页面。Pirten 登录页 `/render/pirten-login`（独立端口完整服务）：首跳 6.1 s、后续 5 次 p50 2.99 s（2.7–4.5 s），5/5 200 且快照为登录表单；直连 worker 热请求 p50 1.4–3.5 s（改前 12.1 s）。L4 子树峰值 1.53 GB → 1.17 GB。
 
 以上为本地样本与单机串行数字；真实公网目标可能包含 Cloudflare 挑战等待，耗时会到秒级。
 
