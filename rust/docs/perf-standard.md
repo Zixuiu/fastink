@@ -108,7 +108,14 @@ python3 -B bench_render.py --base-url http://127.0.0.1:8793 --json /tmp/bench.js
 - 给 Linux 机器加 CPU 核，提高 `context_limit`。
 - 查清 Obscura 比 Chromium 慢约 6 倍的原因，或统一两边引擎。
 - 修 `--worker rust` 每次冷启动浏览器的问题。
-- 两边都做浏览器预热池。
+- 两边都做浏览器预热池（L3/L4 启动预热已默认开启，见下节）。
+
+## 启动预热（2026-12-30）
+
+服务启动后异步预热 L3 浏览器（一个空闲实例 + FixturePool 里一个预热页），配置 L4 时同时预热 L4；传 `--no-prewarm` 关闭。预热实例同样受 `--idle-seconds` 空闲回收与 `--rss-mib` 水位回收约束。
+
+实测（本机 32 核、宿主 load ~40，Obscura 0.1.0-dev，L3 预热 3 次）：`/render/dynamic` 首个请求 211–498 ms（中位 411 ms），不预热时 2016–2501 ms（中位 2274 ms）；`browser.launches` 均为 1。Obscura 进程稳态 RSS 预热后 31–41 MiB、首个请求后 57–60 MiB（< 80 MiB 门线），服务进程树峰值 225–244 MiB，与不预热时的 240–246 MiB 持平。
+
 
 ## L0 缓存命中实测（2026-12-30，设备 5e664cc90d01，L3=Obscura）
 

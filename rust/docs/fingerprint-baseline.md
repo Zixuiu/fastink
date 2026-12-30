@@ -149,8 +149,9 @@
 `hardwareConcurrency`、`deviceMemory`、`screen` 每次导航都换。根因是 `op_fingerprint_seed` 在未设置
 `OBSCURA_FINGERPRINT_SEED` 时返回 -1，`bootstrap.js` 随即用 `Date.now() ^ Math.random()` 重新播种子。
 
-修复后（`rust/obscura-kernel/kernel_patch.py` 给 `op_fingerprint_seed` 补丁：未设环境变量时每个浏览器进程只抽一次
-随机种子，显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一身份）：
+修复后（`rust/obscura-kernel/kernel_patch.py` 给 `op_fingerprint_seed` 和浏览器 context 打补丁：未设环境变量时
+每个 browser context 抽一次随机种子，同一 context 的刷新、同 context 的新标签共用同一份，同一进程里另一个
+context 换一份；显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一身份）：
 
 - 裸跑与 `--stealth` 都是 5/5 轮 `reload_same_id=true`、`reload_same_groups=true`（同 context 刷新后 12 组哈希都不变）。
 - 跨 5 轮整体指纹仍然 5 个不同的 ID（每次拉新进程 = 新会话换种子）；同一 seed 两次运行复现同一组
@@ -238,9 +239,42 @@ V8 bootstrap（`getImageData` / `toDataURL` / `toBlob`，受 `--stealth` 开关�
 
 按收益和改动成本排序：
 
-1. ~~**身份在同一 context 内固定、跨 context 轮换**~~（已完成：`op_fingerprint_seed` 按进程缓存种子，同一 context 刷新不变、新会话换种子，见第 1 节）。
+1. ~~**身份在同一 context 内固定、跨 context 轮换**~~（已完成：`op_fingerprint_seed` 按 context 分配种子，同一 context 刷新不变、不同 context 换种子，见第 1 节）。
 2. **把补丁函数做成原生样子**：`navigator` 与 `webdriver` 的 getter 走 `Function.prototype.toString` 代理返回 `[native code]`，错误栈改写成浏览器原生格式。预计能直接消掉 `stealth %` 里最大的一块。
 3. **补 `createDynamicsCompressor` 与 WebGL 的最小可用面**：音频至少不抛异常并能给出确定的渲染值；WebGL 至少在 Windows 身份下给出自洽的 vendor/renderer（源码里提到的 Linux 预览构建可以评估），不要返回 `null`。
 4. **字体表与身份一致**：按抽到的 OS 返回对应字体列表，`document.fonts.check` 不再一律 `true`；Windows 身份下不应出现 Ubuntu / Cantarell 等 Linux 字体。
 5. ~~**Canvas 改为按身份种子的确定性噪声**~~（已完成，见上一节复测）：PR #5 已在 Obscura 内核 bootstrap 里按 `OBSCURA_FINGERPRINT_SEED` 做确定性像素噪声；L3 启动器在 `--obscura-stealth` 下为每个进程随机取 32 位种子，同一种子跨页/刷新稳定，换种子（换会话）即变。
 6. **复测口径**：改完以后在同一台机器跑 `run-all.sh`，同时补测「FastInk 服务 + `--spoof camoufox`」整条链路，对比本页的 `stealth %`、`like headless %`、`reload_same_id` 和 Canvas 签名四项即可判断有没有效果。
+### 复测：CreepJS `stealth %` 20% → 0%（2026-12-30 晚，`Function.prototype.toString` 跨 realm + 栈帧修复）
+
+CreepJS 的 `stealth %` 来自 5 项判定，本轮 20% 只由 `hasToStringProxy: true` 贡献
+（`hasIframeProxy` / `hasHighChromeIndex` / `hasBadChromeRuntime` 均 false，`hasBadWebGL` 为 undefined）。
+
+根因有两条，都是 Obscura 自带的 `Function.prototype.toString` 替换函数引起的：
+
+1. CreepJS 在 phantom iframe 的 realm 里调用 `scope.Function.prototype.toString.call(apiFunction)` 检查主世界函数；
+   Obscura 标记「原生函数」的 WeakSet 是每个 realm 各一份，iframe 的 `toString` 不认主世界的标记，
+   返回了替换函数的源码（`failed toString`）。
+2. V8 会用接收者 `name` 命名 `Function.prototype[Symbol.hasInstance]` 的栈帧：替换函数原名 `toString` 时栈是
+   `at toString.[Symbol.hasInstance]`，而 CreepJS 要求 `at [Symbol.hasInstance]` 或 `at Function.[Symbol.hasInstance]`
+   （`failed at instanceof check error`）。
+
+修复在 `rust/obscura-kernel/kernel_patch.py`（bootstrap.js）：
+
+- 给替换后的 `Function.prototype.toString` 把自身 `name` 置空，栈帧回到 `at Function.[Symbol.hasInstance]`，
+  同时 `function () { [native code] }` 仍是 CreepJS `hasKnownToString` 认可的原生形式；
+- 同源 iframe 的 `toString` 遇到本 realm 不认识的函数时，转调顶层 realm 的替换实现，主世界函数统一返回 `[native code]`。
+
+复测（`--stealth`，`OBSCURA_FINGERPRINT_SEED=123`，同一台机器）：
+
+| 项目 | 修复前 | 修复后 |
+| --- | --- | --- |
+| CreepJS `headless %` / `like headless %` / `stealth %` | 0 / 6 / 20 | 0 / 6 / 0 |
+| CreepJS stealth 明细 | `hasToStringProxy: true` | `hasToStringProxy: false`（其余 4 项不变：`hasIframeProxy` / `hasHighChromeIndex` / `hasBadChromeRuntime` 为 false，`hasBadWebGL` 为 undefined） |
+| 本地探针总体哈希 | `1b71ddd2bd5c6f` | `116250b9fab35e` |
+| 本地探针组哈希 | navigator `04e046c1df4321`、screen `02aa73048870bf`、timezone `1195fd28d0dc7e`、canvas `16fec07862b206`、webgl `0d6344c3762900`、audio `1dc136d9391e92`、fonts `1e395a7e782a47`、mediaDevices `1d5561ecc6b4fb`、speech `0fa104b26c33dd`、stealth `03b0127ff3e1cf`、storage `1a5197ecec55bc`、misc `1b02ffc0c442d6` | navigator `04e046c1df4321`、screen `02aa73048870bf`、timezone `1195fd28d0dc7e`、canvas `16fec07862b206`、webgl `0d6344c3762900`、audio `1dc136d9391e92`、fonts `02ee05c71b4a23`、mediaDevices `1d5561ecc6b4fb`、speech `0fa104b26c33dd`、stealth `171663b2564ac4`、storage `1a5197ecec55bc`、misc `1b02ffc0c442d6` |
+
+- `stealth` 组和整体哈希变化来自 toString 行为修正；其余组中 fonts 的变化仅是 main 合入后 `probe.js` 新增了 `domMeasured` / `domMatchesCanvas` 字段（同一份旧探针对照时无差异），其余 10 组逐项一致。
+- 同轮公开项目复测（seed 123，1 轮）：BrowserLeaks Canvas 签名 `eb43c5626746c853ea5e1f377d83e544`（与旧基线一致）、唯一性 100%、PNG 26498 字节；FingerprintJS `visitor_id` `13e57be1d80a1be5b54064e1c63ef04b`、confidence 0.6；CreepJS `fp_id` `dfd084f1e240a9407f1e3c12799c234c022338969c4ee82bce39777e4def902b`。
+- 复跑命令：`SRC=/root/obscura rust/obscura-kernel/build.sh --patch` 后，
+  `python3 run_baseline.py --engine obscura --binary <patched> --stealth --runs 1 --fingerprint-seed 123 --public`。

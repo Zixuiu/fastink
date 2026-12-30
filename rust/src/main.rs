@@ -110,6 +110,9 @@ struct Args {
     /// Restart the L4 browser process after this many seconds (0 disables).
     #[arg(long, default_value_t = 300, global = true)]
     l4_restart_seconds: u64,
+    /// Skip warming the L3 and L4 browsers when the HTTP service starts.
+    #[arg(long, global = true)]
+    no_prewarm: bool,
     /// cfsolve `challenge` binary used by L2.
     #[arg(long, global = true)]
     cfsolve_bin: Option<PathBuf>,
@@ -301,11 +304,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ));
     let fixture_router = Router::new().fallback(fixtures::serve).with_state(fixtures);
     let fixture_server = tokio::spawn(async move { axum::serve(site, fixture_router).await });
-    if service.l4_configured() {
-        let warm = Arc::clone(&service);
-        tokio::spawn(async move { warm.warmup().await; });
-    }
-
     let result = match args.action {
         Some(Action::Record { target: Some(name) }) => {
             if let Some(target) = service.targets.get(&name) {
@@ -344,7 +342,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 Err("Replay differs from the reference".into())
             }
         }
-        None => web_server(args.port, Arc::clone(&service)).await,
+        None => {
+            if !args.no_prewarm {
+                let warm = Arc::clone(&service);
+                tokio::spawn(async move { warm.warmup().await; });
+            }
+            web_server(args.port, Arc::clone(&service)).await
+        }
     };
     service.shutdown().await;
     fixture_server.abort();
