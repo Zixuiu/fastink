@@ -8,15 +8,16 @@ Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox �
 
 2026-12-30 在 Linux x86_64、1.25 核 / 4 GB 容器上对内置本地授权样本的实测值（L3 引擎 Obscura，L4 Camoucat 预热）。每路由先预热 1 次，再串行采样；快照内容均通过校验。
 
-| 路由 | 样本数 | p50 | p95 | 最小 / 最大 | 结果 |
-| --- | --- | --- | --- | --- | --- |
-| `GET /render/static`（L0/L1 直出） | 15 | 2.2 ms | 5.2 ms | 0.9 / 6.4 ms | 15/15 200，内容校验通过 |
-| `GET /render/dynamic`（L3 Obscura 渲染） | 8 | 384 ms | 603 ms | 320 / 678 ms | 8/8 200，内容校验通过 |
+| 路由 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `GET /render/static`（L0/L1 直出） | 30 | 2.0 ms | 33.4 ms | 54.4 ms | 0.9 / 56.9 ms | 30/30 200，内容校验通过 |
+| `GET /render/dynamic`（L3 Obscura 渲染） | 20 | 360 ms | 415 ms | 458 ms | 276 / 469 ms | 20/20 200，内容校验通过 |
 
-- 多次复跑波动范围：static p50 2–3 ms；dynamic p50 384–497 ms、p95 583–603 ms。
-- 并发 4（每路由 8 个请求）：static 180 rps（p50 14.4 ms、p95 26.7 ms）；dynamic 2.9 rps（p50 1182 ms、p95 1454 ms，L3 并发上限 1 时请求排队串行）。
-- 内存：服务进程树 RSS 峰值约 380 MB（稳态 150 → 370 MB，含常驻 L3 worker）；预热的 L4 Camoufox 子树独立峰值约 1.2 GB。
-- 层计数（`/stats` 增量，本次共 59 个请求）：`l0_cache` 32、`l1_http` 1、`l3_engine` 26、`l4_camoufox` 0、`failed` 0。
+- 多次复跑波动范围：static p50 2–3 ms；dynamic p50 360–497 ms、p95 415–603 ms（共享宿主机负载会放大 p95/p99）。
+- 冷启动：空闲后首次 `/render/static` 约 10–13 ms，首次 `/render/dynamic`（唤起 L3 浏览器）约 0.6–2.1 s，之后进入上表的热请求区间。
+- 并发 4（每路由 12 个请求）：static ≥180 rps（p50 2.7–14.4 ms）；dynamic 2.4–2.9 rps（p50 1.2–1.7 s，L3 并发上限 1 时请求排队串行）。
+- 资源：服务进程树 RSS 峰值约 347–380 MB（稳态约 150 → 340–370 MB，含常驻 L3 worker），请求期间进程树平均 CPU 约 12%；预热的 L4 Camoufox 子树独立峰值约 1.2 GB。
+- 层计数（`/stats` 增量，最近一次 76 个请求）：`l0_cache` 42、`l1_http` 1、`l3_engine` 33、`l4_camoufox` 0、`failed` 0。
 - 与优化前对比：`/render/dynamic` p50 1025.6 → 496.5 ms（-51.6%）、p95 1676.2 → 583.8 ms（-65.2%）；`/render/static` p50 7.0 → 3.0 ms；RSS 峰值 429.9 → 368.5 MB。
 
 以上为本地样本与单机串行数字；真实公网目标可能包含 Cloudflare 挑战等待，耗时会到秒级。
