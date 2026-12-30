@@ -22,10 +22,11 @@ from mvp import CONTENT_TYPE, DYNAMIC, STATIC, Handler, running_server
 
 
 @contextmanager
-def run_service(binary, engine_args, *, rss_mib=2048):
+def run_service(binary, engine_args, *, rss_mib=2048, prewarm=False):
+    extra = [] if prewarm else ["--no-prewarm"]
     with Popen(
         [binary, "--port", "0", "--cache-ttl-seconds", "1", "--idle-seconds", "2",
-         "--rss-mib", str(rss_mib), *engine_args],
+         "--rss-mib", str(rss_mib), *extra, *engine_args],
         stdout=PIPE,
         text=True,
     ) as process:
@@ -129,6 +130,24 @@ def check(binary, engine, engine_args):
             "l4_peak_rss_mib": drained["l4_peak_rss_mb"],
             "idle_browser_closures": drained["browser"]["idle_closures"],
         }, indent=2))
+
+
+def check_prewarm(binary, engine, engine_args):
+    with run_service(binary, engine_args, prewarm=True) as origin:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            stats = get(origin, "/stats")[1]
+            if stats["browser"]["launches"] == 1 and stats["browser"]["running"]:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("Startup prewarm did not launch the browser in time")
+        status, rendered = get(origin, "/render/dynamic")
+        assert status == 200 and "Rendered by JavaScript" in rendered["snapshot"], rendered
+        stats = get(origin, "/stats")[1]
+        assert stats["browser"]["launches"] == 1, stats
+        assert stats["l3_engine"] == (1 if engine == "obscura" else 0), stats
+        print("Startup prewarm prepared an idle browser before the first render.")
 
 
 def check_targets(binary, engine_args):
@@ -288,12 +307,15 @@ if __name__ == "__main__":
     if args.camoufox_executable is not None:
         executable = str(args.camoufox_executable.resolve())
         check(binary, "camoufox", ["--engine", "camoufox", "--camoufox-executable", executable])
+        check_prewarm(binary, "camoufox", ["--engine", "camoufox", "--camoufox-executable", executable])
         check_l4_route(binary, executable)
     elif args.obscura_executable is not None:
         engine_args = ["--obscura-executable", str(args.obscura_executable.resolve())]
         check(binary, "obscura", engine_args)
+        check_prewarm(binary, "obscura", engine_args)
         check_targets(binary, engine_args)
     else:
         engine_args = ["--engine", "chromium"]
         check(binary, "chromium", engine_args)
+        check_prewarm(binary, "chromium", engine_args)
         check_targets(binary, engine_args)
