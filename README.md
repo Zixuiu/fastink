@@ -4,6 +4,23 @@ FastInk 是一个基于 Camoufox 修改的开源浏览器项目。
 
 Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox 设置 cgroup v2 内存上限。L1.5 的 JavaScript 转换使用 rquickjs（QuickJS），不是 veri。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
+## 目前的实测性能
+
+2026-12-30 在 Linux x86_64、1.25 核 / 4 GB 容器上对内置本地授权样本的实测值（L3 引擎 Obscura，L4 Camoucat 预热）。每路由先预热 1 次，再串行采样；快照内容均通过校验。
+
+| 路由 | 样本数 | p50 | p95 | 最小 / 最大 | 结果 |
+| --- | --- | --- | --- | --- | --- |
+| `GET /render/static`（L0/L1 直出） | 15 | 2.2 ms | 5.2 ms | 0.9 / 6.4 ms | 15/15 200，内容校验通过 |
+| `GET /render/dynamic`（L3 Obscura 渲染） | 8 | 384 ms | 603 ms | 320 / 678 ms | 8/8 200，内容校验通过 |
+
+- 多次复跑波动范围：static p50 2–3 ms；dynamic p50 384–497 ms、p95 583–603 ms。
+- 并发 4（每路由 8 个请求）：static 180 rps（p50 14.4 ms、p95 26.7 ms）；dynamic 2.9 rps（p50 1182 ms、p95 1454 ms，L3 并发上限 1 时请求排队串行）。
+- 内存：服务进程树 RSS 峰值约 380 MB（稳态 150 → 370 MB，含常驻 L3 worker）；预热的 L4 Camoufox 子树独立峰值约 1.2 GB。
+- 层计数（`/stats` 增量，本次共 59 个请求）：`l0_cache` 32、`l1_http` 1、`l3_engine` 26、`l4_camoufox` 0、`failed` 0。
+- 与优化前对比：`/render/dynamic` p50 1025.6 → 496.5 ms（-51.6%）、p95 1676.2 → 583.8 ms（-65.2%）；`/render/static` p50 7.0 → 3.0 ms；RSS 峰值 429.9 → 368.5 MB。
+
+以上为本地样本与单机串行数字；真实公网目标可能包含 Cloudflare 挑战等待，耗时会到秒级。
+
 ## 本地浏览器回放原型
 
 下文的 Python 原型接受内置样本名，服务和样本站均绑定 `127.0.0.1`。原型返回示例格式 `{"snapshot": "...", "refs": {...}}`。
