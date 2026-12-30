@@ -10,11 +10,12 @@ Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox �
 
 | 路由 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `GET /render/static`（L0/L1 直出） | 30 | 2.0 ms | 33.4 ms | 54.4 ms | 0.9 / 56.9 ms | 30/30 200，内容校验通过 |
-| `GET /render/dynamic`（L3 Obscura 渲染） | 20 | 360 ms | 415 ms | 458 ms | 276 / 469 ms | 20/20 200，内容校验通过 |
+| `GET /render/static`（L0/L1 直出） | 20 | 3.5 ms | 94.7 ms | 108.0 ms | 1.1 / 111.3 ms | 20/20 200，内容校验通过 |
+| `GET /render/dynamic`（L3 Obscura 渲染） | 15 | 277.6 ms | 385.1 ms | 394.4 ms | 117.6 / 396.7 ms | 15/15 200，内容校验通过 |
 
 - 多次复跑波动范围（共享宿主机 load 约 90–170，CAPY-116 优化前）：static p50 2–16 ms；dynamic p50 360–909 ms、p95 415–1143 ms。load 约 90 时约 360–500 ms，load 100 以上实测 600–909 ms，宿主机负载会显著放大 p95/p99。
 - 2026-12-30T10:33Z（线程 CAPY-116）：移除请求路径里同步的 RSS 采样（改为后台 1 Hz 线程采样），并为 L3 Obscura 的本地样本渲染复用热页面（不再每请求 `new_page` + `page.close`）。同机交叉 A/B 串行 dynamic p50 404.1 → 197.9 ms（-51%，各 10 次），live 8 次交叉采样 p50 187.3 ms（load ~108）。
+- 2026-12-30T10:47Z（线程 CAPY-110 wave2 复测，load ~88）：上表为最新一轮采样；`/render/dynamic` p50 277.6 ms、p95 385.1 ms、p99 394.4 ms，min 117.6 ms，15/15 200；`/render/static` p50 3.5 ms、p95 94.7 ms，20/20 200；并发 4 dynamic 4.67 rps（p50 797 ms），进程树 RSS 峰值 391.5 MB；层计数 `l0_cache` 32、`l1_http` 1、`l3_engine` 28、`l4_camoufox` 0、`failed` 0。
 - 冷启动：空闲后首次 `/render/static` 约 10–13 ms，首次 `/render/dynamic`（唤起 L3 浏览器）约 0.6–2.1 s，之后进入上表的热请求区间。
 - 并发 4（每路由 12 个请求）：static 141–1096 rps（p50 2.7–14.4 ms）；dynamic 1.1–2.9 rps（p50 1.2–3.5 s，L3 并发上限 1 时请求排队串行）。
 - 资源：服务进程树 RSS 峰值约 347–384 MB（稳态约 150 → 340–380 MB，含常驻 L3 worker），请求期间进程树平均 CPU 约 12–14%；预热的 L4 Camoufox 子树独立峰值约 1.2 GB，L4 浏览器常驻时整棵进程树约 790–844 MB（此时串行 dynamic 更慢，p50 约 900 ms）。
