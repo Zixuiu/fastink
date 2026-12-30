@@ -18,6 +18,9 @@ Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox �
 - 并发 4（每路由 12 个请求）：static ≥180 rps（p50 2.7–14.4 ms）；dynamic 2.4–2.9 rps（p50 1.2–1.7 s，L3 并发上限 1 时请求排队串行）。
 - 资源：服务进程树 RSS 峰值约 347–380 MB（稳态约 150 → 340–370 MB，含常驻 L3 worker），请求期间进程树平均 CPU 约 12%；预热的 L4 Camoufox 子树独立峰值约 1.2 GB。
 - 层计数（`/stats` 增量，最近一次 76 个请求）：`l0_cache` 42、`l1_http` 1、`l3_engine` 33、`l4_camoufox` 0、`failed` 0。
+- 成功率：所有采样请求均返回 200 且快照内容校验通过（100%，`failed` 计数 0）；响应体约 static 195 B、dynamic 145 B。
+- 并发 8（每路由 16 个请求）：static 215 rps（p50 7.7 ms）；dynamic 2.3 rps（p50 3.3 s，L3 串行排队，单次约 0.4–0.6 s）。
+- 稳定性：连续 40 次 dynamic 采样后进程树 RSS 335 → 323 MB，无上涨、无失败、无 OOM（`cgroup_oom_kills` 0）。
 - 与优化前对比：`/render/dynamic` p50 1025.6 → 496.5 ms（-51.6%）、p95 1676.2 → 583.8 ms（-65.2%）；`/render/static` p50 7.0 → 3.0 ms；RSS 峰值 429.9 → 368.5 MB。
 
 以上为本地样本与单机串行数字；真实公网目标可能包含 Cloudflare 挑战等待，耗时会到秒级。
