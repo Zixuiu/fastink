@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
+import glob
 import os
 import json
 from pathlib import Path
@@ -15,6 +16,31 @@ from playwright.async_api import Error as PlaywrightError, async_playwright
 OBSCURA_V8_FLAGS = (
     "--max-old-space-size=1024 --max-semi-space-size=1 --optimize-for-size"
 )
+
+
+def obscura_font_dirs():
+    """Host Linux font directories the lazy Obscura font catalog should read.
+
+    Prefer the Camoufox Linux font pack when it is installed so glyph advances
+    and line boxes match the reference browser; fall back to the system font
+    directories otherwise. Override with OBSCURA_FONT_DIRS (os.pathsep list).
+    """
+    env = os.environ.get("OBSCURA_FONT_DIRS")
+    if env:
+        return [p for p in env.split(os.pathsep) if p and os.path.isdir(p)]
+    dirs = []
+    for root in sorted(glob.glob("/root/.cache/camoucat/browsers/official/*/fonts")):
+        for sub in ("L", "LM", "LW", "LMW"):
+            path = os.path.join(root, sub)
+            if os.path.isdir(path):
+                dirs.append(path)
+    if not dirs:
+        for path in ("/usr/share/fonts", "/usr/local/share/fonts",
+                     os.path.expanduser("~/.fonts"),
+                     os.path.expanduser("~/.local/share/fonts")):
+            if os.path.isdir(path):
+                dirs.append(path)
+    return dirs
 
 
 class ObscuraServer:
@@ -33,6 +59,8 @@ class ObscuraServer:
             "--storage-dir", str(ready.with_name("storage")), "--quiet",
             "--allow-private-network",
         ]
+        for font_dir in obscura_font_dirs():
+            arguments.extend(["--font-dir", font_dir])
         if stealth:
             arguments.insert(1, "--stealth")
         try:
