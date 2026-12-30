@@ -18,14 +18,14 @@
 | 同上 | `--stealth` | 173.5 MiB（max 174.7） | 67.7 MiB（max 68.4） | 0.070 s（min 0.022 / max 0.094） | 内存达标；启动脚本口径超线，微基准中位 21.9 ms |
 | 种子修复版（修复前：默认 release 构建 + serve 默认 V8）`obscura 0.1.0-dev+d7f03a4`（临时机 `/root/obscura-seed-fix`） | 裸跑 | 198.3 MiB（max 199.9） | 81.6 MiB（max 82.6） | 0.194 s（0.129–0.331） | 超线（已由下一行修复） |
 | 同上 | `--stealth` | 201.3 MiB（max 205.2） | 81.7 MiB（max 84.4） | 0.223 s（0.160–0.332） | 超线（已由下一行修复） |
-| 种子修复版（修复后：`release-dist` 构建 + 精简 V8 默认）`obscura 0.1.0-dev+d7f03a4`（本机 `/root/obscura-seed-fix`，2026-12-30 23:25 UTC） | 裸跑 | 175.7 MiB（max 176.4） | 70.6 MiB（max 71.5） | 0.187 s（0.163–0.226） | 内存达标（峰值余量 24.3、稳态余量 9.4 MiB） |
-| 同上 | `--stealth` | 171.1 MiB（max 176.1） | 71.9 MiB（max 72.3） | 0.180 s（0.160–0.232） | 内存达标（峰值余量 28.9、稳态余量 8.1 MiB）；同 context 刷新 5/5 不变 |
+| 种子修复版（修复后：`release-dist` 构建 + 精简 V8 默认）`obscura 0.1.0-dev+d7f03a4`（本机 `/root/obscura-seed-fix`，2026-12-30 23:37 UTC） | 裸跑 | 172.8 MiB（max 173.9） | 69.3 MiB（max 70.5） | 0.197 s（0.139–0.234） | 内存达标（距 200/80 门线余量 27.2 / 10.7 MiB） |
+| 同上 | `--stealth` | 169.2 MiB（max 180.9） | 71.5 MiB（max 73.7） | 0.179 s（0.117–0.260） | 内存达标（距 200/80 门线余量 30.8 / 8.5 MiB）；同 context 刷新 5/5 不变 |
 
 结论：
 
 - **部署版 0.3.0（云电脑）**：内存两条门线达标（峰值 171.9 / 173.5 MiB，稳态 64.6 / 67.7 MiB，比首轮原始基线各降 17–19 MiB 和 10 MiB，余量 26–29 MiB / 12–15 MiB）；启动耗时脚本 5 轮中位 58 / 70 ms 超 50 ms 门线，但同机 60 次冷启动微基准中位只有 25.0 / 21.9 ms（p90 81–82 ms），超线来自共享宿主抢占（load 57–70）与脚本 20 ms 轮询粒度。
 - **种子修复版（修复前）**：稳态 81.6 / 81.7 MiB 超 80 MiB 门线，`--stealth` 峰值 201.3 MiB 超 200 MiB 门线，启动 0.194 / 0.223 s 也超线——**不达标**。
-- **种子修复版（修复后）**：把 `build.sh` 切到 `release-dist` 构建（`opt-level=s` + LTO + strip，代码页 RSS 降约 8 MiB），并在内核补丁里把 `serve` 默认 V8 参数改成与 `browser_runtime.py` 生产一致的精简档（`--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size`，V8 年轻代再省约 9 MiB）。同机复测峰值 175.7 / 171.1 MiB、稳态 70.6 / 71.9 MiB，**两项门线都达标**；同 context 刷新指纹仍 5/5 不变。
+- **种子修复版（修复后）**：把 `build.sh` 切到 `release-dist` 构建（`opt-level=s` + LTO + strip，代码页 RSS 降约 8 MiB），并在内核补丁里把 `serve` 默认 V8 参数改成与 `browser_runtime.py` 生产一致的精简档（`--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size`，V8 年轻代再省约 9 MiB）。同机复测峰值 172.8 / 169.2 MiB、稳态 69.3 / 71.5 MiB，**两项门线都达标（也在 ≤190 / ≤75 目标内）**；同 context 刷新指纹仍 5/5 不变。
   - 排查结论：内存大头不在内核补丁的 canvas 缓冲或种子初始化（补丁本身约 +3–5 MiB），而是默认 release 的代码页与 `serve` 默认 4 MiB 年轻代；修复只动构建参数与 CLI 默认 V8 参数，不改变指纹行为。
 - 两次测量不在同一台机器、版本也不同（0.3.0 vs 0.1.0-dev+内核补丁），数字不能直接对比；判定门线时以各自所在机器的脚本结果为准。
 

@@ -13,7 +13,7 @@
     "machine": "x86_64",
     "python": "3.13.5"
   },
-  "timestamp": "2026-12-30T23:27:24Z",
+  "timestamp": "2026-12-30T23:37:58Z",
   "summary": {
     "engine": "obscura-stealth",
     "runs": 5,
@@ -28,7 +28,7 @@
       "navigator": false,
       "screen": false,
       "speech": true,
-      "stealth": true,
+      "stealth": false,
       "storage": false,
       "timezone": false,
       "webgl": true
@@ -38,103 +38,112 @@
       "fonts",
       "navigator",
       "screen",
+      "stealth",
       "storage",
       "timezone"
     ],
     "reload_same_id_ratio": 1.0,
     "probe_s": {
-      "median": 0.215,
-      "p95": 0.481,
-      "min": 0.161,
-      "max": 0.481
+      "median": 0.324,
+      "p95": 0.464,
+      "min": 0.247,
+      "max": 0.464
     },
     "reload_s": {
-      "median": 0.177,
-      "p95": 0.204,
-      "min": 0.109,
-      "max": 0.204
+      "median": 0.22,
+      "p95": 0.309,
+      "min": 0.18,
+      "max": 0.309
     },
     "startup_s": {
-      "median": 0.18,
-      "p95": 0.232,
-      "min": 0.16,
-      "max": 0.232
+      "median": 0.179,
+      "p95": 0.26,
+      "min": 0.117,
+      "max": 0.26
     },
     "rss_peak_mb": {
-      "median": 171.1,
-      "max": 176.1
+      "median": 169.2,
+      "max": 180.9
     },
     "rss_after_probe_mb": {
-      "median": 71.9,
-      "max": 72.3
+      "median": 71.5,
+      "max": 73.7
     },
     "public": {
       "browserleaks_canvas": {
         "ok": 5,
         "of": 5,
-        "elapsed_s_median": 1.983,
-        "rss_mb_max": 143.5,
+        "elapsed_s_median": 2.188,
+        "rss_mb_max": 140.3,
         "png_bytes": 26498,
         "signature": {
           "distinct": 5,
           "values": [
-            "30cf49a8ac662ba8f10bba23b2b0025a",
-            "37c803fa77e76f30a8bd3faa2320a1e6",
-            "398e641bc62c7a923e9c5c310c5069e5",
-            "3f2616be0fa4cd06104e4b3b0bdeebcd",
-            "e8af5958e60a5ee68730337aba6238f7"
+            "047ab42b4c1147ffc4a38fd882838e16",
+            "47622f50109e6a581c846cf1f7c11865",
+            "7ace3e53feb32fff177cbed9b3cdb39f",
+            "992f2b2088ca34576f66a601ad35f5e5",
+            "bacdf46cdbd62fece9958c8d5c99b378"
           ]
         }
       },
       "creepjs": {
         "ok": 5,
         "of": 5,
-        "elapsed_s_median": 12.588,
-        "rss_mb_max": 172.6,
+        "elapsed_s_median": 12.24,
+        "rss_mb_max": 169.3,
         "fp_id": {
-          "distinct": 2,
+          "distinct": 4,
           "values": [
-            "518714e278bc3d3043c970afe5f5127008ad726345db4ab430caf84744c53ef6",
-            "8d4226eb4ec5e17a8665aaef41344bbeb8aa18fd88dea5824e93627a574ba1bd"
+            "06107d74eca74d7334527338e6349d26069304ef9293b40144c34d36b5b7af32",
+            "1679cac0df09fa483f6b02c93fab1fd98cc373812d16deb3f4be73aee418a4a3",
+            "6628e7db4ad632531fbd5198732aa0637a7e1fe7f6c3bbd4449c31ff78ce3fa9",
+            "811a9b780a2ce3fd0dc815a09c9f733ced07f8dc84481b5769cd7ad924cd67e5"
           ]
         },
         "headless_pct": 0,
-        "like_headless_pct": 6,
-        "stealth_pct": 20,
-        "text_len": {
-          "distinct": 5,
+        "like_headless_pct": {
+          "distinct": 2,
           "values": [
-            "3537",
-            "3560",
-            "3580",
-            "3596",
-            "3610"
+            "13",
+            "6"
+          ]
+        },
+        "stealth_pct": 0,
+        "text_len": {
+          "distinct": 4,
+          "values": [
+            "3545",
+            "3589",
+            "3598",
+            "3600"
           ]
         }
       },
       "fingerprintjs": {
         "ok": 5,
         "of": 5,
-        "elapsed_s_median": 1.459,
-        "rss_mb_max": 141.0,
+        "elapsed_s_median": 1.609,
+        "rss_mb_max": 143.7,
         "compute_ms": {
-          "distinct": 4,
+          "distinct": 5,
           "values": [
             "193",
-            "215",
-            "348",
-            "436"
+            "255",
+            "263",
+            "299",
+            "445"
           ]
         },
         "confidence": 0.6,
         "visitor_id": {
           "distinct": 5,
           "values": [
-            "4619f692e3ae80366d76cc9b12ef77d3",
-            "4eba6891e3f254c9024006bfe3e3274c",
-            "88999984ec045eefe90220b0680162a6",
-            "b95677233becb9a1d091e341a6ed38b2",
-            "bb2230d60665bd32d8b762fa3cd1e8b1"
+            "9024189f919c4a802cafd711732d27e4",
+            "d5ff7fa6d41c844d992a9633671eaa21",
+            "dafdc772ff403e507f53101b6a5d3e76",
+            "e0bf09584fc06eb2d28731c40d826d46",
+            "e73bc5b5b45f24074dc4156a6a15a3f6"
           ]
         }
       }
@@ -142,21 +151,21 @@
   },
   "runs": [
     {
-      "probe_s": 0.481,
+      "probe_s": 0.464,
       "probe": {
-        "overall": "0a67df8ce627b5",
+        "overall": "11fa75a41027db",
         "groups": {
-          "navigator": "07618f71d844c3",
+          "navigator": "10be9e1fadc21c",
           "screen": "103a3650b9b431",
-          "timezone": "033ba322d5d812",
-          "canvas": "1ab64750c8d602",
+          "timezone": "1195fd28d0dc7e",
+          "canvas": "07a7dedb4a3c37",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "0fc8470bcca9a4",
+          "fonts": "06a8649b239f16",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0fa104b26c33dd",
-          "stealth": "10a9346fda29d0",
-          "storage": "060d5de055a6f2",
+          "stealth": "0e996ae603804e",
+          "storage": "084747800bb6e7",
           "misc": "1b02ffc0c442d6"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
@@ -170,10 +179,10 @@
             "vendorSub": null,
             "product": "Gecko",
             "productSub": "20030107",
-            "language": "en-IN",
-            "languages": "en-IN,en",
-            "hardwareConcurrency": 6,
-            "deviceMemory": 4,
+            "language": "en-US",
+            "languages": "en-US,en",
+            "hardwareConcurrency": 4,
+            "deviceMemory": 8,
             "maxTouchPoints": 0,
             "webdriver": false,
             "cookieEnabled": true,
@@ -211,21 +220,21 @@
             "devicePixelRatio": 1
           },
           "timezone": {
-            "timeZone": "Asia/Calcutta",
-            "locale": "en-IN",
+            "timeZone": "America/Los_Angeles",
+            "locale": "en-US",
             "calendar": "gregory",
             "numberingSystem": "latn",
-            "offset": -330,
-            "offsetSummer": -330,
-            "dateString": "Thu Jan 15 2026 16:30:00 GMT+0530 (India Standard Time)",
-            "intlDate": "Thursday, 15 January 2026 at 4:30:00 pm IST",
+            "offset": 480,
+            "offsetSummer": 420,
+            "dateString": "Thu Jan 15 2026 03:00:00 GMT-0800 (Pacific Standard Time)",
+            "intlDate": "Thursday, January 15, 2026 at 3:00:00 AM PST",
             "number": "1,234,567.89",
             "currency": "$1,234.50",
             "weekInfoFirstDay": null
           },
           "canvas": {
-            "dataURL": "11fd949f7ebf48",
-            "pixels": "94445483",
+            "dataURL": "16ab2b782c7fb6",
+            "pixels": "1c45b473",
             "textMetrics": "195.0234375,-0.40625,15.40625"
           },
           "webgl": {
@@ -245,13 +254,13 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Arial Black": {
               "measured": false,
               "domMeasured": false,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Calibri": {
               "measured": false,
@@ -263,13 +272,13 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Comic Sans MS": {
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Consolas": {
               "measured": true,
@@ -311,7 +320,7 @@
               "measured": false,
               "domMeasured": false,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Liberation Sans": {
               "measured": true,
@@ -347,13 +356,13 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Times New Roman": {
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Trebuchet MS": {
               "measured": false,
@@ -412,7 +421,7 @@
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:35969/probe.js:298:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:45911/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -425,7 +434,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 21950616
+            "usage": 9217043
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99\"},{\"brand\":\"Google Chrome\",\"version\":\"145\"},{\"brand\":\"Chromium\",\"version\":\"145\"}],\"fullVersionList\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99.0.0.0\"},{\"brand\":\"Google Chrome\",\"version\":\"145.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"145.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"15.0.0\",\"uaFullVersion\":\"145.0.0.0\",\"wow64\":false}",
@@ -438,70 +447,71 @@
           }
         }
       },
-      "reload_s": 0.163,
+      "reload_s": 0.184,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "07618f71d844c3",
+        "navigator": "10be9e1fadc21c",
         "screen": "103a3650b9b431",
-        "timezone": "033ba322d5d812",
-        "canvas": "1ab64750c8d602",
+        "timezone": "1195fd28d0dc7e",
+        "canvas": "07a7dedb4a3c37",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "0fc8470bcca9a4",
+        "fonts": "06a8649b239f16",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0fa104b26c33dd",
-        "stealth": "10a9346fda29d0",
-        "storage": "060d5de055a6f2",
+        "stealth": "0e996ae603804e",
+        "storage": "084747800bb6e7",
         "misc": "1b02ffc0c442d6"
       },
-      "rss_after_probe_mb": 70.9,
+      "rss_after_probe_mb": 71.5,
       "public": {
         "creepjs": {
+          "fp_id": "6628e7db4ad632531fbd5198732aa0637a7e1fe7f6c3bbd4449c31ff78ce3fa9",
           "like_headless_pct": 6,
           "headless_pct": 0,
-          "stealth_pct": 20,
-          "text_len": 3560,
+          "stealth_pct": 0,
+          "text_len": 3598,
           "ok": true,
-          "elapsed_s": 13.182,
-          "rss_mb": 169.8
+          "elapsed_s": 12.24,
+          "rss_mb": 166.8
         },
         "browserleaks_canvas": {
-          "signature": "e8af5958e60a5ee68730337aba6238f7",
+          "signature": "bacdf46cdbd62fece9958c8d5c99b378",
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 1.983,
-          "rss_mb": 136.7
+          "elapsed_s": 2.027,
+          "rss_mb": 138.4
         },
         "fingerprintjs": {
-          "visitor_id": "4619f692e3ae80366d76cc9b12ef77d3",
-          "compute_ms": 436,
+          "visitor_id": "dafdc772ff403e507f53101b6a5d3e76",
+          "compute_ms": 445,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.732,
-          "rss_mb": 132.2
+          "elapsed_s": 2.091,
+          "rss_mb": 143.7
         }
       },
-      "rss_peak_mb": 169.8,
-      "startup_s": 0.16,
+      "rss_peak_mb": 169.2,
+      "startup_s": 0.117,
       "run": 1
     },
     {
-      "probe_s": 0.215,
+      "probe_s": 0.324,
       "probe": {
-        "overall": "1b5f5fb89a1f2e",
+        "overall": "1f02fbf07a0666",
         "groups": {
-          "navigator": "12b5c887464894",
-          "screen": "02acbeca2c0cf0",
-          "timezone": "1538e36181dda0",
-          "canvas": "04926e1c835327",
+          "navigator": "04e046c1df4321",
+          "screen": "1d076586c917e7",
+          "timezone": "0542a86deb86f5",
+          "canvas": "076b06e7d1064c",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "1ac8dc92079977",
+          "fonts": "1b6220cc6b2080",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0fa104b26c33dd",
-          "stealth": "10a9346fda29d0",
-          "storage": "0d1639f0a5fca4",
+          "stealth": "180043512898ea",
+          "storage": "05f11060dcc283",
           "misc": "1b02ffc0c442d6"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
@@ -515,10 +525,10 @@
             "vendorSub": null,
             "product": "Gecko",
             "productSub": "20030107",
-            "language": "ru-RU",
-            "languages": "ru-RU,ru",
-            "hardwareConcurrency": 8,
-            "deviceMemory": 8,
+            "language": "en-US",
+            "languages": "en-US,en",
+            "hardwareConcurrency": 16,
+            "deviceMemory": 4,
             "maxTouchPoints": 0,
             "webdriver": false,
             "cookieEnabled": true,
@@ -541,36 +551,36 @@
             }
           },
           "screen": {
-            "width": 1536,
-            "height": 864,
-            "availWidth": 1536,
-            "availHeight": 824,
+            "width": 1280,
+            "height": 720,
+            "availWidth": 1280,
+            "availHeight": 680,
             "colorDepth": 24,
             "pixelDepth": 24,
             "innerWidth": 1280,
             "innerHeight": 720,
-            "outerWidth": 1536,
-            "outerHeight": 824,
+            "outerWidth": 1280,
+            "outerHeight": 720,
             "screenX": 0,
             "screenY": 0,
             "devicePixelRatio": 1
           },
           "timezone": {
-            "timeZone": "Europe/Moscow",
-            "locale": "ru-RU",
+            "timeZone": "America/Denver",
+            "locale": "en-US",
             "calendar": "gregory",
             "numberingSystem": "latn",
-            "offset": -180,
-            "offsetSummer": -180,
-            "dateString": "Thu Jan 15 2026 14:00:00 GMT+0300 (Moscow Standard Time)",
-            "intlDate": "четверг, 15 января 2026 г. в 14:00:00 GMT+3",
+            "offset": 420,
+            "offsetSummer": 360,
+            "dateString": "Thu Jan 15 2026 04:00:00 GMT-0700 (Mountain Standard Time)",
+            "intlDate": "Thursday, January 15, 2026 at 4:00:00 AM MST",
             "number": "1,234,567.89",
             "currency": "$1,234.50",
             "weekInfoFirstDay": null
           },
           "canvas": {
-            "dataURL": "0444f519dc0908",
-            "pixels": "f8259aed",
+            "dataURL": "0ca5825bfa6011",
+            "pixels": "377b050f",
             "textMetrics": "195.0234375,-0.40625,15.40625"
           },
           "webgl": {
@@ -596,13 +606,13 @@
               "measured": false,
               "domMeasured": false,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Calibri": {
               "measured": false,
               "domMeasured": false,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Cambria": {
               "measured": true,
@@ -626,7 +636,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "DejaVu Sans": {
               "measured": true,
@@ -656,7 +666,7 @@
               "measured": false,
               "domMeasured": false,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Liberation Sans": {
               "measured": true,
@@ -686,7 +696,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Tahoma": {
               "measured": true,
@@ -698,7 +708,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Trebuchet MS": {
               "measured": false,
@@ -751,13 +761,13 @@
             "pluginsLen": 5,
             "languagesLen": 2,
             "permissionsNotification": null,
-            "outerEqualsInner": false,
+            "outerEqualsInner": true,
             "screenAvailDiff": 40,
             "toStringNavigator": "missing",
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:35969/probe.js:298:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:45911/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -770,7 +780,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 91013858
+            "usage": 82130356
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99\"},{\"brand\":\"Google Chrome\",\"version\":\"145\"},{\"brand\":\"Chromium\",\"version\":\"145\"}],\"fullVersionList\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99.0.0.0\"},{\"brand\":\"Google Chrome\",\"version\":\"145.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"145.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"15.0.0\",\"uaFullVersion\":\"145.0.0.0\",\"wow64\":false}",
@@ -783,71 +793,71 @@
           }
         }
       },
-      "reload_s": 0.177,
+      "reload_s": 0.247,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "12b5c887464894",
-        "screen": "02acbeca2c0cf0",
-        "timezone": "1538e36181dda0",
-        "canvas": "04926e1c835327",
+        "navigator": "04e046c1df4321",
+        "screen": "1d076586c917e7",
+        "timezone": "0542a86deb86f5",
+        "canvas": "076b06e7d1064c",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "1ac8dc92079977",
+        "fonts": "1b6220cc6b2080",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0fa104b26c33dd",
-        "stealth": "10a9346fda29d0",
-        "storage": "0d1639f0a5fca4",
+        "stealth": "180043512898ea",
+        "storage": "05f11060dcc283",
         "misc": "1b02ffc0c442d6"
       },
-      "rss_after_probe_mb": 70.2,
+      "rss_after_probe_mb": 73.7,
       "public": {
         "creepjs": {
-          "fp_id": "518714e278bc3d3043c970afe5f5127008ad726345db4ab430caf84744c53ef6",
-          "like_headless_pct": 6,
+          "fp_id": "1679cac0df09fa483f6b02c93fab1fd98cc373812d16deb3f4be73aee418a4a3",
+          "like_headless_pct": 13,
           "headless_pct": 0,
-          "stealth_pct": 20,
-          "text_len": 3610,
+          "stealth_pct": 0,
+          "text_len": 3598,
           "ok": true,
-          "elapsed_s": 13.2,
-          "rss_mb": 169.1
+          "elapsed_s": 11.169,
+          "rss_mb": 162.7
         },
         "browserleaks_canvas": {
-          "signature": "37c803fa77e76f30a8bd3faa2320a1e6",
+          "signature": "047ab42b4c1147ffc4a38fd882838e16",
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 1.962,
-          "rss_mb": 137.7
+          "elapsed_s": 2.188,
+          "rss_mb": 135.9
         },
         "fingerprintjs": {
-          "visitor_id": "b95677233becb9a1d091e341a6ed38b2",
+          "visitor_id": "d5ff7fa6d41c844d992a9633671eaa21",
           "compute_ms": 193,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.444,
-          "rss_mb": 135.6
+          "elapsed_s": 1.556,
+          "rss_mb": 135.7
         }
       },
-      "rss_peak_mb": 169.2,
-      "startup_s": 0.18,
+      "rss_peak_mb": 162.7,
+      "startup_s": 0.199,
       "run": 2
     },
     {
-      "probe_s": 0.209,
+      "probe_s": 0.247,
       "probe": {
-        "overall": "1cc11af9203739",
+        "overall": "0576295e09e93a",
         "groups": {
-          "navigator": "1bc3c388af6576",
-          "screen": "0b8843ba156112",
-          "timezone": "19c2c372430208",
-          "canvas": "055910a3670c22",
+          "navigator": "059f060e075e3e",
+          "screen": "0dba2eb91baa7f",
+          "timezone": "032d9c8e261ab9",
+          "canvas": "03607c80f27c69",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "1a956c4b0a9587",
+          "fonts": "1b230f96ccbb90",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0fa104b26c33dd",
-          "stealth": "10a9346fda29d0",
-          "storage": "0f3bdb45326c4c",
+          "stealth": "0e996ae603804e",
+          "storage": "1cf49ffdd00a40",
           "misc": "1b02ffc0c442d6"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
@@ -861,8 +871,8 @@
             "vendorSub": null,
             "product": "Gecko",
             "productSub": "20030107",
-            "language": "pt-BR",
-            "languages": "pt-BR,pt",
+            "language": "en-US",
+            "languages": "en-US,en",
             "hardwareConcurrency": 16,
             "deviceMemory": 8,
             "maxTouchPoints": 0,
@@ -887,36 +897,36 @@
             }
           },
           "screen": {
-            "width": 2560,
-            "height": 1440,
-            "availWidth": 2560,
-            "availHeight": 1400,
+            "width": 1680,
+            "height": 1050,
+            "availWidth": 1680,
+            "availHeight": 1010,
             "colorDepth": 24,
             "pixelDepth": 24,
             "innerWidth": 1280,
             "innerHeight": 720,
-            "outerWidth": 2560,
-            "outerHeight": 1400,
+            "outerWidth": 1680,
+            "outerHeight": 1010,
             "screenX": 0,
             "screenY": 0,
             "devicePixelRatio": 1
           },
           "timezone": {
-            "timeZone": "America/Sao_Paulo",
-            "locale": "pt-BR",
+            "timeZone": "America/New_York",
+            "locale": "en-US",
             "calendar": "gregory",
             "numberingSystem": "latn",
-            "offset": 180,
-            "offsetSummer": 180,
-            "dateString": "Thu Jan 15 2026 08:00:00 GMT-0300 (Brasilia Standard Time)",
-            "intlDate": "quinta-feira, 15 de janeiro de 2026 às 08:00:00 BRT",
+            "offset": 300,
+            "offsetSummer": 240,
+            "dateString": "Thu Jan 15 2026 06:00:00 GMT-0500 (Eastern Standard Time)",
+            "intlDate": "Thursday, January 15, 2026 at 6:00:00 AM EST",
             "number": "1,234,567.89",
             "currency": "$1,234.50",
             "weekInfoFirstDay": null
           },
           "canvas": {
-            "dataURL": "003731d6912100",
-            "pixels": "edd82ba3",
+            "dataURL": "087ea950fdf060",
+            "pixels": "e23f2943",
             "textMetrics": "195.0234375,-0.40625,15.40625"
           },
           "webgl": {
@@ -948,13 +958,13 @@
               "measured": false,
               "domMeasured": false,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Cambria": {
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Comic Sans MS": {
               "measured": true,
@@ -990,7 +1000,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Helvetica": {
               "measured": true,
@@ -1032,7 +1042,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Tahoma": {
               "measured": true,
@@ -1050,7 +1060,7 @@
               "measured": false,
               "domMeasured": false,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Ubuntu": {
               "measured": false,
@@ -1062,7 +1072,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Wingdings": {
               "measured": false,
@@ -1103,7 +1113,7 @@
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:35969/probe.js:298:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:45911/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -1116,7 +1126,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 32220151
+            "usage": 48387898
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99\"},{\"brand\":\"Google Chrome\",\"version\":\"145\"},{\"brand\":\"Chromium\",\"version\":\"145\"}],\"fullVersionList\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99.0.0.0\"},{\"brand\":\"Google Chrome\",\"version\":\"145.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"145.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"15.0.0\",\"uaFullVersion\":\"145.0.0.0\",\"wow64\":false}",
@@ -1129,70 +1139,71 @@
           }
         }
       },
-      "reload_s": 0.178,
+      "reload_s": 0.309,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "1bc3c388af6576",
-        "screen": "0b8843ba156112",
-        "timezone": "19c2c372430208",
-        "canvas": "055910a3670c22",
+        "navigator": "059f060e075e3e",
+        "screen": "0dba2eb91baa7f",
+        "timezone": "032d9c8e261ab9",
+        "canvas": "03607c80f27c69",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "1a956c4b0a9587",
+        "fonts": "1b230f96ccbb90",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0fa104b26c33dd",
-        "stealth": "10a9346fda29d0",
-        "storage": "0f3bdb45326c4c",
+        "stealth": "0e996ae603804e",
+        "storage": "1cf49ffdd00a40",
         "misc": "1b02ffc0c442d6"
       },
-      "rss_after_probe_mb": 72.3,
+      "rss_after_probe_mb": 71.1,
       "public": {
         "creepjs": {
+          "fp_id": "06107d74eca74d7334527338e6349d26069304ef9293b40144c34d36b5b7af32",
           "like_headless_pct": 6,
           "headless_pct": 0,
-          "stealth_pct": 20,
-          "text_len": 3580,
+          "stealth_pct": 0,
+          "text_len": 3600,
           "ok": true,
-          "elapsed_s": 12.588,
-          "rss_mb": 165.8
+          "elapsed_s": 12.143,
+          "rss_mb": 162.6
         },
         "browserleaks_canvas": {
-          "signature": "3f2616be0fa4cd06104e4b3b0bdeebcd",
+          "signature": "7ace3e53feb32fff177cbed9b3cdb39f",
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 1.942,
-          "rss_mb": 138.4
+          "elapsed_s": 2.028,
+          "rss_mb": 140.3
         },
         "fingerprintjs": {
-          "visitor_id": "bb2230d60665bd32d8b762fa3cd1e8b1",
-          "compute_ms": 215,
+          "visitor_id": "e0bf09584fc06eb2d28731c40d826d46",
+          "compute_ms": 255,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.459,
-          "rss_mb": 136.4
+          "elapsed_s": 1.632,
+          "rss_mb": 138.0
         }
       },
-      "rss_peak_mb": 176.1,
-      "startup_s": 0.162,
+      "rss_peak_mb": 171.9,
+      "startup_s": 0.168,
       "run": 3
     },
     {
-      "probe_s": 0.161,
+      "probe_s": 0.3,
       "probe": {
-        "overall": "1a581dc91ddccf",
+        "overall": "1dbc0df9d14c8a",
         "groups": {
-          "navigator": "09fa1ccc292ca4",
+          "navigator": "09fbee9841eded",
           "screen": "02aa73048870bf",
-          "timezone": "1195fd28d0dc7e",
-          "canvas": "1e8bb9ffc8c74a",
+          "timezone": "0542a86deb86f5",
+          "canvas": "0d07a1d70d152f",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "1b4116edd14b90",
+          "fonts": "1d0260ebb3ad26",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0fa104b26c33dd",
-          "stealth": "10a9346fda29d0",
-          "storage": "11255fd4798350",
+          "stealth": "0e996ae603804e",
+          "storage": "18c0f30fa900af",
           "misc": "1b02ffc0c442d6"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
@@ -1208,7 +1219,7 @@
             "productSub": "20030107",
             "language": "en-US",
             "languages": "en-US,en",
-            "hardwareConcurrency": 6,
+            "hardwareConcurrency": 12,
             "deviceMemory": 4,
             "maxTouchPoints": 0,
             "webdriver": false,
@@ -1247,21 +1258,21 @@
             "devicePixelRatio": 1
           },
           "timezone": {
-            "timeZone": "America/Los_Angeles",
+            "timeZone": "America/Denver",
             "locale": "en-US",
             "calendar": "gregory",
             "numberingSystem": "latn",
-            "offset": 480,
-            "offsetSummer": 420,
-            "dateString": "Thu Jan 15 2026 03:00:00 GMT-0800 (Pacific Standard Time)",
-            "intlDate": "Thursday, January 15, 2026 at 3:00:00 AM PST",
+            "offset": 420,
+            "offsetSummer": 360,
+            "dateString": "Thu Jan 15 2026 04:00:00 GMT-0700 (Mountain Standard Time)",
+            "intlDate": "Thursday, January 15, 2026 at 4:00:00 AM MST",
             "number": "1,234,567.89",
             "currency": "$1,234.50",
             "weekInfoFirstDay": null
           },
           "canvas": {
-            "dataURL": "08260aceee360f",
-            "pixels": "2df61ed",
+            "dataURL": "1cb872764cc675",
+            "pixels": "5b2c19ef",
             "textMetrics": "195.0234375,-0.40625,15.40625"
           },
           "webgl": {
@@ -1281,7 +1292,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Arial Black": {
               "measured": false,
@@ -1293,7 +1304,7 @@
               "measured": false,
               "domMeasured": false,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Cambria": {
               "measured": true,
@@ -1305,7 +1316,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Consolas": {
               "measured": true,
@@ -1317,7 +1328,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "DejaVu Sans": {
               "measured": true,
@@ -1383,13 +1394,13 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Times New Roman": {
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Trebuchet MS": {
               "measured": false,
@@ -1448,7 +1459,7 @@
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:35969/probe.js:298:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:45911/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -1461,7 +1472,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 23474102
+            "usage": 32372751
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99\"},{\"brand\":\"Google Chrome\",\"version\":\"145\"},{\"brand\":\"Chromium\",\"version\":\"145\"}],\"fullVersionList\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99.0.0.0\"},{\"brand\":\"Google Chrome\",\"version\":\"145.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"145.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"15.0.0\",\"uaFullVersion\":\"145.0.0.0\",\"wow64\":false}",
@@ -1474,71 +1485,70 @@
           }
         }
       },
-      "reload_s": 0.109,
+      "reload_s": 0.18,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "09fa1ccc292ca4",
+        "navigator": "09fbee9841eded",
         "screen": "02aa73048870bf",
-        "timezone": "1195fd28d0dc7e",
-        "canvas": "1e8bb9ffc8c74a",
+        "timezone": "0542a86deb86f5",
+        "canvas": "0d07a1d70d152f",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "1b4116edd14b90",
+        "fonts": "1d0260ebb3ad26",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0fa104b26c33dd",
-        "stealth": "10a9346fda29d0",
-        "storage": "11255fd4798350",
+        "stealth": "0e996ae603804e",
+        "storage": "18c0f30fa900af",
         "misc": "1b02ffc0c442d6"
       },
       "rss_after_probe_mb": 72.0,
       "public": {
         "creepjs": {
-          "fp_id": "8d4226eb4ec5e17a8665aaef41344bbeb8aa18fd88dea5824e93627a574ba1bd",
           "like_headless_pct": 6,
           "headless_pct": 0,
-          "stealth_pct": 20,
-          "text_len": 3596,
+          "stealth_pct": 0,
+          "text_len": 3545,
           "ok": true,
-          "elapsed_s": 11.732,
-          "rss_mb": 172.6
+          "elapsed_s": 12.839,
+          "rss_mb": 169.3
         },
         "browserleaks_canvas": {
-          "signature": "398e641bc62c7a923e9c5c310c5069e5",
+          "signature": "47622f50109e6a581c846cf1f7c11865",
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 2.248,
-          "rss_mb": 140.6
+          "elapsed_s": 2.269,
+          "rss_mb": 139.1
         },
         "fingerprintjs": {
-          "visitor_id": "88999984ec045eefe90220b0680162a6",
-          "compute_ms": 193,
+          "visitor_id": "e73bc5b5b45f24074dc4156a6a15a3f6",
+          "compute_ms": 299,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.398,
-          "rss_mb": 141.0
+          "elapsed_s": 1.497,
+          "rss_mb": 138.6
         }
       },
-      "rss_peak_mb": 172.7,
-      "startup_s": 0.203,
+      "rss_peak_mb": 180.9,
+      "startup_s": 0.26,
       "run": 4
     },
     {
-      "probe_s": 0.246,
+      "probe_s": 0.409,
       "probe": {
-        "overall": "04d67275611f14",
+        "overall": "17095c859e688b",
         "groups": {
-          "navigator": "1e471837d6c513",
-          "screen": "02acbeca2c0cf0",
-          "timezone": "0798997db89115",
-          "canvas": "1a2535ad428e8d",
+          "navigator": "1d05dfed8c945d",
+          "screen": "1d076586c917e7",
+          "timezone": "1e0db63f137026",
+          "canvas": "06cab1c8d3854b",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "0fc44d9c506ce5",
+          "fonts": "1ad93500b2998e",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0fa104b26c33dd",
-          "stealth": "10a9346fda29d0",
-          "storage": "1795047c22e267",
+          "stealth": "180043512898ea",
+          "storage": "07493945c8f647",
           "misc": "1b02ffc0c442d6"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
@@ -1552,9 +1562,9 @@
             "vendorSub": null,
             "product": "Gecko",
             "productSub": "20030107",
-            "language": "zh-CN",
-            "languages": "zh-CN,zh",
-            "hardwareConcurrency": 6,
+            "language": "ja-JP",
+            "languages": "ja-JP,ja",
+            "hardwareConcurrency": 4,
             "deviceMemory": 4,
             "maxTouchPoints": 0,
             "webdriver": false,
@@ -1578,36 +1588,36 @@
             }
           },
           "screen": {
-            "width": 1536,
-            "height": 864,
-            "availWidth": 1536,
-            "availHeight": 824,
+            "width": 1280,
+            "height": 720,
+            "availWidth": 1280,
+            "availHeight": 680,
             "colorDepth": 24,
             "pixelDepth": 24,
             "innerWidth": 1280,
             "innerHeight": 720,
-            "outerWidth": 1536,
-            "outerHeight": 824,
+            "outerWidth": 1280,
+            "outerHeight": 720,
             "screenX": 0,
             "screenY": 0,
             "devicePixelRatio": 1
           },
           "timezone": {
-            "timeZone": "Asia/Shanghai",
-            "locale": "zh-CN",
+            "timeZone": "Asia/Tokyo",
+            "locale": "ja-JP",
             "calendar": "gregory",
             "numberingSystem": "latn",
-            "offset": -480,
-            "offsetSummer": -480,
-            "dateString": "Thu Jan 15 2026 19:00:00 GMT+0800 (China Standard Time)",
-            "intlDate": "2026年1月15日星期四 GMT+8 19:00:00",
+            "offset": -540,
+            "offsetSummer": -540,
+            "dateString": "Thu Jan 15 2026 20:00:00 GMT+0900 (Japan Standard Time)",
+            "intlDate": "2026年1月15日木曜日 20:00:00 JST",
             "number": "1,234,567.89",
             "currency": "$1,234.50",
             "weekInfoFirstDay": null
           },
           "canvas": {
-            "dataURL": "15312ffc4c4472",
-            "pixels": "82b733b",
+            "dataURL": "13c582acbc6a4e",
+            "pixels": "a1ac8be1",
             "textMetrics": "195.0234375,-0.40625,15.40625"
           },
           "webgl": {
@@ -1633,7 +1643,7 @@
               "measured": false,
               "domMeasured": false,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Calibri": {
               "measured": false,
@@ -1651,7 +1661,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Consolas": {
               "measured": true,
@@ -1663,7 +1673,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "DejaVu Sans": {
               "measured": true,
@@ -1681,7 +1691,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": false
+              "fontsCheck": true
             },
             "Helvetica": {
               "measured": true,
@@ -1735,7 +1745,7 @@
               "measured": true,
               "domMeasured": true,
               "domMatchesCanvas": true,
-              "fontsCheck": true
+              "fontsCheck": false
             },
             "Trebuchet MS": {
               "measured": false,
@@ -1788,13 +1798,13 @@
             "pluginsLen": 5,
             "languagesLen": 2,
             "permissionsNotification": null,
-            "outerEqualsInner": false,
+            "outerEqualsInner": true,
             "screenAvailDiff": 40,
             "toStringNavigator": "missing",
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:35969/probe.js:298:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:45911/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -1807,7 +1817,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 33717519
+            "usage": 98447319
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99\"},{\"brand\":\"Google Chrome\",\"version\":\"145\"},{\"brand\":\"Chromium\",\"version\":\"145\"}],\"fullVersionList\":[{\"brand\":\"Not:A-Brand\",\"version\":\"99.0.0.0\"},{\"brand\":\"Google Chrome\",\"version\":\"145.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"145.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"15.0.0\",\"uaFullVersion\":\"145.0.0.0\",\"wow64\":false}",
@@ -1820,52 +1830,53 @@
           }
         }
       },
-      "reload_s": 0.204,
+      "reload_s": 0.22,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "1e471837d6c513",
-        "screen": "02acbeca2c0cf0",
-        "timezone": "0798997db89115",
-        "canvas": "1a2535ad428e8d",
+        "navigator": "1d05dfed8c945d",
+        "screen": "1d076586c917e7",
+        "timezone": "1e0db63f137026",
+        "canvas": "06cab1c8d3854b",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "0fc44d9c506ce5",
+        "fonts": "1ad93500b2998e",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0fa104b26c33dd",
-        "stealth": "10a9346fda29d0",
-        "storage": "1795047c22e267",
+        "stealth": "180043512898ea",
+        "storage": "07493945c8f647",
         "misc": "1b02ffc0c442d6"
       },
-      "rss_after_probe_mb": 71.9,
+      "rss_after_probe_mb": 71.0,
       "public": {
         "creepjs": {
-          "like_headless_pct": 6,
+          "fp_id": "811a9b780a2ce3fd0dc815a09c9f733ced07f8dc84481b5769cd7ad924cd67e5",
+          "like_headless_pct": 13,
           "headless_pct": 0,
-          "stealth_pct": 20,
-          "text_len": 3537,
+          "stealth_pct": 0,
+          "text_len": 3589,
           "ok": true,
-          "elapsed_s": 12.252,
-          "rss_mb": 168.7
+          "elapsed_s": 13.042,
+          "rss_mb": 165.4
         },
         "browserleaks_canvas": {
-          "signature": "30cf49a8ac662ba8f10bba23b2b0025a",
+          "signature": "992f2b2088ca34576f66a601ad35f5e5",
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 2.115,
-          "rss_mb": 143.5
+          "elapsed_s": 2.378,
+          "rss_mb": 135.5
         },
         "fingerprintjs": {
-          "visitor_id": "4eba6891e3f254c9024006bfe3e3274c",
-          "compute_ms": 348,
+          "visitor_id": "9024189f919c4a802cafd711732d27e4",
+          "compute_ms": 263,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.761,
-          "rss_mb": 140.3
+          "elapsed_s": 1.609,
+          "rss_mb": 136.3
         }
       },
-      "rss_peak_mb": 171.1,
-      "startup_s": 0.232,
+      "rss_peak_mb": 167.9,
+      "startup_s": 0.179,
       "run": 5
     }
   ]
