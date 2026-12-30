@@ -3,7 +3,6 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 import os
-import secrets
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,18 +35,11 @@ class ObscuraServer:
         ]
         if stealth:
             arguments.insert(1, "--stealth")
-        env = None
-        if stealth and not os.environ.get("OBSCURA_FINGERPRINT_SEED"):
-            # One identity per Obscura process: stable across pages/contexts in
-            # this session, different for the next session.
-            env = dict(os.environ)
-            env["OBSCURA_FINGERPRINT_SEED"] = str(secrets.randbits(32))
         try:
             process = await asyncio.create_subprocess_exec(
                 *arguments,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
-                env=env,
             )
         except BaseException:
             directory.cleanup()

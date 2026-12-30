@@ -149,8 +149,9 @@
 `hardwareConcurrency`、`deviceMemory`、`screen` 每次导航都换。根因是 `op_fingerprint_seed` 在未设置
 `OBSCURA_FINGERPRINT_SEED` 时返回 -1，`bootstrap.js` 随即用 `Date.now() ^ Math.random()` 重新播种子。
 
-修复后（`rust/obscura-kernel/kernel_patch.py` 给 `op_fingerprint_seed` 补丁：未设环境变量时每个浏览器进程只抽一次
-随机种子，显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一身份）：
+修复后（`rust/obscura-kernel/kernel_patch.py` 给 `op_fingerprint_seed` 和浏览器 context 打补丁：未设环境变量时
+每个 browser context 抽一次随机种子，同一 context 的刷新、同 context 的新标签共用同一份，同一进程里另一个
+context 换一份；显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一身份）：
 
 - 裸跑与 `--stealth` 都是 5/5 轮 `reload_same_id=true`、`reload_same_groups=true`（同 context 刷新后 12 组哈希都不变）。
 - 跨 5 轮整体指纹仍然 5 个不同的 ID（每次拉新进程 = 新会话换种子）；同一 seed 两次运行复现同一组
@@ -238,7 +239,7 @@ V8 bootstrap（`getImageData` / `toDataURL` / `toBlob`，受 `--stealth` 开关�
 
 按收益和改动成本排序：
 
-1. ~~**身份在同一 context 内固定、跨 context 轮换**~~（已完成：`op_fingerprint_seed` 按进程缓存种子，同一 context 刷新不变、新会话换种子，见第 1 节）。
+1. ~~**身份在同一 context 内固定、跨 context 轮换**~~（已完成：`op_fingerprint_seed` 按 context 分配种子，同一 context 刷新不变、不同 context 换种子，见第 1 节）。
 2. **把补丁函数做成原生样子**：`navigator` 与 `webdriver` 的 getter 走 `Function.prototype.toString` 代理返回 `[native code]`，错误栈改写成浏览器原生格式。预计能直接消掉 `stealth %` 里最大的一块。
 3. **补 `createDynamicsCompressor` 与 WebGL 的最小可用面**：音频至少不抛异常并能给出确定的渲染值；WebGL 至少在 Windows 身份下给出自洽的 vendor/renderer（源码里提到的 Linux 预览构建可以评估），不要返回 `null`。
 4. **字体表与身份一致**：按抽到的 OS 返回对应字体列表，`document.fonts.check` 不再一律 `true`；Windows 身份下不应出现 Ubuntu / Cantarell 等 Linux 字体。
