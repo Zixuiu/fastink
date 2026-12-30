@@ -139,12 +139,13 @@ fn catalog_face_meta(file: &mut std::fs::File, offset: u64) -> Option<(Vec<Strin
             italic = fs & 1 != 0 || fs & 0x200 != 0;
         }
     }
-    let range = tables.fvar.1
-        .checked_div(1)
-        .filter(|_| tables.fvar.1 > 0)
-        .and_then(|_| catalog_read(file, tables.fvar.0, tables.fvar.1.min(4096)))
-        .and_then(|fvar| catalog_wght_range(&fvar))
-        .unwrap_or((weight, weight));
+    let range = if tables.fvar.1 > 0 {
+        catalog_read(file, tables.fvar.0, tables.fvar.1.min(4096))
+            .and_then(|fvar| catalog_wght_range(&fvar))
+            .unwrap_or((weight, weight))
+    } else {
+        (weight, weight)
+    };
     Some((families, range, italic))
 }
 
