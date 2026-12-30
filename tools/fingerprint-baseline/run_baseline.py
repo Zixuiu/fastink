@@ -193,10 +193,11 @@ class Engine:
 class ObscuraEngine(Engine):
     name = "obscura"
 
-    def __init__(self, binary: str, stealth: bool = False, platform_name: str | None = None, extra: list[str] | None = None):
+    def __init__(self, binary: str, stealth: bool = False, platform_name: str | None = None, extra: list[str] | None = None, fingerprint_seed: int | None = None):
         super().__init__(binary, extra)
         self.stealth = stealth
         self.platform_name = platform_name
+        self.fingerprint_seed = fingerprint_seed
         self.port = 0
         self.ch: JsonChannel | None = None
         self.session_id: str | None = None
@@ -216,7 +217,11 @@ class ObscuraEngine(Engine):
                 args += ["--platform", self.platform_name]
         args += self.extra
         t0 = time.time()
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        env = None
+        if self.fingerprint_seed is not None:
+            env = dict(os.environ)
+            env["OBSCURA_FINGERPRINT_SEED"] = str(self.fingerprint_seed)
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         self.sampler = RssSampler(self.proc.pid)
         self.sampler.start()
         deadline = t0 + 20
@@ -595,6 +600,7 @@ def main():
     ap.add_argument("--public-pages", default="creepjs,browserleaks_canvas,fingerprintjs")
     ap.add_argument("--out", default=None)
     ap.add_argument("--extra", default="", help="extra engine arguments, space separated")
+    ap.add_argument("--fingerprint-seed", type=int, default=None, help="obscura: pin OBSCURA_FINGERPRINT_SEED for every run")
     args = ap.parse_args()
 
     extra = args.extra.split() if args.extra else []
@@ -604,7 +610,7 @@ def main():
     try:
         for i in range(args.runs):
             if args.engine == "obscura":
-                engine: Engine = ObscuraEngine(args.binary, stealth=args.stealth, platform_name=args.platform, extra=extra)
+                engine: Engine = ObscuraEngine(args.binary, stealth=args.stealth, platform_name=args.platform, extra=extra, fingerprint_seed=args.fingerprint_seed)
                 label = "obscura" + ("-stealth" if args.stealth else "") + (f"-{args.platform}" if args.platform else "")
             else:
                 engine = CamoufoxEngine(args.binary, extra=extra)
@@ -627,6 +633,7 @@ def main():
         "binary": args.binary,
         "version": binary_version(args.binary),
         "args": extra + (["--stealth", "--platform", args.platform] if args.engine == "obscura" and args.stealth else []),
+        "fingerprint_seed": args.fingerprint_seed if args.engine == "obscura" else None,
         "host": {"platform": platform.platform(), "machine": platform.machine(), "python": platform.python_version()},
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "summary": summarize(label, results),

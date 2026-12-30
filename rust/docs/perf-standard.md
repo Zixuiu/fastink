@@ -90,3 +90,21 @@ python3 -B bench_render.py --base-url http://127.0.0.1:8793 --json /tmp/bench.js
 - 并发 dynamic：Linux `context_limit=1` 全部串行排队（并发 8 时 p50 1.86 s），Windows `context_limit=4` 时 8 客户端 p50 235 ms。
 - 内存：Windows 的 `avg_rss_mb`/`peak_rss_mb` 含 Chromium 进程工作集（本轮 avg 1024 MB、peak 1713 MB）；Linux 本轮 avg 191 MB、peak 240 MB（服务 + Obscura）。两边都按同一 `/stats` 字段读取，但进程组成不同。
 - L4 / 真实公网站点不在本标准内，单独按 README 的 CAPY-117 记录；不要把尝试性的 `--worker rust` L4 数据写进基线。
+
+## 优化方向（Linux/Windows 统一）
+
+总方向：快、省内存、效率高——延迟越低越好，能同时开的渲染窗口越多越好（`context_limit` 越大越好），内存占用越低越好（peak/avg RSS 低、回收重启次数少）。
+
+要盯的 `/stats` 指标：`browser.context_limit`、`browser.launches`、`browser.idle_closures` / `rss_closures` / `restart_closures`、`peak_rss_bytes` / `avg_rss_mb`、`blocked_images` / `blocked_fonts` / `blocked_media` / `blocked_trackers`、`cgroup_oom_kills`、`browser.engine`、`l0_cache` 命中。
+
+当前基线：
+
+- Windows：`/render/static` p50 0.4 ms，`/render/dynamic` p50 39 ms，`context_limit` 4。
+- Linux 8793：static 0.7 ms，dynamic 230.9 ms（旧二进制）/ 300.0 ms（新二进制默认 worker）；`--worker rust` 曾测到 15946 ms，已回滚。
+
+已知优化方向：
+
+- 给 Linux 机器加 CPU 核，提高 `context_limit`。
+- 查清 Obscura 比 Chromium 慢约 6 倍的原因，或统一两边引擎。
+- 修 `--worker rust` 每次冷启动浏览器的问题。
+- 两边都做浏览器预热池。
