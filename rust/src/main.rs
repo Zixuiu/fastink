@@ -65,6 +65,9 @@ struct Args {
     obscura_executable: Option<PathBuf>,
     #[arg(long, global = true)]
     camoufox_executable: Option<PathBuf>,
+    /// Enable the L4 Camoufox fallback tier (off by default; Camoufox is deprecated).
+    #[arg(long, global = true)]
+    enable_l4: bool,
     #[arg(long, global = true)]
     worker_script: Option<PathBuf>,
     /// Start the L3 Obscura server with its stealth feature enabled.
@@ -156,10 +159,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if matches!(engine, Engine::Obscura) && obscura_executable.is_none() {
         return Err("--engine obscura requires Obscura in PATH or --obscura-executable".into());
     }
-    let camoufox_executable = match (engine, args.camoufox_executable) {
-        (_, Some(path)) if executable(&path) => Some(path.canonicalize()?),
-        (Engine::Obscura | Engine::Chromium, None) => None,
-        _ => return Err("--camoufox-executable must point to an installed browser".into()),
+    let l4_enabled = matches!(engine, Engine::Camoufox) || args.enable_l4;
+    let camoufox_executable = match (l4_enabled, args.camoufox_executable) {
+        (false, Some(_)) => {
+            eprintln!("L4 is disabled by default; ignoring --camoufox-executable (pass --enable-l4 to enable L4)");
+            None
+        }
+        (false, None) => None,
+        (true, Some(path)) if executable(&path) => Some(path.canonicalize()?),
+        (true, _) => {
+            return Err("--enable-l4 requires --camoufox-executable pointing to an installed browser".into())
+        }
     };
     let baseline = match engine {
         Engine::Obscura | Engine::Chromium => CHROMIUM_BASELINE,
