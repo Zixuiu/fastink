@@ -3,10 +3,12 @@
 Moves the fingerprint surfaces that FastInk's `--spoof camoufox` init script
 used to inject at page level down into Obscura's own V8 bootstrap and native
 WebGL layer, so a `--stealth` build answers those probes without any
-per-context JS injection. Everything is keyed by the existing per-process
-fingerprint seed (`OBSCURA_FINGERPRINT_SEED` / identity `fingerprint_seed`):
-the same seed reproduces the same identity across pages, frames and workers,
-while a new session (or a new seed) gets a different one.
+per-context JS injection. Everything is keyed by a per-context fingerprint
+seed: every context draws its own seed, stable across pages, frames, workers
+and reloads inside that context, while another context in the same browser
+process (or a new process) gets a different identity. An explicit
+`OBSCURA_FINGERPRINT_SEED` (or identity `fingerprint_seed`) still pins every
+context to that seed.
 
 Repo under test: `h4ckf0r0day/obscura` @ `d7f03a4` (Debian 13 container,
 8 GB / 4 vCPU cgroup limit, `--features render,stealth,native-webgl`,
@@ -33,11 +35,14 @@ checked anchors:
 Already seeded by upstream stealth: `hardwareConcurrency`, `deviceMemory`,
 screen pool, GPU pool, `AudioContext` sampleRate/baseLatency and compressor
 parameters. The patch also changes `op_fingerprint_seed` in
-`crates/obscura-js/src/ops.rs`: when `OBSCURA_FINGERPRINT_SEED` is unset it now
-draws one random seed per browser process (session) instead of returning `-1`
-(which made `bootstrap.js` re-randomize all of the above on every navigation).
-A context reload keeps the same values; a new session or a different
-`OBSCURA_FINGERPRINT_SEED` gets a new identity.
+`crates/obscura-js/src/ops.rs`: when `OBSCURA_FINGERPRINT_SEED` is unset it
+draws one random seed per browser process instead of returning `-1` (which
+made `bootstrap.js` re-randomize all of the above on every navigation). That
+op is now only the fallback: `crates/obscura-browser/src/context.rs` gives every
+`BrowserContext` its own seed (a fresh draw per incognito/CDP context, shared
+with its persistent copies), and `page.rs` / `runtime.rs` publish it as
+`__obscura_fingerprint_seed`, which `bootstrap.js` prefers. A context reload
+keeps the same values; another context or a new process gets a new identity.
 
 `crates/obscura-js/js/webgl.js` (compiled only with `native-webgl`)
 
@@ -53,7 +58,8 @@ Apply + build:
 
 ```bash
 SRC=/root/obscura rust/obscura-kernel/build.sh --patch
-# == python3 kernel_patch.py $SRC/crates/obscura-js/js/bootstrap.js $SRC/crates/obscura-js/js/webgl.js $SRC/crates/obscura-js/src/ops.rs
+# == python3 kernel_patch.py $SRC
+#    (bootstrap.js, webgl.js, ops.rs, context.rs, page.rs, runtime.rs)
 #    cargo build --release -p obscura-cli --bins --features render,stealth,native-webgl -j 4
 ```
 
@@ -63,6 +69,14 @@ SRC=/root/obscura rust/obscura-kernel/build.sh --patch
 `fp_probe.js` in a data URL and reads the async result after settle. It covers
 navigator/UA, hardware, timezone/date/Intl, screen/window, canvas text + rect
 hashes, fonts, voices, offline audio sum, and WebGL strings.
+
+Per-context seed check (one `obscura serve --stealth` process, CDP
+`Target.createBrowserContext` twice): two tabs in context A and an A reload
+returned the same overall fingerprint id (`113145c0b49def`), while context B
+(`088fa269aeb22e`) and the default context (`04481848698c5a`) each got their
+own id; `navigator`, `screen`, `canvas`, `fonts` and `storage` groups all
+changed between A and B. With `OBSCURA_FINGERPRINT_SEED=123` every context
+returned the same pinned id.
 
 Probe results on the same source checkout (`d7f03a4`), Debian 13 container,
 8 GB memory / 4 vCPU, release binary with `--stealth`, `OBSCURA_FINGERPRINT_SEED`

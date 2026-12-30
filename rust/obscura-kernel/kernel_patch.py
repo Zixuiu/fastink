@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Patch Obscura's V8 bootstrap, WebGL layer and fingerprint-seed op so the
-stealth build answers canvas / speech / font probes and keeps one identity per
-browser process (session) instead of rolling a new one on every navigation.
+"""Patch Obscura's V8 bootstrap, WebGL layer, ops and browser context so the
+stealth build answers canvas / speech / font probes and gives every browser
+context its own stable fingerprint seed instead of rolling a new identity on
+every navigation or sharing one across contexts in the same process.
 
 Usage:
-  python3 kernel_patch.py <bootstrap.js> [<webgl.js> [<ops.rs>]]
+  python3 kernel_patch.py <obscura-source-root>
+  python3 kernel_patch.py <bootstrap.js> [<webgl.js> [<ops.rs>]]   # legacy
 """
 import sys
+from pathlib import Path
 
 HELPERS = r"""
 /* ---- obscura stealth kernel patch: seeded canvas noise / voices / fonts ---- */
@@ -398,11 +401,196 @@ OPS_PATCHES = [
     ("seed", ANCHOR_OPS_SEED, NEW_OPS_SEED),
 ]
 
+
+SEED_PATCHES = [
+    (
+        "seed op",
+        "  const seed = __obscuraCore.ops.op_fingerprint_seed();\n",
+        "  const seed = typeof globalThis.__obscura_fingerprint_seed === 'number'\n"
+        "    ? globalThis.__obscura_fingerprint_seed\n"
+        "    : __obscuraCore.ops.op_fingerprint_seed();\n",
+    ),
+]
+
+CONTEXT_PATCHES = [
+    (
+        "context field",
+        """    pub obey_robots: bool,
+    pub stealth: bool,
+    /// When true, CDP-driven navigation to file:// URLs is permitted.""",
+        """    pub obey_robots: bool,
+    pub stealth: bool,
+    /// Per-context fingerprint seed: stable within this context, distinct
+    /// from every other context in the same browser process.
+    pub fingerprint_seed: u32,
+    /// When true, CDP-driven navigation to file:// URLs is permitted.""",
+    ),
+    (
+        "context helpers",
+        """impl BrowserContext {
+    pub fn new(id: String) -> Self {""",
+        """/// Explicit `OBSCURA_FINGERPRINT_SEED` pins every context to one identity.
+fn pinned_fingerprint_seed() -> Option<u32> {
+    match std::env::var("OBSCURA_FINGERPRINT_SEED") {
+        Ok(value) => {
+            if let Ok(seed) = value.trim().parse::<u32>() {
+                return Some(seed);
+            }
+            tracing::warn!("Ignoring invalid OBSCURA_FINGERPRINT_SEED; expected an unsigned 32-bit decimal integer");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+/// Draw a seed that differs from `previous` and from earlier draws in this
+/// process, so two contexts never share an identity.
+fn fresh_fingerprint_seed(previous: Option<u32>) -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static DRAWN: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let drawn = DRAWN.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
+        let mut x = nanos
+            ^ (u64::from(std::process::id()) << 32)
+            ^ u64::from(drawn).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        x ^= x >> 30;
+        x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x ^= x >> 27;
+        x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^= x >> 31;
+        let seed = (x as u32) ^ ((x >> 32) as u32);
+        if seed != 0 && Some(seed) != previous {
+            return seed;
+        }
+    }
+}
+
+impl BrowserContext {
+    pub fn new(id: String) -> Self {""",
+    ),
+    (
+        "context init",
+        """            obey_robots: false,
+            stealth,
+            allow_file_access: false,""",
+        """            obey_robots: false,
+            stealth,
+            fingerprint_seed: pinned_fingerprint_seed()
+                .unwrap_or_else(|| fresh_fingerprint_seed(None)),
+            allow_file_access: false,""",
+    ),
+    (
+        "context copy",
+        """            obey_robots: self.obey_robots,
+            stealth: self.stealth,
+            allow_file_access: self.allow_file_access,""",
+        """            obey_robots: self.obey_robots,
+            stealth: self.stealth,
+            fingerprint_seed: pinned_fingerprint_seed().unwrap_or_else(|| {
+                if persistent {
+                    self.fingerprint_seed
+                } else {
+                    fresh_fingerprint_seed(Some(self.fingerprint_seed))
+                }
+            }),
+            allow_file_access: self.allow_file_access,""",
+    ),
+]
+
+RUNTIME_PATCHES = [
+    (
+        "initial navigator field",
+        """    pub stealth: bool,
+    pub locale: Option<&'a str>,
+    pub geolocation: Option<(f64, f64)>,
+}""",
+        """    pub stealth: bool,
+    pub locale: Option<&'a str>,
+    pub geolocation: Option<(f64, f64)>,
+    pub fingerprint_seed: Option<u32>,
+}""",
+    ),
+    (
+        "initial navigator global",
+        """            if let Some((lat, lon)) = nav.geolocation {
+                for (name, number) in [("__obscura_geo_lat", lat), ("__obscura_geo_lon", lon)] {""",
+        """            if let Some(seed) = nav.fingerprint_seed {
+                let key = v8::String::new(scope, "__obscura_fingerprint_seed").unwrap();
+                let value = v8::Number::new(scope, f64::from(seed));
+                let _ = global.set(scope, key.into(), value.into());
+            }
+            if let Some((lat, lon)) = nav.geolocation {
+                for (name, number) in [("__obscura_geo_lat", lat), ("__obscura_geo_lon", lon)] {""",
+    ),
+    (
+        "initial navigator test",
+        """                        locale: configured.then_some("fr-CA"),
+                        geolocation: configured.then_some((-0.0, 4.25)),
+                    };""",
+        """                        locale: configured.then_some("fr-CA"),
+                        geolocation: configured.then_some((-0.0, 4.25)),
+                        fingerprint_seed: configured.then_some(7),
+                    };""",
+    ),
+]
+
+PAGE_PATCHES = [
+    (
+        "default navigator seed",
+        """                platform: &self.context.platform,
+                ua_platform: &self.context.ua_platform,
+                ua_platform_version: &self.context.ua_platform_version,
+                stealth: false,
+                locale,
+                geolocation,
+            });""",
+        """                platform: &self.context.platform,
+                ua_platform: &self.context.ua_platform,
+                ua_platform_version: &self.context.ua_platform_version,
+                stealth: false,
+                locale,
+                geolocation,
+                fingerprint_seed: Some(self.context.fingerprint_seed),
+            });""",
+    ),
+    (
+        "stealth navigator seed",
+        """                platform: p.navigator_platform(),
+                ua_platform: p.ua_platform(),
+                ua_platform_version: p.ua_platform_version(),
+                stealth: true,
+                locale,
+                geolocation,
+            });""",
+        """                platform: p.navigator_platform(),
+                ua_platform: p.ua_platform(),
+                ua_platform_version: p.ua_platform_version(),
+                stealth: true,
+                locale,
+                geolocation,
+                fingerprint_seed: Some(self.context.fingerprint_seed),
+            });""",
+    ),
+]
+
 JS_MARKERS = ("_obscuraIdentityFonts", "_obscuraIdentityLocale", "_obscuraWebGLVendor()")
 OPS_MARKERS = ("One identity per browser process (session)",)
 
+SOURCE_PATCHES = [
+    ("crates/obscura-js/js/bootstrap.js", JS_MARKERS, PATCHES),
+    ("crates/obscura-js/js/bootstrap.js", ("globalThis.__obscura_fingerprint_seed",), SEED_PATCHES),
+    ("crates/obscura-js/js/webgl.js", JS_MARKERS, WEBGL_PATCHES),
+    ("crates/obscura-js/src/ops.rs", OPS_MARKERS, OPS_PATCHES),
+    ("crates/obscura-browser/src/context.rs", ("fresh_fingerprint_seed",), CONTEXT_PATCHES),
+    ("crates/obscura-browser/src/page.rs", ("fingerprint_seed: Some(self.context.fingerprint_seed)",), PAGE_PATCHES),
+    ("crates/obscura-js/src/runtime.rs", ("__obscura_fingerprint_seed",), RUNTIME_PATCHES),
+]
 
-def apply(path, patches, markers=JS_MARKERS):
+
+def apply(path, patches, markers):
     with open(path, "r", encoding="utf-8") as fh:
         src = fh.read()
     if any(marker in src for marker in markers):
@@ -420,18 +608,21 @@ def apply(path, patches, markers=JS_MARKERS):
     return 0
 
 
+def source_root(argv):
+    if len(argv) > 1 and Path(argv[1]).is_dir():
+        return Path(argv[1]).resolve()
+    # Legacy: python3 kernel_patch.py <bootstrap.js> [<webgl.js> [<ops.rs>]]
+    return Path(argv[1]).resolve().parents[3]
+
+
 def main():
-    rc = apply(sys.argv[1], PATCHES)
-    if rc:
-        return rc
-    if len(sys.argv) > 2:
-        rc = apply(sys.argv[2], WEBGL_PATCHES)
+    root = source_root(sys.argv)
+    for relative, markers, patches in SOURCE_PATCHES:
+        rc = apply(str(root / relative), patches, markers)
         if rc:
             return rc
-    if len(sys.argv) > 3:
-        rc = apply(sys.argv[3], OPS_PATCHES, OPS_MARKERS)
     print("done")
-    return rc
+    return 0
 
 
 if __name__ == "__main__":
