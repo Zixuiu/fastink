@@ -141,7 +141,8 @@ for line in sys.stdin:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", nargs="?", default=str(PROJECT / "target/release/camoufox-replay.exe"))
+    default_name = "camoufox-replay.exe" if sys.platform == "win32" else "camoufox-replay"
+    parser.add_argument("binary", nargs="?", default=str(PROJECT / "target/release" / default_name))
     args = parser.parse_args()
     binary = Path(args.binary).resolve()
     report = {

@@ -6,12 +6,42 @@ Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox �
 
 ## 目前的实测性能
 
-2026-12-30（10:48 UTC，wave2 版本）在 Linux x86_64、1.25 核 / 4 GB 容器上对内置本地授权样本的实测值（L3 引擎 Obscura，L4 Camoucat 预热）。每路由先预热 1 次，再串行采样；快照内容均通过校验。
+统一口径（指标、样本数、并发档位、复现命令）见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)，Windows 与 Linux 都用同一个脚本 `rust/bench_render.py` 采集：每路由预热 1 次后串行采样（static 30 次、dynamic 20 次），并发档位 4×12、8×16，判定为 HTTP 200 且快照内容校验通过。跨平台对照时请连同 L3 引擎和 `browser.context_limit` 一起看。
 
-| 路由 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `GET /render/static`（L0/L1 直出） | 30 | 2.8 ms | 62.4 ms | 70.9 ms | 1.2 / 73.5 ms | 30/30 200，内容校验通过 |
-| `GET /render/dynamic`（L3 Obscura 渲染） | 20 | 230.6 ms | 452.2 ms | 519.3 ms | 113 / 536 ms | 20/20 200，内容校验通过 |
+### Linux 基线（2026-12-30 15:30 UTC，云电脑 x86_64 共享宿主机，L3=Obscura，`--base-url http://127.0.0.1:8793`）
+
+| 路由 | 模式 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/render/static` | 串行 | 30 | 0.7 ms | 3.3 ms | 4.1 ms | 0.3 / 4.1 ms | 30/30 200，内容校验通过 |
+| `/render/dynamic` | 串行 | 20 | 230.9 ms | 339.8 ms | 380.4 ms | 144.5 / 380.4 ms | 20/20 200，内容校验通过 |
+| `/render/static` | 并发 4 | 12 | 1.7 ms | 5.2 ms | 5.2 ms | 0.8 / 5.2 ms | 12/12 200 |
+| `/render/dynamic` | 并发 4 | 12 | 636.8 ms | 839.4 ms | 839.4 ms | 334.5 / 839.4 ms | 12/12 200 |
+| `/render/static` | 并发 8 | 16 | 8.1 ms | 14.8 ms | 14.8 ms | 2.8 / 14.8 ms | 16/16 200 |
+| `/render/dynamic` | 并发 8 | 16 | 1857.4 ms | 3033.7 ms | 3033.7 ms | 322.0 / 3033.7 ms | 16/16 200 |
+
+`/stats` 增量：requests +108、l0_cache +58、l1_http +1、l3_engine +49、l4_camoufox +0、failed +0；`avg_rss_mb` 190.6、`peak_rss_mb` 239.7、`browser.launches` 2、`context_limit` 1。
+
+### Windows 基线（2026-12-30 15:33 UTC，本机 x86_64，release 二进制，L3=Chromium，`--engine chromium --rss-mib 2048`）
+
+| 路由 | 模式 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/render/static` | 串行 | 30 | 0.4 ms | 0.6 ms | 0.6 ms | 0.4 / 0.6 ms | 30/30 200，内容校验通过 |
+| `/render/dynamic` | 串行 | 20 | 39.0 ms | 136.2 ms | 141.1 ms | 28.9 / 141.1 ms | 20/20 200，内容校验通过 |
+| `/render/static` | 并发 4 | 12 | 1.6 ms | 8.9 ms | 8.9 ms | 1.2 / 8.9 ms | 12/12 200 |
+| `/render/dynamic` | 并发 4 | 12 | 101.9 ms | 244.9 ms | 244.9 ms | 59.1 / 244.9 ms | 12/12 200 |
+| `/render/static` | 并发 8 | 16 | 2.6 ms | 4.5 ms | 4.5 ms | 1.2 / 4.5 ms | 16/16 200 |
+| `/render/dynamic` | 并发 8 | 16 | 235.1 ms | 355.8 ms | 355.8 ms | 136.0 / 355.8 ms | 16/16 200 |
+
+`/stats` 增量：requests +108、l0_cache +58、l1_http +1、l3_engine +0（Chromium 回放计入 `legacy_chromium_requests`）、l4_camoufox +0、failed +0；`avg_rss_mb` 1024.1、`peak_rss_mb` 1712.9、`browser.launches` 1、`context_limit` 4。
+
+两边对照要点：
+
+- static 两边都是 L0 命中（Linux 0.7 ms / Windows 0.4 ms）。Windows 不固定 `--rss-mib` 时浏览器在采样中反复回收（`launches` 28），static 会升到约 10 ms、dynamic 约 748 ms；标准因此固定 `--rss-mib 2048`。
+- dynamic 串行差异来自引擎：Linux Obscura p50 230.9 ms，Windows Chromium p50 39.0 ms（热页面复用）；只与同一引擎的历史值比较。
+- 并发 dynamic：Linux `context_limit=1` 全部排队（并发 8 p50 1.86 s），Windows `context_limit=4`（并发 8 p50 235 ms）。
+- `--worker rust` 的 L4 尝试值（曾测出 15946 ms，已回滚）不进入正式基线。
+
+### Linux wave2 历史记录（2026-12-30 10:48 UTC）
 
 - 多次复跑波动范围（共享宿主机 load 约 90–170）：CAPY-116 优化前 dynamic p50 360–909 ms、p95 415–1143 ms、static p50 2–16 ms；wave2 上线后 dynamic p50 230.6–277.6 ms、static p50 2.8–3.5 ms。宿主机负载会显著放大 p95/p99。
 - 2026-12-30T10:33Z（线程 CAPY-116）：移除请求路径里同步的 RSS 采样（改为后台 1 Hz 线程采样），并为 L3 Obscura 的本地样本渲染复用热页面（不再每请求 `new_page` + `page.close`）。同机交叉 A/B 串行 dynamic p50 404.1 → 197.9 ms（-51%，各 10 次），live 8 次交叉采样 p50 187.3 ms（load ~108）。
