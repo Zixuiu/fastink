@@ -17,7 +17,7 @@ cargo build --locked --release
 
 L3 伪装：`--obscura-stealth` 用带 stealth 特性的 Obscura 启动 `--stealth`；`--spoof camoufox` 给每个 L3 context 生成随机且自洽的身份（UA/Client Hints、屏幕/窗口、时区/语言、字体、语音、媒体设备、canvas/音频噪声），默认关闭，详见 [docs/spoof-camoufox.md](docs/spoof-camoufox.md)。
 
-Obscura 内核伪装：`rust/obscura-kernel/` 把 canvas/音频噪声、WebGL vendor/renderer、时区/语言、字体与语音表直接下到 `--stealth` 构建的 V8 bootstrap（按 `OBSCURA_FINGERPRINT_SEED` 每会话稳定、跨会话变化），无需每 context 注入脚本；`--obscura-stealth` 启动时自动按进程生成种子。构建与对照数据见 [docs/obscura-kernel-stealth.md](docs/obscura-kernel-stealth.md)。
+Obscura 内核伪装：`rust/obscura-kernel/` 把 canvas/音频噪声、WebGL vendor/renderer、时区/语言、字体与语音表直接下到 `--stealth` 构建的 V8 bootstrap（按 `OBSCURA_FINGERPRINT_SEED` 每会话稳定、跨会话变化），无需每 context 注入脚本；`--obscura-stealth` 启动时自动按进程生成种子。构建与对照数据见 [docs/obscura-kernel-stealth.md](docs/obscura-kernel-stealth.md)。WebGL 的 SwiftShader 软件渲染怎么开、实测边界（上下文/参数/着色器可用，绘制/回读在本机 SwiftShader 崩）和伪装层假 WebGL 的补齐见 [docs/webgl-software-rendering.md](docs/webgl-software-rendering.md)；整页 Cloudflare 质询过不去的实测与可行路径见 [docs/cloudflare-challenge-status.md](docs/cloudflare-challenge-status.md)。
 
 ## 请求层与统计
 

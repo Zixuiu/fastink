@@ -87,7 +87,7 @@ Camoufox 列未验证：本机 Camoucat 159 浏览器在 Playwright 1.49 下启�
 
 ## 差距 / 未做
 
-- **WebGL**：Obscura Windows 标准构建没有 WebGL 上下文，伪装层没法补；需要 Linux `native-webgl` 预览构建或内核补。
+- **WebGL**：标准构建没有原生 WebGL 上下文；伪装层现在会自己建假 WebGL 上下文并补齐 `WebKit`/`WebKit WebGL` 外观、扩展方法、`toStringTag` 和按 seed 的 `readPixels` 噪声（见 `rust/docs/webgl-software-rendering.md`）。真实 SwiftShader 渲染走 Linux `native-webgl` 预览构建 + 运行时；在本机实测上下文/参数/着色器可用，但绘制与回读会触发 SwiftShader 段错误。
 - **Obscura 内核内伪装**：本机缺 MSVC（`v8` crate 的 Windows 预编译只针对 `x86_64-pc-windows-msvc`），无法在本机编译 Obscura；临时编译机上 apt 安装与回传通道不稳定，尚未完成内核补丁的编译验证。拟在 Obscura 内核里补的项：`Emulation.setTimezoneOverride` / `setLocaleOverride` 落到 `Date` 与请求头、`Screen`/窗口与 `hardwareConcurrency` 的每 context 种子、canvas 像素噪声、语音/媒体设备列表（`crates/obscura-js/js/bootstrap.js` 与 `crates/obscura-cdp/src/domains/emulation.rs`）。
 - **Camoufox 对照列**：未验证（见上）。
 - 字体表同时约束 `document.fonts.check` 与 canvas `measureText`（F3，2026-12-30）；DOM 布局用的真实字形度量仍由宿主字体决定。
