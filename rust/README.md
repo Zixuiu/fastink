@@ -23,7 +23,7 @@ Obscura 内核伪装：`rust/obscura-kernel/` 把 canvas/音频噪声、WebGL ve
 
 ## 请求层与统计
 
-- L0 是进程内 LRU 缓存，容量 256 个条目，键由 URL、Accept、Accept-Language 和出口 IP 组成，TTL 默认 30 秒（`--cache-ttl-seconds`）。过期后用 ETag 或 Last-Modified 做条件请求，304 时刷新条目并计入 `revalidated_304`；错误或回退时移除条目。缓存读取路径带跨请求 single-flight，同一 key 的并发请求只由一个请求访问上游，其余等待后重查缓存。授权目标走浏览器渲染成功（200）的结果也会写回同一个 L0 缓存，TTL 内重复请求直接命中缓存、不再进入浏览器。
+- L0 是进程内 LRU 缓存，容量 256 个条目，键由 URL、Accept、Accept-Language 和出口 IP 组成，TTL 默认 30 秒（`--cache-ttl-seconds`，传 0 关闭）。所有返回 200 的结果——内置样本（含 `/render/dynamic`）和授权目标的 HTTP / JS / 浏览器渲染结果——都写回同一个 L0 缓存，TTL 内重复请求直接命中、不访问上游也不进入浏览器；授权目标可在 targets JSON 里用 `ttl_seconds` 单独覆盖 TTL（0 表示该目标不缓存，上限 86400）。失效策略：TTL 到期失效；静态样本过期后用 ETag 或 Last-Modified 做条件请求，304 时刷新条目并计入 `revalidated_304`；错误或回退时移除条目；请求带 `Cache-Control: no-cache` / `no-store`（或 `Pragma: no-cache`）时跳过缓存并刷新；`POST /cache/invalidate` 清空全部条目，带 `?url=<URL 编码后的 URL>` 只清该 URL 的条目，返回 `{"invalidated": n}`。`/stats` 的 `cache` 字段给出 `ttl_seconds`、`max_entries`、`entries`、`approx_bytes`、`evictions`。缓存读取路径带跨请求 single-flight，同一 key 的并发请求只由一个请求访问上游，其余等待后重查缓存。
 - L1 使用标准 HTTP(S)，响应体上限 1 MiB。状态为 200、内容类型为 HTML 且字节摘要匹配时，复用已批准的快照。短响应计入 `thin_http_responses`。
 - L1.5 使用内嵌的 rquickjs（QuickJS 绑定），不是 veri。每次转换创建独立 QuickJS 上下文，内存上限 16 MiB，脚本时限约 100 ms，转换函数只接收响应正文数据。当前正文摘要和已审核摘要一致，且快照与引用逐字段相等时，才返回转换结果并计入 `l1_5_js`。其他情况交给浏览器渲染。
 - HTTP 拒绝、挑战识别和限流返回 422。配置 `--cfsolve-bin` 与 `--cfsolve-profiles` 后，Cloudflare 挑战页先由 L2 调用 cfsolve 子进程换取 `cf_clearance` 并重试一次 L1，clearance 按 host 与出口 IP 缓存；L2 未能解决时降级到 L3，L3 返回 502/504 再进入 L4。profile 轮换与重录见 [docs/profile-recording.md](docs/profile-recording.md)。
