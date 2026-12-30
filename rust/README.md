@@ -1,4 +1,6 @@
-# Linux Rust 分层抓取
+# Linux Rust 渲染服务
+
+FastInk 的 Rust 服务是 Obscura 轻量引擎 + 伪装内核的直接组合，不做多引擎之间的分层调度或降级。
 
 服务绑定到 `127.0.0.1`，保留 `GET /render/{fixture}`、`GET /stats` 和 `{"snapshot": "...", "refs": {...}}`。用 `--targets /path/to/targets.json` 注册授权页面。配置格式和 `record --target` 见[录制说明](docs/recording.md)。
 
