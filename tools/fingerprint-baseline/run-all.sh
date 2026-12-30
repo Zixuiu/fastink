@@ -16,7 +16,9 @@ mkdir -p "$OUT"
 PUBLIC=${PUBLIC:-1}
 PUBLIC_FLAG=()
 if [ "$PUBLIC" = "1" ]; then PUBLIC_FLAG=(--public); fi
+SEED_FLAG=()
+if [ -n "${SEED:-}" ]; then SEED_FLAG=(--fingerprint-seed "$SEED"); fi
 
-python3 run_baseline.py --engine obscura --binary "$OBSCURA" --runs "$RUNS" "${PUBLIC_FLAG[@]}" --out "$OUT/obscura-bare.json"
-python3 run_baseline.py --engine obscura --binary "$OBSCURA" --stealth --runs "$RUNS" "${PUBLIC_FLAG[@]}" --out "$OUT/obscura-stealth.json"
+python3 run_baseline.py --engine obscura --binary "$OBSCURA" --runs "$RUNS" "${PUBLIC_FLAG[@]}" "${SEED_FLAG[@]}" --out "$OUT/obscura-bare.json"
+python3 run_baseline.py --engine obscura --binary "$OBSCURA" --stealth --runs "$RUNS" "${PUBLIC_FLAG[@]}" "${SEED_FLAG[@]}" --out "$OUT/obscura-stealth.json"
 python3 run_baseline.py --engine camoufox --binary "$CAMOUFOX" --runs "$RUNS" "${PUBLIC_FLAG[@]}" --out "$OUT/camoufox.json"
