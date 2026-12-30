@@ -1,0 +1,108 @@
+# 浏览器指纹 / 性能指标基线（2026-12-30）
+
+用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：L3 Obscura（裸跑与 `--stealth`）和 L4 Camoufox。
+后续「轻量化」「伪装」两个板块改完，都用同一套脚本复测，对比本页数字。
+
+- 测试脚本与复跑方式：`tools/fingerprint-baseline/README.md`
+- 原始结果：`tools/fingerprint-baseline/results/{obscura-bare,obscura-stealth,camoufox}.json`
+
+## 测试环境与口径
+
+| 项目 | 值 |
+| --- | --- |
+| 机器 | Linux 6.12 x86_64（Debian 13，8 GB 级临时机，无 GPU） |
+| Obscura | `/root/obscura-base`，版本 `obscura 0.1.0-dev+d7f03a4` |
+| Camoufox | `camoufox-bin`，`Mozilla Firefox 135.0.1-beta.24`，`--headless` |
+| 每引擎轮数 | 5 轮，每轮重新拉起引擎进程 |
+| 页面 | 本地探针 `probe.js`（12 组信号），CreepJS、BrowserLeaks Canvas、FingerprintJS 开源 demo |
+| 内存 | 每 0.25 s 采样进程树 RSS，报峰值与探针结束后值（MiB） |
+
+口径说明：
+
+- 这里测的是**引擎本身**：Obscura 直接通过 CDP 驱动，没有经过 FastInk 的 `--spoof camoufox` 注入层；Camoufox 不注入 `CAMOU_CONFIG`，是「未配置伪装」的基线。
+  因此下表的 Obscura 数字对应「裸引擎」，不是 FastInk 线上默认链路。
+- 时间单位秒，为 5 轮中位数（括号内为最大/最小值）。
+
+## 总表
+
+| 指标 | Obscura 裸跑 | Obscura `--stealth` | Camoufox（headless） |
+| --- | --- | --- | --- |
+| 启动耗时 | 0.037 s (0.025–0.062) | 0.033 s (0.029–0.036) | 3.821 s (3.261–4.866) |
+| 本地探针耗时 | 0.070 s (0.053–0.089) | 0.071 s (0.069–0.104) | 0.414 s (0.345–0.430) |
+| 同 context 刷新探针 | 0.042 s (0.031–0.063) | 0.045 s (0.031–0.090) | 0.176 s (0.145–0.207) |
+| RSS 峰值 | 189.0 MiB（max 193.9） | 192.2 MiB（max 195.2） | 853.5 MiB（max 861.2） |
+| 探针结束后 RSS | 74.4 MiB（max 75.5） | 77.7 MiB（max 78.2） | 704.0 MiB（max 705.7） |
+| 同 context 刷新后指纹不变 | 0/5 轮 | 0/5 轮 | 5/5 轮 |
+| 跨 5 轮整体指纹稳定 | 否 | 否 | 否（canvas/fonts 每进程随机） |
+| CreepJS `headless %` | 0 | 0 | 0 |
+| CreepJS `like headless %` | 6% | 6% | 6% |
+| CreepJS `stealth %` | 20% | 20% | 0% |
+| CreepJS 耗时 | 8.35 s | 8.31 s | 5.56 s |
+| BrowserLeaks Canvas 唯一性 | 100%（签名固定） | 100%（签名固定） | 页面 5/5 未出结果 |
+| Canvas 签名 | `133ecbc7…25e46`（5 轮相同） | `133ecbc7…25e46`（同上） | — |
+| FingerprintJS 页面耗时 / 计算耗时 | 1.29 s / 85 ms | 1.30 s / 79 ms | 1.93 s / 122 ms |
+| FingerprintJS confidence | 0.6 | 0.6 | 0.7 |
+
+## 逐项发现
+
+### 1. 身份每次导航都在变（Obscura 两个模式都有）
+
+裸 Obscura 跨 5 轮里变化的是：
+
+- `navigator.hardwareConcurrency`：12 / 6 / 16 交替
+- `navigator.deviceMemory`：8 / 2 交替（裸跑）
+- `screen.width × height`：1280×720、2560×1440、1536×864 等随机（`--stealth` 下也一样）
+
+更关键的是**同一页面刷新**也会变：5/5 轮 `reload_same_id=false`，`navigator`、`screen`、`storage` 组在刷新后换哈希。
+没有 `--stealth` 时 `stealth.outerEqualsInner` 也会跟着变。
+这意味着站点眼里「同一个会话、同一个标签页刷新一下变成另一台电脑」，属于高置信异常信号；
+FastInk 的 `--spoof camoufox` 层已经在 context 内固定身份，但直接跑裸引擎的用户拿不到这层保护。
+
+### 2. `--stealth` 没有降低公开检测分数
+
+`--stealth` 只让 `stealth` 组跨轮稳定，CreepJS 的 `stealth %` 仍是 20%，`like headless %` 仍是 6%。
+对照组 Camoufox（真实 Gecko）在同样 headless 环境下 `stealth %` 是 0%，说明这 20% 是 Obscura 引擎特征带来的，不是无头环境的地板。
+6% 的 `like headless %` 三个引擎一致，可视为这套无头环境的基线噪音。
+
+### 3. 直接的破绽点（探针原始字段）
+
+| 信号 | Obscura（裸 / stealth） | Camoufox | 影响 |
+| --- | --- | --- | --- |
+| WebGL | `available: false`，无 WebGL2 | `available: false`（headless 未配置） | 真实桌面 Chrome 必有 WebGL；空值直接进 headless 判定 |
+| 音频 | `actx.createDynamicsCompressor is not a function`（报错字符串） | 正常离线渲染，35.75 | 抛异常比返回空值更显眼 |
+| 函数 `toString` | `toStringNavigator` / `toStringWebdriver` 为 `missing` | 正常返回原生样式 | 被改过的属性没伪装成 `[native code]` |
+| 错误栈格式 | `Error: x \| at http://…` | `stealth.errorStackHead<@…` | 与浏览器真实栈格式不一致 |
+| 字体 | 26 个字体全部 `true`（含 DejaVu、Ubuntu、Cantarell、FreeSans、Symbola） | 26 个里 Courier New 在 2/5 轮为 false，其余 true | UA 是 Windows（`Win32`）却命中一批 Linux 字体，且 `fonts.check` 一律为真 |
+| Canvas 签名 | 所有轮、裸跑和 stealth 都是同一个签名 `133ecbc7…25e46`，26498 字节 | 每进程随机，context 内刷新固定 | 「高熵 + 全球所有部署相同」= 可碰撞的固定指纹 |
+| `navigator.platform` / UA | Windows / Chrome 143（stealth 为 145） | Linux / Firefox 135 | 与 WebGL、字体、音频自相矛盾 |
+
+### 4. 吞吐与内存差距
+
+- Obscura 峰值 RSS 189–195 MiB、结束后 74–78 MiB、启动 37 ms；Camoufox 峰值 854–861 MiB、结束后 704 MiB、启动 3.8 s。
+- 峰值比约 4.5 倍，结束后常驻比约 9 倍，启动慢约 100 倍，同机房冷启动 Camoufox 一次就吃掉 0.85 GB。
+- 公开页面（CreepJS / FingerprintJS）会把 Obscura 峰值从 74 MiB 推到 ~190 MiB，说明峰值主要由页面内容决定，不是引擎固定开销。
+- 这组数字支持「L3 Obscura 当默认、L4 Camoufox 只做兜底」的分工，以及 L4 周期性重启（`--l4-restart-contexts` / `--l4-restart-seconds`）的必要性。
+
+### 5. 已知限制
+
+- Camoufox 的 BrowserLeaks Canvas 页面 5/5 没抓到签名（页面 1.9 s 内没产出结果），不能据此判断它「过不了」，需要在脚本里放宽等待或换页面再测。
+- CreepJS 的明细分组（哪几条特诊贡献了 20% `stealth %`）没有落盘，只留了汇总百分比；下一轮复测建议把页面文本一起存进 JSON。
+- 分数来自第三方页面前端，站点改版会影响解析。
+
+## 给「轻量化」板块的建议
+
+1. **以本页为回归门线**：Obscura 峰值 ≤ 200 MiB、稳态 ≤ 80 MiB、启动 ≤ 50 ms；改完跑 `run-all.sh` 对比，不超过门线不算回退。
+2. **L4 按需使用**：Camoufox 峰值约 0.85 GiB、启动 3.8 s，默认链路继续走 L3，只有 L3 失败或明确需要 Gecko 的页面进 L4；L4 的周期重启参数保持开启。
+3. **新增伪装能力要先看内存**：WebGL、音频、字体表补全都可能在页面内分配大量对象，实施前先在裸引擎上记录峰值 RSS，避免把 L3 的优势吃回去。
+4. **保持脚本零依赖**：只用 Python 3 标准库，临时机 8 GB 也能跑，后续板块复用同一套工具即可。
+
+## 给「伪装」板块的建议
+
+按收益和改动成本排序：
+
+1. **身份在同一 context 内固定、跨 context 轮换**：把 `hardwareConcurrency`、`deviceMemory`、`screen` 从「每页随机」改成「每 context 一份，写进 FastInk 身份层」（`--spoof camoufox` 已有，需要确认裸引擎与 `--stealth` 也走同一份，不让同一会话里刷新就换设备）。
+2. **把补丁函数做成原生样子**：`navigator` 与 `webdriver` 的 getter 走 `Function.prototype.toString` 代理返回 `[native code]`，错误栈改写成浏览器原生格式。预计能直接消掉 `stealth %` 里最大的一块。
+3. **补 `createDynamicsCompressor` 与 WebGL 的最小可用面**：音频至少不抛异常并能给出确定的渲染值；WebGL 至少在 Windows 身份下给出自洽的 vendor/renderer（源码里提到的 Linux 预览构建可以评估），不要返回 `null`。
+4. **字体表与身份一致**：按抽到的 OS 返回对应字体列表，`document.fonts.check` 不再一律 `true`；Windows 身份下不应出现 Ubuntu / Cantarell 等 Linux 字体。
+5. **Canvas 改为按身份种子的确定性噪声**：现在是所有部署共享同一个签名，等于给所有人发同一张身份证；建议按 context 身份种子加固定扰动，context 内稳定、换身份才变。
+6. **复测口径**：改完以后在同一台机器跑 `run-all.sh`，同时补测「FastInk 服务 + `--spoof camoufox`」整条链路，对比本页的 `stealth %`、`like headless %`、`reload_same_id` 和 Canvas 签名四项即可判断有没有效果。
