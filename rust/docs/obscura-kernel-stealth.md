@@ -84,9 +84,16 @@ Apply + build:
 SRC=/root/obscura rust/obscura-kernel/build.sh --patch
 # == python3 kernel_patch.py $SRC
 #    (bootstrap.js, webgl.js, ops.rs, obscura-webgl/src/process.rs,
-#     context.rs, page.rs, runtime.rs)
-#    cargo build --release -p obscura-cli --bins --features render,stealth,native-webgl -j 4
+#     context.rs, page.rs, runtime.rs, obscura-cli/src/main.rs)
+#    cargo build --profile release-dist -p obscura-cli --bins --features render,stealth,native-webgl -j 4
 ```
+
+The patch also makes `serve` default to the memory-lean V8 profile
+(`--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1
+--optimize-for-size`) instead of the 4 MiB young-generation profile, and the
+`release-dist` profile (`opt-level="s"` + LTO + strip) trims code-page RSS.
+Together they keep the `--stealth` build under the RSS gates without needing
+extra flags in `tools/fingerprint-baseline`.
 
 ## Fingerprint probe
 
