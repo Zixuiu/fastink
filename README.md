@@ -22,6 +22,7 @@ Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox �
 - 并发 8（每路由 16 个请求）：static 215 rps（p50 7.7 ms）；dynamic 2.3 rps（p50 3.3 s，L3 串行排队，单次约 0.4–0.6 s）。
 - 稳定性：连续 40 次 dynamic 采样后进程树 RSS 335 → 323 MB，无上涨、无失败、无 OOM（`cgroup_oom_kills` 0）。
 - 与优化前对比：`/render/dynamic` p50 1025.6 → 496.5 ms（-51.6%）、p95 1676.2 → 583.8 ms（-65.2%）；`/render/static` p50 7.0 → 3.0 ms；RSS 峰值 429.9 → 368.5 MB。
+- 真实公网授权目标（本机出口 IP，L4 走 Camoufox）：Pirten 登录页 `/render/pirten-login` 连续两次 200，首跳 17.2 s、热 context 复用后 12.1 s；L4 进程树约 766 MB，L4 子树峰值约 1.53 GB。Cloudflare 演示页 `/render/nopecha-cf`、`/render/coingecko-cf` 返回 422（origin denied，约 3.8–14.9 s），该出口 IP 被拦时无法通过；本地 `/render/l4-check` 1.7 s 200（L3）。
 
 以上为本地样本与单机串行数字；真实公网目标可能包含 Cloudflare 挑战等待，耗时会到秒级。
 
