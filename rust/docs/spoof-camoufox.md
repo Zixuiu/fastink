@@ -44,7 +44,7 @@ Camoufox 的伪装分三层：Python 侧生成配置（`CAMOU_CONFIG`）、启�
 
 - 每次 `new_context` 抽一份身份：OS（Windows/macOS/Linux 加权）、Chrome 143–146、`hardwareConcurrency`、`deviceMemory`、屏幕/任务栏/DPR、窗口尺寸与位置、locale+时区+语言列表（15 组常见搭配，彼此一致）、GPU 字符串、字体表、语音列表、媒体设备数量、canvas/audio 噪声种子。
 - context 选项：`user_agent`、`viewport`、`screen`、`device_scale_factor`、`locale`、`timezone_id`、`accept-language`。
-- init script：navigator（UA/UA-CH/platform/vendor/hardwareConcurrency/deviceMemory/languages/webdriver）、screen 与 window 尺寸、`Intl.DateTimeFormat` 与 `Date`（时区/偏移/字符串）、canvas `getImageData`/`toDataURL` 噪声、WebGL `getParameter` 与扩展表（有 WebGL 的引擎生效）、`OfflineAudioContext` 音频噪声、字体（`document.fonts.check` 与 canvas `measureText` 都按身份字体表：身份内字体给确定性差异字宽，身份外字体按通用兜底族计算，不会测出宿主系统字体）、`speechSynthesis.getVoices`、`mediaDevices.enumerateDevices`、`window.chrome`；被替换的函数用 `Function.prototype.toString` 代理成 `[native code]`。
+- init script：navigator（UA/UA-CH/platform/vendor/hardwareConcurrency/deviceMemory/languages/webdriver）、screen 与 window 尺寸、`Intl.DateTimeFormat` 与 `Date`（时区/偏移/字符串）、canvas `getImageData`/`toDataURL` 噪声、WebGL `getParameter` 与扩展表（有 WebGL 的引擎生效）、`OfflineAudioContext` 音频噪声、字体（`document.fonts.check` 与 canvas `measureText` 都按身份字体表：身份内字体给确定性差异字宽，身份外字体按通用兜底族计算，不会测出宿主系统字体；`measureText` 与 DOM 量度共用同一套按字符前进宽度 + 字体系数算出的纯模型宽度，不读宿主字形）、`speechSynthesis.getVoices`、`mediaDevices.enumerateDevices`、`window.chrome`；被替换的函数用 `Function.prototype.toString` 代理成 `[native code]`。
 
 ## 指纹探针对比（本机 Windows，2026-12-30，Obscura 0.3.0 stealth 构建）
 
@@ -87,8 +87,8 @@ Camoufox 列未验证：本机 Camoucat 159 浏览器在 Playwright 1.49 下启�
 
 ## 差距 / 未做
 
-- **WebGL**：Obscura Windows 标准构建没有 WebGL 上下文，伪装层没法补；需要 Linux `native-webgl` 预览构建或内核补。
+- **WebGL**：标准构建没有原生 WebGL 上下文；伪装层现在会自己建假 WebGL 上下文并补齐 `WebKit`/`WebKit WebGL` 外观、扩展方法、`toStringTag` 和按 seed 的 `readPixels` 噪声（见 `rust/docs/webgl-software-rendering.md`）。真实 SwiftShader 渲染走 Linux `native-webgl` 预览构建 + 运行时；在本机实测上下文/参数/着色器可用，但绘制与回读会触发 SwiftShader 段错误。
 - **Obscura 内核内伪装**：本机缺 MSVC（`v8` crate 的 Windows 预编译只针对 `x86_64-pc-windows-msvc`），无法在本机编译 Obscura；临时编译机上 apt 安装与回传通道不稳定，尚未完成内核补丁的编译验证。拟在 Obscura 内核里补的项：`Emulation.setTimezoneOverride` / `setLocaleOverride` 落到 `Date` 与请求头、`Screen`/窗口与 `hardwareConcurrency` 的每 context 种子、canvas 像素噪声、语音/媒体设备列表（`crates/obscura-js/js/bootstrap.js` 与 `crates/obscura-cdp/src/domains/emulation.rs`）。
 - **Camoufox 对照列**：未验证（见上）。
-- 字体表同时约束 `document.fonts.check` 与 canvas `measureText`（F3，2026-12-30）；DOM 布局用的真实字形度量仍由宿主字体决定。
+- 字体表同时约束 `document.fonts.check`、canvas `measureText` 与 JS 可读的 DOM 宽度（F3/F4，2026-12-30）：`measureText` 按字体系数与逐字符前进宽度直接算，不再乘宿主字宽；单行文本元素的 `offsetWidth`/`clientWidth`/`scrollWidth`、`getBoundingClientRect`/`getClientRects`、`Range` 同组方法用同一模型返回（含内边距与边框），非身份字体按通用兜底族算。页面实际绘制字形仍由宿主字体渲染，不在引擎内替换。
 - `Function.prototype.toString` 代理会改变 `Function.prototype.toString.toString()` 的输出。

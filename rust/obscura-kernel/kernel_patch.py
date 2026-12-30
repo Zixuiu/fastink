@@ -402,6 +402,42 @@ OPS_PATCHES = [
 ]
 
 
+ANCHOR_WEBGL_SANDBOX_FN = """fn sandbox_for(helper: &Path, runtime: &Path, gpu: Option<&radv::Device>) -> Command {
+    let mut command = Command::new("bwrap");"""
+
+NEW_WEBGL_SANDBOX_FN = """fn sandbox_for(helper: &Path, runtime: &Path, gpu: Option<&radv::Device>) -> Command {
+    // Opt-in for hosts whose container blocks unprivileged user namespaces
+    // (bwrap fails): run the seccomp-restricted software helper directly.
+    if gpu.is_none()
+        && std::env::var_os("OBSCURA_WEBGL_UNSANDBOXED").is_some_and(|value| value == "1")
+    {
+        let mut command = Command::new(helper);
+        command.args(["--session", "--runtime-dir"]).arg(runtime);
+        return command;
+    }
+    let mut command = Command::new("bwrap");"""
+
+ANCHOR_WEBGL_SANDBOX_ARGS = """            let mut command = sandbox_for(&helper, &runtime, gpu);
+            let mode = if gpu.is_some() { "--session-radv" } else { "--session" };
+            let child = command
+                .args([mode, "--runtime-dir", "/runtime"])
+                .env_clear()"""
+
+NEW_WEBGL_SANDBOX_ARGS = """            let mut command = sandbox_for(&helper, &runtime, gpu);
+            let mode = if gpu.is_some() { "--session-radv" } else { "--session" };
+            if gpu.is_some()
+                || std::env::var_os("OBSCURA_WEBGL_UNSANDBOXED").map_or(true, |value| value != "1")
+            {
+                command.args([mode, "--runtime-dir", "/runtime"]);
+            }
+            let child = command
+                .env_clear()"""
+
+WEBGL_SANDBOX_PATCHES = [
+    ("sandbox_for", ANCHOR_WEBGL_SANDBOX_FN, NEW_WEBGL_SANDBOX_FN),
+    ("sandbox_args", ANCHOR_WEBGL_SANDBOX_ARGS, NEW_WEBGL_SANDBOX_ARGS),
+]
+
 SEED_PATCHES = [
     (
         "seed op",
@@ -576,14 +612,17 @@ PAGE_PATCHES = [
     ),
 ]
 
+
 JS_MARKERS = ("_obscuraIdentityFonts", "_obscuraIdentityLocale", "_obscuraWebGLVendor()")
 OPS_MARKERS = ("One identity per browser process (session)",)
+WEBGL_SANDBOX_MARKERS = ("OBSCURA_WEBGL_UNSANDBOXED",)
 
 SOURCE_PATCHES = [
     ("crates/obscura-js/js/bootstrap.js", JS_MARKERS, PATCHES),
     ("crates/obscura-js/js/bootstrap.js", ("globalThis.__obscura_fingerprint_seed",), SEED_PATCHES),
     ("crates/obscura-js/js/webgl.js", JS_MARKERS, WEBGL_PATCHES),
     ("crates/obscura-js/src/ops.rs", OPS_MARKERS, OPS_PATCHES),
+    ("crates/obscura-webgl/src/process.rs", WEBGL_SANDBOX_MARKERS, WEBGL_SANDBOX_PATCHES),
     ("crates/obscura-browser/src/context.rs", ("fresh_fingerprint_seed",), CONTEXT_PATCHES),
     ("crates/obscura-browser/src/page.rs", ("fingerprint_seed: Some(self.context.fingerprint_seed)",), PAGE_PATCHES),
     ("crates/obscura-js/src/runtime.rs", ("__obscura_fingerprint_seed",), RUNTIME_PATCHES),
@@ -608,19 +647,32 @@ def apply(path, patches, markers):
     return 0
 
 
-def source_root(argv):
-    if len(argv) > 1 and Path(argv[1]).is_dir():
-        return Path(argv[1]).resolve()
-    # Legacy: python3 kernel_patch.py <bootstrap.js> [<webgl.js> [<ops.rs>]]
-    return Path(argv[1]).resolve().parents[3]
+def legacy_main(argv):
+    # python3 kernel_patch.py <bootstrap.js> [<webgl.js> [<ops.rs> [<process.rs>]]]
+    steps = [PATCHES, WEBGL_PATCHES, OPS_PATCHES, WEBGL_SANDBOX_PATCHES]
+    markers = [JS_MARKERS, JS_MARKERS, OPS_MARKERS, WEBGL_SANDBOX_MARKERS]
+    for index, (patches, marker) in enumerate(zip(steps, markers), start=1):
+        if len(argv) > index:
+            rc = apply(argv[index], patches, marker)
+            if rc:
+                return rc
+    return 0
 
 
 def main():
-    root = source_root(sys.argv)
-    for relative, markers, patches in SOURCE_PATCHES:
-        rc = apply(str(root / relative), patches, markers)
+    if len(sys.argv) > 1 and Path(sys.argv[1]).is_dir():
+        root = Path(sys.argv[1]).resolve()
+        for relative, markers, patches in SOURCE_PATCHES:
+            rc = apply(str(root / relative), patches, markers)
+            if rc:
+                return rc
+    elif len(sys.argv) > 1:
+        rc = legacy_main(sys.argv)
         if rc:
             return rc
+    else:
+        print(__doc__.strip())
+        return 2
     print("done")
     return 0
 

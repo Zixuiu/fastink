@@ -16,7 +16,7 @@ rustup stable 1.101).
 
 ## What the patch changes
 
-`rust/obscura-kernel/kernel_patch.py` patches two files, idempotently, with
+`rust/obscura-kernel/kernel_patch.py` patches four files, idempotently, with
 checked anchors:
 
 `crates/obscura-js/js/bootstrap.js`
@@ -35,6 +35,16 @@ checked anchors:
 Already seeded by upstream stealth: `hardwareConcurrency`, `deviceMemory`,
 screen pool, GPU pool, `AudioContext` sampleRate/baseLatency and compressor
 parameters. The patch also changes `op_fingerprint_seed` in
+`crates/obscura-webgl/src/process.rs` (only the `native-webgl` build)
+
+The sandboxed software helper normally runs through `bubblewrap`, which needs
+unprivileged user namespaces. When `OBSCURA_WEBGL_UNSANDBOXED=1` is set and the
+software backend is selected, `sandbox_for` spawns the helper directly with the
+runtime directory path (the helper still clears its environment and installs
+its own seccomp filter). This makes WebGL usable in containers that deny
+`unshare -U` (EPERM). Runtime download and test results: see
+[webgl-software-rendering.md](webgl-software-rendering.md).
+
 `crates/obscura-js/src/ops.rs`: when `OBSCURA_FINGERPRINT_SEED` is unset it
 draws one random seed per browser process instead of returning `-1` (which
 made `bootstrap.js` re-randomize all of the above on every navigation). That
@@ -48,9 +58,9 @@ keeps the same values; another context or a new process gets a new identity.
 
 | Surface | Behaviour |
 | --- | --- |
-| `getParameter(VENDOR/RENDERER/UNMASKED_*)` | returns the seeded per-platform GPU vendor/renderer from `_getFp` (matches `google inc.` style ANGLE strings) |
+| `getParameter(UNMASKED_VENDOR/RENDERER_WEBGL)` | returns the seeded per-platform GPU vendor/renderer from `_getFp` (matches `google inc.` style ANGLE strings) |
+| `getParameter(VENDOR/RENDERER)` | Chrome-style `WebKit` / `WebKit WebGL` (only the UNMASKED parameters expose the GPU) |
 | `getParameter(VERSION/SHADING_LANGUAGE_VERSION)` | Chrome-style `WebGL 1.0 (OpenGL ES 2.0 Chromium)` / `WebGL GLSL ES 1.0 ...` strings |
-| `getParameter(RENDERER)` when `getImageData`... | see above |
 
 Non-stealth builds are untouched: every branch is gated on `__obscura_stealth`.
 
@@ -59,7 +69,8 @@ Apply + build:
 ```bash
 SRC=/root/obscura rust/obscura-kernel/build.sh --patch
 # == python3 kernel_patch.py $SRC
-#    (bootstrap.js, webgl.js, ops.rs, context.rs, page.rs, runtime.rs)
+#    (bootstrap.js, webgl.js, ops.rs, obscura-webgl/src/process.rs,
+#     context.rs, page.rs, runtime.rs)
 #    cargo build --release -p obscura-cli --bins --features render,stealth,native-webgl -j 4
 ```
 
@@ -107,9 +118,10 @@ seeded GPU pool (`_getFp`), but could not be exercised here.
 
 Stability: the same seed reproduces every row exactly (3rd column), while a
 different seed changes canvas, audio, timezone/locale, font subset, voices and
-hardware. The FastInk L3 launcher now sets `OBSCURA_FINGERPRINT_SEED` to a
-random 32-bit value per Obscura process when `--obscura-stealth` is used, so a
-session stays coherent and the next session gets a new identity.
+hardware. The FastInk L3 launcher leaves `OBSCURA_FINGERPRINT_SEED` unset when
+`--obscura-stealth` is used, so each browser context draws its own seed: pages
+and reloads in one context stay coherent, and another context or the next
+process gets a new identity.
 
 ## Cost of the kernel path
 
