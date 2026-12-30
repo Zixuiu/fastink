@@ -64,6 +64,16 @@ Rust 服务支持配置授权页面、录制正文差异，并可为 Camoufox �
 
 下文的 Python 原型接受内置样本名，服务和样本站均绑定 `127.0.0.1`。原型返回示例格式 `{"snapshot": "...", "refs": {...}}`。
 
+## 脚本会话（CDP）
+
+`session.py` 用同一个 L3 Chromium 启动一个可被外部脚本接管的浏览器，通过 `--cdp-port` 暴露回环 CDP 端口，就绪后输出一行 `{"cdp": "http://127.0.0.1:<port>", "pid": ...}`。会话期间浏览器保持运行，进程退出时关闭，不经过 L0–L4 缓存和 `/stats`。
+
+```sh
+python3 session.py --cdp-port 9334
+```
+
+外部脚本用 Playwright 的 `connect_over_cdp` 或任意 CDP 客户端连上后自行新建 context 和页面，适合走多步表单、登录等需要脚本逐步操作的流程。
+
 ## 运行
 
 使用 Python 3.11 或更新版本。在已安装 Playwright 及其 Chromium 的环境中，直接运行以下命令。

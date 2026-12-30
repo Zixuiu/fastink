@@ -109,7 +109,7 @@ class LaunchedBrowser:
         return total
 
 
-async def launch(camoufox_executable=None, *, obscura_executable=None):
+async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=None):
     # The demo owns its Python process. Identify the driver without using
     # Playwright internals or counting browser processes outside this driver.
     process = psutil.Process()
@@ -151,7 +151,12 @@ async def launch(camoufox_executable=None, *, obscura_executable=None):
                     firefox_user_prefs=CAMOUFOX_PREFS,
                 )
         else:
-            browser = await driver.chromium.launch(headless=True)
+            options = {"headless": True}
+            if cdp_port is not None:
+                if not 0 < cdp_port < 65_536:
+                    raise ValueError("Invalid CDP port")
+                options["args"] = [f"--remote-debugging-port={cdp_port}"]
+            browser = await driver.chromium.launch(**options)
         return LaunchedBrowser(
             driver,
             browser,
