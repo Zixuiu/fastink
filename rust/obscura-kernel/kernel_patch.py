@@ -402,6 +402,21 @@ JS_MARKERS = ("_obscuraIdentityFonts", "_obscuraIdentityLocale", "_obscuraWebGLV
 OPS_MARKERS = ("One identity per browser process (session)",)
 
 
+# `serve` otherwise forces `--no-optimize-for-size --min-semi-space-size=4`,
+# which keeps V8's young generation large enough to push Obscura past the
+# 200 MiB peak / 80 MiB steady RSS gates on the fingerprint baseline. Use the
+# same memory-lean V8 profile browser_runtime.py already passes in production.
+ANCHOR_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--no-optimize-for-size --min-semi-space-size=4"));'
+NEW_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
+ANCHOR_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --no-optimize-for-size --min-semi-space-size=4"));'
+NEW_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
+CLI_PATCHES = [
+    ("serve v8 flags", ANCHOR_CLI_V8_FLAGS, NEW_CLI_V8_FLAGS),
+    ("serve v8 flags test", ANCHOR_CLI_V8_TEST, NEW_CLI_V8_TEST),
+]
+CLI_MARKERS = ("--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
+
+
 def apply(path, patches, markers=JS_MARKERS):
     with open(path, "r", encoding="utf-8") as fh:
         src = fh.read()
@@ -430,6 +445,12 @@ def main():
             return rc
     if len(sys.argv) > 3:
         rc = apply(sys.argv[3], OPS_PATCHES, OPS_MARKERS)
+        if rc:
+            return rc
+    if len(sys.argv) > 4:
+        rc = apply(sys.argv[4], CLI_PATCHES, CLI_MARKERS)
+        if rc:
+            return rc
     print("done")
     return rc
 

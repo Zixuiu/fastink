@@ -1,14 +1,15 @@
 {
   "engine": "obscura",
   "binary": "/root/obscura-seed-fix",
-  "version": "obscura 0.1.0-dev+d7f03a4",
+  "version": "obscura 0.1.0",
   "args": [],
+  "fingerprint_seed": null,
   "host": {
     "platform": "Linux-6.12.122+deb13-amd64-x86_64-with-glibc2.41",
     "machine": "x86_64",
     "python": "3.13.5"
   },
-  "timestamp": "2026-12-30T22:35:23Z",
+  "timestamp": "2026-12-30T23:25:54Z",
   "summary": {
     "engine": "obscura",
     "runs": 5,
@@ -36,37 +37,37 @@
     ],
     "reload_same_id_ratio": 1.0,
     "probe_s": {
-      "median": 0.228,
-      "p95": 0.283,
-      "min": 0.181,
-      "max": 0.283
+      "median": 0.399,
+      "p95": 0.462,
+      "min": 0.221,
+      "max": 0.462
     },
     "reload_s": {
-      "median": 0.116,
-      "p95": 0.164,
-      "min": 0.098,
-      "max": 0.164
+      "median": 0.206,
+      "p95": 0.276,
+      "min": 0.141,
+      "max": 0.276
     },
     "startup_s": {
-      "median": 0.194,
-      "p95": 0.331,
-      "min": 0.129,
-      "max": 0.331
+      "median": 0.187,
+      "p95": 0.226,
+      "min": 0.163,
+      "max": 0.226
     },
     "rss_peak_mb": {
-      "median": 198.3,
-      "max": 199.9
+      "median": 175.7,
+      "max": 176.4
     },
     "rss_after_probe_mb": {
-      "median": 81.6,
-      "max": 82.6
+      "median": 70.6,
+      "max": 71.5
     },
     "public": {
       "browserleaks_canvas": {
         "ok": 5,
         "of": 5,
-        "elapsed_s_median": 2.069,
-        "rss_mb_max": 167.6,
+        "elapsed_s_median": 2.036,
+        "rss_mb_max": 136.6,
         "png_bytes": 26498,
         "signature": "133ecbc7c16e99f7fbcdd80e41025e46",
         "uniqueness_pct": 100.0
@@ -74,16 +75,9 @@
       "creepjs": {
         "ok": 5,
         "of": 5,
-        "elapsed_s_median": 9.309,
-        "rss_mb_max": 199.8,
-        "fp_id": {
-          "distinct": 3,
-          "values": [
-            "0dc92f3b53ca4debebe36ad1559b50a332f29eec40f07f509a7f64c146979d0b",
-            "5777f3038dc9b886a66139b72c39cdb43ce67a31587d600a2a94c81fda78ef33",
-            "8d4226eb4ec5e17a8665aaef41344bbeb8aa18fd88dea5824e93627a574ba1bd"
-          ]
-        },
+        "elapsed_s_median": 10.517,
+        "rss_mb_max": 165.9,
+        "fp_id": "5777f3038dc9b886a66139b72c39cdb43ce67a31587d600a2a94c81fda78ef33",
         "headless_pct": 0,
         "like_headless_pct": {
           "distinct": 2,
@@ -94,39 +88,40 @@
         },
         "stealth_pct": 20,
         "text_len": {
-          "distinct": 4,
+          "distinct": 5,
           "values": [
-            "3519",
-            "3532",
-            "3571",
-            "3573"
+            "3520",
+            "3521",
+            "3523",
+            "3528",
+            "3576"
           ]
         }
       },
       "fingerprintjs": {
         "ok": 5,
         "of": 5,
-        "elapsed_s_median": 1.679,
-        "rss_mb_max": 165.7,
+        "elapsed_s_median": 1.76,
+        "rss_mb_max": 136.6,
         "compute_ms": {
           "distinct": 5,
           "values": [
-            "163",
-            "217",
-            "224",
-            "286",
-            "290"
+            "221",
+            "282",
+            "296",
+            "329",
+            "474"
           ]
         },
         "confidence": 0.6,
         "visitor_id": {
           "distinct": 5,
           "values": [
-            "634fbd85958782420e7600d906f09571",
-            "7e1abc5e5e7ccfc121f4e119ebf3107d",
-            "84e4e1e2e148e935725e5b1d640e8c62",
-            "9319ce8bdee098916cdaa58b493d8d1e",
-            "935e25371491591fc861012dfa4c7c52"
+            "42e4981779da525effe1dac89deddb18",
+            "7bac04faf71fc9ef4c5cd6cba623ce1f",
+            "91e306ad6a15220a01f5e85d3d09e206",
+            "a2e5d4c77390205d75399ad188b0fd79",
+            "f571c2a14f6eda5b3b579d88cd27168a"
           ]
         }
       }
@@ -134,21 +129,21 @@
   },
   "runs": [
     {
-      "probe_s": 0.181,
+      "probe_s": 0.42,
       "probe": {
-        "overall": "175e9b3d5f3fa6",
+        "overall": "05b20fdba1b79c",
         "groups": {
-          "navigator": "0951a54cb3240b",
-          "screen": "19a90850c62a95",
+          "navigator": "0748563cf3c5a4",
+          "screen": "0dba2eb91baa7f",
           "timezone": "03a02ee71bf3e7",
           "canvas": "073259471387cf",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "12957a7987cd07",
+          "fonts": "198cede1f5b12d",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0413ff51db4ec5",
-          "stealth": "1b923a84897961",
-          "storage": "058e0f28bf5f28",
+          "stealth": "084742e3cc186a",
+          "storage": "062d4a18d51add",
           "misc": "1e280e5c758425"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
@@ -165,7 +160,7 @@
             "language": "en-US",
             "languages": "en-US,en",
             "hardwareConcurrency": 16,
-            "deviceMemory": 0.25,
+            "deviceMemory": 2,
             "maxTouchPoints": 0,
             "webdriver": false,
             "cookieEnabled": true,
@@ -188,16 +183,16 @@
             }
           },
           "screen": {
-            "width": 1920,
-            "height": 1080,
-            "availWidth": 1920,
-            "availHeight": 1040,
+            "width": 1680,
+            "height": 1050,
+            "availWidth": 1680,
+            "availHeight": 1010,
             "colorDepth": 24,
             "pixelDepth": 24,
             "innerWidth": 1280,
             "innerHeight": 720,
-            "outerWidth": 1920,
-            "outerHeight": 1040,
+            "outerWidth": 1680,
+            "outerHeight": 1010,
             "screenX": 0,
             "screenY": 0,
             "devicePixelRatio": 1
@@ -228,111 +223,165 @@
           "fontDefaults": {
             "sans": 647.75390625,
             "serif": 620.05078125,
-            "mono": 561.69140625
+            "mono": 561.69140625,
+            "domSans": 648,
+            "domMono": 562
           },
           "fonts": {
             "Arial": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Arial Black": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Calibri": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cambria": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Comic Sans MS": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Consolas": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Courier New": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Serif": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Georgia": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Helvetica": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Impact": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Serif": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Noto Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Roboto": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Segoe UI": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Tahoma": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Times New Roman": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Trebuchet MS": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Ubuntu": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Verdana": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Wingdings": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cantarell": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "FreeSans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Symbola": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             }
           },
@@ -350,7 +399,7 @@
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:43493/probe.js:277:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:46597/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -363,7 +412,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 24947529
+            "usage": 30081345
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Google Chrome\",\"version\":\"143\"},{\"brand\":\"Chromium\",\"version\":\"143\"},{\"brand\":\"Not A(Brand\",\"version\":\"24\"}],\"fullVersionList\":[{\"brand\":\"Google Chrome\",\"version\":\"143.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"143.0.0.0\"},{\"brand\":\"Not A(Brand\",\"version\":\"24.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"10.0.0\",\"uaFullVersion\":\"143.0.0.0\",\"wow64\":false}",
@@ -376,70 +425,71 @@
           }
         }
       },
-      "reload_s": 0.134,
+      "reload_s": 0.206,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "0951a54cb3240b",
-        "screen": "19a90850c62a95",
+        "navigator": "0748563cf3c5a4",
+        "screen": "0dba2eb91baa7f",
         "timezone": "03a02ee71bf3e7",
         "canvas": "073259471387cf",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "12957a7987cd07",
+        "fonts": "198cede1f5b12d",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0413ff51db4ec5",
-        "stealth": "1b923a84897961",
-        "storage": "058e0f28bf5f28",
+        "stealth": "084742e3cc186a",
+        "storage": "062d4a18d51add",
         "misc": "1e280e5c758425"
       },
-      "rss_after_probe_mb": 81.1,
+      "rss_after_probe_mb": 70.6,
       "public": {
         "creepjs": {
           "like_headless_pct": 6,
           "headless_pct": 0,
           "stealth_pct": 20,
-          "text_len": 3532,
+          "text_len": 3523,
           "ok": true,
-          "elapsed_s": 10.095,
-          "rss_mb": 199.8
+          "elapsed_s": 9.545,
+          "rss_mb": 165.5
         },
         "browserleaks_canvas": {
           "signature": "133ecbc7c16e99f7fbcdd80e41025e46",
+          "uniqueness_pct": 100.0,
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 2.134,
-          "rss_mb": 163.1
+          "elapsed_s": 2.001,
+          "rss_mb": 136.6
         },
         "fingerprintjs": {
-          "visitor_id": "634fbd85958782420e7600d906f09571",
-          "compute_ms": 224,
+          "visitor_id": "f571c2a14f6eda5b3b579d88cd27168a",
+          "compute_ms": 282,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.692,
-          "rss_mb": 164.0
+          "elapsed_s": 1.76,
+          "rss_mb": 130.1
         }
       },
-      "rss_peak_mb": 199.9,
-      "startup_s": 0.129,
+      "rss_peak_mb": 176.4,
+      "startup_s": 0.187,
       "run": 1
     },
     {
       "probe_s": 0.283,
       "probe": {
-        "overall": "12bd336264af54",
+        "overall": "0d8b1442852f8a",
         "groups": {
-          "navigator": "07140ce624be6b",
+          "navigator": "01f234974e9495",
           "screen": "1d076586c917e7",
           "timezone": "03a02ee71bf3e7",
           "canvas": "073259471387cf",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "12957a7987cd07",
+          "fonts": "198cede1f5b12d",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0413ff51db4ec5",
-          "stealth": "000584d457c598",
-          "storage": "015a1c2bf710f6",
+          "stealth": "19d673aa3d3e97",
+          "storage": "1c773277682357",
           "misc": "1e280e5c758425"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
@@ -455,8 +505,8 @@
             "productSub": "20030107",
             "language": "en-US",
             "languages": "en-US,en",
-            "hardwareConcurrency": 4,
-            "deviceMemory": 2,
+            "hardwareConcurrency": 16,
+            "deviceMemory": 8,
             "maxTouchPoints": 0,
             "webdriver": false,
             "cookieEnabled": true,
@@ -519,111 +569,165 @@
           "fontDefaults": {
             "sans": 647.75390625,
             "serif": 620.05078125,
-            "mono": 561.69140625
+            "mono": 561.69140625,
+            "domSans": 648,
+            "domMono": 562
           },
           "fonts": {
             "Arial": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Arial Black": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Calibri": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cambria": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Comic Sans MS": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Consolas": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Courier New": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Serif": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Georgia": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Helvetica": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Impact": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Serif": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Noto Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Roboto": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Segoe UI": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Tahoma": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Times New Roman": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Trebuchet MS": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Ubuntu": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Verdana": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Wingdings": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cantarell": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "FreeSans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Symbola": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             }
           },
@@ -641,7 +745,7 @@
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:43493/probe.js:277:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:46597/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -654,7 +758,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 74166130
+            "usage": 35813847
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Google Chrome\",\"version\":\"143\"},{\"brand\":\"Chromium\",\"version\":\"143\"},{\"brand\":\"Not A(Brand\",\"version\":\"24\"}],\"fullVersionList\":[{\"brand\":\"Google Chrome\",\"version\":\"143.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"143.0.0.0\"},{\"brand\":\"Not A(Brand\",\"version\":\"24.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"10.0.0\",\"uaFullVersion\":\"143.0.0.0\",\"wow64\":false}",
@@ -667,72 +771,71 @@
           }
         }
       },
-      "reload_s": 0.106,
+      "reload_s": 0.152,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "07140ce624be6b",
+        "navigator": "01f234974e9495",
         "screen": "1d076586c917e7",
         "timezone": "03a02ee71bf3e7",
         "canvas": "073259471387cf",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "12957a7987cd07",
+        "fonts": "198cede1f5b12d",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0413ff51db4ec5",
-        "stealth": "000584d457c598",
-        "storage": "015a1c2bf710f6",
+        "stealth": "19d673aa3d3e97",
+        "storage": "1c773277682357",
         "misc": "1e280e5c758425"
       },
-      "rss_after_probe_mb": 81.6,
+      "rss_after_probe_mb": 68.6,
       "public": {
         "creepjs": {
           "fp_id": "5777f3038dc9b886a66139b72c39cdb43ce67a31587d600a2a94c81fda78ef33",
           "like_headless_pct": 13,
           "headless_pct": 0,
           "stealth_pct": 20,
-          "text_len": 3571,
+          "text_len": 3576,
           "ok": true,
-          "elapsed_s": 9.331,
-          "rss_mb": 197.1
+          "elapsed_s": 9.974,
+          "rss_mb": 163.4
         },
         "browserleaks_canvas": {
           "signature": "133ecbc7c16e99f7fbcdd80e41025e46",
-          "uniqueness_pct": 100.0,
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 1.836,
-          "rss_mb": 163.0
+          "elapsed_s": 2.129,
+          "rss_mb": 135.3
         },
         "fingerprintjs": {
-          "visitor_id": "9319ce8bdee098916cdaa58b493d8d1e",
-          "compute_ms": 217,
+          "visitor_id": "42e4981779da525effe1dac89deddb18",
+          "compute_ms": 329,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.679,
-          "rss_mb": 159.6
+          "elapsed_s": 1.986,
+          "rss_mb": 129.3
         }
       },
-      "rss_peak_mb": 197.2,
-      "startup_s": 0.246,
+      "rss_peak_mb": 165.9,
+      "startup_s": 0.163,
       "run": 2
     },
     {
-      "probe_s": 0.218,
+      "probe_s": 0.462,
       "probe": {
-        "overall": "1cc071ce6a2bac",
+        "overall": "19fc281f439a83",
         "groups": {
-          "navigator": "1d514f41b6b5ab",
-          "screen": "02acbeca2c0cf0",
+          "navigator": "0c184b1336cd61",
+          "screen": "19a90850c62a95",
           "timezone": "03a02ee71bf3e7",
           "canvas": "073259471387cf",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "12957a7987cd07",
+          "fonts": "198cede1f5b12d",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0413ff51db4ec5",
-          "stealth": "1b923a84897961",
-          "storage": "1df814503fec1e",
+          "stealth": "084742e3cc186a",
+          "storage": "072524c78940e2",
           "misc": "1e280e5c758425"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
@@ -748,8 +851,8 @@
             "productSub": "20030107",
             "language": "en-US",
             "languages": "en-US,en",
-            "hardwareConcurrency": 12,
-            "deviceMemory": 2,
+            "hardwareConcurrency": 16,
+            "deviceMemory": 4,
             "maxTouchPoints": 0,
             "webdriver": false,
             "cookieEnabled": true,
@@ -772,16 +875,16 @@
             }
           },
           "screen": {
-            "width": 1536,
-            "height": 864,
-            "availWidth": 1536,
-            "availHeight": 824,
+            "width": 1920,
+            "height": 1080,
+            "availWidth": 1920,
+            "availHeight": 1040,
             "colorDepth": 24,
             "pixelDepth": 24,
             "innerWidth": 1280,
             "innerHeight": 720,
-            "outerWidth": 1536,
-            "outerHeight": 824,
+            "outerWidth": 1920,
+            "outerHeight": 1040,
             "screenX": 0,
             "screenY": 0,
             "devicePixelRatio": 1
@@ -812,111 +915,165 @@
           "fontDefaults": {
             "sans": 647.75390625,
             "serif": 620.05078125,
-            "mono": 561.69140625
+            "mono": 561.69140625,
+            "domSans": 648,
+            "domMono": 562
           },
           "fonts": {
             "Arial": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Arial Black": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Calibri": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cambria": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Comic Sans MS": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Consolas": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Courier New": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Serif": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Georgia": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Helvetica": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Impact": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Serif": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Noto Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Roboto": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Segoe UI": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Tahoma": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Times New Roman": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Trebuchet MS": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Ubuntu": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Verdana": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Wingdings": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cantarell": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "FreeSans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Symbola": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             }
           },
@@ -934,7 +1091,7 @@
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:43493/probe.js:277:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:46597/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -947,7 +1104,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 46121085
+            "usage": 30805626
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Google Chrome\",\"version\":\"143\"},{\"brand\":\"Chromium\",\"version\":\"143\"},{\"brand\":\"Not A(Brand\",\"version\":\"24\"}],\"fullVersionList\":[{\"brand\":\"Google Chrome\",\"version\":\"143.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"143.0.0.0\"},{\"brand\":\"Not A(Brand\",\"version\":\"24.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"10.0.0\",\"uaFullVersion\":\"143.0.0.0\",\"wow64\":false}",
@@ -960,72 +1117,71 @@
           }
         }
       },
-      "reload_s": 0.098,
+      "reload_s": 0.255,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "1d514f41b6b5ab",
-        "screen": "02acbeca2c0cf0",
+        "navigator": "0c184b1336cd61",
+        "screen": "19a90850c62a95",
         "timezone": "03a02ee71bf3e7",
         "canvas": "073259471387cf",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "12957a7987cd07",
+        "fonts": "198cede1f5b12d",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0413ff51db4ec5",
-        "stealth": "1b923a84897961",
-        "storage": "1df814503fec1e",
+        "stealth": "084742e3cc186a",
+        "storage": "072524c78940e2",
         "misc": "1e280e5c758425"
       },
-      "rss_after_probe_mb": 81.7,
+      "rss_after_probe_mb": 71.5,
       "public": {
         "creepjs": {
-          "fp_id": "0dc92f3b53ca4debebe36ad1559b50a332f29eec40f07f509a7f64c146979d0b",
           "like_headless_pct": 6,
           "headless_pct": 0,
           "stealth_pct": 20,
-          "text_len": 3573,
+          "text_len": 3528,
           "ok": true,
-          "elapsed_s": 9.109,
-          "rss_mb": 198.3
+          "elapsed_s": 10.688,
+          "rss_mb": 165.6
         },
         "browserleaks_canvas": {
           "signature": "133ecbc7c16e99f7fbcdd80e41025e46",
           "uniqueness_pct": 100.0,
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 1.921,
-          "rss_mb": 156.8
+          "elapsed_s": 2.036,
+          "rss_mb": 135.9
         },
         "fingerprintjs": {
-          "visitor_id": "7e1abc5e5e7ccfc121f4e119ebf3107d",
-          "compute_ms": 290,
+          "visitor_id": "a2e5d4c77390205d75399ad188b0fd79",
+          "compute_ms": 221,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.451,
-          "rss_mb": 160.5
+          "elapsed_s": 1.707,
+          "rss_mb": 136.6
         }
       },
-      "rss_peak_mb": 198.3,
-      "startup_s": 0.172,
+      "rss_peak_mb": 175.7,
+      "startup_s": 0.226,
       "run": 3
     },
     {
-      "probe_s": 0.228,
+      "probe_s": 0.399,
       "probe": {
-        "overall": "0ac862a29985ef",
+        "overall": "1f63dc6d67c48d",
         "groups": {
-          "navigator": "011563ae53ff0b",
+          "navigator": "0d68f1d008da06",
           "screen": "13c6f3fc8a3fdf",
           "timezone": "03a02ee71bf3e7",
           "canvas": "073259471387cf",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "12957a7987cd07",
+          "fonts": "198cede1f5b12d",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0413ff51db4ec5",
-          "stealth": "1b923a84897961",
-          "storage": "15116bfd16cad9",
+          "stealth": "084742e3cc186a",
+          "storage": "0e60181bf5f0ab",
           "misc": "1e280e5c758425"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
@@ -1042,7 +1198,7 @@
             "language": "en-US",
             "languages": "en-US,en",
             "hardwareConcurrency": 2,
-            "deviceMemory": 1,
+            "deviceMemory": 2,
             "maxTouchPoints": 0,
             "webdriver": false,
             "cookieEnabled": true,
@@ -1105,111 +1261,165 @@
           "fontDefaults": {
             "sans": 647.75390625,
             "serif": 620.05078125,
-            "mono": 561.69140625
+            "mono": 561.69140625,
+            "domSans": 648,
+            "domMono": 562
           },
           "fonts": {
             "Arial": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Arial Black": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Calibri": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cambria": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Comic Sans MS": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Consolas": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Courier New": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Serif": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Georgia": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Helvetica": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Impact": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Serif": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Noto Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Roboto": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Segoe UI": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Tahoma": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Times New Roman": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Trebuchet MS": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Ubuntu": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Verdana": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Wingdings": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cantarell": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "FreeSans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Symbola": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             }
           },
@@ -1227,7 +1437,7 @@
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:43493/probe.js:277:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:46597/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -1240,7 +1450,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 73564914
+            "usage": 4931532
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Google Chrome\",\"version\":\"143\"},{\"brand\":\"Chromium\",\"version\":\"143\"},{\"brand\":\"Not A(Brand\",\"version\":\"24\"}],\"fullVersionList\":[{\"brand\":\"Google Chrome\",\"version\":\"143.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"143.0.0.0\"},{\"brand\":\"Not A(Brand\",\"version\":\"24.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"10.0.0\",\"uaFullVersion\":\"143.0.0.0\",\"wow64\":false}",
@@ -1253,71 +1463,71 @@
           }
         }
       },
-      "reload_s": 0.116,
+      "reload_s": 0.276,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "011563ae53ff0b",
+        "navigator": "0d68f1d008da06",
         "screen": "13c6f3fc8a3fdf",
         "timezone": "03a02ee71bf3e7",
         "canvas": "073259471387cf",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "12957a7987cd07",
+        "fonts": "198cede1f5b12d",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0413ff51db4ec5",
-        "stealth": "1b923a84897961",
-        "storage": "15116bfd16cad9",
+        "stealth": "084742e3cc186a",
+        "storage": "0e60181bf5f0ab",
         "misc": "1e280e5c758425"
       },
-      "rss_after_probe_mb": 78.8,
+      "rss_after_probe_mb": 70.1,
       "public": {
         "creepjs": {
           "like_headless_pct": 6,
           "headless_pct": 0,
           "stealth_pct": 20,
-          "text_len": 3519,
+          "text_len": 3520,
           "ok": true,
-          "elapsed_s": 9.296,
-          "rss_mb": 193.1
+          "elapsed_s": 10.517,
+          "rss_mb": 165.9
         },
         "browserleaks_canvas": {
           "signature": "133ecbc7c16e99f7fbcdd80e41025e46",
           "uniqueness_pct": 100.0,
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 2.116,
-          "rss_mb": 158.6
+          "elapsed_s": 2.043,
+          "rss_mb": 127.3
         },
         "fingerprintjs": {
-          "visitor_id": "84e4e1e2e148e935725e5b1d640e8c62",
-          "compute_ms": 163,
+          "visitor_id": "7bac04faf71fc9ef4c5cd6cba623ce1f",
+          "compute_ms": 296,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.459,
-          "rss_mb": 161.0
+          "elapsed_s": 1.53,
+          "rss_mb": 131.3
         }
       },
-      "rss_peak_mb": 193.3,
-      "startup_s": 0.194,
+      "rss_peak_mb": 175.8,
+      "startup_s": 0.204,
       "run": 4
     },
     {
-      "probe_s": 0.232,
+      "probe_s": 0.221,
       "probe": {
-        "overall": "0e546e5dbeed64",
+        "overall": "036af8e6672ad3",
         "groups": {
-          "navigator": "01f234974e9495",
-          "screen": "02aa73048870bf",
+          "navigator": "1d514f41b6b5ab",
+          "screen": "13c6f3fc8a3fdf",
           "timezone": "03a02ee71bf3e7",
           "canvas": "073259471387cf",
           "webgl": "0d6344c3762900",
           "audio": "1dc136d9391e92",
-          "fonts": "12957a7987cd07",
+          "fonts": "198cede1f5b12d",
           "mediaDevices": "1d5561ecc6b4fb",
           "speech": "0413ff51db4ec5",
-          "stealth": "1b923a84897961",
-          "storage": "028989d7c1bb7a",
+          "stealth": "084742e3cc186a",
+          "storage": "1f89c8fba61456",
           "misc": "1e280e5c758425"
         },
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
@@ -1333,8 +1543,8 @@
             "productSub": "20030107",
             "language": "en-US",
             "languages": "en-US,en",
-            "hardwareConcurrency": 16,
-            "deviceMemory": 8,
+            "hardwareConcurrency": 12,
+            "deviceMemory": 2,
             "maxTouchPoints": 0,
             "webdriver": false,
             "cookieEnabled": true,
@@ -1357,16 +1567,16 @@
             }
           },
           "screen": {
-            "width": 1440,
-            "height": 900,
-            "availWidth": 1440,
-            "availHeight": 860,
+            "width": 1366,
+            "height": 768,
+            "availWidth": 1366,
+            "availHeight": 728,
             "colorDepth": 24,
             "pixelDepth": 24,
             "innerWidth": 1280,
             "innerHeight": 720,
-            "outerWidth": 1440,
-            "outerHeight": 860,
+            "outerWidth": 1366,
+            "outerHeight": 728,
             "screenX": 0,
             "screenY": 0,
             "devicePixelRatio": 1
@@ -1397,111 +1607,165 @@
           "fontDefaults": {
             "sans": 647.75390625,
             "serif": 620.05078125,
-            "mono": 561.69140625
+            "mono": 561.69140625,
+            "domSans": 648,
+            "domMono": 562
           },
           "fonts": {
             "Arial": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Arial Black": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Calibri": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cambria": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Comic Sans MS": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Consolas": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Courier New": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "DejaVu Serif": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Georgia": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Helvetica": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Impact": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Liberation Serif": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Noto Sans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Roboto": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Segoe UI": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Tahoma": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Times New Roman": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Trebuchet MS": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Ubuntu": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Verdana": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Wingdings": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Cantarell": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "FreeSans": {
               "measured": true,
+              "domMeasured": true,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             },
             "Symbola": {
               "measured": false,
+              "domMeasured": false,
+              "domMatchesCanvas": true,
               "fontsCheck": true
             }
           },
@@ -1519,7 +1783,7 @@
             "toStringWebdriver": "missing",
             "toStringCanvasToDataURL": true,
             "toStringEvalLength": 33,
-            "errorStackHead": "Error: x |     at http://127.0.0.1:43493/probe.js:277:42",
+            "errorStackHead": "Error: x |     at http://127.0.0.1:46597/probe.js:298:42",
             "permissions": {
               "geolocation": "prompt",
               "notifications": "prompt",
@@ -1532,7 +1796,7 @@
             "indexedDB": "object",
             "cookie": true,
             "quotaMb": 4768,
-            "usage": 24101165
+            "usage": 37641754
           },
           "misc": {
             "userAgentDataFull": "{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":[{\"brand\":\"Google Chrome\",\"version\":\"143\"},{\"brand\":\"Chromium\",\"version\":\"143\"},{\"brand\":\"Not A(Brand\",\"version\":\"24\"}],\"fullVersionList\":[{\"brand\":\"Google Chrome\",\"version\":\"143.0.0.0\"},{\"brand\":\"Chromium\",\"version\":\"143.0.0.0\"},{\"brand\":\"Not A(Brand\",\"version\":\"24.0.0.0\"}],\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"10.0.0\",\"uaFullVersion\":\"143.0.0.0\",\"wow64\":false}",
@@ -1545,54 +1809,53 @@
           }
         }
       },
-      "reload_s": 0.164,
+      "reload_s": 0.141,
       "reload_same_id": true,
       "reload_same_groups": true,
       "reload_groups": {
-        "navigator": "01f234974e9495",
-        "screen": "02aa73048870bf",
+        "navigator": "1d514f41b6b5ab",
+        "screen": "13c6f3fc8a3fdf",
         "timezone": "03a02ee71bf3e7",
         "canvas": "073259471387cf",
         "webgl": "0d6344c3762900",
         "audio": "1dc136d9391e92",
-        "fonts": "12957a7987cd07",
+        "fonts": "198cede1f5b12d",
         "mediaDevices": "1d5561ecc6b4fb",
         "speech": "0413ff51db4ec5",
-        "stealth": "1b923a84897961",
-        "storage": "028989d7c1bb7a",
+        "stealth": "084742e3cc186a",
+        "storage": "1f89c8fba61456",
         "misc": "1e280e5c758425"
       },
-      "rss_after_probe_mb": 82.6,
+      "rss_after_probe_mb": 70.6,
       "public": {
         "creepjs": {
-          "fp_id": "8d4226eb4ec5e17a8665aaef41344bbeb8aa18fd88dea5824e93627a574ba1bd",
           "like_headless_pct": 6,
           "headless_pct": 0,
           "stealth_pct": 20,
-          "text_len": 3573,
+          "text_len": 3521,
           "ok": true,
-          "elapsed_s": 9.309,
-          "rss_mb": 198.6
+          "elapsed_s": 12.63,
+          "rss_mb": 159.7
         },
         "browserleaks_canvas": {
           "signature": "133ecbc7c16e99f7fbcdd80e41025e46",
           "uniqueness_pct": 100.0,
           "png_bytes": 26498,
           "ok": true,
-          "elapsed_s": 2.069,
-          "rss_mb": 167.6
+          "elapsed_s": 1.999,
+          "rss_mb": 131.0
         },
         "fingerprintjs": {
-          "visitor_id": "935e25371491591fc861012dfa4c7c52",
-          "compute_ms": 286,
+          "visitor_id": "91e306ad6a15220a01f5e85d3d09e206",
+          "compute_ms": 474,
           "confidence": 0.6,
           "ok": true,
-          "elapsed_s": 1.772,
-          "rss_mb": 165.7
+          "elapsed_s": 2.075,
+          "rss_mb": 131.5
         }
       },
-      "rss_peak_mb": 199.9,
-      "startup_s": 0.331,
+      "rss_peak_mb": 169.3,
+      "startup_s": 0.186,
       "run": 5
     }
   ]
