@@ -760,10 +760,13 @@ class FixturePool:
 
     async def warm(self):
         async with self.runtime.slot() as instance:
-            if self.instance is instance and self.idle:
-                return
-            page, uses = await self.page(instance)
-            self.idle.append((page, uses))
+            channel = await self.channel(instance)
+            try:
+                if not channel["idle"]:
+                    page, uses = await self.page(channel)
+                    channel["idle"].append((page, uses))
+            finally:
+                self.available.put_nowait(channel)
 
     async def render(self, url):
         async with self.runtime.slot() as instance:
