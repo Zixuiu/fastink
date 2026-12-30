@@ -102,6 +102,40 @@
 3. **新增伪装能力要先看内存**：WebGL、音频、字体表补全都可能在页面内分配大量对象，实施前先在裸引擎上记录峰值 RSS，避免把 L3 的优势吃回去。
 4. **保持脚本零依赖**：只用 Python 3 标准库，临时机 8 GB 也能跑，后续板块复用同一套工具即可。
 
+## 复测：Canvas 按身份种子噪声（2026-12-30 晚，内核补丁后）
+
+PR #5 的 `rust/obscura-kernel/kernel_patch.py` 已把 Canvas 像素扰动下沉到 Obscura 的
+V8 bootstrap（`getImageData` / `toDataURL` / `toBlob`，受 `--stealth` 开关控制，种子取
+`OBSCURA_FINGERPRINT_SEED`）。在同一台临时机上用打了补丁的 release 构建
+（`rust/obscura-kernel/build.sh --patch`）复测：
+
+### 1. 本地 Canvas 探针（`fingerprint_probe.py`，每次新进程）
+
+| 探针 | seed 123 | seed 456 | seed 123 再次 |
+| --- | --- | --- | --- |
+| canvas text `getImageData` 哈希 | `1a63d7c5` | `a7834252` | `1a63d7c5` |
+| canvas rect `toDataURL` 哈希 | `a6181a3c` | `4748925d` | `a6181a3c` |
+
+同一个种子跨进程完全复现，换种子两项都变；未打补丁的构建两项在所有种子下恒定。
+
+### 2. run_baseline 复测（`--stealth --public --fingerprint-seed <seed>`）
+
+| 项目 | seed 123（2 轮） | seed 456（1 轮） |
+| --- | --- | --- |
+| 本地探针 canvas 组哈希 | `16fec07862b206`（2 轮一致） | `1fedea326c6ba1` |
+| 同 context 刷新后指纹不变 | 是 | 是 |
+| BrowserLeaks Canvas 签名 | `eb43c5626746c853ea5e1f377d83e544`（2 轮一致） | `d6b25497cb3cdf96e3d81d6b092c1526` |
+| BrowserLeaks 唯一性 / PNG 字节数 | 100% / 26498 | 100% / 26498 |
+| CreepJS `headless %` / `like headless %` / `stealth %` | 0 / 6 / 20 | 0 / 6 / 20 |
+| FingerprintJS `visitor_id` | `c907334d1f46a04d3906b4feac071fc6` | `0efb6f68a6faa02fa1798238bd28270a` |
+
+- Canvas 从「所有部署同一个 `133ecbc7…25e46`」变成按种子区分：seed 123 与 seed 456 的
+  probe 哈希、BrowserLeaks 签名、FingerprintJS ID 均不同；同一 seed 重复运行保持一致，
+  context 内刷新不变。
+- CreepJS 的 `stealth %`（20%）与 `like headless %`（6%）本项改动不涉及，仍由字体/错误栈/WebGL 等主导。
+- 复跑命令：`SEED=123 OUT=results tools/fingerprint-baseline/run-all.sh`，或单跑
+  `python3 run_baseline.py --engine obscura --binary <patched> --stealth --runs 2 --public --fingerprint-seed 123`。
+
 ## 给「伪装」板块的建议
 
 按收益和改动成本排序：
@@ -110,5 +144,5 @@
 2. **把补丁函数做成原生样子**：`navigator` 与 `webdriver` 的 getter 走 `Function.prototype.toString` 代理返回 `[native code]`，错误栈改写成浏览器原生格式。预计能直接消掉 `stealth %` 里最大的一块。
 3. **补 `createDynamicsCompressor` 与 WebGL 的最小可用面**：音频至少不抛异常并能给出确定的渲染值；WebGL 至少在 Windows 身份下给出自洽的 vendor/renderer（源码里提到的 Linux 预览构建可以评估），不要返回 `null`。
 4. **字体表与身份一致**：按抽到的 OS 返回对应字体列表，`document.fonts.check` 不再一律 `true`；Windows 身份下不应出现 Ubuntu / Cantarell 等 Linux 字体。
-5. **Canvas 改为按身份种子的确定性噪声**：现在是所有部署共享同一个签名，等于给所有人发同一张身份证；建议按 context 身份种子加固定扰动，context 内稳定、换身份才变。
+5. ~~**Canvas 改为按身份种子的确定性噪声**~~（已完成，见上一节复测）：PR #5 已在 Obscura 内核 bootstrap 里按 `OBSCURA_FINGERPRINT_SEED` 做确定性像素噪声；L3 启动器在 `--obscura-stealth` 下为每个进程随机取 32 位种子，同一种子跨页/刷新稳定，换种子（换会话）即变。
 6. **复测口径**：改完以后在同一台机器跑 `run-all.sh`，同时补测「FastInk 服务 + `--spoof camoufox`」整条链路，对比本页的 `stealth %`、`like headless %`、`reload_same_id` 和 Canvas 签名四项即可判断有没有效果。

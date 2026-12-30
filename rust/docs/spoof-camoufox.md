@@ -26,7 +26,7 @@ Camoufox 的伪装分三层：Python 侧生成配置（`CAMOU_CONFIG`）、启�
 | 屏幕 / 窗口 | `screen.width/height/availWidth/availHeight/colorDepth`、`window.outerWidth/outerHeight/screenX/screenY`（不映射 inner/DPR） | `fpgen.yml`、`fingerprints.py` | 有屏幕池（8 个尺寸，按种子取）；窗口尺寸跟 Playwright viewport | 可以：按身份覆盖 screen 与 window，并与 viewport 对齐 |
 | 时区 | `timezone` 配置 + `setTimezone`（C++，同时影响 Intl 与 Date）；geoip 或显式传入 | `fingerprints.py`、`bootstrap.js` 注释 | **没有**：内置只读宿主 TZ（默认 Europe/Berlin/Asia/Shanghai 之类），CDP `Emulation.setTimezoneOverride` 未实现（`emulation.rs` 落到 `_ => Ok({})`） | 可以：init script 改 `Intl.DateTimeFormat`、`Date.getTimezoneOffset/toString/toTimeString` |
 | 语言 | `locale:*` + `navigator.language`，Playwright context `locale` | `fingerprints.py` | 有 `__obscura_language`（固定 en-US） | 可以：languages 与 Accept-Language 一起设 |
-| 字体 | `fonts` 列表（`fonts.json`、`font-groups.json`）+ `setFontList`；窗口期子集抽样 | `camoucat/fingerprints.py` `_generate_random_font_subset` | `document.fonts.check` 对任何字体都返回 true（`bootstrap.js`），`measureText` 只按字符数算 | 可以：`document.fonts.check` 按身份字体表回答；真实字形仍不在引擎内 |
+| 字体 | `fonts` 列表（`fonts.json`、`font-groups.json`）+ `setFontList`；窗口期子集抽样 | `camoucat/fingerprints.py` `_generate_random_font_subset` | `document.fonts.check` 对任何字体都返回 true（`bootstrap.js`）；`measureText` 走宿主 fontconfig，Windows 身份也会量出 DejaVu/Ubuntu/Cantarell 等 Linux 字体 | 可以：`document.fonts.check` 与 canvas `measureText` 都按身份字体表回答（非身份字体落到通用兜底，身份字体给不同的确定性字宽）；真实字形度量仍不在引擎内 |
 | WebGL vendor/renderer | `webgl.py` 抽样 + `webGl:vendor/renderer` 配置 | `camoucat/webgl.py`、`fingerprint-presets.json` | 无 WebGL（Windows 标准构建里 `getContext('webgl')` 返回 null，WebGL 需要 Linux `native-webgl` 预览包） | **做不到**：没有 WebGL 上下文可改；`webgl.js` 只在 Linux 预览构建里 |
 | Canvas 噪声 | `canvas_noise` 选项（默认关），内核处理 | `camoucat/async_api.py`、`fingerprints.py` `drop_audio_seed` 注释 | 只有 `_encodePNG` 的固定编码，没有像素级噪声；`_fpNoise` 定义了但未用于画布 | 可以：`getImageData` 与 `toDataURL` 加确定性噪声 |
 | 音频 | Camoucat 已移除 `audio:seed`，按原生 Firefox 渲染；`audioBaseLatency` 等参数来自引擎 | `fingerprints.py` `drop_audio_seed` | 有音频参数池（`audioBaseLatency`、`audioSampleRate`、压缩器参数），离线渲染结果带种子差异 | 可以：`OfflineAudioContext.startRendering` 结果加确定性噪声 |
@@ -44,7 +44,7 @@ Camoufox 的伪装分三层：Python 侧生成配置（`CAMOU_CONFIG`）、启�
 
 - 每次 `new_context` 抽一份身份：OS（Windows/macOS/Linux 加权）、Chrome 143–146、`hardwareConcurrency`、`deviceMemory`、屏幕/任务栏/DPR、窗口尺寸与位置、locale+时区+语言列表（15 组常见搭配，彼此一致）、GPU 字符串、字体表、语音列表、媒体设备数量、canvas/audio 噪声种子。
 - context 选项：`user_agent`、`viewport`、`screen`、`device_scale_factor`、`locale`、`timezone_id`、`accept-language`。
-- init script：navigator（UA/UA-CH/platform/vendor/hardwareConcurrency/deviceMemory/languages/webdriver）、screen 与 window 尺寸、`Intl.DateTimeFormat` 与 `Date`（时区/偏移/字符串）、canvas `getImageData`/`toDataURL` 噪声、WebGL `getParameter` 与扩展表（有 WebGL 的引擎生效）、`OfflineAudioContext` 音频噪声、`document.fonts.check`、`speechSynthesis.getVoices`、`mediaDevices.enumerateDevices`、`window.chrome`；被替换的函数用 `Function.prototype.toString` 代理成 `[native code]`。
+- init script：navigator（UA/UA-CH/platform/vendor/hardwareConcurrency/deviceMemory/languages/webdriver）、screen 与 window 尺寸、`Intl.DateTimeFormat` 与 `Date`（时区/偏移/字符串）、canvas `getImageData`/`toDataURL` 噪声、WebGL `getParameter` 与扩展表（有 WebGL 的引擎生效）、`OfflineAudioContext` 音频噪声、字体（`document.fonts.check` 与 canvas `measureText` 都按身份字体表：身份内字体给确定性差异字宽，身份外字体按通用兜底族计算，不会测出宿主系统字体）、`speechSynthesis.getVoices`、`mediaDevices.enumerateDevices`、`window.chrome`；被替换的函数用 `Function.prototype.toString` 代理成 `[native code]`。
 
 ## 指纹探针对比（本机 Windows，2026-12-30，Obscura 0.3.0 stealth 构建）
 
@@ -62,6 +62,7 @@ Camoufox 的伪装分三层：Python 侧生成配置（`CAMOU_CONFIG`）、启�
 | canvas(`getImageData`) 哈希 | `3a11ee33`（恒定） | `3a11ee33`（恒定） | `75a7b6be`（带噪声，逐种子变） | 未验证 |
 | 音频离线渲染和 | 124.0426–124.0434（随种子） | 同左 | 124.0440 + 噪声 | 未验证 |
 | `document.fonts.check` 命中数（探测 16 个字体） | 16（全 true） | 16 | 6（只认身份字体表） | 未验证 |
+| 字体探测（26 个字体，`fonts.check` 与 canvas `measureText`） | 26 全命中，含 DejaVu/Ubuntu/Cantarell | 26 全命中 | 两张表一致，只命中身份字体；Windows 身份下 Linux 字体均为 false（详见下方 2026-12-30 F3 复测） | 未验证 |
 | speechSynthesis 语音 | 1（Google US English） | 1 | 5（Windows 语音） | 未验证 |
 | enumerateDevices | 4 条固定 | 4 条固定 | 5 条（audio×2 + output×2 + video） | 未验证 |
 | WebGL | null | null | null（引擎无 WebGL） | 未验证 |
@@ -89,5 +90,5 @@ Camoufox 列未验证：本机 Camoucat 159 浏览器在 Playwright 1.49 下启�
 - **WebGL**：Obscura Windows 标准构建没有 WebGL 上下文，伪装层没法补；需要 Linux `native-webgl` 预览构建或内核补。
 - **Obscura 内核内伪装**：本机缺 MSVC（`v8` crate 的 Windows 预编译只针对 `x86_64-pc-windows-msvc`），无法在本机编译 Obscura；临时编译机上 apt 安装与回传通道不稳定，尚未完成内核补丁的编译验证。拟在 Obscura 内核里补的项：`Emulation.setTimezoneOverride` / `setLocaleOverride` 落到 `Date` 与请求头、`Screen`/窗口与 `hardwareConcurrency` 的每 context 种子、canvas 像素噪声、语音/媒体设备列表（`crates/obscura-js/js/bootstrap.js` 与 `crates/obscura-cdp/src/domains/emulation.rs`）。
 - **Camoufox 对照列**：未验证（见上）。
-- 字体表只影响 `document.fonts.check`，真实字形度量仍由引擎决定。
+- 字体表同时约束 `document.fonts.check` 与 canvas `measureText`（F3，2026-12-30）；DOM 布局用的真实字形度量仍由宿主字体决定。
 - `Function.prototype.toString` 代理会改变 `Function.prototype.toString.toString()` 的输出。
