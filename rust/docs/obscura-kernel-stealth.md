@@ -49,6 +49,19 @@ A context reload keeps the same values; a new session or a different
 
 Non-stealth builds are untouched: every branch is gated on `__obscura_stealth`.
 
+Two non-stealth fixes in the same patch keep the `Function.prototype.toString`
+override from leaking across realms and into stack traces:
+
+- `_nativeFns` / `_nativeStr` / `_accessorNames` now live in a hidden
+  `__obscura_native_registry` on the top window, shared by same-origin iframes.
+  CreepJS's phantom-iframe lie detector calls `scope.Function.prototype.toString`
+  on the main-realm replacement; with a per-realm WeakSet it returned the
+  replacement's source (`failed toString`) and tripped `hasToStringProxy`.
+- the replacement's own `name` is blanked so V8's
+  `Function.prototype[Symbol.hasInstance]` stack frame reads
+  `at Function.[Symbol.hasInstance]` instead of `at toString.[Symbol.hasInstance]`
+  (CreepJS's `failed at instanceof check error`).
+
 Apply + build:
 
 ```bash

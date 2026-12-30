@@ -324,8 +324,58 @@ NEW_WEBGL_GETPARAM = """    getParameter(pname) {
         if (pname === 0x1F03) return '';
       }"""
 
+ANCHOR_FTOSTRING_NAME = "_nativeFnAdd(_functionToString);\n"
+
+NEW_FTOSTRING_NAME = """_nativeFnAdd(_functionToString);
+// V8 names the Function.prototype[Symbol.hasInstance] stack frame after the
+// receiver's own `name`; a JS replacement called "toString" produced
+// `at toString.[Symbol.hasInstance]` and tripped CreepJS hasToStringProxy.
+Object.defineProperty(_functionToString, 'name', { value: '', configurable: true });
+"""
+
+ANCHOR_HIDE_NATIVE_REGISTRY = "    '__obscura_errors', '__obscura_init', '__obscura_hide_list',\n"
+
+NEW_HIDE_NATIVE_REGISTRY = "    '__obscura_errors', '__obscura_init', '__obscura_hide_list', '__obscura_native_registry',\n"
+
+ANCHOR_NATIVE_REGISTRY = """const _nativeFns = new WeakSet();
+const _nativeFnHas = _nativeFns.has.bind(_nativeFns);
+const _nativeFnAdd = _nativeFns.add.bind(_nativeFns);"""
+
+NEW_NATIVE_REGISTRY = """const _obscuraNativeShared = (() => {
+  let root = globalThis;
+  try { if (globalThis.top) root = globalThis.top; } catch (e) {}
+  const key = '__obscura_native_registry';
+  try {
+    const existing = root[key];
+    if (existing && existing.fns && existing.strs && existing.accessors) return existing;
+  } catch (e) {}
+  const reg = { fns: new WeakSet(), strs: new WeakMap(), accessors: [] };
+  try { Object.defineProperty(root, key, { value: reg, writable: true, enumerable: false, configurable: true }); } catch (e) {}
+  try { if (globalThis !== root) Object.defineProperty(globalThis, key, { value: reg, writable: true, enumerable: false, configurable: true }); } catch (e) {}
+  return reg;
+})();
+const _nativeFns = _obscuraNativeShared.fns;
+const _nativeFnHas = _nativeFns.has.bind(_nativeFns);
+const _nativeFnAdd = _nativeFns.add.bind(_nativeFns);"""
+
+ANCHOR_NATIVE_STR = """const _nativeStr = new WeakMap();
+const _nativeStrGet = _nativeStr.get.bind(_nativeStr);
+const _nativeStrSet = _nativeStr.set.bind(_nativeStr);"""
+
+NEW_NATIVE_STR = """const _nativeStr = _obscuraNativeShared.strs;
+const _nativeStrGet = _nativeStr.get.bind(_nativeStr);
+const _nativeStrSet = _nativeStr.set.bind(_nativeStr);"""
+
+ANCHOR_ACCESSOR_NAMES = "const _accessorNames = [];"
+NEW_ACCESSOR_NAMES = "const _accessorNames = _obscuraNativeShared.accessors;"
+
 PATCHES = [
     ("helpers", ANCHOR_HELPERS, ANCHOR_HELPERS + HELPERS),
+    ("hide native registry", ANCHOR_HIDE_NATIVE_REGISTRY, NEW_HIDE_NATIVE_REGISTRY),
+    ("native registry", ANCHOR_NATIVE_REGISTRY, NEW_NATIVE_REGISTRY),
+    ("native str", ANCHOR_NATIVE_STR, NEW_NATIVE_STR),
+    ("accessor names", ANCHOR_ACCESSOR_NAMES, NEW_ACCESSOR_NAMES),
+    ("function.toString name", ANCHOR_FTOSTRING_NAME, NEW_FTOSTRING_NAME),
     ("getImageData", ANCHOR_GETIMAGEDATA_END, NEW_GETIMAGEDATA_END),
     ("toDataURL", ANCHOR_TODATAURL, NEW_TODATAURL),
     ("toBlob", ANCHOR_TOBLOB, NEW_TOBLOB),
