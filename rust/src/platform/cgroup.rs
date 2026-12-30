@@ -74,7 +74,7 @@ impl Group {
         let membership = self.membership()?;
         // The kernel treats 0 as the calling process, so the worker is
         // attached before exec and cannot launch an unrestricted child.
-        unsafe { command.pre_exec(move || (&membership).write_all(b"0")) }
+        unsafe { command.pre_exec(move || (&membership).write_all(b"0")) };
         Ok(())
     }
 

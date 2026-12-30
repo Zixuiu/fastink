@@ -134,14 +134,15 @@ impl Service {
         self.tracked(self.resolve(fixture, headers), budget).await
     }
 
-    pub fn l4_configured(&self) -> bool {
-        self.fallback_l4.is_some()
-    }
-
     pub async fn warmup(&self) {
-        if let Some(l4) = self.l4() {
-            let _ = l4.warmup().await;
+        let mut engines: Vec<&dyn Engine> = vec![self.browser.as_ref()];
+        if let Some(l3) = self.secondary_l3.as_deref() {
+            engines.push(l3);
         }
+        if let Some(l4) = self.fallback_l4.as_deref() {
+            engines.push(l4);
+        }
+        futures_util::future::join_all(engines.into_iter().map(|engine| engine.warmup())).await;
     }
 
     pub fn l3(&self) -> &dyn Engine {
@@ -686,6 +687,7 @@ mod tests {
         camoufox: bool,
         calls: StdMutex<Vec<(String, Option<String>)>>,
         replies: StdMutex<VecDeque<Reply>>,
+        warmups: StdMutex<u32>,
     }
 
     impl MockEngine {
@@ -694,6 +696,7 @@ mod tests {
                 camoufox,
                 calls: StdMutex::new(Vec::new()),
                 replies: StdMutex::new(VecDeque::new()),
+                warmups: StdMutex::new(0),
             })
         }
 
@@ -748,6 +751,12 @@ mod tests {
                     .unwrap()
                     .push((target.url.to_string(), token));
                 self.next()
+            })
+        }
+
+        fn warmup<'a>(&'a self) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                *self.warmups.lock().unwrap() += 1;
             })
         }
 
@@ -902,6 +911,16 @@ mod tests {
             false,
             l2.map(|solver| solver.report()),
         )
+    }
+
+    #[tokio::test]
+    async fn warmup_prepares_every_configured_engine() {
+        let l3 = MockEngine::new(false);
+        let l4 = MockEngine::new(true);
+        let service = service("http://127.0.0.1:1", &l3, Some(&l4), None);
+        service.warmup().await;
+        assert_eq!(*l3.warmups.lock().unwrap(), 1);
+        assert_eq!(*l4.warmups.lock().unwrap(), 1);
     }
 
     #[tokio::test]

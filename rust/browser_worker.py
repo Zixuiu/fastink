@@ -758,6 +758,13 @@ class FixturePool:
             return channel["idle"].pop()
         return await channel["context"].new_page(), 0
 
+    async def warm(self):
+        async with self.runtime.slot() as instance:
+            if self.instance is instance and self.idle:
+                return
+            page, uses = await self.page(instance)
+            self.idle.append((page, uses))
+
     async def render(self, url):
         async with self.runtime.slot() as instance:
             channel = await self.channel(instance)
@@ -797,6 +804,8 @@ async def handle(runtime, origin, reference, pool, request):
     try:
         if target["kind"] == "warmup":
             await asyncio.wait_for(runtime.warm(), 40)
+            if pool is not None:
+                await asyncio.wait_for(pool.warm(), 40)
             send({
                 "id": request["id"],
                 "status": 200,
