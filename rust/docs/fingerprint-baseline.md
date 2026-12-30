@@ -27,36 +27,42 @@
 
 | 指标 | Obscura 裸跑 | Obscura `--stealth` | Camoufox（headless） |
 | --- | --- | --- | --- |
-| 启动耗时 | 0.037 s (0.025–0.062) | 0.033 s (0.029–0.036) | 3.821 s (3.261–4.866) |
-| 本地探针耗时 | 0.070 s (0.053–0.089) | 0.071 s (0.069–0.104) | 0.414 s (0.345–0.430) |
-| 同 context 刷新探针 | 0.042 s (0.031–0.063) | 0.045 s (0.031–0.090) | 0.176 s (0.145–0.207) |
-| RSS 峰值 | 189.0 MiB（max 193.9） | 192.2 MiB（max 195.2） | 853.5 MiB（max 861.2） |
-| 探针结束后 RSS | 74.4 MiB（max 75.5） | 77.7 MiB（max 78.2） | 704.0 MiB（max 705.7） |
-| 同 context 刷新后指纹不变 | 0/5 轮 | 0/5 轮 | 5/5 轮 |
+| 启动耗时 | 0.194 s (0.129–0.331) | 0.223 s (0.160–0.332) | 3.821 s (3.261–4.866) |
+| 本地探针耗时 | 0.228 s (0.181–0.283) | 0.303 s (0.185–0.416) | 0.414 s (0.345–0.430) |
+| 同 context 刷新探针 | 0.116 s (0.098–0.164) | 0.143 s (0.118–0.274) | 0.176 s (0.145–0.207) |
+| RSS 峰值 | 198.3 MiB（max 199.9） | 201.3 MiB（max 205.2） | 853.5 MiB（max 861.2） |
+| 探针结束后 RSS | 81.6 MiB（max 82.6） | 81.7 MiB（max 84.4） | 704.0 MiB（max 705.7） |
+| 同 context 刷新后指纹不变 | 5/5 轮 | 5/5 轮 | 5/5 轮 |
 | 跨 5 轮整体指纹稳定 | 否 | 否 | 否（canvas/fonts 每进程随机） |
 | CreepJS `headless %` | 0 | 0 | 0 |
 | CreepJS `like headless %` | 6% | 6% | 6% |
 | CreepJS `stealth %` | 20% | 20% | 0% |
 | CreepJS 耗时 | 8.35 s | 8.31 s | 5.56 s |
-| BrowserLeaks Canvas 唯一性 | 100%（签名固定） | 100%（签名固定） | 页面 5/5 未出结果 |
-| Canvas 签名 | `133ecbc7…25e46`（5 轮相同） | `133ecbc7…25e46`（同上） | — |
+| BrowserLeaks Canvas 唯一性 | 100%（签名固定） | 5/5 轮签名互不相同 | 页面 5/5 未出结果 |
+| Canvas 签名 | `133ecbc7…25e46`（5 轮相同） | 每轮一个签名（种子驱动） | — |
 | FingerprintJS 页面耗时 / 计算耗时 | 1.29 s / 85 ms | 1.30 s / 79 ms | 1.93 s / 122 ms |
 | FingerprintJS confidence | 0.6 | 0.6 | 0.7 |
 
 ## 逐项发现
 
-### 1. 身份每次导航都在变（Obscura 两个模式都有）
+### 1. 同一 context 身份稳定、跨会话轮换（2026-12-30 修复）
 
-裸 Obscura 跨 5 轮里变化的是：
+修复前（原始基线）：同一页面刷新 5/5 轮 `reload_same_id=false`，`navigator`、`screen`、`storage` 组在刷新后换哈希，
+`hardwareConcurrency`、`deviceMemory`、`screen` 每次导航都换。根因是 `op_fingerprint_seed` 在未设置
+`OBSCURA_FINGERPRINT_SEED` 时返回 -1，`bootstrap.js` 随即用 `Date.now() ^ Math.random()` 重新播种子。
 
-- `navigator.hardwareConcurrency`：12 / 6 / 16 交替
-- `navigator.deviceMemory`：8 / 2 交替（裸跑）
-- `screen.width × height`：1280×720、2560×1440、1536×864 等随机（`--stealth` 下也一样）
+修复后（`rust/obscura-kernel/kernel_patch.py` 给 `op_fingerprint_seed` 补丁：未设环境变量时每个浏览器进程只抽一次
+随机种子，显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一身份）：
 
-更关键的是**同一页面刷新**也会变：5/5 轮 `reload_same_id=false`，`navigator`、`screen`、`storage` 组在刷新后换哈希。
-没有 `--stealth` 时 `stealth.outerEqualsInner` 也会跟着变。
-这意味着站点眼里「同一个会话、同一个标签页刷新一下变成另一台电脑」，属于高置信异常信号；
-FastInk 的 `--spoof camoufox` 层已经在 context 内固定身份，但直接跑裸引擎的用户拿不到这层保护。
+- 裸跑与 `--stealth` 都是 5/5 轮 `reload_same_id=true`、`reload_same_groups=true`（同 context 刷新后 12 组哈希都不变）。
+- 跨 5 轮整体指纹仍然 5 个不同的 ID（每次拉新进程 = 新会话换种子）；同一 seed 两次运行复现同一组
+  `hardwareConcurrency`、`deviceMemory`、`screen`、`AudioContext.baseLatency`，换 seed 则变化。
+- 本次裸跑 5 轮抽到：`hardwareConcurrency` 16 / 4 / 12 / 2 / 16，`deviceMemory` 0.25 / 2 / 2 / 1 / 8，
+  屏幕 1920×1080 / 1280×720 / 1536×864 / 1366×768 / 1440×900；`--stealth` 5 轮为 4 / 16 / 4 / 16 / 8，
+  设备内存均为 4，屏幕 1366×768 / 2560×1440 / 1280×720 / 3840×2160 / 1280×720。
+- 本次 `probe_s` / `reload_s`：裸跑 0.228 s / 0.116 s，stealth 0.303 s / 0.143 s；RSS 峰值 198.3 / 201.3 MiB。
+  `--stealth` 下 BrowserLeaks Canvas 签名 5/5 轮各不相同（每会话一个种子），裸跑仍是固定的
+  `133ecbc7…25e46`；CreepJS `stealth %` 仍为 20%（其余伪装短板见下文）。
 
 ### 2. `--stealth` 没有降低公开检测分数
 
@@ -100,7 +106,7 @@ FastInk 的 `--spoof camoufox` 层已经在 context 内固定身份，但直接�
 
 按收益和改动成本排序：
 
-1. **身份在同一 context 内固定、跨 context 轮换**：把 `hardwareConcurrency`、`deviceMemory`、`screen` 从「每页随机」改成「每 context 一份，写进 FastInk 身份层」（`--spoof camoufox` 已有，需要确认裸引擎与 `--stealth` 也走同一份，不让同一会话里刷新就换设备）。
+1. ~~**身份在同一 context 内固定、跨 context 轮换**~~（已完成：`op_fingerprint_seed` 按进程缓存种子，同一 context 刷新不变、新会话换种子，见第 1 节）。
 2. **把补丁函数做成原生样子**：`navigator` 与 `webdriver` 的 getter 走 `Function.prototype.toString` 代理返回 `[native code]`，错误栈改写成浏览器原生格式。预计能直接消掉 `stealth %` 里最大的一块。
 3. **补 `createDynamicsCompressor` 与 WebGL 的最小可用面**：音频至少不抛异常并能给出确定的渲染值；WebGL 至少在 Windows 身份下给出自洽的 vendor/renderer（源码里提到的 Linux 预览构建可以评估），不要返回 `null`。
 4. **字体表与身份一致**：按抽到的 OS 返回对应字体列表，`document.fonts.check` 不再一律 `true`；Windows 身份下不应出现 Ubuntu / Cantarell 等 Linux 字体。
