@@ -11,6 +11,11 @@ import psutil
 from playwright.async_api import Error as PlaywrightError, async_playwright
 
 
+OBSCURA_V8_FLAGS = (
+    "--max-old-space-size=1024 --max-semi-space-size=1 --optimize-for-size"
+)
+
+
 class ObscuraServer:
     def __init__(self, process, directory):
         self.process = process
@@ -21,13 +26,14 @@ class ObscuraServer:
         directory = TemporaryDirectory(prefix="fastink-obscura-")
         ready = Path(directory.name, "ready.json")
         arguments = [
-            executable, "serve", "--host", "127.0.0.1", "--port", "0",
+            executable, "--v8-flags", OBSCURA_V8_FLAGS, "serve",
+            "--host", "127.0.0.1", "--port", "0",
             "--max-connections", "1", "--ready-file", str(ready),
             "--storage-dir", str(ready.with_name("storage")), "--quiet",
             "--allow-private-network",
         ]
         if stealth:
-            arguments.insert(2, "--stealth")
+            arguments.insert(1, "--stealth")
         try:
             process = await asyncio.create_subprocess_exec(
                 *arguments,
