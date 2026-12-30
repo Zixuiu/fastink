@@ -41,6 +41,8 @@ pub struct Target {
     pub actions: Option<Vec<Action>>,
     #[serde(default)]
     pub allow_images: bool,
+    /// Per-target L0 cache TTL in seconds; 0 disables caching for this target.
+    pub ttl_seconds: Option<u64>,
 }
 
 fn parse_url<'de, D: Deserializer<'de>>(input: D) -> Result<Url, D::Error> {
@@ -88,6 +90,9 @@ pub fn load(path: &Path) -> Result<Targets, Box<dyn std::error::Error>> {
                 .is_some_and(|source| source.is_empty() || source.len() > 32768)
         {
             return Err(format!("Invalid approved output or transform for target {name}").into());
+        }
+        if target.ttl_seconds.is_some_and(|ttl| ttl > 86_400) {
+            return Err(format!("Target {name} ttl_seconds must be 0 to 86400").into());
         }
         if let Some(actions) = &target.actions {
             if actions.is_empty() || actions.len() > 20 {
@@ -145,6 +150,20 @@ mod tests {
         fs::write(
             &path,
             r#"{"bad":{"url":"https://example.com","actions":[{"fill":"input"}]}}"#,
+        )
+        .unwrap();
+        assert!(load(&path).is_err());
+        fs::write(
+            &path,
+            r#"{"cached":{"url":"https://example.com","ttl_seconds":0},"slow":{"url":"https://example.com","ttl_seconds":86400}}"#,
+        )
+        .unwrap();
+        let targets = load(&path).unwrap();
+        assert_eq!(targets["cached"].ttl_seconds, Some(0));
+        assert_eq!(targets["slow"].ttl_seconds, Some(86400));
+        fs::write(
+            &path,
+            r#"{"bad":{"url":"https://example.com","ttl_seconds":86401}}"#,
         )
         .unwrap();
         assert!(load(&path).is_err());

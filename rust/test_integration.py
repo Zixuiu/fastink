@@ -269,7 +269,12 @@ for line in sys.stdin:
             "fallback": {"url": f"http://127.0.0.1:{port}/fallback"},
             "denial": {"url": f"http://127.0.0.1:{port}/deny"},
         }))
-        args = ["--camoufox-executable", executable, "--worker-script", str(worker), "--targets", str(path)]
+        disabled = ["--camoufox-executable", executable, "--worker-script", str(worker), "--targets", str(path)]
+        with run_service(binary, disabled) as origin:
+            stats = get(origin, "/stats")[1]
+            assert stats["l4_browser"] is None, stats
+            assert stats["l4_camoufox"] == 0, stats
+        args = [*disabled, "--enable-l4"]
         with run_service(binary, args) as origin:
             before = get(origin, "/stats")[1]
             assert before["browser"]["engine"] in ("obscura", "chromium"), before
