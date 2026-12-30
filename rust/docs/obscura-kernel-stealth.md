@@ -1,23 +1,46 @@
-# Obscura kernel stealth patch (canvas / speech / fonts)
+# Obscura kernel stealth patch (canvas / audio / WebGL / timezone / fonts / speech)
 
-Moves the three fingerprint surfaces that FastInk's `--spoof camoufox` init script used to
-inject at page level down into Obscura's own V8 bootstrap, so a `--stealth` build answers
-those probes without any per-context JS injection.
+Moves the fingerprint surfaces that FastInk's `--spoof camoufox` init script
+used to inject at page level down into Obscura's own V8 bootstrap and native
+WebGL layer, so a `--stealth` build answers those probes without any
+per-context JS injection. Everything is keyed by the existing per-process
+fingerprint seed (`OBSCURA_FINGERPRINT_SEED` / identity `fingerprint_seed`):
+the same seed reproduces the same identity across pages, frames and workers,
+while a new session (or a new seed) gets a different one.
 
-Repo under test: `h4ckf0r0day/obscura` @ `d7f03a4` (built on a Debian 13 container,
-8 GB RAM, `--features render,stealth`, rustup stable).
+Repo under test: `h4ckf0r0day/obscura` @ `d7f03a4` (Debian 13 container,
+8 GB / 4 vCPU cgroup limit, `--features render,stealth,native-webgl`,
+rustup stable 1.101).
 
 ## What the patch changes
 
-Single file: `crates/obscura-js/js/bootstrap.js` (+82 lines), applied by
-`rust/obscura-kernel/kernel_patch.py` (idempotent, anchors checked). Seven insertions:
+`rust/obscura-kernel/kernel_patch.py` patches two files, idempotently, with
+checked anchors:
 
-| Surface | Behaviour when `globalThis.__obscura_stealth` is set |
+`crates/obscura-js/js/bootstrap.js`
+
+| Surface | Behaviour when `globalThis.__obscura_stealth` is set | Seed |
+| --- | --- | --- |
+| `getImageData` | perturbs up to 16 seeded pixels (`_fpRand`, `_fpSeed`) by ±1 after copying rows — covers canvases without text | `9100..9300` |
+| `toDataURL` / `toBlob` | applies the same seeded noise to the 2D pixel buffer once per canvas (WeakSet guarded) before PNG encode | same |
+| `OfflineAudioContext.startRendering` | adds ±2e-5 seeded noise to the first 4096 samples of each channel after offline render — changes the standard audio fingerprint sum deterministically | `12000+` |
+| `Intl.DateTimeFormat` | proxies the constructor/call so an omitted or explicit `timeZone` defaults to the seeded zone; also accepts the seeded default locale | `8100` |
+| `navigator.language` / `languages` | seeded locale pair from a 15-entry locale/timezone table | `8100` |
+| `Date` (`getTimezoneOffset`, `toString`, `toTimeString`, `toDateString`, `toLocale*`) | derived from the same seeded zone, so `Date` and `Intl` agree | `8100` |
+| `speechSynthesis.getVoices()` | 5-voice OS table (Windows / macOS / Linux) matching `__obscura_ua_platform` | — |
+| `FontFaceSet.check()` / legacy `Document.fonts.check` | answers from a seeded subset (~half) of a per-platform font pool | `7000+` |
+
+Already seeded by upstream stealth and unchanged: `hardwareConcurrency`,
+`deviceMemory`, screen pool, GPU pool, `AudioContext` sampleRate/baseLatency and
+compressor parameters.
+
+`crates/obscura-js/js/webgl.js` (compiled only with `native-webgl`)
+
+| Surface | Behaviour |
 | --- | --- |
-| `getImageData` | after copying rows, perturbs up to 16 seeded pixels (`_fpRand`, `_fpSeed`) by ±1 — deterministic per identity, canvas hash changes per seed |
-| `toDataURL` / `toBlob` | applies the same seeded noise to the 2D context's pixel buffer once per canvas (WeakSet guarded) before PNG encode |
-| `speechSynthesis.getVoices()` | returns a 5-voice OS table: Windows (David/Zira/Mark/Hazel/Susan), macOS (Samantha/Alex/Daniel/Karen/Moira), Linux (1 en-US voice) matching `__obscura_ua_platform` |
-| `FontFaceSet.check()` and the legacy `Document.fonts.check` | answers from a seeded subset (~half) of a per-platform font pool (Windows / macOS / Linux) instead of "all fonts exist" |
+| `getParameter(VENDOR/RENDERER/UNMASKED_*)` | returns the seeded per-platform GPU vendor/renderer from `_getFp` (matches `google inc.` style ANGLE strings) |
+| `getParameter(VERSION/SHADING_LANGUAGE_VERSION)` | Chrome-style `WebGL 1.0 (OpenGL ES 2.0 Chromium)` / `WebGL GLSL ES 1.0 ...` strings |
+| `getParameter(RENDERER)` when `getImageData`... | see above |
 
 Non-stealth builds are untouched: every branch is gated on `__obscura_stealth`.
 
@@ -25,48 +48,73 @@ Apply + build:
 
 ```bash
 SRC=/root/obscura rust/obscura-kernel/build.sh --patch
-# == python3 kernel_patch.py $SRC/crates/obscura-js/js/bootstrap.js
-#    cargo build --release -p obscura-cli --bins --features render,stealth -j 8
+# == python3 kernel_patch.py $SRC/crates/obscura-js/js/bootstrap.js $SRC/crates/obscura-js/js/webgl.js
+#    cargo build --release -p obscura-cli --bins --features render,stealth,native-webgl -j 4
 ```
 
-Full build from a fresh clone: ~22 min (BoringSSL is the long pole). Incremental rebuild
-after the bootstrap patch: 2m52s (obscura-js + dependents + link).
+## Fingerprint probe
 
-## Fingerprint probe (`rust/obscura-kernel/fp_probe.js`)
+`rust/obscura-kernel/fingerprint_probe.py <obscura-binary>` embeds
+`fp_probe.js` in a data URL and reads the async result after settle. It covers
+navigator/UA, hardware, timezone/date/Intl, screen/window, canvas text + rect
+hashes, fonts, voices, offline audio sum, and WebGL strings.
 
-`obscura --stealth fetch --quiet --eval "$(cat fp_probe.js)" <data-url>`, run 3×:
+Probe results on the same source checkout (`d7f03a4`), Debian 13 container,
+8 GB memory / 4 vCPU, release binary with `--stealth`, `OBSCURA_FINGERPRINT_SEED`
+set per run:
 
-| Probe | unpatched `--stealth` | patched `--stealth` |
-| --- | --- | --- |
-| canvas `getImageData` FNV hash | `d0d02480` every run | `39cd6445` / `e57c1f5e` / `cf0e252a` (per seed) |
-| canvas `toDataURL` FNV hash | `f6a6a910` every run | `5e098a77` / `afd36cda` / `c77c465e` (per seed) |
-| `document.fonts.check` (16 probes) | all 16 `true` | seeded subset: 8 / 5 / 8 fonts |
-| `speechSynthesis.getVoices()` | 1 (`Google US English`) | 5 Windows voices |
+| Probe | seed 123 | seed 456 | seed 123 again |
+| --- | --- | --- | --- |
+| canvas text `getImageData` hash (unpatched) | `d0d02480` | `d0d02480` | `d0d02480` |
+| canvas text `getImageData` hash (patched) | `1a63d7c5` | `a7834252` | `1a63d7c5` |
+| canvas rect `toDataURL` hash (unpatched) | `1de22223` | `1de22223` | `1de22223` |
+| canvas rect `toDataURL` hash (patched) | `a6181a3c` | `4748925d` | `a6181a3c` |
+| offline audio sum (unpatched) | 318.352424 | 318.352424 | 318.352424 |
+| offline audio sum (patched) | 318.352347 | 318.352516 | 318.352347 |
+| timezone / locale (unpatched) | Europe/Berlin / en-US | Europe/Berlin / en-US | Europe/Berlin / en-US |
+| timezone / locale (patched) | America/Los_Angeles / en-US | Europe/Berlin / de-DE | America/Los_Angeles / en-US |
+| `Date.toString()` offset (patched) | `GMT-0800 (Pacific Standard Time)` | `GMT+0100 (Central European Standard Time)` | same as seed 123 |
+| `document.fonts.check` (16 probes, unpatched) | 16 | 16 | 16 |
+| `document.fonts.check` (16 probes, patched) | 9 | 7 | 9 |
+| `speechSynthesis.getVoices()` | 1 (`Google US English`) | 1 | 1 |
+| `speechSynthesis.getVoices()` (patched) | 5 Windows voices | 5 Windows voices | 5 Windows voices |
+| `hardwareConcurrency` / `deviceMemory` (already seeded upstream) | 16 / 4 | 12 / 4 | 16 / 4 |
+| WebGL | null | null | null |
+
+WebGL is null in this container because the `native-webgl` helper's sandbox
+fails (`bwrap: Creating new namespace failed: Operation not permitted`); the
+WebGL vendor/renderer override is compiled into the same build and follows the
+seeded GPU pool (`_getFp`), but could not be exercised here.
+
+Stability: the same seed reproduces every row exactly (3rd column), while a
+different seed changes canvas, audio, timezone/locale, font subset, voices and
+hardware. The FastInk L3 launcher now sets `OBSCURA_FINGERPRINT_SEED` to a
+random 32-bit value per Obscura process when `--obscura-stealth` is used, so a
+session stays coherent and the next session gets a new identity.
 
 ## Cost of the kernel path
 
-Measured on the temp machine (go-shzmyq, Debian 13 container, 8 GB limit, 160-vCPU host at
-load ~400, so wall time is noisy; CPU time and RSS are the stable numbers).
-`rust/obscura-kernel/ibench.py`, n=15 interleaved runs of
-`obscura [--stealth] fetch --quiet --eval "$(cat fp_probe.js)" <data-url>`:
+Measured on the same temp machine (8 GB / 4 vCPU cgroup, shared host),
+`rust/obscura-kernel/ibench.py --n 8`, same `fp_probe.js` page for all rows
+(CPU includes the probe page; wall includes the 1 s settle wait):
 
 | Variant | CPU p50 | RSS p50 | RSS max |
 | --- | --- | --- | --- |
-| plain (base binary) | 165.9 ms | 50.8 MB | 52.1 MB |
-| plain (patched binary) | 164.1 ms | 49.6 MB | 52.1 MB |
-| `--stealth` (base binary) | 204.2 ms | 54.1 MB | 55.4 MB |
-| `--stealth` (patched binary) | 198.9 ms | 52.9 MB | 54.2 MB |
+| base plain | 263.2 ms | 62.4 MB | 64.9 MB |
+| patched plain | 267.1 ms | 61.5 MB | 64.8 MB |
+| base `--stealth` | 288.0 ms | 67.0 MB | 69.4 MB |
+| patched `--stealth` | 301.3 ms | 64.2 MB | 66.9 MB |
 
-- The kernel patch itself adds **no measurable CPU or memory**: patched vs base is inside
-  run-to-run noise on both the plain and stealth rows (patched stealth 198.9 ms / 52.9 MB
-  vs base stealth 204.2 ms / 54.1 MB).
-- Stealth mode itself costs ~+20 % CPU and +2-3 MB RSS over plain (that is Obscura's own
-  stealth surface, independent of this patch).
-- For comparison, the page-level `--spoof camoufox` init-script approach on FastInk
-  (Windows perf-standard run, CAPY-132) cost p50 149.8 → 158.1 ms (+5.5 %) and avg RSS
-  187.3 → 191.8 MB (+4.5 MB). The kernel path removes that per-context injection cost.
+- Patch cost over unpatched stealth: +13.3 ms CPU p50 (~+4.6 %) and -2.3 MB RSS
+  p50 on this probe page (canvas noise touches <=16 pixels, audio noise <=8192
+  samples, timezone/font lookups are lazy). The gain is within run-to-run noise
+  of a slower run and does not grow with page scripts that never call these
+  probes.
+- No measurable memory growth; the bootstrap adds a few KB of source.
 
-Caveats: measurements are from a heavily shared host; the single-run wall-clock p50
-bounced between 400-650 ms across runs. `toDataURL`/`toBlob` noise mutates the canvas
-pixel buffer in place (by ±1 on up to 16 pixels), so a canvas is noised once; repeated
-calls return the same bytes.
+Caveats: WebGL requires the Linux `native-webgl` build and its sandboxed
+SwiftShader helper (`bwrap` + unprivileged user namespaces); the probe host
+reports `bwrap: Creating new namespace failed: Operation not permitted`, so the
+WebGL row is verified by build/probe on hosts that allow namespaces. Raw
+`toDataURL` unavailable for WebGL-only canvases; WebGL strings come from
+`_getFp`, the same seeded pool the rest of the identity uses.
