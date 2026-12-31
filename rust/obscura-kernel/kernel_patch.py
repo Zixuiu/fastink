@@ -3813,13 +3813,7 @@ fn t3_scripts_state() -> &'static std::sync::Mutex<Vec<T3ScriptEntry>> {
     STATE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
-#[op2]
-#[string]
-fn op_t3_script_register(
-    #[string] source: &str,
-    #[string] url: &str,
-    #[string] kind: &str,
-) -> String {
+pub fn t3_register_script(source: &str, url: &str, kind: &str) -> String {
     use sha2::Digest;
     let digest = format!("{:x}", sha2::Sha256::digest(source.as_bytes()));
     let mut list = t3_scripts_state()
@@ -3849,6 +3843,16 @@ fn op_t3_script_register(
         "first": true,
     })
     .to_string()
+}
+
+#[op2]
+#[string]
+fn op_t3_script_register(
+    #[string] source: &str,
+    #[string] url: &str,
+    #[string] kind: &str,
+) -> String {
+    t3_register_script(source, url, kind)
 }
 
 #[op2]
@@ -4141,7 +4145,7 @@ T3_WREQ_PATCHES = [
     (
         "tier3 wreq get retry ipv4",
         "async fn send_get_with_connection_reset_retry(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) if error.is_connection_reset() => {\n            let Some(retry) = retry else {\n                return Err(error);\n            };\n            tracing::debug!(%url, \"retrying GET after connection reset\");\n            retry.send().await\n        }\n        result => result,\n    }\n}",
-        "async fn send_get_with_connection_reset_retry(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) if error.is_connection_reset() => {\n            let Some(retry) = retry else {\n                return Err(error);\n            };\n            tracing::debug!(%url, \"retrying GET after connection reset\");\n            retry.send().await\n        }\n        Err(error) => {\n            if let (Some(host), Some(retry)) = (url.host_str(), retry) {\n                if crate::ipv6_fallback::should_fallback(host, &error.to_string()) {\n                    crate::ipv6_fallback::mark_broken(host);\n                    tracing::debug!(%url, \"connect failed on IPv6, retrying over IPv4\");\n                    return retry.send().await;\n                }\n            }\n            Err(error)\n        }\n        result => result,\n    }\n}\n\n#[cfg(feature = \"stealth\")]\nasync fn send_with_ipv4_fallback(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) => {\n            if let (Some(host), Some(retry)) = (url.host_str(), retry) {\n                if crate::ipv6_fallback::should_fallback(host, &error.to_string()) {\n                    crate::ipv6_fallback::mark_broken(host);\n                    tracing::debug!(%url, \"connect failed on IPv6, retrying over IPv4\");\n                    return retry.send().await;\n                }\n            }\n            Err(error)\n        }\n        result => result,\n    }\n}",
+        "async fn send_get_with_connection_reset_retry(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) if error.is_connection_reset() => {\n            let Some(retry) = retry else {\n                return Err(error);\n            };\n            tracing::debug!(%url, \"retrying GET after connection reset\");\n            retry.send().await\n        }\n        Err(error) => {\n            if let (Some(host), Some(retry)) = (url.host_str(), retry) {\n                if crate::ipv6_fallback::should_fallback(host, &format!("{}: {}", error, crate::client::error_chain(&error))) {\n                    crate::ipv6_fallback::mark_broken(host);\n                    tracing::debug!(%url, \"connect failed on IPv6, retrying over IPv4\");\n                    return retry.send().await;\n                }\n            }\n            Err(error)\n        }\n        result => result,\n    }\n}\n\n#[cfg(feature = \"stealth\")]\nasync fn send_with_ipv4_fallback(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) => {\n            if let (Some(host), Some(retry)) = (url.host_str(), retry) {\n                if crate::ipv6_fallback::should_fallback(host, &format!("{}: {}", error, crate::client::error_chain(&error))) {\n                    crate::ipv6_fallback::mark_broken(host);\n                    tracing::debug!(%url, \"connect failed on IPv6, retrying over IPv4\");\n                    return retry.send().await;\n                }\n            }\n            Err(error)\n        }\n        result => result,\n    }\n}",
     ),
 ]
 T3_WREQ_MARKERS = ("tier3 flow request",)
@@ -4155,13 +4159,30 @@ T3_CLIENT_PATCHES = [
     (
         "tier3 client send ipv4",
         "            let in_flight = InFlightGuard::new(&self.in_flight);\n            let resp = send_request(Some(self), req_builder).await.map_err(|e| {\n                request_error(&current_url, &e)\n            })?;\n\n            let status = resp.status();",
-        "            let in_flight = InFlightGuard::new(&self.in_flight);\n            crate::flow_metrics::record_request(current_url.as_str());\n            let t3_retry = req_builder.try_clone();\n            let resp = match send_request(Some(self), req_builder).await {\n                Ok(resp) => resp,\n                Err(e) => {\n                    let retried = match (t3_retry, current_url.host_str()) {\n                        (Some(builder), Some(host))\n                            if crate::ipv6_fallback::should_fallback(host, &e.to_string()) =>\n                        {\n                            crate::ipv6_fallback::mark_broken(host);\n                            tracing::debug!(%current_url, \"connect failed on IPv6, retrying over IPv4\");\n                            send_request(Some(self), builder).await\n                        }\n                        _ => Err(e),\n                    };\n                    retried.map_err(|e| {\n                        crate::flow_metrics::record_error(current_url.as_str());\n                        request_error(&current_url, &e)\n                    })?\n                }\n            };\n\n            let status = resp.status();\n            crate::flow_metrics::record_response(current_url.as_str(), status.as_u16());",
+        "            let in_flight = InFlightGuard::new(&self.in_flight);\n            crate::flow_metrics::record_request(current_url.as_str());\n            let t3_retry = req_builder.try_clone();\n            let resp = match send_request(Some(self), req_builder).await {\n                Ok(resp) => resp,\n                Err(e) => {\n                    let retried = match (t3_retry, current_url.host_str()) {\n                        (Some(builder), Some(host))\n                            if crate::ipv6_fallback::should_fallback(host, &format!("{}: {}", e, error_chain(&e))) =>\n                        {\n                            crate::ipv6_fallback::mark_broken(host);\n                            tracing::debug!(%current_url, \"connect failed on IPv6, retrying over IPv4\");\n                            send_request(Some(self), builder).await\n                        }\n                        _ => Err(e),\n                    };\n                    retried.map_err(|e| {\n                        crate::flow_metrics::record_error(current_url.as_str());\n                        request_error(&current_url, &e)\n                    })?\n                }\n            };\n\n            let status = resp.status();\n            crate::flow_metrics::record_response(current_url.as_str(), status.as_u16());",
     ),
 ]
 T3_CLIENT_MARKERS = ("tier3 client send ipv4",)
 
 
 # ---- 12. session snapshot/restore (CLI) ----
+T3_RUNTIME_ANCHOR = """    fn execute_classic_script(&mut self, name: &str, source: &str, fetched: bool) -> Result<(), String> {
+        self.begin_javascript_task();
+        let script_url = name.to_string();"""
+T3_RUNTIME_REPL = """    fn execute_classic_script(&mut self, name: &str, source: &str, fetched: bool) -> Result<(), String> {
+        self.begin_javascript_task();
+        let script_url = name.to_string();
+        if !name.starts_with('<') && name.len() < 2048 {
+            crate::ops::t3_register_script(
+                source,
+                name,
+                if fetched { "classic-external" } else { "classic-inline" },
+            );
+        }"""
+T3_RUNTIME_PATCHES = [("tier3 script id runtime", T3_RUNTIME_ANCHOR, T3_RUNTIME_REPL)]
+T3_RUNTIME_MARKERS = ("t3_register_script",)
+
+
 T3_CLI_COMMAND_ANCHOR = """    /// Manage named identities: a proxy, browser profile, timezone,
     /// geolocation, User-Agent, and cookie storage used together via
     /// `--identity <NAME>`.
@@ -4430,6 +4451,7 @@ def apply_tier3(src_root):
         ("crates/obscura-net/src/lib.rs", ("pub mod flow_metrics",), [("tier3 net module", T3_NET_LIB_ANCHOR, T3_NET_LIB_REPL)]),
         ("crates/obscura-net/src/wreq_client.rs", T3_WREQ_MARKERS, T3_WREQ_PATCHES),
         ("crates/obscura-net/src/client.rs", T3_CLIENT_MARKERS, T3_CLIENT_PATCHES),
+        ("crates/obscura-js/src/runtime.rs", T3_RUNTIME_MARKERS, T3_RUNTIME_PATCHES),
         ("crates/obscura-cli/src/main.rs", T3_CLI_MARKERS, T3_CLI_PATCHES),
     ]
     for relative, markers, patches in targets:
