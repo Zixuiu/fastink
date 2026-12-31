@@ -3955,8 +3955,8 @@ def apply_cdp_attribution(src_root):
       },''')
         src = _replace_once(
             src, js_path, "worker-preload-scripts",
-            "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);",
-            "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      let _preloadSources = [];\n      try { _preloadSources = JSON.parse(__obscuraCore.ops.op_frame_preload_scripts()); } catch (_) {}\n      for (const _preload of _preloadSources) {\n        try { __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, _preload); } catch (_) {}\n      }\n      const failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);")
+            "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');",
+            "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      let _preloadSources = [];\n      try { _preloadSources = JSON.parse(__obscuraCore.ops.op_frame_preload_scripts()); } catch (_) {}\n      for (const _preload of _preloadSources) {\n        try { __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, _preload); } catch (_) {}\n      }")
         with open(js_path, "w", encoding="utf-8") as fh:
             fh.write(src)
         print(f"patched CDP attribution bootstrap: {js_path}")
