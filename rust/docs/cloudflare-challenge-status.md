@@ -69,3 +69,12 @@ obscura fetch --stealth --wait 15 --timeout 30 --dump html "https://nopecha.com/
 ```
 
 临时机测试命令与抓包脚本已留在 `~/.capy/work`（`cf_run3.py`、`cdp_ws.py`），换目标时可直接复用。
+
+## 2026-12-31 补充：fetch/XHR 请求头修正 + 真实 sitekey 仍卡 VM TypeError
+
+- 重建了带全部内核补丁的 obscura（release-dist，`--features render,stealth,native-webgl`），在临时机上复现 free.pirten.com/login：
+  - **测试 sitekey**（`1x00000000000000000000AA`，captcha-test.pages.dev）在 Obscura 能一路通过并拿到 `XXXX.DUMMY.TOKEN.XXXX`，说明 Turnstile 基础链路可用。
+  - **真实 sitekey**（pirten，`0x4AAAAAAG-DJZY6T59n0qI4`）的挑战脚本（`.../turnstile/f/av0/rch/.../auto/fbE/new/flexible`）在 iframe 内抛 `TypeError`（空 message），由 CF 自己的虚拟机断言抛出（`if(!<typecheck>(<var>))throw new TypeError`，被检查的变量是 `undefined`），随后无 `/fo/` 请求，widget 停在空白。已在多种随机混淆下反复见到同一形态。
+  - 之前一轮（未带 Firefox 网络对齐的 `/opt/obscura/obscura`）是发出 `POST /fo/...` 但返回 `400 {"d":"..."}`，同样拿不到 token。
+- 发现并修掉一个引擎级请求头问题：Obscura 的脚本 `fetch()` / `XMLHttpRequest` 沿用了 wreq Firefox 配置的**顶层导航默认头**（`Accept: text/html,...`、`Sec-Fetch-Dest: document`、`Sec-Fetch-Mode: navigate`、`Sec-Fetch-Site: none`）且**不带 Referer**。用 httpbun.com 回显对比确认后，在 `kernel_patch.py` 的 `stealth_fetch_all` 里补成 fetch/XHR 语义（`Accept: */*`、`Sec-Fetch-Dest: empty`、`Sec-Fetch-Mode: cors`、`Sec-Fetch-Site: same-origin|cross-site`、`Referer` 为文档冷启动源）。修后 `/fo/` 的 400 仍然复现，TypeError 也未消失，但请求头现在与浏览器一致。
+- 仍缺：CF 的 Turnstile 真实挑战在 Obscura 里是 `undefined` 被当函数调用。已比对 Firefox 159（Camoufox）与 Obscura 的 `window`/`navigator`/`document` API 差集，并把缺失的 Firefox API（`find`/`createExpression`/`queryCommand*`/`requestStorageAccess`/`userActivation` 等）用 init script 补齐后复测，仍是同一个 TypeError，说明不是这些顶层 API 缺失。
