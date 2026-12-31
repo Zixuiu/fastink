@@ -3372,7 +3372,7 @@ DARK_SCHEME_OPS_MARKERS = ("dark: true, points: 0, scale: 1.0, orientation: None
 # ---- Engine debug hooks: WASM instance tracking + eval/Function capture ----
 # Opt-in via OBSCURA_JS_HOOKS (wasm,eval|all); WASM tracking defaults on.
 HOOKS_JS_MARKERS = ("__obscura_install_hooks",)
-HOOKS_JS_BLOCK = "\n/* ---- obscura debug hooks: WASM instance tracking + eval/Function capture ----\n * Opt-in engine instrumentation for diagnostics (OBSCURA_JS_HOOKS=wasm,eval).\n * WASM tracking is on by default; eval/Function capture is opt-in because a\n * JS-level eval wrapper turns direct eval into global-scope (indirect) eval on\n * the main thread. Worker scopes keep their bindings through a with(scope)\n * wrapper. Everything recorded stays in this realm's __obscura_hooks registry.\n */\nfunction _obscuraHookHashBytes(bytes) {\n  var h = 2166136261;\n  for (var i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 16777619); }\n  return ('00000000' + (h >>> 0).toString(16)).slice(-8);\n}\nfunction _obscuraHookHashText(text) {\n  var h = 2166136261;\n  for (var i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }\n  return ('00000000' + (h >>> 0).toString(16)).slice(-8);\n}\nfunction _obscuraHookBytesOf(source) {\n  try {\n    if (source instanceof ArrayBuffer) return new Uint8Array(source);\n    if (ArrayBuffer.isView(source)) return new Uint8Array(source.buffer, source.byteOffset, source.byteLength);\n  } catch (e) {}\n  return null;\n}\nfunction _obscuraHookStack(limit) {\n  try {\n    var lines = String(new Error().stack || '').split('\\n');\n    if (lines.length > limit) lines.length = limit;\n    return lines.join('\\n');\n  } catch (e) { return ''; }\n}\nfunction _obscuraHookConfig() {\n  var out = { wasm: true, eval: false };\n  var raw = globalThis.__obscura_hooks_config;\n  if (typeof raw === 'string' && raw.trim()) {\n    var toks = raw.toLowerCase().split(/[\\s,;]+/);\n    if (toks.length) { out.wasm = false; out.eval = false; }\n    for (var i = 0; i < toks.length; i++) {\n      var t = toks[i];\n      if (t === 'wasm' || t === 'webassembly') out.wasm = true;\n      else if (t === 'eval' || t === 'function' || t === 'js') out.eval = true;\n      else if (t === 'all' || t === 'full' || t === '1' || t === 'on') { out.wasm = true; out.eval = true; }\n      else if (t === 'off' || t === 'none' || t === '0') { out.wasm = false; out.eval = false; }\n    }\n  }\n  return out;\n}\nvar _obscuraHookOrigEval = globalThis.eval;\nvar _obscuraHookOrigFunction = globalThis.Function;\nvar _obscuraHookWorkerEvalDirect = _obscuraHookOrigFunction('scope', 'source', 'with (scope) { return eval(source); }');\n\nglobalThis.__obscura_hooks = (function _obscuraHookRegistry() {\n  var h = globalThis.__obscura_hooks;\n  if (h && h.__obscuraRegistry) return h;\n  h = {\n    __obscuraRegistry: true,\n    version: 1,\n    config: { wasm: false, eval: false, wasmInstalled: false, evalInstalled: false },\n    limits: { maxWasmEvents: 128, maxWasmInstances: 128, maxEvalEntries: 64, maxSource: 4 * 1024 * 1024, stackLines: 16 },\n    wasm: { events: [], instances: [], modules: [], count: 0 },\n    evals: { entries: [], count: 0 },\n    _ctx: { worker: false, onmessage: false, workerUrl: null, realm: 0 },\n  };\n  h._trim = function (arr, max) { if (arr.length > max) arr.splice(0, arr.length - max); };\n  h._context = function () {\n    var ctx = h._ctx || {};\n    var realm = 0;\n    try { realm = globalThis.__obscura_frameId >>> 0; } catch (e) {}\n    return { worker: !!ctx.worker, onmessage: !!ctx.onmessage, workerUrl: ctx.workerUrl || null, realm: realm };\n  };\n  h.recordEval = function (kind, source, extra) {\n    if (!h.config.eval) return;\n    if (typeof source !== 'string') return;\n    var limit = h.limits.maxSource;\n    var entry = {\n      id: ++h.evals.count,\n      kind: kind,\n      length: source.length,\n      hash: _obscuraHookHashText(source),\n      at: Date.now(),\n      context: h._context(),\n    };\n    if (extra) for (var k in extra) entry[k] = extra[k];\n    if (source.length > limit) { entry.source = source.slice(0, limit); entry.truncated = true; }\n    else entry.source = source;\n    entry.stack = _obscuraHookStack(h.limits.stackLines);\n    h.evals.entries.push(entry);\n    h._trim(h.evals.entries, h.limits.maxEvalEntries);\n  };\n  h._recordModule = function (module, source, kind) {\n    var bytes = _obscuraHookBytesOf(source);\n    var meta = {\n      id: h.wasm.modules.length + 1,\n      kind: kind,\n      at: Date.now(),\n      bytes: bytes ? bytes.length : null,\n      hash: bytes ? _obscuraHookHashBytes(bytes) : null,\n      context: h._context(),\n      stack: _obscuraHookStack(h.limits.stackLines),\n      module: module,\n    };\n    h.wasm.modules.push(meta);\n    h._trim(h.wasm.modules, h.limits.maxWasmEvents);\n    try { if (module && typeof module === 'object') h._moduleMeta.set(module, meta); } catch (e) {}\n    return meta;\n  };\n  try { h._moduleMeta = new WeakMap(); } catch (e) { h._moduleMeta = null; }\n  h.recordWasmEvent = function (kind, source) {\n    var bytes = _obscuraHookBytesOf(source);\n    var meta = {\n      id: ++h.wasm.count,\n      kind: kind,\n      at: Date.now(),\n      bytes: bytes ? bytes.length : null,\n      hash: bytes ? _obscuraHookHashBytes(bytes) : null,\n      context: h._context(),\n      stack: _obscuraHookStack(h.limits.stackLines),\n    };\n    h.wasm.events.push(meta);\n    h._trim(h.wasm.events, h.limits.maxWasmEvents);\n    return meta;\n  };\n  h.recordInstance = function (instance, meta) {\n    if (!h.config.wasm) return;\n    var memories = [];\n    var exportsSeen = [];\n    try {\n      var exps = instance && instance.exports;\n      if (exps) {\n        for (var k in exps) {\n          exportsSeen.push(k);\n          var v = exps[k];\n          if (v && typeof v === 'object' && typeof v.grow === 'function' && v.buffer instanceof ArrayBuffer) {\n            memories.push({ exportName: k, memory: v, byteLength: v.buffer.byteLength });\n          }\n        }\n      }\n    } catch (e) {}\n    meta.memories = memories;\n    meta.exportNames = exportsSeen;\n    meta.memoryCount = memories.length;\n    meta.totalBytes = memories.reduce(function (n, m) { return n + m.byteLength; }, 0);\n    meta.instance = instance;\n    h.wasm.instances.push(meta);\n    h._trim(h.wasm.instances, h.limits.maxWasmInstances);\n    return meta;\n  };\n  h.dump = function (opts) {\n    opts = opts || {};\n    var withSource = opts.sources !== false;\n    return {\n      version: h.version,\n      config: { wasm: h.config.wasm, eval: h.config.eval },\n      wasm: {\n        count: h.wasm.count,\n        events: h.wasm.events.map(function (e) {\n          return { id: e.id, kind: e.kind, at: e.at, bytes: e.bytes, hash: e.hash, context: e.context, stack: e.stack };\n        }),\n        modules: h.wasm.modules.map(function (m) {\n          return { id: m.id, kind: m.kind, at: m.at, bytes: m.bytes, hash: m.hash, context: m.context, stack: m.stack };\n        }),\n        instances: h.wasm.instances.map(function (i, idx) {\n          return {\n            index: idx, id: i.id, kind: i.kind, at: i.at, bytes: i.bytes, hash: i.hash, context: i.context,\n            stack: i.stack, exportNames: i.exportNames, memoryCount: i.memoryCount, totalBytes: i.totalBytes,\n            memories: (i.memories || []).map(function (m) {\n              return { exportName: m.exportName, byteLength: m.byteLength };\n            }),\n          };\n        }),\n      },\n      evals: {\n        count: h.evals.count,\n        entries: h.evals.entries.map(function (e) {\n          var row = { id: e.id, kind: e.kind, length: e.length, hash: e.hash, at: e.at, context: e.context, stack: e.stack };\n          if (e.params) row.params = e.params;\n          if (e.truncated) row.truncated = true;\n          if (withSource) row.source = e.source;\n          return row;\n        }),\n      },\n    };\n  };\n  h.clear = function () {\n    h.wasm.events.length = 0; h.wasm.instances.length = 0; h.wasm.modules.length = 0; h.wasm.count = 0;\n    h.evals.entries.length = 0; h.evals.count = 0;\n  };\n  h.enable = function (which) {\n    if (which === 'wasm' || which === 'all') h.config.wasm = true;\n    if (which === 'eval' || which === 'all') h.config.eval = true;\n    if (which === 'eval' || which === 'all') _obscuraHookInstallEval(h);\n  };\n  h.disable = function (which) {\n    if (which === 'wasm' || which === 'all') h.config.wasm = false;\n    if (which === 'eval' || which === 'all') h.config.eval = false;\n  };\n  return h;\n})();\n\nfunction _obscuraHookInstallWasm(h) {\n  if (globalThis.__obscura_hooks_wasm_installed) return;\n  var W = globalThis.WebAssembly;\n  if (!W) return;\n  try { Object.defineProperty(globalThis, '__obscura_hooks_wasm_installed', { value: true, writable: true, configurable: true, enumerable: false }); } catch (e) {}\n  var origInstantiate = W.instantiate;\n  var origInstantiateStreaming = W.instantiateStreaming;\n  var origCompile = W.compile;\n  var origCompileStreaming = W.compileStreaming;\n  var origModule = W.Module;\n  var origInstance = W.Instance;\n  var streamingDepth = 0;\n  function baseMeta(kind, source, stack) {\n    var bytes = _obscuraHookBytesOf(source);\n    var meta = {\n      id: ++h.wasm.count,\n      kind: kind,\n      at: Date.now(),\n      bytes: bytes ? bytes.length : null,\n      hash: bytes ? _obscuraHookHashBytes(bytes) : null,\n      context: h._context(),\n      stack: stack || _obscuraHookStack(h.limits.stackLines),\n    };\n    return meta;\n  }\n  function recordResult(result, meta) {\n    try {\n      var instance = result && result.instance ? result.instance : (result && result.exports ? result : null);\n      var module = result && result.module ? result.module : null;\n      if (module && h._moduleMeta && h._moduleMeta.has(module)) {\n        var mm = h._moduleMeta.get(module);\n        meta.moduleHash = mm.hash;\n        meta.moduleBytes = mm.bytes;\n        meta.moduleKind = mm.kind;\n      }\n      if (instance) h.recordInstance(instance, meta);\n      else if (meta.kind === 'compile') {\n        if (!h._moduleMeta || !h._moduleMeta.has(result)) {\n          var m = h._recordModule(result, null, 'compile');\n          meta.moduleHash = m.hash;\n        }\n      }\n      h.wasm.events.push(meta);\n      h._trim(h.wasm.events, h.limits.maxWasmEvents);\n    } catch (e) {}\n    return result;\n  }\n  if (typeof origInstantiate === 'function') {\n    var instantiate = function instantiate(source, imports) {\n      if (!h.config.wasm) return origInstantiate.apply(W, arguments);\n      var kind = streamingDepth > 0 ? 'instantiateStreaming' : 'instantiate';\n      var meta = baseMeta(kind, source);\n      var p = origInstantiate.apply(W, arguments);\n      if (p && typeof p.then === 'function') {\n        return p.then(function (res) { return recordResult(res, meta); });\n      }\n      return recordResult(p, meta);\n    };\n    _markNative(instantiate);\n    W.instantiate = instantiate;\n  }\n  if (typeof origInstantiateStreaming === 'function') {\n    var instantiateStreaming = function instantiateStreaming(source, imports) {\n      if (!h.config.wasm) return origInstantiateStreaming.apply(W, arguments);\n      var meta = baseMeta('instantiateStreaming', null);\n      streamingDepth++;\n      var p;\n      try { p = origInstantiateStreaming.apply(W, arguments); }\n      finally { streamingDepth--; }\n      if (p && typeof p.then === 'function') {\n        return p.then(function (res) { return recordResult(res, meta); });\n      }\n      return recordResult(p, meta);\n    };\n    _markNative(instantiateStreaming);\n    if (origInstantiateStreaming.__obscuraFallback) instantiateStreaming.__obscuraFallback = true;\n    W.instantiateStreaming = instantiateStreaming;\n  }\n  if (typeof origCompile === 'function') {\n    var compile = function compile(source) {\n      if (!h.config.wasm) return origCompile.apply(W, arguments);\n      var meta = baseMeta('compile', source);\n      var p = origCompile.apply(W, arguments);\n      if (p && typeof p.then === 'function') {\n        return p.then(function (mod) {\n          try { h._recordModule(mod, source, 'compile'); } catch (e) {}\n          h.wasm.events.push(meta);\n          h._trim(h.wasm.events, h.limits.maxWasmEvents);\n          return mod;\n        });\n      }\n      return p;\n    };\n    _markNative(compile);\n    W.compile = compile;\n  }\n  if (typeof origCompileStreaming === 'function') {\n    var compileStreaming = function compileStreaming(source) {\n      if (!h.config.wasm) return origCompileStreaming.apply(W, arguments);\n      var meta = baseMeta('compileStreaming', null);\n      var p = origCompileStreaming.apply(W, arguments);\n      if (p && typeof p.then === 'function') {\n        return p.then(function (mod) {\n          try { h._recordModule(mod, null, 'compileStreaming'); } catch (e) {}\n          h.wasm.events.push(meta);\n          h._trim(h.wasm.events, h.limits.maxWasmEvents);\n          return mod;\n        });\n      }\n      return p;\n    };\n    _markNative(compileStreaming);\n    if (origCompileStreaming.__obscuraFallback) compileStreaming.__obscuraFallback = true;\n    W.compileStreaming = compileStreaming;\n  }\n  if (typeof origModule === 'function') {\n    try {\n      W.Module = new Proxy(origModule, {\n        construct: function (target, args, newTarget) {\n          var mod = Reflect.construct(target, args, newTarget);\n          if (h.config.wasm) {\n            try { h._recordModule(mod, args[0], 'Module'); } catch (e) {}\n          }\n          return mod;\n        },\n      });\n    } catch (e) {}\n  }\n  if (typeof origInstance === 'function') {\n    try {\n      W.Instance = new Proxy(origInstance, {\n        construct: function (target, args, newTarget) {\n          var inst = Reflect.construct(target, args, newTarget);\n          if (h.config.wasm) {\n            try {\n              var meta = baseMeta('Instance', null);\n              var mod = args[0];\n              if (mod && h._moduleMeta && h._moduleMeta.has(mod)) {\n                var mm = h._moduleMeta.get(mod);\n                meta.moduleHash = mm.hash; meta.moduleBytes = mm.bytes; meta.moduleKind = mm.kind;\n              }\n              h.recordInstance(inst, meta);\n              h.wasm.events.push(meta);\n              h._trim(h.wasm.events, h.limits.maxWasmEvents);\n            } catch (e) {}\n          }\n          return inst;\n        },\n      });\n    } catch (e) {}\n  }\n}\n\nfunction _obscuraHookInstallEval(h) {\n  if (globalThis.__obscura_hooks_eval_installed) return;\n  try { Object.defineProperty(globalThis, '__obscura_hooks_eval_installed', { value: true, writable: true, configurable: true, enumerable: false }); } catch (e) {}\n  var origEval = _obscuraHookOrigEval;\n  var origFunction = _obscuraHookOrigFunction;\n  var evalWrapper = {\n    eval(source) {\n      if (typeof source === 'string' && h.config.eval) h.recordEval('eval', source);\n      return origEval(source);\n    },\n  }.eval;\n  _markNative(evalWrapper);\n  try { globalThis.eval = evalWrapper; } catch (e) {}\n  try {\n    var functionWrapper = new Proxy(origFunction, {\n      apply: function (target, thisArg, args) {\n        if (h.config.eval) {\n          var body = args.length ? String(args[args.length - 1]) : '';\n          var params = args.length > 1 ? args.slice(0, -1).map(String) : [];\n          h.recordEval('function', body, { params: params });\n        }\n        return Reflect.apply(target, thisArg, args);\n      },\n      construct: function (target, args, newTarget) {\n        if (h.config.eval) {\n          var body = args.length ? String(args[args.length - 1]) : '';\n          var params = args.length > 1 ? args.slice(0, -1).map(String) : [];\n          h.recordEval('function', body, { params: params });\n        }\n        return Reflect.construct(target, args, newTarget);\n      },\n    });\n    globalThis.Function = functionWrapper;\n  } catch (e) {}\n}\n\nfunction _obscuraHooksAttachWorker(scope) {\n  var h = globalThis.__obscura_hooks;\n  if (!h || !h.config || !globalThis.__obscura_hooks_eval_installed || !h.config.eval) return;\n  if (!scope || scope.__obscura_eval_hooked) return;\n  try {\n    var evalScope = Object.create(scope);\n    Object.defineProperty(evalScope, 'eval', { value: _obscuraHookOrigEval, configurable: true, writable: true });\n    var wrapper = {\n      eval(source) {\n        if (typeof source !== 'string') return source;\n        h.recordEval('worker-eval', source);\n        return _obscuraHookWorkerEvalDirect.call(scope, evalScope, source);\n      },\n    }.eval;\n    _markNative(wrapper);\n    Object.defineProperty(scope, 'eval', { value: wrapper, writable: true, configurable: true, enumerable: false });\n    Object.defineProperty(scope, '__obscura_eval_hooked', { value: true, writable: false, configurable: false, enumerable: false });\n  } catch (e) {}\n}\n\nfunction _obscuraHooksEnterWorker(scope) {\n  var h = globalThis.__obscura_hooks;\n  if (!h) return null;\n  var prev = h._ctx;\n  var url = null;\n  try { url = scope && scope.location ? scope.location.href : null; } catch (e) {}\n  h._ctx = { worker: true, onmessage: true, workerUrl: url, realm: prev && prev.realm ? prev.realm : 0 };\n  return prev;\n}\nfunction _obscuraHooksLeaveWorker(prev) {\n  var h = globalThis.__obscura_hooks;\n  if (!h) return;\n  h._ctx = prev || { worker: false, onmessage: false, workerUrl: null, realm: 0 };\n}\n\nglobalThis.__obscura_install_hooks = function _obscuraInstallHooks(force) {\n  var h = globalThis.__obscura_hooks;\n  if (globalThis.__obscura_hooks_installed && !force) return h;\n  var cfg = _obscuraHookConfig();\n  h.config.wasm = cfg.wasm;\n  h.config.eval = cfg.eval;\n  if (cfg.wasm) _obscuraHookInstallWasm(h);\n  if (cfg.eval) _obscuraHookInstallEval(h);\n  try { Object.defineProperty(globalThis, '__obscura_hooks_installed', { value: true, writable: true, configurable: true, enumerable: false }); } catch (e) {}\n  return h;\n};\n"
+HOOKS_JS_BLOCK = "\n/* ---- obscura debug hooks: WASM instance tracking + eval/Function capture ----\n * Opt-in engine instrumentation for diagnostics (OBSCURA_JS_HOOKS=wasm,eval).\n * WASM tracking is on by default; eval/Function capture is opt-in because a\n * JS-level eval wrapper turns direct eval into global-scope (indirect) eval on\n * the main thread. Worker scopes keep their bindings through a with(scope)\n * wrapper. Everything recorded stays in this realm's __obscura_hooks registry.\n */\nfunction _obscuraHookHashBytes(bytes) {\n  var h = 2166136261;\n  for (var i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 16777619); }\n  return ('00000000' + (h >>> 0).toString(16)).slice(-8);\n}\nfunction _obscuraHookHashText(text) {\n  var h = 2166136261;\n  for (var i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }\n  return ('00000000' + (h >>> 0).toString(16)).slice(-8);\n}\nfunction _obscuraHookBytesOf(source) {\n  try {\n    if (source instanceof ArrayBuffer) return new Uint8Array(source);\n    if (ArrayBuffer.isView(source)) return new Uint8Array(source.buffer, source.byteOffset, source.byteLength);\n  } catch (e) {}\n  return null;\n}\nfunction _obscuraHookStack(limit) {\n  try {\n    var lines = String(new Error().stack || '').split('\\n');\n    if (lines.length > limit) lines.length = limit;\n    return lines.join('\\n');\n  } catch (e) { return ''; }\n}\nfunction _obscuraHookConfig() {\n  var out = { wasm: true, eval: false };\n  var raw = globalThis.__obscura_hooks_config;\n  if (typeof raw === 'string' && raw.trim()) {\n    var toks = raw.toLowerCase().split(/[\\s,;]+/);\n    if (toks.length) { out.wasm = false; out.eval = false; }\n    for (var i = 0; i < toks.length; i++) {\n      var t = toks[i];\n      if (t === 'wasm' || t === 'webassembly') out.wasm = true;\n      else if (t === 'eval' || t === 'function' || t === 'js') out.eval = true;\n      else if (t === 'all' || t === 'full' || t === '1' || t === 'on') { out.wasm = true; out.eval = true; }\n      else if (t === 'off' || t === 'none' || t === '0') { out.wasm = false; out.eval = false; }\n    }\n  }\n  return out;\n}\nvar _obscuraHookOrigEval = globalThis.eval;\nvar _obscuraHookOrigFunction = globalThis.Function;\nvar _obscuraHookWorkerEvalDirect = _obscuraHookOrigFunction('scope', 'source', 'with (scope) { return eval(source); }');\n\nglobalThis.__obscura_hooks = (function _obscuraHookRegistry() {\n  var h = globalThis.__obscura_hooks;\n  if (h && h.__obscuraRegistry) return h;\n  h = {\n    __obscuraRegistry: true,\n    version: 1,\n    config: { wasm: false, eval: false, wasmInstalled: false, evalInstalled: false },\n    limits: { maxWasmEvents: 128, maxWasmInstances: 128, maxEvalEntries: 64, maxSource: 4 * 1024 * 1024, stackLines: 16 },\n    wasm: { events: [], instances: [], modules: [], count: 0 },\n    evals: { entries: [], count: 0 },\n    _ctx: { worker: false, onmessage: false, workerUrl: null, realm: 0 },\n  };\n  h._trim = function (arr, max) { if (arr.length > max) arr.splice(0, arr.length - max); };\n  h._context = function () {\n    var ctx = h._ctx || {};\n    var realm = 0;\n    try { realm = globalThis.__obscura_frameId >>> 0; } catch (e) {}\n    return { worker: !!ctx.worker, onmessage: !!ctx.onmessage, workerUrl: ctx.workerUrl || null, realm: realm };\n  };\n  h.recordEval = function (kind, source, extra) {\n    if (!h.config.eval) return;\n    if (typeof source !== 'string') return;\n    var limit = h.limits.maxSource;\n    var entry = {\n      id: ++h.evals.count,\n      kind: kind,\n      length: source.length,\n      hash: _obscuraHookHashText(source),\n      at: Date.now(),\n      context: h._context(),\n    };\n    if (extra) for (var k in extra) entry[k] = extra[k];\n    if (source.length > limit) { entry.source = source.slice(0, limit); entry.truncated = true; }\n    else entry.source = source;\n    entry.stack = _obscuraHookStack(h.limits.stackLines);\n    h.evals.entries.push(entry);\n    h._trim(h.evals.entries, h.limits.maxEvalEntries);\n  };\n  h._recordModule = function (module, source, kind) {\n    var bytes = _obscuraHookBytesOf(source);\n    var meta = {\n      id: h.wasm.modules.length + 1,\n      kind: kind,\n      at: Date.now(),\n      bytes: bytes ? bytes.length : null,\n      hash: bytes ? _obscuraHookHashBytes(bytes) : null,\n      context: h._context(),\n      stack: _obscuraHookStack(h.limits.stackLines),\n      module: module,\n    };\n    h.wasm.modules.push(meta);\n    h._trim(h.wasm.modules, h.limits.maxWasmEvents);\n    try { if (module && typeof module === 'object') h._moduleMeta.set(module, meta); } catch (e) {}\n    return meta;\n  };\n  try { h._moduleMeta = new WeakMap(); } catch (e) { h._moduleMeta = null; }\n  h.recordWasmEvent = function (kind, source) {\n    var bytes = _obscuraHookBytesOf(source);\n    var meta = {\n      id: ++h.wasm.count,\n      kind: kind,\n      at: Date.now(),\n      bytes: bytes ? bytes.length : null,\n      hash: bytes ? _obscuraHookHashBytes(bytes) : null,\n      context: h._context(),\n      stack: _obscuraHookStack(h.limits.stackLines),\n    };\n    h.wasm.events.push(meta);\n    h._trim(h.wasm.events, h.limits.maxWasmEvents);\n    return meta;\n  };\n  h.recordInstance = function (instance, meta) {\n    if (!h.config.wasm) return;\n    var memories = [];\n    var exportsSeen = [];\n    try {\n      var exps = instance && instance.exports;\n      if (exps) {\n        for (var k in exps) {\n          exportsSeen.push(k);\n          var v = exps[k];\n          if (v && typeof v === 'object' && typeof v.grow === 'function' && v.buffer instanceof ArrayBuffer) {\n            memories.push({ exportName: k, memory: v, byteLength: v.buffer.byteLength });\n          }\n        }\n      }\n    } catch (e) {}\n    meta.memories = memories;\n    meta.exportNames = exportsSeen;\n    meta.memoryCount = memories.length;\n    meta.totalBytes = memories.reduce(function (n, m) { return n + m.byteLength; }, 0);\n    meta.instance = instance;\n    h.wasm.instances.push(meta);\n    h._trim(h.wasm.instances, h.limits.maxWasmInstances);\n    return meta;\n  };\n  h.dump = function (opts) {\n    opts = opts || {};\n    var withSource = opts.sources !== false;\n    return {\n      version: h.version,\n      config: { wasm: h.config.wasm, eval: h.config.eval },\n      wasm: {\n        count: h.wasm.count,\n        events: h.wasm.events.map(function (e) {\n          return { id: e.id, kind: e.kind, at: e.at, bytes: e.bytes, hash: e.hash, context: e.context, stack: e.stack };\n        }),\n        modules: h.wasm.modules.map(function (m) {\n          return { id: m.id, kind: m.kind, at: m.at, bytes: m.bytes, hash: m.hash, context: m.context, stack: m.stack };\n        }),\n        instances: h.wasm.instances.map(function (i, idx) {\n          return {\n            index: idx, id: i.id, kind: i.kind, at: i.at, bytes: i.bytes, hash: i.hash, context: i.context,\n            stack: i.stack, exportNames: i.exportNames, memoryCount: i.memoryCount, totalBytes: i.totalBytes,\n            memories: (i.memories || []).map(function (m) {\n              return { exportName: m.exportName, byteLength: m.byteLength };\n            }),\n          };\n        }),\n      },\n      evals: {\n        count: h.evals.count,\n        entries: h.evals.entries.map(function (e) {\n          var row = { id: e.id, kind: e.kind, length: e.length, hash: e.hash, at: e.at, context: e.context, stack: e.stack };\n          if (e.params) row.params = e.params;\n          if (e.truncated) row.truncated = true;\n          if (withSource) row.source = e.source;\n          return row;\n        }),\n      },\n    };\n  };\n  h.clear = function () {\n    h.wasm.events.length = 0; h.wasm.instances.length = 0; h.wasm.modules.length = 0; h.wasm.count = 0;\n    h.evals.entries.length = 0; h.evals.count = 0;\n  };\n  h.enable = function (which) {\n    if (which === 'wasm' || which === 'all') h.config.wasm = true;\n    if (which === 'eval' || which === 'all') h.config.eval = true;\n    if (which === 'eval' || which === 'all') _obscuraHookInstallEval(h);\n  };\n  h.disable = function (which) {\n    if (which === 'wasm' || which === 'all') h.config.wasm = false;\n    if (which === 'eval' || which === 'all') h.config.eval = false;\n  };\n  return h;\n})();\n\nfunction _obscuraHookInstallWasm(h) {\n  if (globalThis.__obscura_hooks_wasm_installed) return;\n  var W = globalThis.WebAssembly;\n  if (!W) return;\n  try { Object.defineProperty(globalThis, '__obscura_hooks_wasm_installed', { value: true, writable: true, configurable: true, enumerable: false }); } catch (e) {}\n  var origInstantiate = W.instantiate;\n  var origInstantiateStreaming = W.instantiateStreaming;\n  var origCompile = W.compile;\n  var origCompileStreaming = W.compileStreaming;\n  var origModule = W.Module;\n  var origInstance = W.Instance;\n  var streamingDepth = 0;\n  function baseMeta(kind, source, stack) {\n    var bytes = _obscuraHookBytesOf(source);\n    var meta = {\n      id: ++h.wasm.count,\n      kind: kind,\n      at: Date.now(),\n      bytes: bytes ? bytes.length : null,\n      hash: bytes ? _obscuraHookHashBytes(bytes) : null,\n      context: h._context(),\n      stack: stack || _obscuraHookStack(h.limits.stackLines),\n    };\n    return meta;\n  }\n  function recordResult(result, meta) {\n    try {\n      var instance = result && result.instance ? result.instance : (result && result.exports ? result : null);\n      var module = result && result.module ? result.module : null;\n      if (module && h._moduleMeta && h._moduleMeta.has(module)) {\n        var mm = h._moduleMeta.get(module);\n        meta.moduleHash = mm.hash;\n        meta.moduleBytes = mm.bytes;\n        meta.moduleKind = mm.kind;\n      }\n      if (instance) h.recordInstance(instance, meta);\n      else if (meta.kind === 'compile') {\n        if (!h._moduleMeta || !h._moduleMeta.has(result)) {\n          var m = h._recordModule(result, null, 'compile');\n          meta.moduleHash = m.hash;\n        }\n      }\n      h.wasm.events.push(meta);\n      h._trim(h.wasm.events, h.limits.maxWasmEvents);\n    } catch (e) {}\n    return result;\n  }\n  if (typeof origInstantiate === 'function') {\n    var instantiate = function instantiate(source, imports) {\n      if (!h.config.wasm) return origInstantiate.apply(W, arguments);\n      var kind = streamingDepth > 0 ? 'instantiateStreaming' : 'instantiate';\n      var meta = baseMeta(kind, source);\n      var p = origInstantiate.apply(W, arguments);\n      if (p && typeof p.then === 'function') {\n        return p.then(function (res) { return recordResult(res, meta); });\n      }\n      return recordResult(p, meta);\n    };\n    _markNative(instantiate);\n    W.instantiate = instantiate;\n  }\n  if (typeof origInstantiateStreaming === 'function') {\n    var instantiateStreaming = function instantiateStreaming(source, imports) {\n      if (!h.config.wasm) return origInstantiateStreaming.apply(W, arguments);\n      var meta = baseMeta('instantiateStreaming', null);\n      streamingDepth++;\n      var p;\n      try { p = origInstantiateStreaming.apply(W, arguments); }\n      finally { streamingDepth--; }\n      if (p && typeof p.then === 'function') {\n        return p.then(function (res) { return recordResult(res, meta); });\n      }\n      return recordResult(p, meta);\n    };\n    _markNative(instantiateStreaming);\n    if (origInstantiateStreaming.__obscuraFallback) instantiateStreaming.__obscuraFallback = true;\n    W.instantiateStreaming = instantiateStreaming;\n  }\n  if (typeof origCompile === 'function') {\n    var compile = function compile(source) {\n      if (!h.config.wasm) return origCompile.apply(W, arguments);\n      var meta = baseMeta('compile', source);\n      var p = origCompile.apply(W, arguments);\n      if (p && typeof p.then === 'function') {\n        return p.then(function (mod) {\n          try { h._recordModule(mod, source, 'compile'); } catch (e) {}\n          h.wasm.events.push(meta);\n          h._trim(h.wasm.events, h.limits.maxWasmEvents);\n          return mod;\n        });\n      }\n      return p;\n    };\n    _markNative(compile);\n    W.compile = compile;\n  }\n  if (typeof origCompileStreaming === 'function') {\n    var compileStreaming = function compileStreaming(source) {\n      if (!h.config.wasm) return origCompileStreaming.apply(W, arguments);\n      var meta = baseMeta('compileStreaming', null);\n      var p = origCompileStreaming.apply(W, arguments);\n      if (p && typeof p.then === 'function') {\n        return p.then(function (mod) {\n          try { h._recordModule(mod, null, 'compileStreaming'); } catch (e) {}\n          h.wasm.events.push(meta);\n          h._trim(h.wasm.events, h.limits.maxWasmEvents);\n          return mod;\n        });\n      }\n      return p;\n    };\n    _markNative(compileStreaming);\n    if (origCompileStreaming.__obscuraFallback) compileStreaming.__obscuraFallback = true;\n    W.compileStreaming = compileStreaming;\n  }\n  if (typeof origModule === 'function') {\n    try {\n      W.Module = new Proxy(origModule, {\n        construct: function (target, args, newTarget) {\n          var mod = Reflect.construct(target, args, newTarget);\n          if (h.config.wasm) {\n            try { h._recordModule(mod, args[0], 'Module'); } catch (e) {}\n          }\n          return mod;\n        },\n      });\n    } catch (e) {}\n  }\n  if (typeof origInstance === 'function') {\n    try {\n      W.Instance = new Proxy(origInstance, {\n        construct: function (target, args, newTarget) {\n          var inst = Reflect.construct(target, args, newTarget);\n          if (h.config.wasm) {\n            try {\n              var meta = baseMeta('Instance', null);\n              var mod = args[0];\n              if (mod && h._moduleMeta && h._moduleMeta.has(mod)) {\n                var mm = h._moduleMeta.get(mod);\n                meta.moduleHash = mm.hash; meta.moduleBytes = mm.bytes; meta.moduleKind = mm.kind;\n              }\n              h.recordInstance(inst, meta);\n              h.wasm.events.push(meta);\n              h._trim(h.wasm.events, h.limits.maxWasmEvents);\n            } catch (e) {}\n          }\n          return inst;\n        },\n      });\n    } catch (e) {}\n  }\n}\n\nfunction _obscuraHookInstallEval(h) {\n  if (globalThis.__obscura_hooks_eval_installed) return;\n  try { Object.defineProperty(globalThis, '__obscura_hooks_eval_installed', { value: true, writable: true, configurable: true, enumerable: false }); } catch (e) {}\n  var origEval = _obscuraHookOrigEval;\n  var origFunction = _obscuraHookOrigFunction;\n  var evalWrapper = {\n    eval(source) {\n      if (typeof source === 'string' && h.config.eval) h.recordEval('eval', source);\n      return origEval(source);\n    },\n  }.eval;\n  _markNative(evalWrapper);\n  try { globalThis.eval = evalWrapper; } catch (e) {}\n  try {\n    var functionWrapper = new Proxy(origFunction, {\n      apply: function (target, thisArg, args) {\n        if (h.config.eval) {\n          var body = args.length ? String(args[args.length - 1]) : '';\n          var params = args.length > 1 ? args.slice(0, -1).map(String) : [];\n          h.recordEval('function', body, { params: params });\n        }\n        return Reflect.apply(target, thisArg, args);\n      },\n      construct: function (target, args, newTarget) {\n        if (h.config.eval) {\n          var body = args.length ? String(args[args.length - 1]) : '';\n          var params = args.length > 1 ? args.slice(0, -1).map(String) : [];\n          h.recordEval('function', body, { params: params });\n        }\n        return Reflect.construct(target, args, newTarget);\n      },\n    });\n    globalThis.Function = functionWrapper;\n  } catch (e) {}\n}\n\nfunction _obscuraHooksAttachWorker(scope) {\n  var h = globalThis.__obscura_hooks;\n  if (!h || !h.config || !globalThis.__obscura_hooks_eval_installed || !h.config.eval) return;\n  if (!scope || scope.__obscura_eval_hooked) return;\n  try {\n    Object.defineProperty(scope, 'eval', { value: _obscuraHookOrigEval, writable: true, configurable: true, enumerable: false });\n    Object.defineProperty(scope, '__obscura_eval_hooked', { value: true, writable: false, configurable: false, enumerable: false });\n  } catch (e) {}\n}\n\nfunction _obscuraHooksEnterWorker(scope) {\n  var h = globalThis.__obscura_hooks;\n  if (!h) return null;\n  var prev = h._ctx;\n  var url = null;\n  try { url = scope && scope.location ? scope.location.href : null; } catch (e) {}\n  h._ctx = { worker: true, onmessage: true, workerUrl: url, realm: prev && prev.realm ? prev.realm : 0 };\n  return prev;\n}\nfunction _obscuraHooksLeaveWorker(prev) {\n  var h = globalThis.__obscura_hooks;\n  if (!h) return;\n  h._ctx = prev || { worker: false, onmessage: false, workerUrl: null, realm: 0 };\n}\n\nglobalThis.__obscura_install_hooks = function _obscuraInstallHooks(force) {\n  var h = globalThis.__obscura_hooks;\n  if (globalThis.__obscura_hooks_installed && !force) return h;\n  var cfg = _obscuraHookConfig();\n  h.config.wasm = cfg.wasm;\n  h.config.eval = cfg.eval;\n  if (cfg.wasm) _obscuraHookInstallWasm(h);\n  if (cfg.eval) _obscuraHookInstallEval(h);\n  try { Object.defineProperty(globalThis, '__obscura_hooks_installed', { value: true, writable: true, configurable: true, enumerable: false }); } catch (e) {}\n  return h;\n};\n"
 HOOKS_JS_PATCHES = [
     (
         "prehide hook globals",
@@ -3407,6 +3407,11 @@ HOOKS_JS_PATCHES = [
         "      failure = __obscuraCore.ops.op_worker_invoke(scope, listener, event);\n"
         "    } finally { if (typeof _obscuraHooksLeaveWorker === 'function') _obscuraHooksLeaveWorker(_hookCtx); }\n"
         "    if (failure) this.#reportError(scope, failure[0], failure[1], failure[2]);",
+    ),
+    (
+        "worker eval source record",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const _hookCtx",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { if (__obscura_hooks && __obscura_hooks.config && __obscura_hooks.config.eval) __obscura_hooks.recordEval('worker-eval', String(source)); } catch (_he) {}\n      const _hookCtx",
     ),
     (
         "worker bootstrap context",
@@ -3766,6 +3771,803 @@ NET_REPLACE_ALL = {
 }
 
 
+# ---- Engine hardening tier 3 (checklist 11-16) ------------------------------
+# 11. flow reach metrics: key-request arrival/success counters in the network
+#     layer (finally + JS API __obscuraFlowMetrics()).
+# 12. session snapshot/restore: `obscura session export/import` over cookies,
+#     localStorage and profile.json (profile migrations for seed/timezone/UA).
+# 13. automation trace coverage checklist: __obscuraCoverage() in-page checks.
+# 15. stable script ids for inline/iframe/worker scripts: content hash + first
+#     seen order via __obscuraScripts().
+# 16. IPv6 unreachable -> mark host + retry resolved over IPv4.
+
+T3_JS = r"""
+/* ---- engine hardening tier 3: flow metrics, coverage, script ids ---- */
+(function _obscuraTier3() {
+  function _t3Def(name, fn) {
+    try { Object.defineProperty(globalThis, name, { value: fn, writable: false, enumerable: false, configurable: true }); } catch (e) {}
+  }
+  _t3Def('__obscuraFlowMetrics', function __obscuraFlowMetrics() {
+    var out;
+    try { out = JSON.parse(__obscuraCore.ops.op_t3_flow_metrics('snapshot')); }
+    catch (e) { return { error: String(e) }; }
+    try {
+      var pattern = out.tokenPattern || 'cf-turnstile-response';
+      var seen = !!out.tokenRequests;
+      if (!seen && typeof document !== 'undefined' && document.getElementsByTagName) {
+        var tags = ['input', 'textarea'];
+        for (var t = 0; t < tags.length && !seen; t++) {
+          var els = document.getElementsByTagName(tags[t]);
+          for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (!el || !el.getAttribute) continue;
+            if ((el.getAttribute('name') === pattern || el.id === pattern) && (el.value || el.getAttribute('value'))) { seen = true; break; }
+          }
+        }
+      }
+      out.token = { pattern: pattern, seen: seen };
+    } catch (e) {}
+    return out;
+  });
+  _t3Def('__obscuraFlowReset', function __obscuraFlowReset() {
+    try { return JSON.parse(__obscuraCore.ops.op_t3_flow_metrics('reset')); } catch (e) { return { error: String(e) }; }
+  });
+  _t3Def('__obscuraScripts', function __obscuraScripts() {
+    try { return JSON.parse(__obscuraCore.ops.op_t3_scripts('list')); } catch (e) { return { error: String(e) }; }
+  });
+  _t3Def('__obscuraScriptReset', function __obscuraScriptReset() {
+    try { return JSON.parse(__obscuraCore.ops.op_t3_scripts('reset')); } catch (e) { return { error: String(e) }; }
+  });
+  function _t3Check(id, fn) {
+    try { var r = fn(); return { id: id, ok: !!(r && r.ok), detail: r && r.detail !== undefined ? String(r.detail) : '' }; }
+    catch (e) { return { id: id, ok: false, detail: 'throw:' + (e && e.name) + ':' + (e && e.message) }; }
+  }
+  _t3Def('__obscuraCoverage', function __obscuraCoverage() {
+    var items = [];
+    items.push(_t3Check('webdriver', function() { var w = navigator.webdriver; return { ok: w !== true, detail: String(w) }; }));
+    items.push(_t3Check('plugins', function() { var n = navigator.plugins ? navigator.plugins.length : -1; return { ok: n > 0, detail: n }; }));
+    items.push(_t3Check('languages', function() {
+      var l = navigator.languages;
+      var ok = !!(l && l.length && navigator.language && Array.prototype.indexOf.call(l, navigator.language) >= 0);
+      return { ok: ok, detail: navigator.language + ' / ' + (l ? Array.prototype.join.call(l, ',') : 'none') };
+    }));
+    items.push(_t3Check('ua_not_headless', function() { var ua = navigator.userAgent || ''; return { ok: !/Headless|Phantom|Electron/i.test(ua), detail: ua.slice(0, 40) }; }));
+    items.push(_t3Check('chrome_object', function() { return { ok: typeof window.chrome === 'undefined', detail: typeof window.chrome }; }));
+    items.push(_t3Check('permissions', function() { var p = navigator.permissions; return { ok: !!(p && typeof p.query === 'function'), detail: p ? p.constructor.name : 'none' }; }));
+    items.push(_t3Check('speech_voices', function() { var s = globalThis.speechSynthesis; var n = s && s.getVoices ? s.getVoices().length : -1; return { ok: n > 0, detail: n }; }));
+    items.push(_t3Check('media_devices', function() { var m = navigator.mediaDevices; return { ok: !!(m && typeof m.enumerateDevices === 'function'), detail: m ? m.constructor.name : 'none' }; }));
+    items.push(_t3Check('battery_api', function() { return { ok: typeof navigator.getBattery === 'function', detail: typeof navigator.getBattery }; }));
+    items.push(_t3Check('fonts_check', function() { var f = document.fonts; return { ok: !!(f && typeof f.check === 'function'), detail: f ? 'present' : 'none' }; }));
+    items.push(_t3Check('timezone', function() {
+      var tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+      var off = new Date().getTimezoneOffset();
+      return { ok: !!tz && typeof off === 'number', detail: tz + ' offset=' + off };
+    }));
+    items.push(_t3Check('canvas_perturbed', function() {
+      try {
+        var c = document.createElement('canvas'); c.width = 8; c.height = 8;
+        var ctx = c.getContext('2d');
+        if (!ctx) return { ok: false, detail: 'no 2d context' };
+        ctx.fillStyle = '#804020'; ctx.fillRect(0, 0, 8, 8);
+        var d = ctx.getImageData(0, 0, 8, 8).data;
+        var diff = 0;
+        for (var i = 0; i < d.length; i += 4) {
+          diff += Math.abs(d[i] - 128) + Math.abs(d[i + 1] - 64) + Math.abs(d[i + 2] - 32);
+        }
+        return { ok: diff > 0 && diff < 8 * 8 * 6, detail: 'pixel_diff=' + diff };
+      } catch (e) { return { ok: false, detail: 'throw:' + (e && e.message) }; }
+    }));
+    var covered = 0;
+    for (var i = 0; i < items.length; i++) if (items[i].ok) covered++;
+    return { covered: covered, total: items.length, items: items };
+  });
+})();
+"""
+
+T3_JS_ANCHOR = "(function _markBuiltinsNative() {"
+
+T3_BOOTSTRAP_PATCHES = [
+    ("tier3 js", T3_JS_ANCHOR, T3_JS + "\n" + T3_JS_ANCHOR),
+    (
+        "tier3 classic script id",
+        "function _executeClassicScript(source) {\n  __obscuraCore.ops.op_execute_classic_script(_executeClassicScript, source);\n}",
+        "function _executeClassicScript(source) {\n  try { __obscuraCore.ops.op_t3_script_register(String(source), \"\", \"classic\"); } catch (_t3e) {}\n  __obscuraCore.ops.op_execute_classic_script(_executeClassicScript, source);\n}",
+    ),
+    (
+        "tier3 worker script id",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { __obscuraCore.ops.op_t3_script_register(String(source), String(this._url || \"\"), \"worker\"); } catch (_t3e) {}",
+    ),
+]
+T3_BOOTSTRAP_MARKERS = ("__obscuraCoverage",)
+
+
+T3_OPS_CODE = r"""/// Tier-3 script identity registry: one entry per distinct script source,
+/// identified by its SHA-256 content hash and first-seen order, shared by the
+/// top page, iframes and workers. Stable across runs and frames.
+struct T3ScriptEntry {
+    hash: String,
+    ordinal: usize,
+    kind: String,
+    url: String,
+    length: usize,
+    seen: usize,
+}
+
+fn t3_scripts_state() -> &'static std::sync::Mutex<Vec<T3ScriptEntry>> {
+    static STATE: std::sync::OnceLock<std::sync::Mutex<Vec<T3ScriptEntry>>> =
+        std::sync::OnceLock::new();
+    STATE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+pub fn t3_register_script(source: &str, url: &str, kind: &str) -> String {
+    use sha2::Digest;
+    let digest = format!("{:x}", sha2::Sha256::digest(source.as_bytes()));
+    let mut list = t3_scripts_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entry) = list.iter_mut().find(|entry| entry.hash == digest) {
+        entry.seen += 1;
+        return serde_json::json!({
+            "id": format!("h:{}", &entry.hash[..16]),
+            "ordinal": entry.ordinal,
+            "first": false,
+        })
+        .to_string();
+    }
+    let ordinal = list.len() + 1;
+    list.push(T3ScriptEntry {
+        hash: digest.clone(),
+        ordinal,
+        kind: kind.to_string(),
+        url: url.to_string(),
+        length: source.len(),
+        seen: 1,
+    });
+    serde_json::json!({
+        "id": format!("h:{}", &digest[..16]),
+        "ordinal": ordinal,
+        "first": true,
+    })
+    .to_string()
+}
+
+#[op2]
+#[string]
+fn op_t3_script_register(
+    #[string] source: &str,
+    #[string] url: &str,
+    #[string] kind: &str,
+) -> String {
+    t3_register_script(source, url, kind)
+}
+
+#[op2]
+#[string]
+fn op_t3_scripts(#[string] command: &str) -> String {
+    let mut list = t3_scripts_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if command == "reset" {
+        list.clear();
+        return "{\"reset\":true}".to_string();
+    }
+    let items: Vec<serde_json::Value> = list
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "id": format!("h:{}", &entry.hash[..16]),
+                "hash": entry.hash,
+                "ordinal": entry.ordinal,
+                "kind": entry.kind,
+                "url": entry.url,
+                "length": entry.length,
+                "seen": entry.seen,
+            })
+        })
+        .collect();
+    serde_json::json!({ "count": items.len(), "items": items }).to_string()
+}
+
+#[op2]
+#[string]
+fn op_t3_flow_metrics(#[string] command: &str) -> String {
+    match command {
+        "reset" => {
+            obscura_net::flow_metrics::reset();
+            "{\"reset\":true}".to_string()
+        }
+        _ => obscura_net::flow_metrics::snapshot_json(),
+    }
+}
+
+#[op2(fast)]
+fn op_set_cookie("""
+
+T3_OPS_ANCHOR = "#[op2(fast)]\nfn op_set_cookie("
+T3_OPS_REGISTER_ANCHOR = "        op_indexed_db(),"
+T3_OPS_REGISTER_NEW = """        op_indexed_db(),
+        op_t3_script_register(),
+        op_t3_scripts(),
+        op_t3_flow_metrics(),"""
+T3_OPS_PATCHES = [
+    ("tier3 ops", T3_OPS_ANCHOR, T3_OPS_CODE),
+    ("tier3 op register", T3_OPS_REGISTER_ANCHOR, T3_OPS_REGISTER_NEW),
+]
+T3_OPS_MARKERS = ("op_t3_flow_metrics",)
+
+
+T3_NET_MODULE = r"""
+/// Engine hardening tier 3: key-request ("flow") reach counters. Every request
+/// that passes through either HTTP client is tallied per configured URL
+/// substring so arrival/success rates of flow milestones (e.g. Turnstile's
+/// `/fo/`, `/pat/` and token requests) are built-in metrics instead of manual
+/// log greps. Configure with OBSCURA_FLOW_PATTERNS (comma-separated
+/// `name=substring`, default `/fo/,/pat/`) and OBSCURA_FLOW_TOKEN (default
+/// `cf-turnstile-response`). Read it from the page with
+/// `__obscuraFlowMetrics()` or reset with `__obscuraFlowReset()`.
+pub mod flow_metrics {
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    struct FlowPattern {
+        name: String,
+        needle: String,
+        arrived: u64,
+        succeeded: u64,
+        failed: u64,
+        last_status: Option<u16>,
+        statuses: Vec<u16>,
+    }
+
+    struct FlowState {
+        patterns: Vec<FlowPattern>,
+        token: String,
+        token_hits: u64,
+        total: u64,
+    }
+
+    fn from_env() -> FlowState {
+        let raw = std::env::var("OBSCURA_FLOW_PATTERNS")
+            .unwrap_or_else(|_| "/fo/,/pat/".to_string());
+        let mut patterns = Vec::new();
+        for part in raw.split(',') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            let (name, needle) = match part.split_once('=') {
+                Some((name, needle)) => (name.trim().to_string(), needle.trim().to_string()),
+                None => (part.to_string(), part.to_string()),
+            };
+            if needle.is_empty() {
+                continue;
+            }
+            patterns.push(FlowPattern {
+                name,
+                needle,
+                arrived: 0,
+                succeeded: 0,
+                failed: 0,
+                last_status: None,
+                statuses: Vec::new(),
+            });
+        }
+        let token = std::env::var("OBSCURA_FLOW_TOKEN")
+            .unwrap_or_else(|_| "cf-turnstile-response".to_string());
+        FlowState { patterns, token, token_hits: 0, total: 0 }
+    }
+
+    fn state() -> MutexGuard<'static, FlowState> {
+        static STATE: OnceLock<Mutex<FlowState>> = OnceLock::new();
+        STATE
+            .get_or_init(|| Mutex::new(from_env()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn record_request(url: &str) {
+        let mut state = state();
+        state.total += 1;
+        if !state.token.is_empty() && url.contains(&state.token) {
+            state.token_hits += 1;
+        }
+        for pattern in state.patterns.iter_mut() {
+            if url.contains(&pattern.needle) {
+                pattern.arrived += 1;
+            }
+        }
+    }
+
+    pub fn record_response(url: &str, status: u16) {
+        let mut state = state();
+        for pattern in state.patterns.iter_mut() {
+            if url.contains(&pattern.needle) {
+                if status > 0 && status < 400 {
+                    pattern.succeeded += 1;
+                } else {
+                    pattern.failed += 1;
+                }
+                pattern.last_status = Some(status);
+                if pattern.statuses.len() < 8 {
+                    pattern.statuses.push(status);
+                }
+            }
+        }
+    }
+
+    pub fn record_error(url: &str) {
+        let mut state = state();
+        for pattern in state.patterns.iter_mut() {
+            if url.contains(&pattern.needle) {
+                pattern.failed += 1;
+                pattern.last_status = Some(0);
+            }
+        }
+    }
+
+    pub fn reset() {
+        let mut state = state();
+        state.total = 0;
+        state.token_hits = 0;
+        for pattern in state.patterns.iter_mut() {
+            pattern.arrived = 0;
+            pattern.succeeded = 0;
+            pattern.failed = 0;
+            pattern.last_status = None;
+            pattern.statuses.clear();
+        }
+    }
+
+    pub fn snapshot_json() -> String {
+        let state = state();
+        let patterns: Vec<serde_json::Value> = state
+            .patterns
+            .iter()
+            .map(|pattern| {
+                serde_json::json!({
+                    "name": pattern.name,
+                    "pattern": pattern.needle,
+                    "arrived": pattern.arrived,
+                    "succeeded": pattern.succeeded,
+                    "failed": pattern.failed,
+                    "lastStatus": pattern.last_status,
+                    "statuses": pattern.statuses,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "total": state.total,
+            "patterns": patterns,
+            "tokenPattern": state.token,
+            "tokenRequests": state.token_hits,
+        })
+        .to_string()
+    }
+}
+
+/// Engine hardening tier 3: IPv6-unreachable hosts fall back to IPv4.
+///
+/// When a connect attempt fails with an unreachable/timed-out style error the
+/// host is remembered and subsequent DNS answers from the SSRF resolver drop
+/// its IPv6 addresses (as long as an IPv4 address exists), and the request is
+/// retried once over the IPv4 path.
+pub mod ipv6_fallback {
+    use std::collections::HashSet;
+    use std::net::SocketAddr;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    fn broken() -> MutexGuard<'static, HashSet<String>> {
+        static BROKEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        BROKEN
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn is_broken(host: &str) -> bool {
+        broken().contains(host)
+    }
+
+    pub fn mark_broken(host: &str) {
+        broken().insert(host.to_string());
+    }
+
+    pub fn clear() {
+        broken().clear();
+    }
+
+    /// Whether a failed send looks like the host's IPv6 path is dead and the
+    /// host has not been marked yet.
+    pub fn should_fallback(host: &str, message: &str) -> bool {
+        if is_broken(host) {
+            return false;
+        }
+        let lower = message.to_ascii_lowercase();
+        lower.contains("unreachable")
+            || lower.contains("no route to host")
+            || lower.contains("os error 101")
+            || lower.contains("os error 113")
+    }
+
+    /// Drop IPv6 answers for a host already known to have a broken IPv6 path
+    /// while keeping its IPv4 answers. Other hosts are returned unchanged.
+    pub fn prefer_ipv4(host: &str, addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+        if !is_broken(host) {
+            return addrs;
+        }
+        let v4: Vec<SocketAddr> = addrs.iter().copied().filter(|addr| addr.is_ipv4()).collect();
+        if v4.is_empty() {
+            addrs
+        } else {
+            v4
+        }
+    }
+}
+"""
+
+T3_NET_LIB_ANCHOR = "pub use operator_hint::private_network_error_hint;"
+T3_NET_LIB_REPL = "pub use operator_hint::private_network_error_hint;\n" + T3_NET_MODULE
+
+T3_WREQ_PATCHES = [
+    (
+        "tier3 flow request",
+        "            let request_info = RequestInfo {\n                url: current_url.clone(),\n                method: method.to_string(),\n                headers: effective_headers.clone(),\n                resource_type: request.resource_type,\n            };",
+        "            crate::flow_metrics::record_request(current_url.as_str());\n            let request_info = RequestInfo {\n                url: current_url.clone(),\n                method: method.to_string(),\n                headers: effective_headers.clone(),\n                resource_type: request.resource_type,\n            };",
+    ),
+    (
+        "tier3 flow response",
+        "            let resp = if method == wreq::Method::GET {\n                send_get_with_connection_reset_retry(req, &current_url).await\n            } else { req.send().await }\n\n                .map_err(|e| {\n                    request_error(&current_url, &e)\n                })?;\n\n            let status = resp.status();",
+        "            let resp = if method == wreq::Method::GET {\n                send_get_with_connection_reset_retry(req, &current_url).await\n            } else { send_with_ipv4_fallback(req, &current_url).await }\n\n                .map_err(|e| {\n                    crate::flow_metrics::record_error(current_url.as_str());\n                    request_error(&current_url, &e)\n                })?;\n\n            let status = resp.status();\n            crate::flow_metrics::record_response(current_url.as_str(), status.as_u16());",
+    ),
+    (
+        "tier3 flow fetch metrics",
+        "        let in_flight = InFlightGuard::new(&self.in_flight);\n        let resp = req.send().await.map_err(|e| {\n            request_error(url, &e)\n        })?;\n\n        let status = resp.status();",
+        "        let in_flight = InFlightGuard::new(&self.in_flight);\n        crate::flow_metrics::record_request(url.as_str());\n        let resp = send_with_ipv4_fallback(req, url).await.map_err(|e| {\n            crate::flow_metrics::record_error(url.as_str());\n            request_error(url, &e)\n        })?;\n\n        let status = resp.status();\n        crate::flow_metrics::record_response(url.as_str(), status.as_u16());",
+    ),
+    (
+        "tier3 wreq resolver ipv4",
+        "            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))\n                .await\n                .map_err(|e| -> Box<dyn Error + Send + Sync> { Box::new(e) })?\n                .collect();\n            if !allow {",
+        "            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))\n                .await\n                .map_err(|e| -> Box<dyn Error + Send + Sync> { Box::new(e) })?\n                .collect();\n            let addrs = crate::ipv6_fallback::prefer_ipv4(&host, addrs);\n            if !allow {",
+    ),
+    (
+        "tier3 wreq get retry ipv4",
+        "async fn send_get_with_connection_reset_retry(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) if error.is_connection_reset() => {\n            let Some(retry) = retry else {\n                return Err(error);\n            };\n            tracing::debug!(%url, \"retrying GET after connection reset\");\n            retry.send().await\n        }\n        result => result,\n    }\n}",
+        "async fn send_get_with_connection_reset_retry(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) if error.is_connection_reset() => {\n            let Some(retry) = retry else {\n                return Err(error);\n            };\n            tracing::debug!(%url, \"retrying GET after connection reset\");\n            retry.send().await\n        }\n        Err(error) => {\n            if let (Some(host), Some(retry)) = (url.host_str(), retry) {\n                if crate::ipv6_fallback::should_fallback(host, &format!(\"{}: {}\", error, crate::client::error_chain(&error))) {\n                    crate::ipv6_fallback::mark_broken(host);\n                    tracing::debug!(%url, \"connect failed on IPv6, retrying over IPv4\");\n                    return retry.send().await;\n                }\n            }\n            Err(error)\n        }\n        result => result,\n    }\n}\n\n#[cfg(feature = \"stealth\")]\nasync fn send_with_ipv4_fallback(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) => {\n            if let (Some(host), Some(retry)) = (url.host_str(), retry) {\n                if crate::ipv6_fallback::should_fallback(host, &format!(\"{}: {}\", error, crate::client::error_chain(&error))) {\n                    crate::ipv6_fallback::mark_broken(host);\n                    tracing::debug!(%url, \"connect failed on IPv6, retrying over IPv4\");\n                    return retry.send().await;\n                }\n            }\n            Err(error)\n        }\n        result => result,\n    }\n}",
+    ),
+]
+T3_WREQ_MARKERS = ("tier3 flow request",)
+
+T3_CLIENT_PATCHES = [
+    (
+        "tier3 client resolver ipv4",
+        "            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))\n                .await\n                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?\n                .collect();\n            if !allow {",
+        "            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))\n                .await\n                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?\n                .collect();\n            let addrs = crate::ipv6_fallback::prefer_ipv4(&host, addrs);\n            if !allow {",
+    ),
+    (
+        "tier3 client send ipv4",
+        "            let in_flight = InFlightGuard::new(&self.in_flight);\n            let resp = send_request(Some(self), req_builder).await.map_err(|e| {\n                request_error(&current_url, &e)\n            })?;\n\n            let status = resp.status();",
+        "            let in_flight = InFlightGuard::new(&self.in_flight);\n            crate::flow_metrics::record_request(current_url.as_str());\n            let t3_retry = req_builder.try_clone();\n            let resp = match send_request(Some(self), req_builder).await {\n                Ok(resp) => resp,\n                Err(e) => {\n                    let retried = match (t3_retry, current_url.host_str()) {\n                        (Some(builder), Some(host))\n                            if crate::ipv6_fallback::should_fallback(host, &format!(\"{}: {}\", e, error_chain(&e))) =>\n                        {\n                            crate::ipv6_fallback::mark_broken(host);\n                            tracing::debug!(%current_url, \"connect failed on IPv6, retrying over IPv4\");\n                            send_request(Some(self), builder).await\n                        }\n                        _ => Err(e),\n                    };\n                    retried.map_err(|e| {\n                        crate::flow_metrics::record_error(current_url.as_str());\n                        request_error(&current_url, &e)\n                    })?\n                }\n            };\n\n            let status = resp.status();\n            crate::flow_metrics::record_response(current_url.as_str(), status.as_u16());",
+    ),
+]
+T3_CLIENT_MARKERS = ("tier3 client send ipv4",)
+
+
+# ---- 12. session snapshot/restore (CLI) ----
+T3_RUNTIME_ANCHOR = """    fn execute_classic_script(&mut self, name: &str, source: &str, fetched: bool) -> Result<(), String> {
+        self.begin_javascript_task();
+        let script_url = name.to_string();"""
+T3_RUNTIME_REPL = """    fn execute_classic_script(&mut self, name: &str, source: &str, fetched: bool) -> Result<(), String> {
+        self.begin_javascript_task();
+        let script_url = name.to_string();
+        if !name.starts_with('<') && name.len() < 2048 {
+            crate::ops::t3_register_script(
+                source,
+                name,
+                if fetched { "classic-external" } else { "classic-inline" },
+            );
+        }"""
+T3_RUNTIME_PATCHES = [("tier3 script id runtime", T3_RUNTIME_ANCHOR, T3_RUNTIME_REPL)]
+T3_RUNTIME_MARKERS = ("t3_register_script",)
+
+
+T3_FRAME_ANCHOR = """                let (previous, generation) = {
+                    let mut state = state.borrow_mut();
+                    (state.current_script.replace(script.node), state.document_generation)
+                };
+                let result = self.execute_script(parent, &source);"""
+T3_FRAME_REPL = """                crate::ops::t3_register_script(
+                    &source,
+                    if script.src.is_empty() { self.url() } else { name.as_str() },
+                    if script.src.is_empty() { "classic-inline" } else { "classic-external" },
+                );
+                let (previous, generation) = {
+                    let mut state = state.borrow_mut();
+                    (state.current_script.replace(script.node), state.document_generation)
+                };
+                let result = self.execute_script(parent, &source);"""
+T3_FRAME_PATCHES = [("tier3 frame script id", T3_FRAME_ANCHOR, T3_FRAME_REPL)]
+T3_FRAME_MARKERS = ("t3_register_script",)
+
+
+T3_CLI_COMMAND_ANCHOR = """    /// Manage named identities: a proxy, browser profile, timezone,
+    /// geolocation, User-Agent, and cookie storage used together via
+    /// `--identity <NAME>`.
+    Identity {
+        #[command(subcommand)]
+        action: IdentityAction,
+    },
+}"""
+T3_CLI_COMMAND_REPL = """    /// Manage named identities: a proxy, browser profile, timezone,
+    /// geolocation, User-Agent, and cookie storage used together via
+    /// `--identity <NAME>`.
+    Identity {
+        #[command(subcommand)]
+        action: IdentityAction,
+    },
+    /// Export or import a portable session snapshot (cookies, localStorage,
+    /// profile metadata) for a storage directory.
+    Session {
+        #[command(subcommand)]
+        action: SessionAction,
+    },
+}"""
+
+T3_CLI_ENUM_ANCHOR = """    /// List the built-in browser profiles usable with --profile.
+    Profiles,
+}"""
+T3_CLI_ENUM_REPL = """    /// List the built-in browser profiles usable with --profile.
+    Profiles,
+}
+
+#[derive(Subcommand)]
+enum SessionAction {
+    /// Write cookies, localStorage and profile metadata into one JSON file.
+    Export {
+        /// Storage directory to snapshot. Defaults to --storage-dir.
+        #[arg(long)]
+        storage_dir: Option<std::path::PathBuf>,
+        /// Destination file; prints to stdout when omitted.
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Restore a snapshot into a storage directory.
+    Import {
+        /// Storage directory to restore into. Defaults to --storage-dir.
+        #[arg(long)]
+        storage_dir: Option<std::path::PathBuf>,
+        /// Snapshot file written by `session export`, or - for stdin.
+        #[arg(long)]
+        input: std::path::PathBuf,
+    },
+}"""
+
+T3_CLI_HANDLE_ANCHOR = """    if let Some(Command::Identity { .. }) = args.command {
+        if args.identity.is_some() {
+            anyhow::bail!("--identity cannot be combined with `obscura identity`");
+        }
+        let Some(Command::Identity { action }) = args.command.take() else {
+            unreachable!()
+        };
+        return run_identity_command(action, &args);
+    }"""
+T3_CLI_HANDLE_REPL = T3_CLI_HANDLE_ANCHOR + """
+
+    if let Some(Command::Session { .. }) = args.command {
+        let Some(Command::Session { action }) = args.command.take() else {
+            unreachable!()
+        };
+        return run_session_command(action, &args);
+    }"""
+
+T3_CLI_PROFILE_ANCHOR = """    // Pin the process timezone before V8/ICU reads it. V8 sources the zone for"""
+T3_CLI_PROFILE_REPL = """    apply_session_profile(&mut args);
+
+    // Pin the process timezone before V8/ICU reads it. V8 sources the zone for"""
+
+T3_CLI_FUNCS_ANCHOR = """fn apply_identity(args: &mut Args, id: identity::Resolved) {"""
+T3_CLI_FUNCS_NEW = r"""fn session_storage_dir(args: &Args) -> Option<std::path::PathBuf> {
+    if let Some(dir) = args.storage_dir.clone() {
+        return Some(dir);
+    }
+    match args.command.as_ref() {
+        Some(Command::Fetch { storage_dir, .. })
+        | Some(Command::Serve { storage_dir, .. }) => storage_dir.clone(),
+        _ => None,
+    }
+}
+
+fn apply_session_profile(args: &mut Args) {
+    let Some(dir) = session_storage_dir(args) else { return; };
+    let Ok(text) = std::fs::read_to_string(dir.join("profile.json")) else { return; };
+    let Ok(profile) = serde_json::from_str::<serde_json::Value>(&text) else { return; };
+    let Some(map) = profile.as_object() else { return; };
+    for (key, value) in map {
+        let Some(value) = value.as_str() else { continue; };
+        if value.trim().is_empty() { continue; }
+        match key.as_str() {
+            "OBSCURA_FINGERPRINT_SEED" | "OBSCURA_TIMEZONE" | "OBSCURA_LOCALE"
+            | "OBSCURA_PROFILE" | "OBSCURA_GEOLOCATION" => {
+                if std::env::var_os(key).is_none() {
+                    // SAFETY: runs before any V8 isolate or worker starts.
+                    unsafe { std::env::set_var(key, value); }
+                }
+            }
+            "OBSCURA_USER_AGENT" => {
+                if args.user_agent.is_none() { args.user_agent = Some(value.to_string()); }
+            }
+            "OBSCURA_PLATFORM" => {
+                if args.platform.is_none() { args.platform = Some(value.to_string()); }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn session_export_snapshot(dir: &std::path::Path) -> anyhow::Result<serde_json::Value> {
+    let cookies = std::fs::read_to_string(dir.join("cookies.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let mut storage = serde_json::Map::new();
+    if let Ok(entries) = std::fs::read_dir(dir.join("localStorage")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") { continue; }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue; };
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                    storage.insert(name.to_string(), value);
+                }
+            }
+        }
+    }
+    let mut profile = serde_json::Map::new();
+    for key in [
+        "OBSCURA_FINGERPRINT_SEED", "OBSCURA_TIMEZONE", "OBSCURA_LOCALE",
+        "OBSCURA_PROFILE", "OBSCURA_GEOLOCATION",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            if !value.trim().is_empty() {
+                profile.insert(key.to_string(), serde_json::Value::String(value));
+            }
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join("profile.json")) {
+        if let Ok(existing) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(map) = existing.as_object() {
+                for (key, value) in map {
+                    profile.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    Ok(serde_json::json!({
+        "version": 1,
+        "exported_at_unix": now,
+        "cookies": cookies,
+        "local_storage": serde_json::Value::Object(storage),
+        "profile": serde_json::Value::Object(profile),
+    }))
+}
+
+fn session_import_snapshot(
+    dir: &std::path::Path,
+    snapshot: &serde_json::Value,
+) -> anyhow::Result<(usize, usize, bool)> {
+    std::fs::create_dir_all(dir)?;
+    let mut cookie_count = 0;
+    if let Some(cookies) = snapshot.get("cookies") {
+        if cookies.is_array() {
+            std::fs::write(dir.join("cookies.json"), serde_json::to_string(cookies)?)?;
+            cookie_count = cookies.as_array().map(|list| list.len()).unwrap_or(0);
+        }
+    }
+    let mut files = 0;
+    if let Some(storage) = snapshot.get("local_storage").and_then(|value| value.as_object()) {
+        let root = dir.join("localStorage");
+        std::fs::create_dir_all(&root)?;
+        for (name, value) in storage {
+            let safe = name.ends_with(".json")
+                && !name.starts_with('.')
+                && !name.contains('/')
+                && !name.contains('\\');
+            if !safe { continue; }
+            std::fs::write(root.join(name), serde_json::to_string(value)?)?;
+            files += 1;
+        }
+    }
+    let mut has_profile = false;
+    if let Some(profile) = snapshot.get("profile").and_then(|value| value.as_object()) {
+        if !profile.is_empty() {
+            std::fs::write(dir.join("profile.json"), serde_json::to_string_pretty(profile)?)?;
+            has_profile = true;
+        }
+    }
+    Ok((cookie_count, files, has_profile))
+}
+
+fn run_session_command(action: SessionAction, args: &Args) -> anyhow::Result<()> {
+    match action {
+        SessionAction::Export { storage_dir, out } => {
+            let dir = storage_dir.or_else(|| args.storage_dir.clone()).ok_or_else(|| {
+                anyhow::anyhow!("session export needs --storage-dir <dir>")
+            })?;
+            let snapshot = session_export_snapshot(&dir)?;
+            let text = serde_json::to_string_pretty(&snapshot)?;
+            match out {
+                Some(path) => {
+                    if let Some(parent) = path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                    }
+                    std::fs::write(&path, text.clone() + "\n")?;
+                    eprintln!("session snapshot written to {} ({} bytes)", path.display(), text.len());
+                }
+                None => println!("{text}"),
+            }
+            Ok(())
+        }
+        SessionAction::Import { storage_dir, input } => {
+            let dir = storage_dir.or_else(|| args.storage_dir.clone()).ok_or_else(|| {
+                anyhow::anyhow!("session import needs --storage-dir <dir>")
+            })?;
+            let text = if input == std::path::Path::new("-") {
+                let mut buffered = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffered)?;
+                buffered
+            } else {
+                std::fs::read_to_string(&input)?
+            };
+            let snapshot: serde_json::Value = serde_json::from_str(&text)?;
+            let (cookies, files, profile) = session_import_snapshot(&dir, &snapshot)?;
+            eprintln!(
+                "session imported into {}: {} cookies, {} storage files, profile={}",
+                dir.display(), cookies, files, profile
+            );
+            Ok(())
+        }
+    }
+}
+
+fn apply_identity(args: &mut Args, id: identity::Resolved) {"""
+
+T3_CLI_PATCHES = [
+    ("tier3 session command", T3_CLI_COMMAND_ANCHOR, T3_CLI_COMMAND_REPL),
+    ("tier3 session enum", T3_CLI_ENUM_ANCHOR, T3_CLI_ENUM_REPL),
+    ("tier3 session handle", T3_CLI_HANDLE_ANCHOR, T3_CLI_HANDLE_REPL),
+    ("tier3 session profile", T3_CLI_PROFILE_ANCHOR, T3_CLI_PROFILE_REPL),
+    ("tier3 session funcs", T3_CLI_FUNCS_ANCHOR, T3_CLI_FUNCS_NEW),
+    (
+        "tier3 session unreachable",
+        '        Some(Command::Identity { .. }) => unreachable!("handled before setup"),',
+        '        Some(Command::Identity { .. }) => unreachable!("handled before setup"),\n        Some(Command::Session { .. }) => unreachable!("handled before setup"),',
+    ),
+]
+T3_CLI_MARKERS = ("run_session_command",)
+
+
+def apply_tier3(src_root):
+    targets = [
+        ("crates/obscura-js/js/bootstrap.js", T3_BOOTSTRAP_MARKERS, T3_BOOTSTRAP_PATCHES),
+        ("crates/obscura-js/src/ops.rs", T3_OPS_MARKERS, T3_OPS_PATCHES),
+        ("crates/obscura-net/src/lib.rs", ("pub mod flow_metrics",), [("tier3 net module", T3_NET_LIB_ANCHOR, T3_NET_LIB_REPL)]),
+        ("crates/obscura-net/src/wreq_client.rs", T3_WREQ_MARKERS, T3_WREQ_PATCHES),
+        ("crates/obscura-net/src/client.rs", T3_CLIENT_MARKERS, T3_CLIENT_PATCHES),
+        ("crates/obscura-js/src/runtime.rs", T3_RUNTIME_MARKERS, T3_RUNTIME_PATCHES),
+        ("crates/obscura-js/src/frame.rs", T3_FRAME_MARKERS, T3_FRAME_PATCHES),
+        ("crates/obscura-cli/src/main.rs", T3_CLI_MARKERS, T3_CLI_PATCHES),
+    ]
+    for relative, markers, patches in targets:
+        rc = apply(os.path.join(src_root, relative), patches, markers)
+        if rc:
+            return rc
+    return 0
+
+
 def apply_net(src_root):
     for rel, spec in NET_PATCHES.items():
         path = os.path.join(src_root, rel)
@@ -3845,6 +4647,9 @@ def main():
         rc = apply_cdp_attribution(str(root))
         if rc:
             return rc
+        rc = apply_tier3(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -3857,6 +4662,9 @@ def main():
         if rc:
             return rc
         rc = apply_cdp_attribution(str(root))
+        if rc:
+            return rc
+        rc = apply_tier3(str(root))
         if rc:
             return rc
     else:
