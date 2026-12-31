@@ -462,8 +462,51 @@ NEW_WEBGL_SANDBOX_ARGS = """            let mut command = sandbox_for(&helper, &
             {
                 command.args([mode, "--runtime-dir", "/runtime"]);
             }
-            let child = command
-                .env_clear()"""
+            command.env_clear();
+            for key in ["OBSCURA_WEBGL_AS_MIB", "OBSCURA_WEBGL_CPU_SECONDS"] {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+            let child = command"""
+
+ANCHOR_WEBGL_LIMITS = """pub fn apply() -> Result<()> {
+    for (resource, ceiling) in [
+        (libc::RLIMIT_AS, 1024 * 1024 * 1024),
+        (libc::RLIMIT_CPU, 5),"""
+
+NEW_WEBGL_LIMITS = """const DEFAULT_AS_MIB: u64 = 6144;
+const DEFAULT_CPU_SECONDS: u64 = 120;
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+// The upstream 1 GiB address-space cap is below what SwiftShader reserves
+// (ANGLE + Vulkan + a >=192 MiB arena per worker thread): its allocator gets
+// NULL from mmap and the Subzero JIT then segfaults on the first draw.
+pub fn apply() -> Result<()> {
+    let as_bytes = env_u64("OBSCURA_WEBGL_AS_MIB", DEFAULT_AS_MIB) * 1024 * 1024;
+    let cpu_seconds = env_u64("OBSCURA_WEBGL_CPU_SECONDS", DEFAULT_CPU_SECONDS);
+    for (resource, ceiling) in [
+        (libc::RLIMIT_AS, as_bytes),
+        (libc::RLIMIT_CPU, cpu_seconds),"""
+
+ANCHOR_WEBGL_LIMITS_TEST = """        assert!(actual.rlim_cur <= 5 && actual.rlim_max <= 5);"""
+
+NEW_WEBGL_LIMITS_TEST = """        assert!(
+            actual.rlim_cur <= super::DEFAULT_CPU_SECONDS
+                && actual.rlim_max <= super::DEFAULT_CPU_SECONDS
+        );"""
+
+WEBGL_LIMITS_PATCHES = [
+    ("limits", ANCHOR_WEBGL_LIMITS, NEW_WEBGL_LIMITS),
+    ("limits test", ANCHOR_WEBGL_LIMITS_TEST, NEW_WEBGL_LIMITS_TEST),
+]
 
 WEBGL_SANDBOX_PATCHES = [
     ("sandbox_for", ANCHOR_WEBGL_SANDBOX_FN, NEW_WEBGL_SANDBOX_FN),
@@ -648,6 +691,7 @@ PAGE_PATCHES = [
 JS_MARKERS = ("_obscuraIdentityFonts", "_obscuraIdentityLocale", "_obscuraWebGLVendor()")
 OPS_MARKERS = ("One identity per browser process (session)",)
 WEBGL_SANDBOX_MARKERS = ("OBSCURA_WEBGL_UNSANDBOXED",)
+WEBGL_LIMITS_MARKERS = ("OBSCURA_WEBGL_AS_MIB",)
 
 SOURCE_PATCHES = [
     ("crates/obscura-js/js/bootstrap.js", JS_MARKERS, PATCHES),
@@ -655,6 +699,7 @@ SOURCE_PATCHES = [
     ("crates/obscura-js/js/webgl.js", JS_MARKERS, WEBGL_PATCHES),
     ("crates/obscura-js/src/ops.rs", OPS_MARKERS, OPS_PATCHES),
     ("crates/obscura-webgl/src/process.rs", WEBGL_SANDBOX_MARKERS, WEBGL_SANDBOX_PATCHES),
+    ("crates/obscura-webgl/src/limits.rs", WEBGL_LIMITS_MARKERS, WEBGL_LIMITS_PATCHES),
     ("crates/obscura-browser/src/context.rs", ("fresh_fingerprint_seed",), CONTEXT_PATCHES),
     ("crates/obscura-browser/src/page.rs", ("fingerprint_seed: Some(self.context.fingerprint_seed)",), PAGE_PATCHES),
     ("crates/obscura-js/src/runtime.rs", ("__obscura_fingerprint_seed",), RUNTIME_PATCHES),
