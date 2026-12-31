@@ -1534,7 +1534,8 @@ STORAGE_JS = r"""
   function _cacheSetNames(names) { _auxSet(_cacheNameKey(), JSON.stringify(names)); }
   function _cacheEntryPrefix(name) { return 'cache\u001f' + name + '\u001f'; }
   function _cacheEntries(name) {
-    return _auxList(_cacheEntryPrefix(name)).map(function (pair) { return { key: pair[0], value: pair[1] }; });
+    var prefix = _cacheEntryPrefix(name);
+    return _auxList(prefix).map(function (pair) { return { key: String(pair[0]).slice(prefix.length), value: pair[1] }; });
   }
   function _encodeBytes(bytes) { return btoa(_bytesToBinaryString(bytes)); }
   function _decodeBytes(b64) { try { return _base64ToUint8Array(b64 || ''); } catch (e) { return new Uint8Array(0); } }
