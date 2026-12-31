@@ -87,3 +87,43 @@ obscura fetch --stealth --wait 1 \
   'data:text/html,<canvas id=c width=64 height=64></canvas>' \
   --eval "(() => { const gl=document.getElementById('c').getContext('webgl'); const px=new Uint8Array(4); gl.clearColor(1,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px); return JSON.stringify({px:Array.from(px), lost:gl.isContextLost()}); })()"
 ```
+
+## 第二轮：Chrome 的 VENDOR/RENDERER 语义、完整扩展表与共享 helper（2026-12-31）
+
+### 真实 Chrome 基准（Chrome for Testing 151.0.7922.34，headless + SwiftShader）
+
+用本机 Chromium 实测（`--headless=new --enable-unsafe-swiftshader`）拿到 Chrome 的 WebGL 输出，作为对齐依据：
+
+| 项 | WebGL1 | WebGL2 |
+| --- | --- | --- |
+| `VENDOR` / `RENDERER` | `WebKit` / `WebKit WebGL` | 同左 |
+| `SHADING_LANGUAGE_VERSION` | `WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)` | `WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)` |
+| `getParameter(EXTENSIONS)`(0x1F03) | `null`（INVALID_ENUM） | `null` |
+| `getSupportedExtensions()` | 35 个 | 29 个 |
+| `getExtension('WEBGL_debug_renderer_info')` | `UNMASKED_*`(0x9245/0x9246) 返回 GPU 串 | 同左 |
+| 扩展对象 | 每个扩展带 `Symbol.toStringTag`（如 `[object EXTTextureFilterAnisotropic]`）、常量与方法；`Object.keys(ext).length === 0`，方法 `toString` 为 `function name() { [native code] }` | 同左 |
+
+### 改了什么
+
+- `webgl.js`（stealth 分支）：
+  - `VENDOR`(0x1F00) → `WebKit`，`RENDERER`(0x1F01) → `WebKit WebGL`；只有 `UNMASKED_VENDOR_WEBGL`(0x9245) / `UNMASKED_RENDERER_WEBGL`(0x9246) 返回按身份种子抽的 GPU 字符串（之前两组参数混在一起，VENDOR/RENDERER 直接暴露了 GPU 串）。
+  - GLSL 版本字符串对齐 Chrome（`WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)`）。
+  - `getParameter(0x1F03)` 改为上报 INVALID_ENUM 并返回 `null`（之前返回 `''`）。
+  - `getSupportedExtensions()` 返回与 Chrome 实测完全一致的列表（WebGL1 35 个、WebGL2 29 个，顺序相同）；`getExtension()` 对表里每个扩展返回带同名常量、可调用方法和 `Symbol.toStringTag` 的桩对象（不区分大小写、同一 context 缓存复用、`WEBGL_lose_context` 仍是真实可用对象），表外名称仍返回 `null`。
+- 共享 WebGL helper（实验性，`OBSCURA_WEBGL_SHARED=1` 才开启；默认仍是每 context 一个 helper）：
+  - helper 新增 `--serve --runtime-dir D --socket NAME`：监听抽象 Unix socket，每个连接一个线程跑原来的 session 协议；新增 `--relay`：透明转发 stdin/stdout 到抽象 socket，host 侧 `Session` 协议不变。
+  - `process.rs` 新增进程级共享池：首个 WebGL context 启动共享 helper，之后每个 context 走 `--relay`。
+  - 为了第二个 context 能在同一个 helper 进程里创建，`sandbox.rs` 的 seccomp 白名单补了 `sendto/recvfrom/shutdown/accept/accept4/prlimit64/newfstatat/readlinkat/readlink/statx`，`native.rs` 去掉「一个 helper 只能有一个 context」的检查，relay 的标准输出改为逐块 flush。
+  - **已知限制**：同一 helper 进程里第二个 WebGL context 仍创建失败 —— 第一个 context 建好后 seccomp 过滤器以 `TSYNC` 作用于整个进程，第二个 ANGLE context 还要打开运行时文件/库，被沙箱拒绝（`Operation not permitted`）。要彻底支持需要把 ANGLE 库预加载/共享到沙箱生效之前，或放宽文件访问限制（会削弱沙箱），本轮未做。单 context 下 `OBSCURA_WEBGL_SHARED=1` 可用（共享 helper + 轻量 relay）。
+
+### 复测记录（临时机 160 核 Debian 13 / 无 GPU，release-dist 构建）
+
+| 项目 | 结果 |
+| --- | --- |
+| `VENDOR` / `RENDERER` | `WebKit` / `WebKit WebGL`（WebGL1、WebGL2 均一致） |
+| `UNMASKED_VENDOR_WEBGL` / `UNMASKED_RENDERER_WEBGL` | 仍按身份种子返回 GPU 串 |
+| `SHADING_LANGUAGE_VERSION` | Chrome 字符串逐字一致 |
+| 扩展列表 | WebGL1 35 个 / WebGL2 29 个，与 Chrome 实测逐项相同；每个扩展的常量/方法数量与 Chrome 一致 |
+| `getExtension('NOT_AN_EXTENSION')` | `null` |
+| `getParameter(0x1F03)` | `null` |
+| WebGL2 + WebGL1 同一页面 | 都能取到上下文（默认每 context 一个 helper） |

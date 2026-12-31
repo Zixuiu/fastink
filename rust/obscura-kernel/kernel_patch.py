@@ -331,6 +331,91 @@ function _obscuraNoiseAudio(buffer) {
 }
 function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
 function _obscuraWebGLRenderer() { return _fp('gpu'); }
+var _obscuraWebGLExtensions1 = ["ANGLE_instanced_arrays","EXT_blend_minmax","EXT_clip_control","EXT_color_buffer_half_float","EXT_depth_clamp","EXT_float_blend","EXT_frag_depth","EXT_polygon_offset_clamp","EXT_shader_texture_lod","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","EXT_sRGB","OES_element_index_uint","OES_fbo_render_mipmap","OES_standard_derivatives","OES_texture_float","OES_texture_float_linear","OES_texture_half_float","OES_texture_half_float_linear","OES_vertex_array_object","WEBGL_color_buffer_float","WEBGL_compressed_texture_astc","WEBGL_compressed_texture_etc","WEBGL_compressed_texture_etc1","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_depth_texture","WEBGL_draw_buffers","WEBGL_lose_context","WEBGL_multi_draw","WEBGL_polygon_mode"];
+var _obscuraWebGLExtensions2 = ["EXT_clip_control","EXT_color_buffer_float","EXT_color_buffer_half_float","EXT_conservative_depth","EXT_depth_clamp","EXT_float_blend","EXT_polygon_offset_clamp","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","NV_shader_noperspective_interpolation","OES_draw_buffers_indexed","OES_sample_variables","OES_shader_multisample_interpolation","OES_texture_float_linear","OVR_multiview2","WEBGL_clip_cull_distance","WEBGL_compressed_texture_astc","WEBGL_compressed_texture_etc","WEBGL_compressed_texture_etc1","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_lose_context","WEBGL_multi_draw","WEBGL_polygon_mode","WEBGL_stencil_texturing"];
+var _obscuraWebGLExtDefs = {
+  "ANGLE_instanced_arrays": ["ANGLEInstancedArrays", {"VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE":35070}, ["drawArraysInstancedANGLE","drawElementsInstancedANGLE","vertexAttribDivisorANGLE"]],
+  "EXT_blend_minmax": ["EXTBlendMinMax", {"MIN_EXT":32775,"MAX_EXT":32776}, []],
+  "EXT_clip_control": ["EXTClipControl", {"LOWER_LEFT_EXT":36001,"UPPER_LEFT_EXT":36002,"NEGATIVE_ONE_TO_ONE_EXT":37726,"ZERO_TO_ONE_EXT":37727,"CLIP_ORIGIN_EXT":37724,"CLIP_DEPTH_MODE_EXT":37725}, ["clipControlEXT"]],
+  "EXT_color_buffer_float": ["EXTColorBufferFloat", {}, []],
+  "EXT_color_buffer_half_float": ["EXTColorBufferHalfFloat", {"RGBA16F_EXT":34842,"RGB16F_EXT":34843,"FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT":33297,"UNSIGNED_NORMALIZED_EXT":35863}, []],
+  "EXT_conservative_depth": ["EXTConservativeDepth", {}, []],
+  "EXT_depth_clamp": ["EXTDepthClamp", {"DEPTH_CLAMP_EXT":34383}, []],
+  "EXT_float_blend": ["EXTFloatBlend", {}, []],
+  "EXT_frag_depth": ["EXTFragDepth", {}, []],
+  "EXT_polygon_offset_clamp": ["EXTPolygonOffsetClamp", {"POLYGON_OFFSET_CLAMP_EXT":36379}, ["polygonOffsetClampEXT"]],
+  "EXT_sRGB": ["EXTsRGB", {"SRGB_EXT":35904,"SRGB_ALPHA_EXT":35906,"SRGB8_ALPHA8_EXT":35907,"FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING_EXT":33296}, []],
+  "EXT_shader_texture_lod": ["EXTShaderTextureLOD", {}, []],
+  "EXT_texture_compression_bptc": ["EXTTextureCompressionBPTC", {"COMPRESSED_RGBA_BPTC_UNORM_EXT":36492,"COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT":36493,"COMPRESSED_RGB_BPTC_SIGNED_FLOAT_EXT":36494,"COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT":36495}, []],
+  "EXT_texture_compression_rgtc": ["EXTTextureCompressionRGTC", {"COMPRESSED_RED_RGTC1_EXT":36283,"COMPRESSED_SIGNED_RED_RGTC1_EXT":36284,"COMPRESSED_RED_GREEN_RGTC2_EXT":36285,"COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT":36286}, []],
+  "EXT_texture_filter_anisotropic": ["EXTTextureFilterAnisotropic", {"TEXTURE_MAX_ANISOTROPY_EXT":34046,"MAX_TEXTURE_MAX_ANISOTROPY_EXT":34047}, []],
+  "EXT_texture_mirror_clamp_to_edge": ["EXTTextureMirrorClampToEdge", {"MIRROR_CLAMP_TO_EDGE_EXT":34627}, []],
+  "NV_shader_noperspective_interpolation": ["NVShaderNoperspectiveInterpolation", {}, []],
+  "OES_draw_buffers_indexed": ["OESDrawBuffersIndexed", {}, ["blendEquationSeparateiOES","blendEquationiOES","blendFuncSeparateiOES","blendFunciOES","colorMaskiOES","disableiOES","enableiOES"]],
+  "OES_element_index_uint": ["OESElementIndexUint", {}, []],
+  "OES_fbo_render_mipmap": ["OESFboRenderMipmap", {}, []],
+  "OES_sample_variables": ["OESSampleVariables", {}, []],
+  "OES_shader_multisample_interpolation": ["OESShaderMultisampleInterpolation", {"MIN_FRAGMENT_INTERPOLATION_OFFSET_OES":36443,"MAX_FRAGMENT_INTERPOLATION_OFFSET_OES":36444,"FRAGMENT_INTERPOLATION_OFFSET_BITS_OES":36445}, []],
+  "OES_standard_derivatives": ["OESStandardDerivatives", {"FRAGMENT_SHADER_DERIVATIVE_HINT_OES":35723}, []],
+  "OES_texture_float": ["OESTextureFloat", {}, []],
+  "OES_texture_float_linear": ["OESTextureFloatLinear", {}, []],
+  "OES_texture_half_float": ["OESTextureHalfFloat", {"HALF_FLOAT_OES":36193}, []],
+  "OES_texture_half_float_linear": ["OESTextureHalfFloatLinear", {}, []],
+  "OES_vertex_array_object": ["OESVertexArrayObject", {"VERTEX_ARRAY_BINDING_OES":34229}, ["bindVertexArrayOES","createVertexArrayOES","deleteVertexArrayOES","isVertexArrayOES"]],
+  "OVR_multiview2": ["OVRMultiview2", {"FRAMEBUFFER_ATTACHMENT_TEXTURE_NUM_VIEWS_OVR":38448,"FRAMEBUFFER_ATTACHMENT_TEXTURE_BASE_VIEW_INDEX_OVR":38450,"MAX_VIEWS_OVR":38449,"FRAMEBUFFER_INCOMPLETE_VIEW_TARGETS_OVR":38451}, ["framebufferTextureMultiviewOVR"]],
+  "WEBGL_clip_cull_distance": ["WebGLClipCullDistance", {"MAX_CLIP_DISTANCES_WEBGL":3378,"MAX_CULL_DISTANCES_WEBGL":33529,"MAX_COMBINED_CLIP_AND_CULL_DISTANCES_WEBGL":33530,"CLIP_DISTANCE0_WEBGL":12288,"CLIP_DISTANCE1_WEBGL":12289,"CLIP_DISTANCE2_WEBGL":12290,"CLIP_DISTANCE3_WEBGL":12291,"CLIP_DISTANCE4_WEBGL":12292,"CLIP_DISTANCE5_WEBGL":12293,"CLIP_DISTANCE6_WEBGL":12294,"CLIP_DISTANCE7_WEBGL":12295}, []],
+  "WEBGL_color_buffer_float": ["WebGLColorBufferFloat", {"RGBA32F_EXT":34836,"FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT":33297,"UNSIGNED_NORMALIZED_EXT":35863}, []],
+  "WEBGL_compressed_texture_astc": ["WebGLCompressedTextureASTC", {"COMPRESSED_RGBA_ASTC_4x4_KHR":37808,"COMPRESSED_RGBA_ASTC_5x4_KHR":37809,"COMPRESSED_RGBA_ASTC_5x5_KHR":37810,"COMPRESSED_RGBA_ASTC_6x5_KHR":37811,"COMPRESSED_RGBA_ASTC_6x6_KHR":37812,"COMPRESSED_RGBA_ASTC_8x5_KHR":37813,"COMPRESSED_RGBA_ASTC_8x6_KHR":37814,"COMPRESSED_RGBA_ASTC_8x8_KHR":37815,"COMPRESSED_RGBA_ASTC_10x5_KHR":37816,"COMPRESSED_RGBA_ASTC_10x6_KHR":37817,"COMPRESSED_RGBA_ASTC_10x8_KHR":37818,"COMPRESSED_RGBA_ASTC_10x10_KHR":37819,"COMPRESSED_RGBA_ASTC_12x10_KHR":37820,"COMPRESSED_RGBA_ASTC_12x12_KHR":37821,"COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR":37840,"COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR":37841,"COMPRESSED_SRGB8_ALPHA8_ASTC_5x5_KHR":37842,"COMPRESSED_SRGB8_ALPHA8_ASTC_6x5_KHR":37843,"COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR":37844,"COMPRESSED_SRGB8_ALPHA8_ASTC_8x5_KHR":37845,"COMPRESSED_SRGB8_ALPHA8_ASTC_8x6_KHR":37846,"COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR":37847,"COMPRESSED_SRGB8_ALPHA8_ASTC_10x5_KHR":37848,"COMPRESSED_SRGB8_ALPHA8_ASTC_10x6_KHR":37849,"COMPRESSED_SRGB8_ALPHA8_ASTC_10x8_KHR":37850,"COMPRESSED_SRGB8_ALPHA8_ASTC_10x10_KHR":37851,"COMPRESSED_SRGB8_ALPHA8_ASTC_12x10_KHR":37852,"COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR":37853}, ["getSupportedProfiles"]],
+  "WEBGL_compressed_texture_etc": ["WebGLCompressedTextureETC", {"COMPRESSED_R11_EAC":37488,"COMPRESSED_SIGNED_R11_EAC":37489,"COMPRESSED_RG11_EAC":37490,"COMPRESSED_SIGNED_RG11_EAC":37491,"COMPRESSED_RGB8_ETC2":37492,"COMPRESSED_SRGB8_ETC2":37493,"COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2":37494,"COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2":37495,"COMPRESSED_RGBA8_ETC2_EAC":37496,"COMPRESSED_SRGB8_ALPHA8_ETC2_EAC":37497}, []],
+  "WEBGL_compressed_texture_etc1": ["WebGLCompressedTextureETC1", {"COMPRESSED_RGB_ETC1_WEBGL":36196}, []],
+  "WEBGL_compressed_texture_s3tc": ["WebGLCompressedTextureS3TC", {"COMPRESSED_RGB_S3TC_DXT1_EXT":33776,"COMPRESSED_RGBA_S3TC_DXT1_EXT":33777,"COMPRESSED_RGBA_S3TC_DXT3_EXT":33778,"COMPRESSED_RGBA_S3TC_DXT5_EXT":33779}, []],
+  "WEBGL_compressed_texture_s3tc_srgb": ["WebGLCompressedTextureS3TCsRGB", {"COMPRESSED_SRGB_S3TC_DXT1_EXT":35916,"COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT":35917,"COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT":35918,"COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT":35919}, []],
+  "WEBGL_debug_renderer_info": ["WebGLDebugRendererInfo", {"UNMASKED_VENDOR_WEBGL":37445,"UNMASKED_RENDERER_WEBGL":37446}, []],
+  "WEBGL_debug_shaders": ["WebGLDebugShaders", {}, ["getTranslatedShaderSource"]],
+  "WEBGL_depth_texture": ["WebGLDepthTexture", {"UNSIGNED_INT_24_8_WEBGL":34042}, []],
+  "WEBGL_draw_buffers": ["WebGLDrawBuffers", {"COLOR_ATTACHMENT0_WEBGL":36064,"COLOR_ATTACHMENT1_WEBGL":36065,"COLOR_ATTACHMENT2_WEBGL":36066,"COLOR_ATTACHMENT3_WEBGL":36067,"COLOR_ATTACHMENT4_WEBGL":36068,"COLOR_ATTACHMENT5_WEBGL":36069,"COLOR_ATTACHMENT6_WEBGL":36070,"COLOR_ATTACHMENT7_WEBGL":36071,"COLOR_ATTACHMENT8_WEBGL":36072,"COLOR_ATTACHMENT9_WEBGL":36073,"COLOR_ATTACHMENT10_WEBGL":36074,"COLOR_ATTACHMENT11_WEBGL":36075,"COLOR_ATTACHMENT12_WEBGL":36076,"COLOR_ATTACHMENT13_WEBGL":36077,"COLOR_ATTACHMENT14_WEBGL":36078,"COLOR_ATTACHMENT15_WEBGL":36079,"DRAW_BUFFER0_WEBGL":34853,"DRAW_BUFFER1_WEBGL":34854,"DRAW_BUFFER2_WEBGL":34855,"DRAW_BUFFER3_WEBGL":34856,"DRAW_BUFFER4_WEBGL":34857,"DRAW_BUFFER5_WEBGL":34858,"DRAW_BUFFER6_WEBGL":34859,"DRAW_BUFFER7_WEBGL":34860,"DRAW_BUFFER8_WEBGL":34861,"DRAW_BUFFER9_WEBGL":34862,"DRAW_BUFFER10_WEBGL":34863,"DRAW_BUFFER11_WEBGL":34864,"DRAW_BUFFER12_WEBGL":34865,"DRAW_BUFFER13_WEBGL":34866,"DRAW_BUFFER14_WEBGL":34867,"DRAW_BUFFER15_WEBGL":34868,"MAX_COLOR_ATTACHMENTS_WEBGL":36063,"MAX_DRAW_BUFFERS_WEBGL":34852}, ["drawBuffersWEBGL"]],
+  "WEBGL_lose_context": ["WebGLLoseContext", {}, ["loseContext","restoreContext"]],
+  "WEBGL_multi_draw": ["WebGLMultiDraw", {}, ["multiDrawArraysInstancedWEBGL","multiDrawArraysWEBGL","multiDrawElementsInstancedWEBGL","multiDrawElementsWEBGL"]],
+  "WEBGL_polygon_mode": ["WebGLPolygonMode", {"POLYGON_MODE_WEBGL":2880,"POLYGON_OFFSET_LINE_WEBGL":10754,"LINE_WEBGL":6913,"FILL_WEBGL":6914}, ["polygonModeWEBGL"]],
+  "WEBGL_stencil_texturing": ["WebGLStencilTexturing", {"DEPTH_STENCIL_TEXTURE_MODE_WEBGL":37098,"STENCIL_INDEX_WEBGL":6401}, []],
+};
+var _obscuraWebGLExtCache = { 1: {}, 2: {} };
+var _obscuraWebGLExtLookup = null;
+function _obscuraWebGLExtensionList(version) { return version === 2 ? _obscuraWebGLExtensions2 : _obscuraWebGLExtensions1; }
+function _obscuraWebGLExtension(version, name) {
+  if (!_obscuraWebGLExtLookup) {
+    _obscuraWebGLExtLookup = { 1: {}, 2: {} };
+    for (var v = 1; v <= 2; v++) {
+      var names = _obscuraWebGLExtensionList(v);
+      for (var j = 0; j < names.length; j++) _obscuraWebGLExtLookup[v][names[j].toUpperCase()] = names[j];
+    }
+  }
+  var key = _obscuraWebGLExtLookup[version === 2 ? 2 : 1][String(name || '').toUpperCase()];
+  if (!key) return null;
+  var cache = version === 2 ? _obscuraWebGLExtCache[2] : _obscuraWebGLExtCache[1];
+  if (Object.prototype.hasOwnProperty.call(cache, key)) return cache[key];
+  var def = _obscuraWebGLExtDefs[key];
+  var proto = {};
+  if (def) {
+    for (var k in def[1]) {
+      if (!Object.prototype.hasOwnProperty.call(def[1], k)) continue;
+      try { Object.defineProperty(proto, k, { value: def[1][k], enumerable: true, writable: false, configurable: true }); } catch (e) {}
+    }
+    for (var i = 0; i < def[2].length; i++) {
+      var mname = def[2][i];
+      var fn = (mname === 'getSupportedProfiles')
+        ? (function () { return ['ASTC LDR']; })
+        : (mname === 'getTranslatedShaderSource' ? (function (shader) { try { return String(shader && shader.source || ''); } catch (e) { return ''; } }) : function () {});
+      try { Object.defineProperty(fn, 'name', { value: mname, configurable: true }); } catch (e) {}
+      try { _markNative(fn); } catch (e) {}
+      try { Object.defineProperty(proto, mname, { value: fn, enumerable: true, writable: true, configurable: true }); } catch (e) {}
+    }
+    try { Object.defineProperty(proto, Symbol.toStringTag, { value: def[0], configurable: true }); } catch (e) {}
+  }
+  var obj = Object.create(proto);
+  cache[key] = obj;
+  return obj;
+}
 function _obscuraCanPlayType(type) {
   var t = String(type || '').toLowerCase();
   if (!t) return '';
@@ -430,12 +515,45 @@ NEW_WEBGL_GETPARAM = """    getParameter(pname) {
       pname >>>= 0;
       if (!alive(s)) return null;
       if (globalThis.__obscura_stealth) {
-        if (pname === 0x9245 || pname === 0x1F00) return _obscuraWebGLVendor();
-        if (pname === 0x9246 || pname === 0x1F01) return _obscuraWebGLRenderer();
+        if (pname === 0x1F00) return 'WebKit';
+        if (pname === 0x1F01) return 'WebKit WebGL';
+        if (pname === 0x9245) return _obscuraWebGLVendor();
+        if (pname === 0x9246) return _obscuraWebGLRenderer();
         if (pname === 0x1F02) return s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)';
-        if (pname === 0x8B8C) return s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.00 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.00 Chromium)';
-        if (pname === 0x1F03) return '';
+        if (pname === 0x8B8C) return s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)';
+        if (pname === 0x1F03) { error(s, INVALID_ENUM); return null; }
       }"""
+
+ANCHOR_WEBGL_EXTENSIONS = """    getSupportedExtensions() { const s = context(this); return alive(s) ? s.owner.array(['WEBGL_debug_renderer_info', 'WEBGL_lose_context']) : null; }
+    getExtension(name) {
+      const s = context(this);
+      if (arguments.length === 0) throw new TypeError('getExtension requires an extension name');
+      name = `${name}`.replace(/[A-Z]/g, letter => String.fromCharCode(letter.charCodeAt(0) + 32));
+      if (!alive(s)) return null;
+      if (name === 'webgl_lose_context') return s.lossExtension ||= s.owner.lossExtension(s);
+      if (name === 'webgl_debug_renderer_info') return s.debugRendererInfo ||= s.owner.debugRendererInfo();
+      return null;
+    }"""
+
+NEW_WEBGL_EXTENSIONS = """    getSupportedExtensions() {
+      const s = context(this);
+      if (!alive(s)) return null;
+      if (globalThis.__obscura_stealth) return s.owner.array(_obscuraWebGLExtensionList(s.webgl2 ? 2 : 1));
+      return s.owner.array(['WEBGL_debug_renderer_info', 'WEBGL_lose_context']);
+    }
+    getExtension(name) {
+      const s = context(this);
+      if (arguments.length === 0) throw new TypeError('getExtension requires an extension name');
+      name = `${name}`.replace(/[A-Z]/g, letter => String.fromCharCode(letter.charCodeAt(0) + 32));
+      if (!alive(s)) return null;
+      if (name === 'webgl_lose_context') return s.lossExtension ||= s.owner.lossExtension(s);
+      if (name === 'webgl_debug_renderer_info') return s.debugRendererInfo ||= s.owner.debugRendererInfo();
+      if (globalThis.__obscura_stealth) {
+        const ext = _obscuraWebGLExtension(s.webgl2 ? 2 : 1, name);
+        if (ext) return ext;
+      }
+      return null;
+    }"""
 
 ANCHOR_FTOSTRING_NAME = "_nativeFnAdd(_functionToString);\n"
 
@@ -847,6 +965,7 @@ PATCHES = [
 
 WEBGL_PATCHES = [
     ("webgl", ANCHOR_WEBGL_GETPARAM, NEW_WEBGL_GETPARAM),
+    ("webgl extensions", ANCHOR_WEBGL_EXTENSIONS, NEW_WEBGL_EXTENSIONS),
 ]
 
 # Obscura derives _fpSeed from op_fingerprint_seed(), which returned -1 when
@@ -984,6 +1103,289 @@ WEBGL_LIMITS_PATCHES = [
 WEBGL_SANDBOX_PATCHES = [
     ("sandbox_for", ANCHOR_WEBGL_SANDBOX_FN, NEW_WEBGL_SANDBOX_FN),
     ("sandbox_args", ANCHOR_WEBGL_SANDBOX_ARGS, NEW_WEBGL_SANDBOX_ARGS),
+]
+
+# Shared WebGL helper: instead of one SwiftShader process per context, the
+# first context starts one shared graphics helper that listens on an abstract
+# Unix socket; every context then talks to it through a tiny relay process
+# speaking the unchanged stdin/stdout session protocol. Only enabled for the
+# unsandboxed software path (abstract sockets do not cross bwrap's netns).
+ANCHOR_HELPER_SERVE = """fn serve_session(directory: &Path, radv: bool) -> Result<()> {
+    use obscura_webgl::protocol::{Batch, Command, GL_ERRORS, MAX_REQUEST_BYTES};
+    use std::io::{Read, Write};
+    #[cfg(target_os = "linux")]
+    limits::apply()?;
+    let mut input = std::io::stdin().lock();
+    let mut output = std::io::stdout().lock();
+    let mut header = [0; 12];"""
+
+NEW_HELPER_SERVE = """fn serve_session(directory: &Path, radv: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    limits::apply()?;
+    let input = std::io::stdin().lock();
+    let output = std::io::stdout().lock();
+    serve_stream(directory, radv, input, output)
+}
+
+#[cfg(target_os = "linux")]
+fn serve_pool(directory: &Path, socket: &str) -> Result<()> {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixListener};
+    limits::apply()?;
+    let address = SocketAddr::from_abstract_name(socket.as_bytes())?;
+    let listener = UnixListener::bind_addr(&address)?;
+    let active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let last = std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
+    {
+        let active = active.clone();
+        let last = last.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            let idle = active.load(std::sync::atomic::Ordering::SeqCst) == 0
+                && last
+                    .lock()
+                    .map_or(true, |instant| instant.elapsed() > std::time::Duration::from_secs(90));
+            if idle {
+                std::process::exit(0);
+            }
+        });
+    }
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let directory = directory.to_path_buf();
+        let active = active.clone();
+        let last = last.clone();
+        active.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut instant) = last.lock() {
+            *instant = std::time::Instant::now();
+        }
+        std::thread::spawn(move || {
+            if let Err(error) = serve_stream(&directory, false, &stream, &stream) {
+                eprintln!("shared graphics session failed: {error:#}");
+            }
+            active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            if let Ok(mut instant) = last.lock() {
+                *instant = std::time::Instant::now();
+            }
+        });
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn run_relay(directory: &Path, socket: &str) -> Result<()> {
+    let _ = directory;
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    let address = SocketAddr::from_abstract_name(socket.as_bytes())?;
+    let mut stream = UnixStream::connect_addr(&address)?;
+    let mut reader = stream.try_clone()?;
+    let writer = std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut input = stdin.lock();
+        let _ = std::io::copy(&mut input, &mut stream);
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+    });
+    let stdout = std::io::stdout();
+    let mut output = stdout.lock();
+    let mut buffer = [0u8; 65536];
+    loop {
+        match std::io::Read::read(&mut reader, &mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(length) => {
+                if std::io::Write::write_all(&mut output, &buffer[..length]).is_err() {
+                    break;
+                }
+                let _ = std::io::Write::flush(&mut output);
+            }
+        }
+    }
+    let _ = writer.join();
+    Ok(())
+}
+
+fn serve_stream<R: std::io::Read, W: std::io::Write>(
+    directory: &Path,
+    radv: bool,
+    mut input: R,
+    mut output: W,
+) -> Result<()> {
+    use obscura_webgl::protocol::{Batch, Command, GL_ERRORS, MAX_REQUEST_BYTES};
+    use std::io::{Read, Write};
+    let mut header = [0; 12];"""
+
+ANCHOR_HELPER_RUN = """fn run() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() != 3"""
+
+NEW_HELPER_RUN = """fn run() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 5 && args[1] == "--runtime-dir" && args[3] == "--socket" {
+        if args[0] == "--serve" {
+            #[cfg(target_os = "linux")]
+            {
+                return serve_pool(Path::new(&args[2]), &args[4].to_string_lossy());
+            }
+        }
+        if args[0] == "--relay" {
+            #[cfg(target_os = "linux")]
+            {
+                return run_relay(Path::new(&args[2]), &args[4].to_string_lossy());
+            }
+        }
+    }
+    if args.len() != 3"""
+
+ANCHOR_HELPER_SECCOMP = """        libc::SYS_writev,
+        libc::SYS_close,"""
+NEW_HELPER_SECCOMP = """        libc::SYS_writev,
+        libc::SYS_sendto,
+        libc::SYS_recvfrom,
+        libc::SYS_shutdown,
+        libc::SYS_accept,
+        libc::SYS_accept4,
+        libc::SYS_prlimit64,
+        libc::SYS_newfstatat,
+        libc::SYS_readlinkat,
+        libc::SYS_readlink,
+        libc::SYS_statx,
+        libc::SYS_close,"""
+
+ANCHOR_HELPER_SINGLE_CONTEXT = """        ensure!(
+            CONTEXT_ACTIVE
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok(),
+            "this helper already owns a graphics context"
+        );
+        let lease = Lease;"""
+NEW_HELPER_SINGLE_CONTEXT = """        // Multiple contexts may share this helper when sessions are multiplexed.
+        let lease = Lease;"""
+
+ANCHOR_HELPER_PATCHES = [
+    ("helper serve", ANCHOR_HELPER_SERVE, NEW_HELPER_SERVE),
+    ("helper run", ANCHOR_HELPER_RUN, NEW_HELPER_RUN),
+]
+HELPER_SECCOMP_PATCHES = [("helper seccomp sockets", ANCHOR_HELPER_SECCOMP, NEW_HELPER_SECCOMP)]
+HELPER_MULTI_CONTEXT_PATCHES = [("helper multi context", ANCHOR_HELPER_SINGLE_CONTEXT, NEW_HELPER_SINGLE_CONTEXT)]
+HELPER_SECCOMP_MARKERS = ("SYS_sendto",)
+HELPER_MULTI_CONTEXT_MARKERS = ("Multiple contexts may share this helper",)
+SHARED_HELPER_MARKERS = ("serve_pool",)
+SHARED_POOL_MARKERS = ("shared_pool_socket",)
+
+ANCHOR_SHARED_POOL = """struct OwnedChild {
+    child: Child,
+    reaped: bool,
+}"""
+
+NEW_SHARED_POOL = """static SHARED_WEBGL_POOL: std::sync::OnceLock<std::sync::Mutex<Option<SharedHelper>>> =
+    std::sync::OnceLock::new();
+
+struct SharedHelper {
+    child: OwnedChild,
+    socket: String,
+}
+
+fn shared_pool_socket(helper: &Path, runtime: &Path) -> Result<String> {
+    use std::os::linux::net::SocketAddrExt;
+    let cell = SHARED_WEBGL_POOL.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = cell
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(pool) = guard.as_mut() {
+        let alive = pool.child.child.try_wait().ok().flatten().is_none();
+        if alive {
+            return Ok(pool.socket.clone());
+        }
+        *guard = None;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let socket = format!("obscura-webgl-{}-{}", std::process::id(), nanos as u32);
+    let mut command = Command::new(helper);
+    command
+        .args(["--serve", "--runtime-dir"])
+        .arg(runtime)
+        .args(["--socket", &socket]);
+    command
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    let as_mib = std::env::var("OBSCURA_WEBGL_AS_MIB")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+        .max(6144);
+    command.env("OBSCURA_WEBGL_AS_MIB", as_mib.to_string());
+    command.env("OBSCURA_WEBGL_CPU_SECONDS", "86400");
+    let child = command.spawn().context("start shared graphics helper")?;
+    let child = OwnedChild {
+        child,
+        reaped: false,
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let address = std::os::unix::net::SocketAddr::from_abstract_name(socket.as_bytes())?;
+    loop {
+        if std::os::unix::net::UnixStream::connect_addr(&address).is_ok() {
+            break;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "shared graphics helper did not start"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    *guard = Some(SharedHelper {
+        child,
+        socket: socket.clone(),
+    });
+    Ok(socket)
+}
+
+struct OwnedChild {
+    child: Child,
+    reaped: bool,
+}"""
+
+ANCHOR_POOL_LAUNCH = NEW_WEBGL_SANDBOX_ARGS
+
+NEW_POOL_LAUNCH = """            let pooled = if gpu.is_none()
+                && std::env::var_os("OBSCURA_WEBGL_UNSANDBOXED").is_some_and(|value| value == "1")
+                && std::env::var_os("OBSCURA_WEBGL_SHARED").is_some_and(|value| value == "1")
+            {
+                shared_pool_socket(&helper, &runtime).ok()
+            } else {
+                None
+            };
+            let mut command = if let Some(socket) = pooled.as_deref() {
+                let mut command = Command::new(&helper);
+                command.args(["--relay", "--runtime-dir"]).arg(&runtime);
+                command.args(["--socket", socket]);
+                command
+            } else {
+                sandbox_for(&helper, &runtime, gpu)
+            };
+            let mode = if gpu.is_some() { "--session-radv" } else { "--session" };
+            if pooled.is_none()
+                && (gpu.is_some()
+                    || std::env::var_os("OBSCURA_WEBGL_UNSANDBOXED").map_or(true, |value| value != "1"))
+            {
+                command.args([mode, "--runtime-dir", "/runtime"]);
+            }
+            command.env_clear();
+            for key in ["OBSCURA_WEBGL_AS_MIB", "OBSCURA_WEBGL_CPU_SECONDS"] {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+            let child = command"""
+
+
+SHARED_POOL_PATCHES = [
+    ("shared pool", ANCHOR_SHARED_POOL, NEW_SHARED_POOL),
+    ("shared launch", ANCHOR_POOL_LAUNCH, NEW_POOL_LAUNCH),
 ]
 
 SEED_PATCHES = [
@@ -2973,6 +3375,10 @@ SOURCE_PATCHES = [
     ("crates/obscura-js/js/webgl.js", JS_MARKERS, WEBGL_PATCHES),
     ("crates/obscura-js/src/ops.rs", OPS_MARKERS, OPS_PATCHES),
     ("crates/obscura-webgl/src/process.rs", WEBGL_SANDBOX_MARKERS, WEBGL_SANDBOX_PATCHES),
+    ("crates/obscura-webgl/src/process.rs", SHARED_POOL_MARKERS, SHARED_POOL_PATCHES),
+    ("crates/obscura-webgl/src/main.rs", SHARED_HELPER_MARKERS, ANCHOR_HELPER_PATCHES),
+    ("crates/obscura-webgl/src/sandbox.rs", HELPER_SECCOMP_MARKERS, HELPER_SECCOMP_PATCHES),
+    ("crates/obscura-webgl/src/native.rs", HELPER_MULTI_CONTEXT_MARKERS, HELPER_MULTI_CONTEXT_PATCHES),
     ("crates/obscura-webgl/src/limits.rs", WEBGL_LIMITS_MARKERS, WEBGL_LIMITS_PATCHES),
     ("crates/obscura-browser/src/context.rs", ("fresh_fingerprint_seed",), CONTEXT_PATCHES),
     ("crates/obscura-browser/src/page.rs", ("fingerprint_seed: Some(self.context.fingerprint_seed)",), PAGE_PATCHES),
