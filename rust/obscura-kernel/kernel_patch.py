@@ -233,6 +233,16 @@ function _obscuraNoiseAudio(buffer) {
 }
 function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
 function _obscuraWebGLRenderer() { return _fp('gpu'); }
+function _obscuraCanPlayType(type) {
+  var t = String(type || '').toLowerCase();
+  if (!t) return '';
+  if (/^video\/(mp4|webm|ogg)/.test(t)) {
+    if (/avc1|avc3|h264|mp4v|vp8|vp9|av01|mp4a|opus|vorbis/.test(t)) return 'probably';
+    return 'maybe';
+  }
+  if (/^audio\/(mpeg|mp3|wav|wave|flac|ogg|opus|aac|mp4)/.test(t)) return 'probably';
+  return '';
+}
 """
 
 ANCHOR_HELPERS = "function _fpNoise(x, y, channel) {\n  return (_fpRand(x * 7919 + y * 6271 + channel * 8923) - 0.5) * 4;\n}\n"
@@ -357,8 +367,35 @@ NEW_CROSS_REALM_TOSTRING = """    if (_nativeFnHas(this)) {
     } catch (e) {}
     return _origToString.call(this);"""
 
+ANCHOR_CANPLAYTYPE = """  canPlayType(type) {
+    if (!arguments.length) throw new TypeError("Expected a content type");
+    // Convert the required DOMString even when no decoder is available.
+    `${type}`;
+    return '';
+  }"""
+
+NEW_CANPLAYTYPE = """  canPlayType(type) {
+    if (!arguments.length) throw new TypeError("Expected a content type");
+    // Convert the required DOMString even when no decoder is available.
+    const _type = `${type}`;
+    if (globalThis.__obscura_stealth) return _obscuraCanPlayType(_type);
+    return '';
+  }"""
+
+ANCHOR_NAV_APPNAME = """  defGetter('platform', function() {
+    return globalThis.__obscura_platform || "Win32";
+  });"""
+
+NEW_NAV_APPNAME = """  defGetter('platform', function() {
+    return globalThis.__obscura_platform || "Win32";
+  });
+  defGetter('appName', function() { return "Netscape"; });
+  defGetter('appCodeName', function() { return "Mozilla"; });"""
+
 PATCHES = [
     ("helpers", ANCHOR_HELPERS, ANCHOR_HELPERS + HELPERS),
+    ("canPlayType", ANCHOR_CANPLAYTYPE, NEW_CANPLAYTYPE),
+    ("navigator appName/appCodeName", ANCHOR_NAV_APPNAME, NEW_NAV_APPNAME),
     ("function.toString name", ANCHOR_FTOSTRING_NAME, NEW_FTOSTRING_NAME),
     ("cross-realm toString", ANCHOR_CROSS_REALM_TOSTRING, NEW_CROSS_REALM_TOSTRING),
     ("getImageData", ANCHOR_GETIMAGEDATA_END, NEW_GETIMAGEDATA_END),
@@ -1408,16 +1445,18 @@ WEBAPI_PATCHES = [
 # `serve` otherwise forces `--no-optimize-for-size --min-semi-space-size=4`,
 # which keeps V8's young generation large enough to push Obscura past the
 # 200 MiB peak / 80 MiB steady RSS gates on the fingerprint baseline. Use the
-# same memory-lean V8 profile browser_runtime.py already passes in production.
+# same memory-lean V8 profile browser_runtime.py already passes in production;
+# the 256 MiB old-space cap saves another ~12 MiB peak / ~10 MiB steady over
+# the 1024 MiB cap on the 5-round fingerprint baseline (see rust/docs/memory-gate.md).
 ANCHOR_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--no-optimize-for-size --min-semi-space-size=4"));'
-NEW_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
+NEW_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
 ANCHOR_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --no-optimize-for-size --min-semi-space-size=4"));'
-NEW_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
+NEW_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
 CLI_PATCHES = [
     ("serve v8 flags", ANCHOR_CLI_V8_FLAGS, NEW_CLI_V8_FLAGS),
     ("serve v8 flags test", ANCHOR_CLI_V8_TEST, NEW_CLI_V8_TEST),
 ]
-CLI_MARKERS = ("--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
+CLI_MARKERS = ("--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
 
 SOURCE_PATCHES = [
     ("crates/obscura-js/js/bootstrap.js", JS_MARKERS, PATCHES),

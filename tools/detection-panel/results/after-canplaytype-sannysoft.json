@@ -1,0 +1,422 @@
+{
+  "generated_at": "2026-12-31T00:56:15Z",
+  "engine": {
+    "executable": "/root/work/rel/obscura",
+    "stealth": true,
+    "spoof": false,
+    "platform": "linux",
+    "bootstrap": "/root/detection-panel/canplay.js"
+  },
+  "sites": {
+    "sannysoft": {
+      "url": "https://bot.sannysoft.com/",
+      "common": {
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+        "platform": "Linux x86_64",
+        "webdriver": false,
+        "languages": [
+          "en-US",
+          "en"
+        ],
+        "plugins": [
+          "PDF Viewer",
+          "Chrome PDF Viewer",
+          "Chromium PDF Viewer",
+          "Microsoft Edge PDF Viewer",
+          "WebKit built-in PDF"
+        ],
+        "mimeTypes": 2,
+        "hardwareConcurrency": 4,
+        "deviceMemory": 8,
+        "maxTouchPoints": 0,
+        "pdfViewerEnabled": true,
+        "hasChrome": true,
+        "timezone": "Europe/Berlin",
+        "locale": "en-US",
+        "permissions": "prompt",
+        "audioFingerprint": 124.04356145160273,
+        "webgl": null,
+        "codecs": {
+          "h264": "probably",
+          "webm": "probably",
+          "av1": "probably",
+          "mp3": "probably",
+          "aac": "probably"
+        }
+      },
+      "extract": {
+        "rows": [
+          {
+            "name": "Test Name",
+            "result": "Result",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "User Agent (Old)",
+            "result": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "WebDriver (New)",
+            "result": "missing (passed)",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "WebDriver Advanced",
+            "result": "passed",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Chrome (New)",
+            "result": "present (passed)",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Permissions (New)",
+            "result": "prompt",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Plugins Length (Old)",
+            "result": "5",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Plugins is of type PluginArray",
+            "result": "passed",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Languages (Old)",
+            "result": "en-US,en",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "WebGL Vendor",
+            "result": "Canvas has no webgl context",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "WebGL Renderer",
+            "result": "Canvas has no webgl context",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Broken Image Dimensions",
+            "result": "0x0",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_UA",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_PROPERTIES",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_ETSL",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_LANGUAGE",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_WEBSOCKET",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "MQ_SCREEN",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_OVERFLOW",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_WINDOW_HEIGHT",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_UA",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_CHROME_OBJ",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_PERMISSIONS",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_PLUGINS",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_IFRAME",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "CHR_DEBUG_TOOLS",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "SELENIUM_DRIVER",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "CHR_BATTERY",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "CHR_MEMORY",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "TRANSPARENT_PIXEL",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "SEQUENTUM",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "VIDEO_CODECS",
+            "result": "ok",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.cookieEnabled",
+            "result": "truetruetrueMozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36Google Inc.false128072024en-USLinux x86_64",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.doNotTrack",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.msDoNotTrack",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.sendBeacon",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.cookieEnabled",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.userAgent",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.appName",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.vendor",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.appCodeName",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.getUserMedia",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.sayswho",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.javaEnabled",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.plugins",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "screen.width",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "screen.height",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "screen.colorDepth",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.language",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.loadPurpose",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.platform",
+            "result": "",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.mediaDevices",
+            "result": "audioinput: id = default audioinput: id = comms audiooutput: id = default videoinput: id =",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "navigator.getBattery details",
+            "result": "Charging: false Level: 0.921332357567735",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Canvas1",
+            "result": "Hash: -40255549",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Canvas2",
+            "result": "Hash: -40255549",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Canvas3 (iframe sandbox)",
+            "result": "Hash: -1605318129",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Canvas4 (iframe sandbox)",
+            "result": "Hash: 151156165",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "Canvas5 (iframe)",
+            "result": "Hash: -1351547152",
+            "color": null,
+            "imgs": []
+          }
+        ],
+        "flagged": [
+          {
+            "name": "WebDriver (New)",
+            "result": "missing (passed)",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "WebGL Vendor",
+            "result": "Canvas has no webgl context",
+            "color": null,
+            "imgs": []
+          },
+          {
+            "name": "WebGL Renderer",
+            "result": "Canvas has no webgl context",
+            "color": null,
+            "imgs": []
+          }
+        ]
+      },
+      "title": "Antibot"
+    }
+  }
+}

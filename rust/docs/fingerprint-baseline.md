@@ -3,6 +3,8 @@
 用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：L3 Obscura（裸跑与 `--stealth`）和 L4 Camoufox。
 本页把首轮基线、种子修复 / Canvas 种子两轮复测，以及 2026-12-30 晚在云电脑上用部署版 Obscura 0.3.0 做的门线复测放在一起。
 
+- 内存门线与复跑脚本：`rust/docs/memory-gate.md`（`tools/fingerprint-baseline/memory_gate.py`，峰值 ≤ 250 MiB、稳态 ≤ 100 MiB）。
+
 - 测试脚本与复跑方式：`tools/fingerprint-baseline/README.md`
 - main 默认结果（种子修复版 `obscura-seed-fix` 复测）：`tools/fingerprint-baseline/results/{obscura-bare,obscura-stealth,camoufox}.json`
 - 云电脑复测（部署版 `/opt/obscura/obscura` 0.3.0）：`tools/fingerprint-baseline/results/rerun-20261230/{obscura-bare,obscura-stealth,camoufox}.json`
