@@ -69,6 +69,7 @@ pub struct Service {
 pub struct Settings {
     pub origin: String,
     pub cache_ttl: Duration,
+    pub cache_max_bytes: usize,
     pub baseline: BTreeMap<String, Sample>,
     pub thin_bytes: usize,
 }
@@ -144,7 +145,7 @@ impl Service {
             l2,
             client,
             origin: settings.origin,
-            cache: Cache::new(settings.cache_ttl),
+            cache: Cache::with_max_bytes(settings.cache_ttl, settings.cache_max_bytes),
             flight: Flight::new(),
             baseline: settings.baseline,
             thin_bytes: settings.thin_bytes,
@@ -923,6 +924,7 @@ mod tests {
             Settings {
                 origin: origin.to_owned(),
                 cache_ttl: Duration::from_secs(30),
+                cache_max_bytes: 16 * 1024 * 1024,
                 baseline: BTreeMap::new(),
                 thin_bytes: 10,
             },

@@ -52,6 +52,20 @@ Camoufox 用的是官方 release 里的 `camoufox-bin`（`--headless --remote-de
 
 归档的实测数字见 `rust/docs/fingerprint-baseline.md`，原始 JSON 在 `results/`。
 
+## 内存门线（memory gate）
+
+`memory_gate.py` 用同一份基线脚本跑 5 轮，取进程树 RSS 的峰值 / 稳态，和历史基线
+（`results/memory-baseline.json`）对比，并按门线判定（峰值 ≤ 250 MiB、稳态 ≤ 100 MiB）：
+
+```sh
+python3 memory_gate.py --engine obscura --binary /opt/obscura/obscura --runs 5 --public
+python3 memory_gate.py --engine obscura --stealth --binary /opt/obscura/obscura --runs 5 --public
+python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
+```
+
+通过退出码 0，任一项超线退出码 1 并在输出里标 `EXCEEDED`。口径、当前结果和优化清单见
+`rust/docs/memory-gate.md`。
+
 ## 已知限制
 
 - 分数是公开页面前端算的，站点改版会改字段名（解析正则见 `run_baseline.py` 的 `EXTRACTORS`）。
