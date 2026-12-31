@@ -185,6 +185,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             camoufox_executable: worker_args.camoufox_executable.clone(),
             chromium_executable: worker_args.chromium_executable.clone(),
             obscura_stealth: args.obscura_stealth,
+            spoof: (args.spoof == Spoof::Camoufox).then(|| "camoufox".to_string()),
         })
         .await;
     }

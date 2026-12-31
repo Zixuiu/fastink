@@ -32,6 +32,7 @@ pub struct Settings {
     pub camoufox_executable: Option<PathBuf>,
     pub chromium_executable: Option<PathBuf>,
     pub obscura_stealth: bool,
+    pub spoof: Option<String>,
 }
 
 pub struct Instance {
@@ -165,6 +166,15 @@ impl Runtime {
             }),
             counters: Arc::new(Counters::default()),
         }))
+    }
+
+    async fn apply_spoof(&self, page: &Page) {
+        if self.settings.spoof.as_deref() != Some("camoufox") {
+            return;
+        }
+        if let Err(error) = super::spoof::install(page).await {
+            eprintln!("Fingerprint spoof install failed: {error}");
+        }
     }
 
     async fn spawn_instance(&self) -> Result<Arc<Instance>, WorkerError> {
@@ -445,6 +455,7 @@ impl Runtime {
                         .new_page()
                         .await?
                 };
+                self.apply_spoof(&page).await;
                 let guard = guard::install(&page, origin, false, false, Arc::clone(&self.counters))
                     .await
                     .ok();
@@ -489,6 +500,7 @@ impl Runtime {
         let context = PageContext::new(&cdp).await?;
         let outcome = async {
             let page = context.new_page().await?;
+            self.apply_spoof(&page).await;
             let guard = guard::install(&page, origin, false, false, Arc::clone(&self.counters))
                 .await
                 .ok();
@@ -542,6 +554,7 @@ impl Runtime {
             let context = PageContext::new(&cdp).await?;
             let outcome = async {
                 let page = context.new_page().await?;
+                self.apply_spoof(&page).await;
                 let guard = guard::install(
                     &page,
                     &origin,
