@@ -4644,6 +4644,9 @@ def main():
         rc = apply_fetch_headers(str(root))
         if rc:
             return rc
+        rc = apply_cdp_attribution(str(root))
+        if rc:
+            return rc
         rc = apply_tier3(str(root))
         if rc:
             return rc
@@ -4656,6 +4659,9 @@ def main():
         if rc:
             return rc
         rc = apply_fetch_headers(str(root))
+        if rc:
+            return rc
+        rc = apply_cdp_attribution(str(root))
         if rc:
             return rc
         rc = apply_tier3(str(root))
@@ -4745,6 +4751,633 @@ def apply_fetch_headers(src_root):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
     print(f"patched fetch headers: {path}")
+    return 0
+
+
+# ---- CDP cross-target attribution & worker preload injection ----
+# Turns scripted fetch/XHR into attributable CDP Network events: each request
+# carries the requesting frame (including child frames), an "initiator" with a
+# call stack, and a worker marker when it came from a DedicatedWorker. Worker
+# scopes also run Page.addScriptToEvaluateOnNewDocument sources before the
+# worker's own script, so CDP script injection is not limited to documents.
+CDP_ATTRIBUTION_MARKER = "pending_fetch_meta"
+
+BOOTSTRAP_ATTRIBUTION_HELPERS = r"""function _obscuraAttributionFrames(fallbackUrl) {
+  const raw = (new Error()).stack || '';
+  const frames = [];
+  for (const line of raw.split('\n').slice(1)) {
+    const m = /^\s*at\s+(?:(.*?)\s+\()?(.*?):(\d+):(\d+)\)?\s*$/.exec(line);
+    if (!m) continue;
+    let url = m[2] || '';
+    if (!url || url.startsWith('obscura://')) continue;
+    if (url.startsWith('<') || url.startsWith('eval at')) {
+      if (!fallbackUrl) continue;
+      url = fallbackUrl;
+    }
+    frames.push({
+      functionName: m[1] || '',
+      url,
+      lineNumber: Math.max(0, (+m[3] || 1) - 1),
+      columnNumber: Math.max(0, (+m[4] || 1) - 1),
+    });
+    if (frames.length >= 32) break;
+  }
+  return frames;
+}
+function _obscuraSetFetchMeta(workerHint) {
+  try {
+    const workerUrl = (typeof workerHint === 'string' && workerHint)
+      ? workerHint
+      : ((typeof __obscura_worker_url === 'string') ? __obscura_worker_url : '');
+    let documentUrl = '';
+    try { documentUrl = _domParse("document_url") || ''; } catch (_) {}
+    const fallbackUrl = workerUrl || documentUrl;
+    __obscuraCore.ops.op_set_fetch_meta(JSON.stringify({
+      frameId: _realmFrameId >>> 0,
+      workerUrl,
+      documentUrl: workerUrl || documentUrl,
+      stack: _obscuraAttributionFrames(fallbackUrl),
+    }));
+  } catch (_) {}
+}
+"""
+
+
+def _replace_once(src, path, name, anchor, replacement):
+    if src.count(anchor) != 1:
+        print(f"FAIL anchor {name} in {path}: found {src.count(anchor)} times")
+        raise SystemExit(1)
+    return src.replace(anchor, replacement)
+
+
+def apply_cdp_attribution(src_root):
+    js_path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(js_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "_obscuraSetFetchMeta" not in src:
+        src = _replace_once(
+            src, js_path, "fetch-attribution-helpers",
+            'const _fetch = (async function _fetch(input, init = {}, resourceType = "Fetch") {',
+            BOOTSTRAP_ATTRIBUTION_HELPERS +
+            'const _fetch = (async function _fetch(input, init = {}, resourceType = "Fetch", workerHint = \'\') {')
+        src = _replace_once(
+            src, js_path, "fetch-attribution-call",
+            '  let raw;\n  try {\n    raw = await __obscuraCore.ops.op_fetch_url(',
+            '  let raw;\n  try {\n    _obscuraSetFetchMeta(workerHint);\n    raw = await __obscuraCore.ops.op_fetch_url(')
+        src = _replace_once(
+            src, js_path, "sync-xhr-attribution-call",
+            '  #sendSync() {\n    const raw = __obscuraCore.ops.op_fetch_url_sync(',
+            '  #sendSync() {\n    _obscuraSetFetchMeta();\n    const raw = __obscuraCore.ops.op_fetch_url_sync(')
+        anchor = '    scope.self = scope;\n    // Opaque origins can start workers.'
+        if anchor not in src:
+            anchor = '    // Opaque origins can start workers.'
+        src = _replace_once(
+            src, js_path, "worker-url-marker",
+            anchor,
+            '    Object.defineProperty(scope, \'__obscura_worker_url\', { value: workerUrl, writable: true, configurable: true });\n    // Opaque origins can start workers.')
+        src = _replace_once(
+            src, js_path, "worker-fetch-attribution",
+            '''      fetch(input, init = {}) {
+        try {
+          return fetchImpl.call(this, input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href, init);
+        } catch (error) { return Promise.reject(error); }
+      },''',
+            '''      fetch(input, init = {}) {
+        try {
+          const target = input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href;
+          return _fetch(target, init, 'Fetch', workerUrl);
+        } catch (error) { return Promise.reject(error); }
+      },''')
+        src = _replace_once(
+            src, js_path, "worker-preload-scripts",
+            "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');",
+            "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      let _preloadSources = [];\n      try { _preloadSources = JSON.parse(__obscuraCore.ops.op_frame_preload_scripts()); } catch (_) {}\n      for (const _preload of _preloadSources) {\n        try { __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, _preload); } catch (_) {}\n      }")
+        with open(js_path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched CDP attribution bootstrap: {js_path}")
+
+    ops_path = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
+    with open(ops_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if CDP_ATTRIBUTION_MARKER not in src:
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-struct",
+            '#[derive(Debug, Clone)]\npub struct JsNetworkEvent {',
+            '''#[derive(Debug, Clone, Default)]
+pub struct FetchAttribution {
+    pub frame_id: u32,
+    pub worker_url: String,
+    pub document_url: String,
+    pub stack: serde_json::Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct JsNetworkEvent {''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-event-field",
+            '''    pub timestamp: f64,
+    pub error_text: Option<String>,
+}
+
+#[cfg(feature = "render")]
+pub use obscura_render::ImageRequestProfile;''',
+            '''    pub timestamp: f64,
+    pub error_text: Option<String>,
+    pub attribution: Option<FetchAttribution>,
+}
+
+#[cfg(feature = "render")]
+pub use obscura_render::ImageRequestProfile;''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-state-field",
+            '''    pub blocked_urls: Vec<String>,
+    pub cookie_jar: Option<Arc<CookieJar>>,''',
+            '''    pub blocked_urls: Vec<String>,
+    pub(crate) pending_fetch_meta: Option<FetchAttribution>,
+    pub cookie_jar: Option<Arc<CookieJar>>,''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-state-init",
+            '''            fetched_urls: Vec::new(),
+            js_network_events: Vec::new(),''',
+            '''            fetched_urls: Vec::new(),
+            pending_fetch_meta: None,
+            js_network_events: Vec::new(),''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-op",
+            '''#[op2]
+#[string]
+fn op_frame_preload_scripts(state: &OpState) -> String {''',
+            '''#[op2(fast)]
+fn op_set_fetch_meta(state: &OpState, #[string] meta: String) -> bool {
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&meta) else { return false; };
+    let attribution = FetchAttribution {
+        frame_id: parsed.get("frameId").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+        worker_url: parsed.get("workerUrl").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        document_url: parsed.get("documentUrl").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        stack: parsed.get("stack").cloned().unwrap_or(serde_json::Value::Null),
+    };
+    let Some(shared) = state.try_borrow::<SharedState>() else { return false; };
+    if let Ok(mut gs) = shared.try_borrow_mut() {
+        gs.pending_fetch_meta = Some(attribution);
+        return true;
+    }
+    false
+}
+
+#[op2]
+#[string]
+fn op_frame_preload_scripts(state: &OpState) -> String {''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-op-registration",
+            '''        op_begin_render_task(),
+    ];
+    #[cfg(all(feature = "native-webgl", target_os = "linux"))]''',
+            '''        op_begin_render_task(),
+        op_set_fetch_meta(),
+    ];
+    #[cfg(all(feature = "native-webgl", target_os = "linux"))]''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-fetch-tuple",
+            '''        callbacks,
+        http_client,
+        document_url,
+    ) = {
+        let state_borrow = state.borrow();
+        let gs = state_borrow.borrow::<SharedState>().clone();
+        let mut gs = gs.borrow_mut();''',
+            '''        callbacks,
+        http_client,
+        document_url,
+        attribution,
+    ) = {
+        let state_borrow = state.borrow();
+        let gs = state_borrow.borrow::<SharedState>().clone();
+        let mut gs = gs.borrow_mut();
+        let attribution = gs.pending_fetch_meta.take();''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-fetch-tuple-out",
+            '''            gs.callbacks.clone(),
+            gs.http_client.clone(),
+            document_url,
+        )
+    };''',
+            '''            gs.callbacks.clone(),
+            gs.http_client.clone(),
+            document_url,
+            attribution,
+        )
+    };''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-start-event",
+            '''            resource_type: resource_type_name.to_string(),
+            response_headers: HashMap::new(), body_size: 0, timestamp: 0.0, error_text: None,
+        }),
+        cancel: cancel.clone(),''',
+            '''            resource_type: resource_type_name.to_string(),
+            response_headers: HashMap::new(), body_size: 0, timestamp: 0.0, error_text: None,
+            attribution: attribution.clone(),
+        }),
+        cancel: cancel.clone(),''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-end-event",
+            '''                response_headers: resp_headers, body_size: resp_bytes.len(),
+                timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default().as_secs_f64(),
+            }, |event| CachedNetworkResponseBody::raw(''',
+            '''                response_headers: resp_headers, body_size: resp_bytes.len(),
+                timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default().as_secs_f64(),
+                attribution: attribution.clone(),
+            }, |event| CachedNetworkResponseBody::raw(''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-intercepted-event",
+            '''timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64(),
+                    error_text: Some("net::ERR_FAILED".into()) });''',
+            '''timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64(),
+                    error_text: Some("net::ERR_FAILED".into()), attribution: None });''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-fulfilled-event",
+            '''        response_headers: headers.clone(), body_size,
+        timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_secs_f64(),
+    }, |_| CachedNetworkResponseBody::Encoded''',
+            '''        response_headers: headers.clone(), body_size,
+        timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_secs_f64(),
+        attribution: None,
+    }, |_| CachedNetworkResponseBody::Encoded''')
+        src = _replace_once(
+            src, ops_path, "fetch-attribution-test-event",
+            '''            response_headers: HashMap::new(), body_size: size, timestamp: 0.0, error_text: None,
+        }''',
+            '''            response_headers: HashMap::new(), body_size: size, timestamp: 0.0, error_text: None,
+            attribution: None,
+        }''')
+        with open(ops_path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched CDP attribution ops: {ops_path}")
+
+    sync_path = os.path.join(src_root, "crates/obscura-js/src/ops/sync_fetch.rs")
+    with open(sync_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "attribution = gs.pending_fetch_meta.take();" not in src:
+        src = _replace_once(
+            src, sync_path, "sync-fetch-attribution",
+            '''    let page = state.borrow::<SharedState>().clone();
+    let request = {
+        let mut gs = page.borrow_mut();
+        #[cfg(feature = "stealth")]
+        if gs.stealth_client.is_some() {
+            return failed();
+        }
+        let Some(owner) = gs.http_client.clone() else {
+            return failed();
+        };''',
+            '''    let page = state.borrow::<SharedState>().clone();
+    let mut attribution = None;
+    let request = {
+        let mut gs = page.borrow_mut();
+        #[cfg(feature = "stealth")]
+        if gs.stealth_client.is_some() {
+            return failed();
+        }
+        let Some(owner) = gs.http_client.clone() else {
+            return failed();
+        };
+        attribution = gs.pending_fetch_meta.take();''')
+        src = _replace_once(
+            src, sync_path, "sync-fetch-attribution-event",
+            '''        error_text: Some("net::ERR_FAILED".into()),
+    };''',
+            '''        error_text: Some("net::ERR_FAILED".into()),
+        attribution,
+    };''')
+        with open(sync_path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched CDP attribution sync fetch: {sync_path}")
+
+    module_path = os.path.join(src_root, "crates/obscura-js/src/module_loader.rs")
+    with open(module_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "attribution: None," not in src:
+        src = _replace_once(
+            src, module_path, "module-loader-guard-event",
+            '''            response_headers: Default::default(), body_size: 0,
+            timestamp: 0.0, error_text: None,
+        }),''',
+            '''            response_headers: Default::default(), body_size: 0,
+            timestamp: 0.0, error_text: None,
+            attribution: None,
+        }),''')
+        src = _replace_once(
+            src, module_path, "module-loader-complete-event",
+            '''                    .unwrap_or_default().as_secs_f64(),
+                error_text: None,
+            }, |_| CachedNetworkResponseBody::Encoded''',
+            '''                    .unwrap_or_default().as_secs_f64(),
+                error_text: None,
+                attribution: None,
+            }, |_| CachedNetworkResponseBody::Encoded''')
+        with open(module_path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched CDP attribution module loader: {module_path}")
+
+    browser_path = os.path.join(src_root, "crates/obscura-browser/src/page.rs")
+    with open(browser_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "pub attribution: Option<obscura_js::ops::FetchAttribution>," not in src:
+        src = _replace_once(
+            src, browser_path, "network-event-attribution-field",
+            '''    pub body_size: usize,
+    pub timestamp: f64,
+    pub error_text: Option<String>,
+}''',
+            '''    pub body_size: usize,
+    pub timestamp: f64,
+    pub error_text: Option<String>,
+    pub attribution: Option<obscura_js::ops::FetchAttribution>,
+}''')
+        src = _replace_once(
+            src, browser_path, "network-event-script-constructor",
+            '''            response_headers: Arc::new(response_headers),
+            body_size,
+            timestamp,
+            error_text,
+        });''',
+            '''            response_headers: Arc::new(response_headers),
+            body_size,
+            timestamp,
+            error_text,
+            attribution: None,
+        });''')
+        src = _replace_once(
+            src, browser_path, "network-event-js-sync",
+            '''                response_headers: Arc::new(ev.response_headers),
+                body_size: ev.body_size,
+                timestamp: ev.timestamp,
+                error_text: ev.error_text,
+            });''',
+            '''                response_headers: Arc::new(ev.response_headers),
+                body_size: ev.body_size,
+                timestamp: ev.timestamp,
+                error_text: ev.error_text,
+                attribution: ev.attribution,
+            });''')
+        src = _replace_once(
+            src, browser_path, "network-event-record-constructor",
+            '''            response_headers: Arc::new(response_headers.clone()),
+            body_size,
+            timestamp,
+            error_text: None,
+        });
+        request_id''',
+            '''            response_headers: Arc::new(response_headers.clone()),
+            body_size,
+            timestamp,
+            error_text: None,
+            attribution: None,
+        });
+        request_id''')
+        with open(browser_path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched CDP attribution browser page: {browser_path}")
+
+    cdp_path = os.path.join(src_root, "crates/obscura-cdp/src/domains/page.rs")
+    with open(cdp_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "fn network_attribution(" not in src:
+        src = _replace_once(
+            src, cdp_path, "network-attribution-helper",
+            '''pub(crate) fn emit_runtime_network_events(''',
+            '''fn network_attribution(
+    frame_id: &str,
+    page_url: &str,
+    event: &obscura_browser::NetworkEvent,
+) -> (String, String, serde_json::Value) {
+    if let Some(a) = event.attribution.as_ref() {
+        let event_frame = if a.frame_id != 0 {
+            child_frame_id(frame_id, a.frame_id)
+        } else {
+            frame_id.to_string()
+        };
+        let event_url = if !a.document_url.is_empty() {
+            a.document_url.clone()
+        } else if !a.worker_url.is_empty() {
+            a.worker_url.clone()
+        } else {
+            page_url.to_string()
+        };
+        let mut initiator = serde_json::json!({
+            "type": "script",
+            "stack": { "callFrames": a.stack },
+        });
+        let target_url = if !a.worker_url.is_empty() { a.worker_url.clone() } else { event_url.clone() };
+        if !target_url.is_empty() {
+            initiator["url"] = serde_json::json!(target_url);
+        }
+        if !a.worker_url.is_empty() {
+            initiator["workerUrl"] = serde_json::json!(a.worker_url);
+            initiator["targetType"] = serde_json::json!("worker");
+        } else if a.frame_id != 0 {
+            initiator["targetType"] = serde_json::json!("iframe");
+        } else {
+            initiator["targetType"] = serde_json::json!("page");
+        }
+        return (event_frame, event_url, initiator);
+    }
+    (frame_id.to_string(), page_url.to_string(), serde_json::json!({"type": "other"}))
+}
+
+pub(crate) fn emit_runtime_network_events(''')
+        src = _replace_once(
+            src, cdp_path, "network-attribution-runtime-events",
+            '''    for network_event in network_events {
+        let request_id = &network_event.request_id;
+        if !network_event.intercepted {
+            ctx.pending_events.push(CdpEvent {
+                method: "Network.requestWillBeSent".into(),
+                params: json!({
+                    "requestId": request_id,
+                    "loaderId": loader_id,
+                    "documentURL": page_url,
+                    "request": {
+                        "url": network_event.url,
+                        "method": network_event.method,
+                        "headers": network_event.headers,
+                    },
+                    "timestamp": network_event.timestamp,
+                    "wallTime": network_event.timestamp,
+                    "initiator": {"type": "script"},
+                    "type": network_event.resource_type,
+                    "frameId": frame_id,
+                }),
+                session_id: session_id.clone(),
+            });
+        }''',
+            '''    for network_event in network_events {
+        let request_id = &network_event.request_id;
+        let (event_frame, document_url, initiator) =
+            network_attribution(frame_id, page_url, network_event);
+        if !network_event.intercepted {
+            ctx.pending_events.push(CdpEvent {
+                method: "Network.requestWillBeSent".into(),
+                params: json!({
+                    "requestId": request_id,
+                    "loaderId": loader_id,
+                    "documentURL": document_url,
+                    "request": {
+                        "url": network_event.url,
+                        "method": network_event.method,
+                        "headers": network_event.headers,
+                    },
+                    "timestamp": network_event.timestamp,
+                    "wallTime": network_event.timestamp,
+                    "initiator": initiator,
+                    "type": network_event.resource_type,
+                    "frameId": event_frame,
+                }),
+                session_id: session_id.clone(),
+            });
+        }''')
+        src = _replace_once(
+            src, cdp_path, "network-attribution-runtime-response-frame",
+            '''                    "mimeType": network_event.response_headers
+                        .get("content-type")
+                        .cloned()
+                        .unwrap_or_default(),
+                },
+                "frameId": frame_id,
+            }),
+            session_id: session_id.clone(),
+        });
+        ctx.pending_events.push(CdpEvent {''',
+            '''                    "mimeType": network_event.response_headers
+                        .get("content-type")
+                        .cloned()
+                        .unwrap_or_default(),
+                },
+                "frameId": event_frame,
+            }),
+            session_id: session_id.clone(),
+        });
+        ctx.pending_events.push(CdpEvent {''')
+        src = _replace_once(
+            src, cdp_path, "network-attribution-nav-event",
+            '''    if let Some(idx) = nav_idx {
+        let net_event = &network_events[idx];
+        let rid = &nav_request_ids[idx];
+        if !net_event.intercepted {
+        ctx.pending_events.push(CdpEvent {
+            method: "Network.requestWillBeSent".into(),
+            params: json!({"requestId": rid, "loaderId": loader_id, "documentURL": page_url, "request": {"url": net_event.url, "method": net_event.method, "headers": net_event.headers}, "timestamp": net_event.timestamp, "wallTime": net_event.timestamp, "initiator": {"type": "other"}, "type": net_event.resource_type, "frameId": frame_id}),
+            session_id: es.clone(),
+        });
+        }
+    }''',
+            '''    if let Some(idx) = nav_idx {
+        let net_event = &network_events[idx];
+        let rid = &nav_request_ids[idx];
+        let (event_frame, document_url, initiator) =
+            network_attribution(frame_id, page_url, net_event);
+        if !net_event.intercepted {
+        ctx.pending_events.push(CdpEvent {
+            method: "Network.requestWillBeSent".into(),
+            params: json!({"requestId": rid, "loaderId": loader_id, "documentURL": document_url, "request": {"url": net_event.url, "method": net_event.method, "headers": net_event.headers}, "timestamp": net_event.timestamp, "wallTime": net_event.timestamp, "initiator": initiator, "type": net_event.resource_type, "frameId": event_frame}),
+            session_id: es.clone(),
+        });
+        }
+    }''')
+        src = _replace_once(
+            src, cdp_path, "network-attribution-nav-subresource",
+            '''        if Some(i) != nav_idx && !net_event.intercepted {
+            ctx.pending_events.push(CdpEvent {
+                method: "Network.requestWillBeSent".into(),
+                params: json!({"requestId": rid, "loaderId": loader_id, "documentURL": page_url, "request": {"url": net_event.url, "method": net_event.method, "headers": net_event.headers}, "timestamp": net_event.timestamp, "wallTime": net_event.timestamp, "initiator": {"type": "other"}, "type": net_event.resource_type, "frameId": frame_id}),
+                session_id: es.clone(),
+            });
+        }''',
+            '''        let (event_frame, document_url, initiator) =
+            network_attribution(frame_id, page_url, net_event);
+        if Some(i) != nav_idx && !net_event.intercepted {
+            ctx.pending_events.push(CdpEvent {
+                method: "Network.requestWillBeSent".into(),
+                params: json!({"requestId": rid, "loaderId": loader_id, "documentURL": document_url, "request": {"url": net_event.url, "method": net_event.method, "headers": net_event.headers}, "timestamp": net_event.timestamp, "wallTime": net_event.timestamp, "initiator": initiator, "type": net_event.resource_type, "frameId": event_frame}),
+                session_id: es.clone(),
+            });
+        }''')
+        src = _replace_once(
+            src, cdp_path, "network-attribution-nav-response-frame",
+            '''                && net_event.request_id.strip_prefix(page_id).is_some_and(|suffix| suffix.starts_with('.')) { rid.as_str() } else { loader_id }, "timestamp": net_event.timestamp, "type": net_event.resource_type, "response": {"url": net_event.url, "status": net_event.status, "statusText": "", "headers": &*net_event.response_headers, "mimeType": net_event.response_headers.get("content-type").cloned().unwrap_or_default()}, "frameId": frame_id}),''',
+            '''                && net_event.request_id.strip_prefix(page_id).is_some_and(|suffix| suffix.starts_with('.')) { rid.as_str() } else { loader_id }, "timestamp": net_event.timestamp, "type": net_event.resource_type, "response": {"url": net_event.url, "status": net_event.status, "statusText": "", "headers": &*net_event.response_headers, "mimeType": net_event.response_headers.get("content-type").cloned().unwrap_or_default()}, "frameId": event_frame}),''')
+        with open(cdp_path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched CDP attribution page domain: {cdp_path}")
+
+    for test_path, pairs in [
+        (os.path.join(src_root, "crates/obscura-cdp/src/domains/page.rs"), [
+            ('''                response_headers: std::sync::Arc::new(Default::default()), body_size: 12, timestamp: 42.0,
+                error_text: None,
+            }).collect();''', '''                response_headers: std::sync::Arc::new(Default::default()), body_size: 12, timestamp: 42.0,
+                error_text: None, attribution: None,
+            }).collect();'''),
+            ('''            body_size: 12,
+            timestamp: 42.0,
+            error_text: None,
+        };
+
+        emit_runtime_network_events(''', '''            body_size: 12,
+            timestamp: 42.0,
+            error_text: None,
+            attribution: None,
+        };
+
+        emit_runtime_network_events('''),
+            ('''            error_text: None,
+            body_size: 10,
+            timestamp: 1.0,
+        })
+        .collect::<Vec<_>>();''', '''            error_text: None,
+            attribution: None,
+            body_size: 10,
+            timestamp: 1.0,
+        })
+        .collect::<Vec<_>>();'''),
+            ('''            ])), body_size: 0, timestamp: 42.0, error_text: None,
+        };''', '''            ])), body_size: 0, timestamp: 42.0, error_text: None, attribution: None,
+        };'''),
+            ('''            body_size: 0,
+            timestamp: 42.0,
+            error_text: None,
+        };
+
+        emit_navigation_events(''', '''            body_size: 0,
+            timestamp: 42.0,
+            error_text: None,
+            attribution: None,
+        };
+
+        emit_navigation_events('''),
+        ]),
+        (os.path.join(src_root, "crates/obscura-cdp/src/partial_document_tests.rs"), [
+            ('''        body_size: 0, timestamp: 0.0, error_text: None,
+    });''', '''        body_size: 0, timestamp: 0.0, error_text: None, attribution: None,
+    });'''),
+        ]),
+    ]:
+        with open(test_path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        changed = False
+        for index, (anchor, replacement) in enumerate(pairs):
+            if anchor in src:
+                if src.count(anchor) != 1:
+                    print(f"FAIL test anchor {index} in {test_path}: found {src.count(anchor)}")
+                    raise SystemExit(1)
+                src = src.replace(anchor, replacement)
+                changed = True
+        if changed:
+            with open(test_path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            print(f"patched CDP attribution tests: {test_path}")
     return 0
 
 
