@@ -10,6 +10,7 @@ mod recorder;
 mod service;
 mod stats;
 mod targets;
+mod worker;
 
 use std::error::Error;
 #[cfg(unix)]
@@ -24,7 +25,7 @@ use tokio::net::TcpListener;
 #[cfg(unix)]
 use tokio::signal::unix::{signal, SignalKind};
 
-use browser::{Browser, Config};
+use browser::{Browser, Config, WorkerKind};
 use service::Service;
 
 const CHROMIUM_BASELINE: &str = include_str!("../../baseline.chromium.json");
@@ -51,6 +52,30 @@ enum Action {
         #[arg(long)]
         target: Option<String>,
     },
+    /// Run the browser worker process over private stdio.
+    Worker(WorkerArgs),
+}
+
+#[derive(clap::Args)]
+struct WorkerArgs {
+    #[arg(long)]
+    fixture_port: u16,
+    #[arg(long)]
+    contexts: usize,
+    #[arg(long)]
+    idle_seconds: u64,
+    #[arg(long)]
+    rss_mib: u64,
+    #[arg(long, default_value_t = 0)]
+    restart_contexts: usize,
+    #[arg(long, default_value_t = 0)]
+    restart_seconds: u64,
+    #[arg(long)]
+    obscura_executable: Option<PathBuf>,
+    #[arg(long)]
+    camoufox_executable: Option<PathBuf>,
+    #[arg(long)]
+    chromium_executable: Option<PathBuf>,
 }
 
 #[derive(Parser)]
@@ -70,6 +95,12 @@ struct Args {
     enable_l4: bool,
     #[arg(long, global = true)]
     worker_script: Option<PathBuf>,
+    /// Browser worker implementation: the Python script or the Rust worker.
+    #[arg(long, value_enum, default_value_t = WorkerKind::Python, global = true)]
+    worker: WorkerKind,
+    /// Chromium executable for the Rust worker when Obscura is not used.
+    #[arg(long, global = true)]
+    chromium_executable: Option<PathBuf>,
     /// Start the L3 Obscura server with its stealth feature enabled.
     #[arg(long, global = true)]
     obscura_stealth: bool,
@@ -140,6 +171,20 @@ struct Args {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
+    if let Some(Action::Worker(worker_args)) = &args.action {
+        return worker::run(worker::WorkerConfig {
+            fixture_port: worker_args.fixture_port,
+            contexts: worker_args.contexts,
+            idle_seconds: worker_args.idle_seconds,
+            rss_mib: worker_args.rss_mib,
+            restart_contexts: worker_args.restart_contexts,
+            restart_seconds: worker_args.restart_seconds,
+            obscura_executable: worker_args.obscura_executable.clone(),
+            camoufox_executable: worker_args.camoufox_executable.clone(),
+            chromium_executable: worker_args.chromium_executable.clone(),
+        })
+        .await;
+    }
     let rss_mib = args
         .rss_mib
         .unwrap_or(if cfg!(windows) { 512 } else { 256 });
@@ -179,6 +224,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Engine::Camoufox => CAMOUFOX_BASELINE,
     };
     let baseline = serde_json::from_str(baseline)?;
+    if matches!(&args.action, Some(Action::Record { .. })) && args.worker == WorkerKind::Rust {
+        return Err("--worker rust cannot record references; use the Python worker".into());
+    }
     let worker_script = match args.worker_script {
         Some(path) => path.canonicalize()?,
         None => default_worker_path()?,
@@ -260,6 +308,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         obscura_stealth: args.obscura_stealth,
         spoof: (args.spoof == Spoof::Camoufox).then(|| "camoufox".to_string()),
         cgroup: None,
+        worker: args.worker,
+        chromium_executable: args
+            .chromium_executable
+            .as_deref()
+            .map(Path::canonicalize)
+            .transpose()?,
     };
     let mut l4_config = camoufox_executable.map(|path| Config {
         contexts: cores.min(2),
@@ -363,6 +417,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             web_server(args.port, Arc::clone(&service)).await
         }
+        Some(Action::Worker(_)) => Ok(()),
     };
     service.shutdown().await;
     fixture_server.abort();

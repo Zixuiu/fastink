@@ -1,0 +1,185 @@
+//! Rust replacement for the Python browser worker (`browser_worker.py`).
+//!
+//! It speaks the same private stdio protocol: one JSON request per stdin line,
+//! JSON replies and periodic stats snapshots on stdout.
+
+pub mod aria_js;
+pub mod bidi;
+pub mod cdp;
+pub mod engine;
+pub mod error;
+pub mod firefox;
+pub mod guard;
+pub mod js;
+pub mod page;
+pub mod runtime;
+pub mod snapshot;
+pub mod turnstile;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
+
+use error::WorkerError;
+use runtime::{Runtime, Settings, TargetRequest};
+
+const FIXTURES: &[&str] = &["static", "changed", "dynamic", "denied", "challenge", "busy"];
+
+pub struct WorkerConfig {
+    pub fixture_port: u16,
+    pub contexts: usize,
+    pub idle_seconds: u64,
+    pub rss_mib: u64,
+    pub restart_contexts: usize,
+    pub restart_seconds: u64,
+    pub obscura_executable: Option<PathBuf>,
+    pub camoufox_executable: Option<PathBuf>,
+    pub chromium_executable: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct Request {
+    id: u64,
+    target: TargetSpec,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum TargetSpec {
+    Warmup,
+    Fixture {
+        fixture: String,
+    },
+    Target {
+        url: String,
+        main_selector: String,
+        #[serde(default)]
+        token: Option<String>,
+        #[serde(default)]
+        actions: Option<Vec<crate::targets::Action>>,
+        #[serde(default)]
+        allow_images: bool,
+    },
+}
+
+pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = Runtime::new(Settings {
+        fixture_port: config.fixture_port,
+        contexts: config.contexts,
+        idle_seconds: config.idle_seconds,
+        rss_mib: config.rss_mib,
+        restart_contexts: config.restart_contexts,
+        restart_seconds: config.restart_seconds,
+        obscura_executable: config.obscura_executable,
+        camoufox_executable: config.camoufox_executable,
+        chromium_executable: config.chromium_executable,
+    })?;
+    let (sender, mut receiver) = mpsc::unbounded_channel::<String>();
+    let writer = tokio::spawn(async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(line) = receiver.recv().await {
+            if stdout.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+            if stdout.write_all(b"\n").await.is_err() {
+                break;
+            }
+            let _ = stdout.flush().await;
+        }
+    });
+    let monitor_runtime = Arc::clone(&runtime);
+    tokio::spawn(async move { monitor_runtime.monitor().await });
+    let stats_sender = sender.clone();
+    let stats_runtime = Arc::clone(&runtime);
+    let stats_task = tokio::spawn(async move {
+        let mut cadence = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            cadence.tick().await;
+            let stats = stats_runtime.stats().await;
+            if stats_sender.send(json!({ "stats": stats }).to_string()).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut tasks = tokio::task::JoinSet::new();
+    let stdin = tokio::io::stdin();
+    let mut lines = BufReader::new(stdin).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(request) = serde_json::from_str::<Request>(line) else {
+            continue;
+        };
+        let runtime = Arc::clone(&runtime);
+        let sender = sender.clone();
+        tasks.spawn(async move {
+            let reply = handle(runtime, request).await;
+            let _ = sender.send(reply.to_string());
+        });
+    }
+    while tasks.join_next().await.is_some() {}
+    stats_task.abort();
+    runtime.shutdown().await;
+    drop(sender);
+    let _ = writer.await;
+    Ok(())
+}
+
+async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
+    let id = request.id;
+    let outcome: Result<Value, WorkerError> = match request.target {
+        TargetSpec::Warmup => {
+            match tokio::time::timeout(Duration::from_secs(40), runtime.warmup()).await {
+                Ok(result) => result.map(|_| json!({"snapshot": "", "refs": {}})),
+                Err(_) => Err(WorkerError::Timeout),
+            }
+        }
+        TargetSpec::Fixture { fixture } => {
+            if !FIXTURES.contains(&fixture.as_str()) {
+                Err(WorkerError::Failure("ValueError".into()))
+            } else {
+                runtime.render_fixture(&fixture).await
+            }
+        }
+        TargetSpec::Target {
+            url,
+            main_selector,
+            token,
+            actions,
+            allow_images,
+        } => {
+            runtime
+                .render_target(&TargetRequest {
+                    url,
+                    main_selector,
+                    token,
+                    actions,
+                    allow_images,
+                })
+                .await
+        }
+    };
+    match outcome {
+        Ok(body) => {
+            let stats = runtime.stats().await;
+            json!({"id": id, "status": 200, "body": body, "stats": stats})
+        }
+        Err(WorkerError::Access(message)) => {
+            json!({"id": id, "status": 422, "body": {"error": message}})
+        }
+        Err(WorkerError::Timeout) => {
+            json!({"id": id, "status": 504, "body": {"error": "Render timed out"}})
+        }
+        Err(WorkerError::Failure(name)) => {
+            json!({"id": id, "status": 502, "body": {"error": name}})
+        }
+    }
+}

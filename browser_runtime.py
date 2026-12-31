@@ -53,6 +53,19 @@ class ObscuraServer:
         self.directory = directory
 
     @classmethod
+<<<<<<< HEAD
+    async def launch(cls, executable, *, stealth=False):
+        directory = TemporaryDirectory(prefix="fastink-obscura-")
+        ready = Path(directory.name, "ready.json")
+        arguments = [
+            executable, "serve", "--host", "127.0.0.1", "--port", "0",
+            "--max-connections", "1", "--ready-file", str(ready),
+            "--storage-dir", str(ready.with_name("storage")), "--quiet",
+            "--allow-private-network",
+        ]
+        if stealth:
+            arguments.insert(2, "--stealth")
+=======
     async def launch(cls, executable, *, stealth=False, connections=1):
         directory = TemporaryDirectory(prefix="fastink-obscura-")
         ready = Path(directory.name, "ready.json")
@@ -67,6 +80,7 @@ class ObscuraServer:
             arguments.extend(["--font-dir", font_dir])
         if stealth:
             arguments.insert(1, "--stealth")
+>>>>>>> origin/main
         try:
             process = await asyncio.create_subprocess_exec(
                 *arguments,
@@ -108,7 +122,11 @@ class ObscuraServer:
 
 
 class LaunchedBrowser:
+<<<<<<< HEAD
+    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False, spoof=None):
+=======
     def __init__(self, driver, browsers, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False, spoof=None):
+>>>>>>> origin/main
         self.driver = driver
         self.browsers = list(browsers)
         self.browser = self.browsers[0]
@@ -119,25 +137,39 @@ class LaunchedBrowser:
         self.obscura = obscura
         self.camoucat = camoucat
         self.spoof = spoof
+<<<<<<< HEAD
+=======
 
     def is_connected(self):
         return all(browser.is_connected() for browser in self.browsers)
+>>>>>>> origin/main
 
     async def new_context(self, **kwargs):
         browser = self.browsers[self.next_browser % len(self.browsers)]
         self.next_browser += 1
         if self.camoucat:
             from camoufox.async_api import AsyncNewContext
+<<<<<<< HEAD
+            return await AsyncNewContext(self.browser, os="linux", **kwargs)
+=======
             return await AsyncNewContext(browser, os="linux", **kwargs)
+>>>>>>> origin/main
         if self.spoof == "camoufox":
             import camoufox_spoof
             identity = camoufox_spoof.generate_identity()
             options = camoufox_spoof.context_options(identity)
             options.update(kwargs)
+<<<<<<< HEAD
+            context = await self.browser.new_context(**options)
+            await context.add_init_script(camoufox_spoof.init_script(identity))
+            return context
+        return await self.browser.new_context(**kwargs)
+=======
             context = await browser.new_context(**options)
             await context.add_init_script(camoufox_spoof.init_script(identity))
             return context
         return await browser.new_context(**kwargs)
+>>>>>>> origin/main
 
     async def close(self):
         try:
@@ -172,7 +204,11 @@ class LaunchedBrowser:
         return total
 
 
+<<<<<<< HEAD
+async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=None, obscura_stealth=False, spoof=None):
+=======
 async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=None, obscura_stealth=False, spoof=None, connections=1):
+>>>>>>> origin/main
     # The demo owns its Python process. Identify the driver without using
     # Playwright internals or counting browser processes outside this driver.
     process = psutil.Process()
@@ -184,12 +220,17 @@ async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=
         driver_process = children.pop() if len(children) == 1 else None
         browsers = []
         if obscura_executable is not None:
+<<<<<<< HEAD
+            obscura, endpoint = await ObscuraServer.launch(obscura_executable, stealth=obscura_stealth)
+            browser = await driver.chromium.connect_over_cdp(endpoint, timeout=5_000)
+=======
             obscura, endpoint = await ObscuraServer.launch(
                 obscura_executable, stealth=obscura_stealth, connections=connections
             )
             for _ in range(max(1, connections)):
                 browsers.append(await driver.chromium.connect_over_cdp(endpoint, timeout=5_000))
             browser = browsers[0]
+>>>>>>> origin/main
         elif camoufox_executable is not None:
             camoucat = None
             try:
@@ -226,7 +267,10 @@ async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=
                     raise ValueError("Invalid CDP port")
                 options["args"] = [f"--remote-debugging-port={cdp_port}"]
             browser = await driver.chromium.launch(**options)
+<<<<<<< HEAD
+=======
             browsers.append(browser)
+>>>>>>> origin/main
         return LaunchedBrowser(
             driver,
             browsers,

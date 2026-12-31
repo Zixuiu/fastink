@@ -719,13 +719,58 @@ PAGE_RENDERS = 4
 
 
 class FixturePool:
+<<<<<<< HEAD
+    """Keep one browser context and warm pages for repeated local fixture renders."""
+=======
     """Keep one warm context per concurrency slot for repeated fixture renders."""
+>>>>>>> origin/main
 
     def __init__(self, runtime, origin):
         self.runtime = runtime
         parts = urlsplit(origin)
         self.origin = (parts.scheme, parts.netloc)
         self.instance = None
+<<<<<<< HEAD
+        self.context = None
+        self.guard = None
+        self.idle = []
+
+    async def page(self, instance):
+        if self.instance is not instance:
+            self.instance = instance
+            self.context = None
+            self.guard = None
+            self.idle.clear()
+        if self.context is None:
+            self.context = await instance.new_context(
+                service_workers="block", no_viewport=instance.no_viewport
+            )
+            self.guard = resource_guard(self.runtime, self.context, self.origin, None)
+            await self.guard.__aenter__()
+        if self.idle:
+            page, uses = self.idle.pop()
+            return page, uses
+        return await self.context.new_page(), 0
+
+    async def render(self, url):
+        async with self.runtime.slot() as instance:
+            page, uses = await self.page(instance)
+            try:
+                result = await fixture_snapshot(page, url)
+            except BaseException:
+                with suppress(PlaywrightError):
+                    await page.close()
+                raise
+            else:
+                uses += 1
+                if uses >= PAGE_RENDERS:
+                    with suppress(PlaywrightError):
+                        await page.close()
+                else:
+                    self.idle.append((page, uses))
+                return result
+            finally:
+=======
         self.channels = []
         self.available = None
         self.lock = asyncio.Lock()
@@ -789,6 +834,7 @@ class FixturePool:
                     return result
             finally:
                 self.available.put_nowait(channel)
+>>>>>>> origin/main
                 self.runtime.contexts_closed += 1
 
 
@@ -859,7 +905,10 @@ async def main(args):
             obscura_executable=args.obscura_executable,
             obscura_stealth=args.obscura_stealth,
             spoof=None if args.spoof == "none" else args.spoof,
+<<<<<<< HEAD
+=======
             connections=args.contexts,
+>>>>>>> origin/main
         ),
         idle=args.idle_seconds,
         limit=args.rss_mib * 1024**2,

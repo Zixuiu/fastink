@@ -1,0 +1,240 @@
+//! Launch and attach to a CDP-capable browser: Obscura or a Chromium binary.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use tokio::process::{Child, Command};
+
+use super::cdp::Cdp;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Obscura,
+    Chromium,
+    Camoufox,
+}
+
+pub struct TempDir(pub PathBuf);
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+impl TempDir {
+    pub fn new(prefix: &str) -> std::io::Result<TempDir> {
+        let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&path)?;
+        Ok(TempDir(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub struct Launched {
+    pub kind: Kind,
+    pub pid: u32,
+    pub cdp: Cdp,
+    child: Child,
+    _temp: Option<TempDir>,
+}
+
+impl Launched {
+    pub async fn launch_obscura(executable: &Path) -> Result<Launched, String> {
+        let temp = TempDir::new("fastink-obscura").map_err(|error| error.to_string())?;
+        let ready = temp.path().join("ready.json");
+        let storage = temp.path().join("storage");
+        let mut command = Command::new(executable);
+        command
+            .args([
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--max-connections",
+                "1",
+                "--allow-private-network",
+                "--storage-dir",
+            ])
+            .arg(&storage)
+            .arg("--quiet")
+            .arg("--ready-file")
+            .arg(&ready)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        let pid = child.id().ok_or("Obscura has no process id")?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let port = loop {
+            if let Ok(text) = std::fs::read_to_string(&ready) {
+                let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+                let port = value
+                    .get("port")
+                    .and_then(Value::as_u64)
+                    .ok_or("Invalid Obscura listener port")?;
+                if !(0 < port && port < 65_536) {
+                    return Err("Invalid Obscura listener port".into());
+                }
+                break port as u16;
+            }
+            if let Ok(Some(_)) = child.try_wait() {
+                return Err("Obscura exited before opening its CDP listener".into());
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill().await;
+                return Err("Obscura did not open its CDP listener".into());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        };
+        let endpoint = format!("http://127.0.0.1:{port}");
+        let ws_url = browser_ws_url(&endpoint).await?;
+        let cdp = Cdp::connect(&ws_url).await?;
+        Ok(Launched {
+            kind: Kind::Obscura,
+            pid,
+            cdp,
+            child,
+            _temp: Some(temp),
+        })
+    }
+
+    pub async fn launch_chromium(executable: &Path) -> Result<Launched, String> {
+        let port = free_port()?;
+        let temp = TempDir::new("fastink-chromium").map_err(|error| error.to_string())?;
+        let profile = temp.path().join("profile");
+        let mut command = Command::new(executable);
+        command
+            .arg("--headless=new")
+            .arg(format!("--remote-debugging-port={port}"))
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg("--no-first-run")
+            .arg("--no-default-browser-check")
+            .arg("--disable-gpu")
+            .arg("--disable-dev-shm-usage")
+            .arg("--disable-extensions")
+            .arg("--remote-allow-origins=*")
+            .arg("about:blank")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        let pid = child.id().ok_or("Chromium has no process id")?;
+        let endpoint = format!("http://127.0.0.1:{port}");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let ws_url = loop {
+            match browser_ws_url(&endpoint).await {
+                Ok(url) => break url,
+                Err(error) => {
+                    if let Ok(Some(_)) = child.try_wait() {
+                        return Err(format!("Chromium exited before opening CDP: {error}"));
+                    }
+                    if Instant::now() >= deadline {
+                        let _ = child.kill().await;
+                        return Err(format!("Chromium did not open CDP: {error}"));
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        };
+        let cdp = Cdp::connect(&ws_url).await?;
+        Ok(Launched {
+            kind: Kind::Chromium,
+            pid,
+            cdp,
+            child,
+            _temp: Some(temp),
+        })
+    }
+
+    pub fn rss(&self) -> u64 {
+        crate::platform::process_tree_rss(Some(self.pid)).1
+    }
+
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    pub async fn close(mut self) {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(3),
+            self.cdp.call("Browser.close", serde_json::json!({}), None),
+        )
+        .await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.child.kill()).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
+    }
+}
+
+pub fn find_chromium() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("FASTINK_CHROMIUM_EXECUTABLE") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    let names: &[&str] = if cfg!(windows) {
+        &[
+            "chrome.exe",
+            "chromium.exe",
+            "msedge.exe",
+            "google-chrome",
+            "chromium",
+        ]
+    } else {
+        &[
+            "chromium",
+            "chromium-browser",
+            "google-chrome",
+            "google-chrome-stable",
+            "chrome",
+        ]
+    };
+    std::env::split_paths(&path)
+        .flat_map(|directory| names.iter().map(move |name| directory.join(name)))
+        .find(|candidate| candidate.is_file())
+}
+
+pub fn free_port() -> Result<u16, String> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
+    listener
+        .local_addr()
+        .map(|address| address.port())
+        .map_err(|error| error.to_string())
+}
+
+async fn browser_ws_url(endpoint: &str) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let response = client
+        .get(format!("{endpoint}/json/version"))
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("CDP version endpoint returned {}", response.status()));
+    }
+    let text = response.text().await.map_err(|error| error.to_string())?;
+    let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    value
+        .get("webSocketDebuggerUrl")
+        .and_then(Value::as_str)
+        .map(String::from)
+        .ok_or_else(|| "CDP version endpoint has no webSocketDebuggerUrl".into())
+}
