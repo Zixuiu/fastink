@@ -435,14 +435,7 @@ pub async fn install(
         )
         .await
         .map_err(|error| format!("Fetch.enable failed: {error}"))?;
-    let _ = page
-        .cdp
-        .call(
-            "Page.addScriptToEvaluateOnNewDocument",
-            json!({"source": WS_SHIM}),
-            Some(&page.session),
-        )
-        .await;
+    let _ = page.add_init_script(WS_SHIM).await;
     let mut events = page.cdp.subscribe();
     let cdp = page.cdp.clone();
     let session = page.session.clone();

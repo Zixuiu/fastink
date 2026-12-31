@@ -4003,7 +4003,7 @@ fn op_set_fetch_meta(state: &OpState, #[string] meta: String) -> bool {
         document_url: parsed.get("documentUrl").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         stack: parsed.get("stack").cloned().unwrap_or(serde_json::Value::Null),
     };
-    let Ok(shared) = state.try_borrow::<SharedState>() else { return false; };
+    let Some(shared) = state.try_borrow::<SharedState>() else { return false; };
     if let Ok(mut gs) = shared.try_borrow_mut() {
         gs.pending_fetch_meta = Some(attribution);
         return true;

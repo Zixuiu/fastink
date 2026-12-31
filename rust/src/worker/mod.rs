@@ -67,6 +67,8 @@ enum TargetSpec {
         actions: Option<Vec<crate::targets::Action>>,
         #[serde(default)]
         allow_images: bool,
+        #[serde(default)]
+        trace: bool,
     },
 }
 
@@ -160,6 +162,7 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
             token,
             actions,
             allow_images,
+            trace,
         } => {
             runtime
                 .render_target(&TargetRequest {
@@ -168,6 +171,7 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
                     token,
                     actions,
                     allow_images,
+                    trace,
                 })
                 .await
         }

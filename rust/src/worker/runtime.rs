@@ -594,6 +594,7 @@ pub struct TargetRequest {
     pub token: Option<String>,
     pub actions: Option<Vec<crate::targets::Action>>,
     pub allow_images: bool,
+    pub trace: bool,
 }
 
 /// A renderable page backed either by a CDP session or a WebDriver BiDi context.
@@ -608,6 +609,47 @@ impl TargetPage {
         match self {
             TargetPage::Cdp(page) => page.evaluate(expression).await,
             TargetPage::Bidi(page) => page.bidi.evaluate(&page.context, expression).await,
+        }
+    }
+
+    pub async fn trace_snapshot(&self) -> Value {
+        match self {
+            TargetPage::Cdp(page) => {
+                let targets = page
+                    .targets()
+                    .await
+                    .into_iter()
+                    .map(|target| {
+                        json!({
+                            "target_id": target.target_id,
+                            "type": target.target_type,
+                            "url": target.target_url,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let requests = page
+                    .attributed_requests()
+                    .await
+                    .into_iter()
+                    .map(|request| {
+                        json!({
+                            "url": request.url,
+                            "method": request.method,
+                            "resource_type": request.resource_type,
+                            "frame_id": request.frame_id,
+                            "target": {
+                                "id": request.target_id,
+                                "type": request.target_type,
+                                "url": request.target_url,
+                            },
+                            "script_url": request.script_url,
+                            "initiator": request.initiator,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                json!({"targets": targets, "requests": requests})
+            }
+            TargetPage::Bidi(_) => json!({"targets": [], "requests": []}),
         }
     }
 
@@ -848,7 +890,11 @@ async fn target_render(
         }
         _ => None,
     };
-    Ok(json!({"snapshot": snapshot, "refs": refs, "main_sha256": main_sha256}))
+    let mut body = json!({"snapshot": snapshot, "refs": refs, "main_sha256": main_sha256});
+    if request.trace {
+        body["trace"] = page.trace_snapshot().await;
+    }
+    Ok(body)
 }
 
 fn normalize(text: &str) -> String {
