@@ -4277,7 +4277,7 @@ T3_FRAME_ANCHOR = """                let (previous, generation) = {
                 let result = self.execute_script(parent, &source);"""
 T3_FRAME_REPL = """                crate::ops::t3_register_script(
                     &source,
-                    if script.src.is_empty() { self.url() } else { resolved.as_str() },
+                    if script.src.is_empty() { self.url() } else { name.as_str() },
                     if script.src.is_empty() { "classic-inline" } else { "classic-external" },
                 );
                 let (previous, generation) = {
