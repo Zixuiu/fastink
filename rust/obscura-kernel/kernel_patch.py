@@ -3757,6 +3757,9 @@ def main():
         rc = apply_net(str(root))
         if rc:
             return rc
+        rc = apply_fetch_headers(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -3765,10 +3768,93 @@ def main():
         rc = apply_net(str(root))
         if rc:
             return rc
+        rc = apply_fetch_headers(str(root))
+        if rc:
+            return rc
     else:
         print(__doc__.strip())
         return 2
     print("done")
+    return 0
+
+
+# ---- fetch()/XHR request metadata ----
+# The wreq Firefox profile defaults are a top-level navigation (Accept:
+# text/html, Sec-Fetch-Dest: document, Sec-Fetch-Mode: navigate, ...), which
+# Obscura's scripted fetch/XHR used to send verbatim. Cloudflare's Turnstile
+# challenge XHR then looks like a navigation with no Referer. Override them
+# with the Fetch/XHR values Firefox sends.
+FETCH_HEADER_ANCHOR = '''        for (k, v) in &current_headers {
+            req_headers.insert(k.to_lowercase(), v.clone());
+        }
+        // A script destination is fetched with the headers a browser sends for
+        // a script subresource (issue #40); other destinations are untouched.'''
+
+FETCH_HEADER_REPL = '''        for (k, v) in &current_headers {
+            req_headers.insert(k.to_lowercase(), v.clone());
+        }
+        let doc_origin = document_url
+            .as_ref()
+            .map(|document| document.origin().ascii_serialization())
+            .unwrap_or_else(|| page_origin.clone());
+        let same_origin = doc_origin == parsed_current.origin().ascii_serialization();
+        if !req_headers.contains_key("referer") {
+            let referer = if same_origin {
+                document_url
+                    .as_ref()
+                    .map(|document| document.as_str().to_string())
+                    .unwrap_or_else(|| format!("{}/", doc_origin))
+            } else {
+                format!("{}/", doc_origin)
+            };
+            req_headers.insert("referer".to_string(), referer);
+        }
+        if !req_headers.contains_key("sec-fetch-site") {
+            req_headers.insert(
+                "sec-fetch-site".to_string(),
+                if same_origin { "same-origin" } else { "cross-site" }.to_string(),
+            );
+        }
+        req_headers
+            .entry("sec-fetch-user".to_string())
+            .or_insert_with(String::new);
+        req_headers
+            .entry("upgrade-insecure-requests".to_string())
+            .or_insert_with(String::new);
+        if !req_headers.contains_key("accept") {
+            req_headers.insert("accept".to_string(), "*/*".to_string());
+        }
+        if !req_headers.contains_key("sec-fetch-dest") {
+            req_headers.insert("sec-fetch-dest".to_string(), "empty".to_string());
+        }
+        if !req_headers.contains_key("sec-fetch-mode") {
+            let fetch_mode = match mode.as_str() {
+                "no-cors" => "no-cors",
+                "same-origin" => "same-origin",
+                _ => "cors",
+            };
+            req_headers.insert("sec-fetch-mode".to_string(), fetch_mode.to_string());
+        }
+        // A script destination is fetched with the headers a browser sends for
+        // a script subresource (issue #40); other destinations are untouched.'''
+
+FETCH_HEADER_MARKERS = ("if !req_headers.contains_key(\"sec-fetch-dest\")",)
+
+
+def apply_fetch_headers(src_root):
+    path = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if any(marker in src for marker in FETCH_HEADER_MARKERS):
+        print(f"already patched: {path}")
+        return 0
+    if src.count(FETCH_HEADER_ANCHOR) != 1:
+        print(f"FAIL fetch header anchor in {path}: found {src.count(FETCH_HEADER_ANCHOR)}")
+        return 1
+    src = src.replace(FETCH_HEADER_ANCHOR, FETCH_HEADER_REPL)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    print(f"patched fetch headers: {path}")
     return 0
 
 
