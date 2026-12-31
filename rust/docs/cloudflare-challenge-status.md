@@ -36,6 +36,7 @@
 - `obscura fetch` 也没有 `--solve-challenge` 之类参数；FastInk 现有 L4 的 `solve_turnstile()`（点击 widget 等 token）在 Obscura 分支里已经有注释写明 “Obscura cannot solve Turnstile”。
 - 上一轮在 Camoufox headless 和 Xvfb 有头模式下跑 nopecha 整页质询也失败（见 CAPY-85 记录），说明这类整页质询对自动化引擎本就很挑；不是换成 Obscura 才有的问题。
 - 本机能看到的浏览器能力缺口（`typeof` 探针）：`Permissions`、`caches`、`trustedTypes`、`isSecureContext`、`crossOriginIsolated`、`ServiceWorker`、`WorkerGlobalScope` 等都缺失或为 `undefined`，访问 `indexedDB` 直接抛异常；这些都会影响 Turnstile 的判定，但要补齐并稳定通过需要上游对引擎做较深改造，不是页面级脚本能补的。
+- 2026-12-31 更新：上述页面级 Web API 已由内核补丁补齐（见 [obscura-kernel-stealth.md](obscura-kernel-stealth.md) 的 Web API surface 段），但用补齐后的 `release-dist` 二进制复测 `https://nopecha.com/demo/cloudflare`（`--stealth fetch --wait 25`）结果不变：标题仍为 `Just a moment...`，`cf-turnstile-response` 为空（0 字节），没有拿到 `cf_clearance`。说明 Turnstile 的阻塞点在这批 API 之外。
 
 ## 可行路径（按落地难度排序）
 

@@ -109,6 +109,24 @@ Probe: `rust/obscura-kernel/webapi_probe.js` and `webapi_probe.py` (see
 `webapi_probe.py --binary <obscura> --stealth`) compare the API surface before
 and after the patch on a local HTTP page.
 
+Verified on a temp machine (`d7f03a4` + full `kernel_patch.py`, `--stealth`,
+`OBSCURA_FINGERPRINT_SEED=123`, release-dist):
+
+| Check | Before | After |
+| --- | --- | --- |
+| `Permissions` / `PermissionStatus` | `undefined` | `navigator.permissions instanceof Permissions`, valid names resolve `PermissionStatus` (`prompt`), unknown name rejects `TypeError` |
+| `caches` / `CacheStorage` / `Cache` | `undefined` | `instanceof CacheStorage`; `open`/`put`/`match`/`delete` work (secure contexts only) |
+| `trustedTypes` | `undefined` | factory + policy (`createHTML` -> `[object TrustedHTML]`, `emptyHTML`) |
+| `isSecureContext` | `undefined` | `true` on `http://127.0.0.1` and HTTPS, `false` on `http://<lan-ip>` (with `caches`/`trustedTypes` hidden there, like Chrome) |
+| `indexedDB` | throws `SecurityError` on `data:` (opaque origin) | works on HTTP(S) origins (`open` succeeds); opaque origins still throw like Chrome |
+| ServiceWorker / MediaDevices / Battery / Gamepad / WebAuthn / Storage / Clipboard / Speech | constructors missing | interface classes present, `navigator.*` are instances, `getUserMedia` rejects `NotAllowedError`, `getBattery` returns stable `BatteryManager` |
+
+Regression: CreepJS stays at `headless 0% / like headless 6% / stealth 0%`
+(peak RSS 164.4 MiB, steady 73.2 MiB); the nopecha Cloudflare challenge still
+stops at `Just a moment...` with an empty `cf-turnstile-response` token, so
+this patch closes the API-surface gap but does not make the interactive
+challenge pass by itself.
+
 ### Known API gaps
 
 These are rare in normal page probes and remain unimplemented on purpose (so
