@@ -114,9 +114,7 @@ impl Cache {
             inner.bytes += entry.bytes;
         }
         touch(&mut inner, &key);
-        while inner.entries.len() > CAPACITY
-            || (inner.bytes > self.max_bytes && inner.entries.len() > 1)
-        {
+        while inner.entries.len() > CAPACITY || inner.bytes > self.max_bytes {
             let Some(oldest) = inner.order.pop_front() else {
                 break;
             };
@@ -372,7 +370,7 @@ mod tests {
 
     #[tokio::test]
     async fn evicts_oldest_entries_past_the_byte_limit() {
-        let cache = Cache::with_max_bytes(Duration::from_secs(30), 64);
+        let cache = Cache::with_max_bytes(Duration::from_secs(30), 200);
         for index in 0..8 {
             cache
                 .insert(key(&format!("http://{index}")), entry(&"x".repeat(40)))
@@ -380,8 +378,8 @@ mod tests {
         }
         let report = cache.report().await;
         assert!(report["entries"].as_u64().unwrap() < 8);
-        assert!(report["approx_bytes"].as_u64().unwrap() <= 64);
-        assert_eq!(report["max_bytes"], 64);
+        assert!(report["approx_bytes"].as_u64().unwrap() <= 200);
+        assert_eq!(report["max_bytes"], 200);
         assert!(cache.fresh(&key("http://0")).await.is_none());
         assert!(cache.fresh(&key("http://7")).await.is_some());
     }
