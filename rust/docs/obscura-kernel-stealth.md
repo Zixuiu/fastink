@@ -319,3 +319,35 @@ Verified on a temp devbox (release-dist build of d7f03a4 + both patches,
   FingerprintJS confidence 0.6. BrowserLeaks canvas signature changed from
   `eb43c562...` to `c220ce8e...` (26498 PNG bytes unchanged) because canvas text
   is now drawn from real glyph outlines instead of the old placeholder boxes.
+
+## Debug hooks: WASM instance tracking + eval / Function source capture
+
+`kernel_patch.py` injects an opt-in diagnostic layer into `bootstrap.js`
+(`globalThis.__obscura_hooks`). It is installed at `__obscura_init()` time and
+reads its mode from `OBSCURA_JS_HOOKS` (injected into the page realm as
+`__obscura_hooks_config` by `runtime.rs`; frames and workers share the page
+registry).
+
+| Hook | Default | What it records |
+| --- | --- | --- |
+| WASM | on | Every `WebAssembly.instantiate` / `instantiateStreaming` result, `WebAssembly.compile` / `compileStreaming`, `new WebAssembly.Module` and `new WebAssembly.Instance`: byte length + FNV-1a hash, module link, exports list, and a strong reference to every exported `WebAssembly.Memory` (`instance.memories[i].memory`, plus `byteLength`) |
+| eval / Function | off (`eval` / `all` enables) | Source text, length + hash, params, call stack, and whether it ran in the main thread or a worker (including eval inside `worker.onmessage`, tagged `context.onmessage: true` and `context.workerUrl`) |
+
+Modes: `OBSCURA_JS_HOOKS=wasm` (default), `eval`, `all` (both), `off`.
+Records live in a bounded ring buffer (`limits` on the registry: 64 eval
+entries, 128 WASM events/instances, 4 MiB per eval source, 16 stack lines).
+Read them from the page with `__obscura_hooks.dump({sources:true})` (plain JSON,
+no memory refs) or reach the live memory objects through
+`__obscura_hooks.wasm.instances[i].memories[j].memory.buffer`. `clear()`,
+`enable('eval')` and `disable('eval')` are available at runtime.
+
+Caveats:
+- Replacing `globalThis.eval` turns direct eval into global-scope (indirect)
+  eval on the main thread, so eval capture is opt-in. Worker scopes get a
+  wrapper that re-creates `with (workerScope)` direct eval, so worker code
+  keeps resolving `self`, `postMessage` and `fetch` against the worker scope.
+- The wrappers are marked native for `Function.prototype.toString`, but
+  `WebAssembly.Module`/`Instance`/`Function` are Proxy wrappers when hooks are
+  on; use them for diagnostics, not as a stealth default.
+- WASM tracking is on by default because it only wraps constructors/entry
+  points and keeps metadata.
