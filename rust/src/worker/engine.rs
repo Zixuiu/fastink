@@ -43,13 +43,14 @@ impl Drop for TempDir {
 pub struct Launched {
     pub kind: Kind,
     pub pid: u32,
-    pub cdp: Cdp,
+    pub cdps: Vec<Cdp>,
     child: Child,
     _temp: Option<TempDir>,
 }
 
 impl Launched {
-    pub async fn launch_obscura(executable: &Path) -> Result<Launched, String> {
+    pub async fn launch_obscura(executable: &Path, connections: usize) -> Result<Launched, String> {
+        let connections = connections.max(1);
         let temp = TempDir::new("fastink-obscura").map_err(|error| error.to_string())?;
         let ready = temp.path().join("ready.json");
         let storage = temp.path().join("storage");
@@ -62,7 +63,7 @@ impl Launched {
                 "--port",
                 "0",
                 "--max-connections",
-                "1",
+                &connections.to_string(),
                 "--allow-private-network",
                 "--storage-dir",
             ])
@@ -100,11 +101,14 @@ impl Launched {
         };
         let endpoint = format!("http://127.0.0.1:{port}");
         let ws_url = browser_ws_url(&endpoint).await?;
-        let cdp = Cdp::connect(&ws_url).await?;
+        let mut cdps = Vec::with_capacity(connections);
+        for _ in 0..connections {
+            cdps.push(Cdp::connect(&ws_url).await?);
+        }
         Ok(Launched {
             kind: Kind::Obscura,
             pid,
-            cdp,
+            cdps,
             child,
             _temp: Some(temp),
         })
@@ -153,7 +157,7 @@ impl Launched {
         Ok(Launched {
             kind: Kind::Chromium,
             pid,
-            cdp,
+            cdps: vec![cdp],
             child,
             _temp: Some(temp),
         })
@@ -168,11 +172,13 @@ impl Launched {
     }
 
     pub async fn close(mut self) {
-        let _ = tokio::time::timeout(
-            Duration::from_secs(3),
-            self.cdp.call("Browser.close", serde_json::json!({}), None),
-        )
-        .await;
+        if let Some(cdp) = self.cdps.first() {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(3),
+                cdp.call("Browser.close", serde_json::json!({}), None),
+            )
+            .await;
+        }
         let _ = tokio::time::timeout(Duration::from_secs(2), self.child.kill()).await;
         let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
     }

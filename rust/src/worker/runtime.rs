@@ -37,13 +37,33 @@ pub struct Instance {
     pub pid: u32,
     pub kind: Kind,
     pub context_limit: Option<usize>,
-    cdp: Option<Cdp>,
+    cdp: Option<Vec<Cdp>>,
+    cdp_free: Mutex<Vec<usize>>,
     bidi: Option<Arc<Bidi>>,
     cdp_launched: Mutex<Option<Launched>>,
     firefox_launched: Mutex<Option<Firefox>>,
 }
 
 impl Instance {
+    fn cdp_at(&self, slot: usize) -> Cdp {
+        let cdps = self.cdp.as_ref().expect("cdp instance");
+        cdps.get(slot)
+            .or_else(|| cdps.first())
+            .expect("cdp connection")
+            .clone()
+    }
+
+    async fn borrow_cdp(&self) -> usize {
+        self.cdp_free.lock().await.pop().unwrap_or(0)
+    }
+
+    async fn return_cdp(&self, slot: usize) {
+        let mut free = self.cdp_free.lock().await;
+        if !free.contains(&slot) {
+            free.push(slot);
+        }
+    }
+
     fn rss(&self) -> u64 {
         crate::platform::process_tree_rss(Some(self.pid)).1
     }
@@ -98,7 +118,7 @@ struct Inner {
     restart_closures: u64,
     last_rss: Option<u64>,
     peak_rss: u64,
-    pool: PoolState,
+    pools: Vec<PoolState>,
 }
 
 pub struct Runtime {
@@ -140,7 +160,7 @@ impl Runtime {
                 restart_closures: 0,
                 last_rss: None,
                 peak_rss: 0,
-                pool: PoolState::default(),
+                pools: Vec::new(),
             }),
             counters: Arc::new(Counters::default()),
         }))
@@ -160,20 +180,24 @@ impl Runtime {
                 kind: self.kind,
                 context_limit: Some(1),
                 cdp: None,
+                cdp_free: Mutex::new(Vec::new()),
                 bidi: Some(Arc::new(bidi)),
                 cdp_launched: Mutex::new(None),
                 firefox_launched: Mutex::new(Some(firefox)),
             }));
         }
+        let connections = self.settings.contexts.max(1);
         let launched = match self.kind {
-            Kind::Obscura => Launched::launch_obscura(&self.executable).await,
+            Kind::Obscura => Launched::launch_obscura(&self.executable, connections).await,
             _ => Launched::launch_chromium(&self.executable).await,
         }
         .map_err(failure)?;
+        let free: Vec<usize> = (0..launched.cdps.len()).collect();
         let instance = Instance {
             pid: launched.pid,
             kind: self.kind,
-            cdp: Some(launched.cdp.clone()),
+            cdp: Some(launched.cdps.clone()),
+            cdp_free: Mutex::new(free),
             bidi: None,
             context_limit: if self.kind == Kind::Obscura {
                 Some(1)
@@ -220,7 +244,7 @@ impl Runtime {
 
     async fn stop(&self, inner: &mut Inner) {
         let instance = inner.instance.take();
-        inner.pool = PoolState::default();
+        inner.pools = Vec::new();
         inner.recycling = false;
         inner.last_rss = None;
         inner.launched_at = None;
@@ -257,7 +281,7 @@ impl Runtime {
                             inner.launches += 1;
                             inner.contexts_closed = 0;
                             inner.launched_at = Some(Instant::now());
-                            inner.pool = PoolState::default();
+                            inner.pools = Vec::new();
                             self.sample(&mut inner);
                         }
                         inner.active += 1;
@@ -354,14 +378,16 @@ impl Runtime {
         let url = format!("{origin_url}/{fixture}");
         let origin = Origin::parse(&origin_url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let instance = self.acquire().await?;
+        let slot = instance.borrow_cdp().await;
         let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
             match self.kind {
-                Kind::Chromium => self.fixture_pool_render(&instance, &url, &origin).await,
-                Kind::Obscura => self.fixture_pool_render(&instance, &url, &origin).await,
+                Kind::Chromium => self.fixture_pool_render(&instance, slot, &url, &origin).await,
+                Kind::Obscura => self.fixture_pool_render(&instance, slot, &url, &origin).await,
                 Kind::Camoufox => self.fixture_bidi_render(&instance, &url).await,
             }
         })
         .await;
+        instance.return_cdp(slot).await;
         self.note_closed_context().await;
         self.release().await;
         match outcome {
@@ -373,35 +399,42 @@ impl Runtime {
     async fn fixture_pool_render(
         self: &Arc<Self>,
         instance: &Arc<Instance>,
+        slot: usize,
         url: &str,
         origin: &Origin,
     ) -> Result<Value, WorkerError> {
-        let cdp = instance.cdp.as_ref().expect("cdp instance");
+        let cdp = instance.cdp_at(slot);
         let mut borrowed = None;
         {
             let mut inner = self.inner.lock().await;
-            if inner.pool.instance_pid != Some(instance.pid) {
-                inner.pool = PoolState {
+            while inner.pools.len() <= slot {
+                inner.pools.push(PoolState::default());
+            }
+            let pool = &mut inner.pools[slot];
+            if pool.instance_pid != Some(instance.pid) {
+                *pool = PoolState {
                     instance_pid: Some(instance.pid),
                     context: None,
                     idle: Vec::new(),
                 };
             }
-            if let Some(entry) = inner.pool.idle.pop() {
+            if let Some(entry) = pool.idle.pop() {
                 borrowed = Some(entry);
             }
-            if borrowed.is_none() && inner.pool.context.is_none() {
-                let context = PageContext::new(cdp).await?;
-                inner.pool.context = Some(context);
+            if borrowed.is_none() && pool.context.is_none() {
+                let context = PageContext::new(&cdp).await?;
+                pool.context = Some(context);
             }
         }
         let (page, uses, guard) = match borrowed {
             Some(entry) => entry,
             None => {
                 let page = {
-                    let inner = self.inner.lock().await;
-                    inner
-                        .pool
+                    let mut inner = self.inner.lock().await;
+                    while inner.pools.len() <= slot {
+                        inner.pools.push(PoolState::default());
+                    }
+                    inner.pools[slot]
                         .context
                         .as_ref()
                         .expect("fixture context")
@@ -424,7 +457,10 @@ impl Runtime {
                     page.close().await;
                 } else {
                     let mut inner = self.inner.lock().await;
-                    inner.pool.idle.push((page, uses, guard));
+                    while inner.pools.len() <= slot {
+                        inner.pools.push(PoolState::default());
+                    }
+                    inner.pools[slot].idle.push((page, uses, guard));
                 }
                 Ok(value)
             }
@@ -441,11 +477,12 @@ impl Runtime {
     async fn fixture_oneshot_render(
         self: &Arc<Self>,
         instance: &Arc<Instance>,
+        slot: usize,
         url: &str,
         origin: &Origin,
     ) -> Result<Value, WorkerError> {
-        let cdp = instance.cdp.as_ref().expect("cdp instance");
-        let context = PageContext::new(cdp).await?;
+        let cdp = instance.cdp_at(slot);
+        let context = PageContext::new(&cdp).await?;
         let outcome = async {
             let page = context.new_page().await?;
             let guard = guard::install(&page, origin, false, false, Arc::clone(&self.counters))
@@ -496,8 +533,9 @@ impl Runtime {
                 handle.close().await;
                 return outcome;
             }
-            let cdp = instance.cdp.as_ref().expect("cdp instance");
-            let context = PageContext::new(cdp).await?;
+            let slot = instance.borrow_cdp().await;
+            let cdp = instance.cdp_at(slot);
+            let context = PageContext::new(&cdp).await?;
             let outcome = async {
                 let page = context.new_page().await?;
                 let guard = guard::install(
@@ -520,6 +558,7 @@ impl Runtime {
             }
             .await;
             context.close().await;
+            instance.return_cdp(slot).await;
             outcome
         })
         .await;
