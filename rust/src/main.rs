@@ -79,6 +79,9 @@ struct Args {
     /// L0 result cache TTL in seconds; 0 disables the L0 cache.
     #[arg(long, default_value_t = 30)]
     cache_ttl_seconds: u64,
+    /// L0 result cache memory budget in MiB (oldest entries evicted past it).
+    #[arg(long, default_value_t = 16)]
+    cache_max_mib: u64,
     #[arg(long, default_value_t = 200)]
     thin_bytes: usize,
     #[arg(long, default_value_t = 120, global = true)]
@@ -308,6 +311,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         service::Settings {
             origin: format!("http://127.0.0.1:{fixture_port}"),
             cache_ttl: Duration::from_secs(args.cache_ttl_seconds),
+            cache_max_bytes: usize::try_from(args.cache_max_mib.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX),
             baseline,
             thin_bytes: args.thin_bytes,
         },
