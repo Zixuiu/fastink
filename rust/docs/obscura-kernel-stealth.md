@@ -26,8 +26,8 @@ checked anchors:
 | `getImageData` | perturbs up to 16 seeded pixels (`_fpRand`, `_fpSeed`) by ±1 after copying rows — covers canvases without text | `9100..9300` |
 | `toDataURL` / `toBlob` | applies the same seeded noise to the 2D pixel buffer once per canvas (WeakSet guarded) before PNG encode | same |
 | `OfflineAudioContext.startRendering` | adds ±2e-5 seeded noise to the first 4096 samples of each channel after offline render — changes the standard audio fingerprint sum deterministically | `12000+` |
-| `Intl.DateTimeFormat` | proxies the constructor/call so an omitted or explicit `timeZone` defaults to the seeded zone; also accepts the seeded default locale | `8100` |
-| `navigator.language` / `languages` | seeded locale pair from a 15-entry locale/timezone table | `8100` |
+| `Intl.DateTimeFormat` | proxies the constructor/call so an omitted `timeZone`/locale defaults to the seeded profile (explicit values win) | `8100` |
+| `navigator.language` / `languages` | the locale/language list of the 15-entry locale/timezone profile chosen from the context seed | `8100` |
 | `Date` (`getTimezoneOffset`, `toString`, `toTimeString`, `toDateString`, `toLocale*`) | derived from the same seeded zone, so `Date` and `Intl` agree | `8100` |
 | `speechSynthesis.getVoices()` | 5-voice OS table (Windows / macOS / Linux) matching `__obscura_ua_platform` | — |
 | `FontFaceSet.check()` / legacy `Document.fonts.check` | answers from a seeded subset (~half) of a per-platform font pool | `7000+` |
@@ -44,6 +44,18 @@ runtime directory path (the helper still clears its environment and installs
 its own seccomp filter). This makes WebGL usable in containers that deny
 `unshare -U` (EPERM). Runtime download and test results: see
 [webgl-software-rendering.md](webgl-software-rendering.md).
+
+Locale, timezone and language are resolved in one place (`identity_profile` in
+`crates/obscura-browser/src/context.rs`) from the same per-context seed used by
+the JS bootstrap. `page.rs` passes the resolved locale and timezone into
+`InitialNavigator` (`__obscura_language`, `__obscura_identity_timezone`), so
+`navigator.language`/`languages`, `Intl`, `Date` and `document` all agree, and
+the context's `ObscuraHttpClient` is seeded with the matching `Accept-Language`
+header (`en-US,en;q=0.9`, `de-DE,de;q=0.9,en;q=0.8`, ...). A CDP
+`Emulation.setLocaleOverride` updates both the JS locale and the header. When
+stealth is off (the default), these surfaces are untouched and keep the host
+timezone and default `en-US` header; an explicit locale override also takes
+precedence over the seeded profile.
 
 `crates/obscura-js/src/ops.rs`: when `OBSCURA_FINGERPRINT_SEED` is unset it
 draws one random seed per browser process instead of returning `-1` (which
@@ -241,6 +253,27 @@ WebGL row is verified by build/probe on hosts that allow namespaces. Raw
 `toDataURL` unavailable for WebGL-only canvases; WebGL strings come from
 `_getFp`, the same seeded pool the rest of the identity uses.
 
+## Audio / speech / media devices / battery / screen details
+
+The kernel patch also closes the remaining AV and display-surfaces gaps so a
+`--stealth` build answers the same probes a real Firefox-on-Linux (Camoufox
+reference) does without throwing or leaking JS wrappers:
+
+| Surface | Patched behaviour |
+| --- | --- |
+| `AudioContext` | Full node factory (`createOscillator`, `createDynamicsCompressor`, `createGain`, `createBiquadFilter`, `createConvolver`, `createDelay`, `createPanner`, `createStereoPanner`, `createPeriodicWave`, `createConstantSource`, `createChannelSplitter/Merger`, `createWaveShaper`, `createIIRFilter`, `createMediaElement/StreamSource`, `createMediaStreamDestination`, `createAnalyser`), Chrome-style `destination` (`channelCountMode: 'explicit'`, `maxChannelCount`), `outputLatency`, and an `AudioListener` with `positionX/Y/Z`, `forwardX/Y/Z`, `upX/Y/Z`. Initial `state` is `suspended` (autoplay policy, matches Firefox/Camoufox). Default compressor parameters are the spec values (-24 dB / 30 dB / 12:1 / 3 ms / 250 ms). |
+| `OfflineAudioContext` | Adds `createDynamicsCompressor()` backed by a real `DynamicsCompressorNode` evaluated inside `_renderOffline` (threshold / knee soft-knee curve, attack / release envelope), so the standard browserleaks / CreepJS oscillator-plus-compressor fingerprint renders a realistic, non-error value. `startRendering` still adds per-context seeded noise per channel, which makes the fingerprint stable inside one context and distinct across contexts. A fixed makeup gain brings the standard oscillator+compressor sum into the ~35.75 range sampled from Firefox/Camoufox on Linux (instead of an order-of-magnitude smaller value). |
+| `speechSynthesis` | Native-marked `getVoices/speak/cancel/pause/resume`, proper event listener registry, `[object SpeechSynthesis]`, voices table keyed by platform. Linux returns no voices (same as Camoufox on Linux, and Chromium without speech-dispatcher); Windows/macOS keep the platform voice lists. |
+| `navigator.mediaDevices` | Native-marked `enumerateDevices/getUserMedia/getDisplayMedia/getSupportedConstraints`, `[object MediaDevices]`. Linux returns `[]` (matches Camoufox on Linux headless); Windows/macOS return the empty-label desktop list (no permission granted). `getUserMedia`/`getDisplayMedia` reject with `NotAllowedError`. |
+| `navigator.getBattery()` | Desktop-without-battery values (`charging: true`, `chargingTime: 0`, `dischargingTime: Infinity`, `level: 1`, `BatteryManager` tag) instead of per-page random level. |
+| `screen` | `colorDepth`, `pixelDepth`, `availTop`, `availLeft`, `isExtended`, `orientation` are prototype getters, internal fields are private (no `_w/_h` own keys), `[object Screen]` / `[object ScreenOrientation]`, and Linux reports `availHeight === height` (no taskbar reserve) like Camoufox on Linux; Windows/macOS keep the 40 px taskbar reserve. |
+
+Reference values sampled from Camoufox 159 on Linux (`/root/.cache/camoucat/...`):
+`AudioContext.sampleRate = 44100`, `state = suspended`,
+`destination.maxChannelCount = 0`, `speechSynthesis.getVoices() = []`,
+`navigator.mediaDevices.enumerateDevices() = []` (secure context),
+`navigator.getBattery` absent (Firefox), `screen` 1366x768 with
+`availHeight = height` and `[object Screen]` tag.
 
 ## Font metrics: real glyphs aligned with the Linux/Camoufox font set
 
