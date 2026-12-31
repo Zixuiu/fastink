@@ -3933,10 +3933,13 @@ def apply_cdp_attribution(src_root):
             src, js_path, "sync-xhr-attribution-call",
             '  #sendSync() {\n    const raw = __obscuraCore.ops.op_fetch_url_sync(',
             '  #sendSync() {\n    _obscuraSetFetchMeta();\n    const raw = __obscuraCore.ops.op_fetch_url_sync(')
+        anchor = '    scope.self = scope;\n    // Opaque origins can start workers.'
+        if anchor not in src:
+            anchor = '    // Opaque origins can start workers.'
         src = _replace_once(
             src, js_path, "worker-url-marker",
-            '    scope.self = scope;\n    // Opaque origins can start workers.',
-            '    scope.self = scope;\n    Object.defineProperty(scope, \'__obscura_worker_url\', { value: workerUrl, writable: true, configurable: true });\n    // Opaque origins can start workers.')
+            anchor,
+            '    Object.defineProperty(scope, \'__obscura_worker_url\', { value: workerUrl, writable: true, configurable: true });\n    // Opaque origins can start workers.')
         src = _replace_once(
             src, js_path, "worker-fetch-attribution",
             '''      fetch(input, init = {}) {
