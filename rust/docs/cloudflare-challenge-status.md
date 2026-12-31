@@ -2,6 +2,18 @@
 
 结论：**目前 Obscura 过不了整页 Cloudflare 交互质询（`Just a moment...`）。** 引擎本身没有求解器，也没有可调开关能绕过；这不是 FastInk 参数没配对，而是 Obscura 这个引擎在质询执行链路上过不了 Turnstile 的客户端校验。
 
+## 2026-12-31 深挖：组件其实渲染了，卡在 iframe 挑战脚本后半段
+
+- **「iframe 里 `body.children=0` 所以组件没渲染」是误判**：Turnstile 把 widget 放在挂在 iframe `body` 上的闭合 ShadowRoot 里，Chromium 里 `document.body.childNodes.length` 同样为 0。用 `Element.prototype.attachShadow` hook 捕获 shadowRoot 后，Obscura 下 iframe 里已经有 `<style>` + loading spinner，`title = Checking your Browser…`。
+- **同出口对照（云电脑）**：`https://free.pirten.com/login` 上 Camoufox 正常渲染出「Verify you are human」勾选框（截图确认），Obscura 同页停 spinner；`https://solvegate.io/demo` 上 Camoufox、Chromium headless、Obscura 都停在 spinner。因此用 Pirten 做对照页。
+- **执行链对照**（hook `fetch` / `XMLHttpRequest` / `sendBeacon` / `WebSocket` / `Worker` / `createObjectURL`）：
+  - Chromium：iframe load → `createObjectURL(new Blob(['"you"==="bot"'], {type:'text/javascript'}))` → `new Worker(blob)`（环境自检，立刻 `postMessage` / `addEventListener` / `terminate`）→ 约 0.5 s 后 append iframe + `XHR POST /fo/...` → `GET /di/...` → 跑 460 字节的 blob Worker → 继续并渲染勾选框。
+  - Obscura：同样走到 `createObjectURL`（内容一致）→ `new Worker(blob)` → terminate 之后再无任何 DOM / 网络 / 定时器动作，没有 `/fo/`、没有 `/di/`，一直停 spinner。`window.onerror` / `unhandledrejection` 无输出（异常被脚本内部 `try/catch` 吞掉）。
+  - Obscura 的 blob Worker 能创建并运行（`__blobStore` 已支持），`new Worker(...)` 未抛错；但 blob 的 `script src` / `fetch(blob:)` 在 Obscura 失败（`net::ERR_FAILED`），已用页面级注入验证（拦截 `script.src` / `fetch` / XHR 写回 `__blobStore` 后，顶层 blob 脚本可执行、blob fetch 可读）。
+- **能力面差异**（iframe 内 102 项探针）：Obscura 缺 `VisualViewport`、`ReportingObserver`、`MediaSource`、`MediaRecorder`、`DataTransferItem`、`AudioWorkletNode`、`Element.requestFullscreen`、WebGL；Obscura 多出 `chrome`、`navigator.deviceMemory`、`navigator.gpu`、`navigator.share`、`navigator.userAgentData`（Camoufox 没有）。在 Obscura 里补齐这 7 个缺失 API + 假 WebGL 桩 + 顶层 blob 补丁后复测，仍停在 Worker 自检之后，未触发 `/fo/`。
+- **其它已排查能力**：脚本用到的 `crypto.subtle.digest`、`BigInt`、`crypto.getRandomValues`、`ReadableStream.prototype.pipeTo`、`PerformanceObserver`、blob Worker、`URL.createObjectURL/revokeObjectURL` 在 Obscura 都可用；native-webgl 构建（`/root/obscura-locale/target/release/obscura` + WebGL runtime）在 Pirten 上同样停 spinner，裸跑与 `--stealth` 一致。
+- **当前卡点结论**：不是「组件没渲染」，而是 Turnstile challenge 脚本在 iframe 内做完环境自检后静默中止、没发 `/fo/`；尚未定位到具体是哪一个自检条件。下一步需要拿到被 `try/catch` 吞掉的异常（或让环境自检通过），再复测。
+
 ## 实测（临时机，2026-12-30）
 
 目标：`https://nopecha.com/demo/cloudflare`（普通 curl 403，正文标题 `Just a moment...`，带 `cf-turnstile-response` 隐藏域）。
