@@ -9,6 +9,7 @@
 - 并发：固定客户端数 N，一次性发出 M 个请求；报告 p50/p95/p99 和吞吐 `rps = M / 总耗时`。
 - 成功判定：HTTP 200 且快照正文包含路由标记——`/render/static` 包含 `Version 1`，`/render/dynamic` 包含 `Rendered by JavaScript`。
 - `/stats` 口径：采样前后各读一次，对比 `requests`、`l0_cache`、`l1_http`、`l3_engine`、`l4_camoufox`、`failed`、`avg_rss_mb`、`peak_rss_mb`、`l4_ratio`、`browser.launches`、`browser.context_limit`。RSS 数值以 MiB 计（Linux 读 `/proc`，Windows 用 ToolHelp 进程工作集）。
+- 缓存口径（2026-12-31 起）：`/render/dynamic` 的串行与并发采样都带 `Cache-Control: no-cache`（服务对带该请求头的请求跳过 L0 读取并重新渲染），用来量 L3 引擎的真实耗时；同一轮里另外单独采一组不带头的「串行(带缓存)」样本，量同一 URL 在默认 30 秒 TTL 内命中 L0 的端到端延迟。两列都报，判定标准相同。
 
 ## 采样参数
 

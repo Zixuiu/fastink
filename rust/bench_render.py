@@ -21,7 +21,7 @@ import statistics
 import sys
 import time
 from urllib.error import HTTPError
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 PROJECT = Path(__file__).resolve().parent
 
@@ -65,13 +65,14 @@ def summarize(latencies):
     }
 
 
-def request_once(opener, origin, route_name, timeout):
+def request_once(opener, origin, route_name, timeout, no_cache=False):
     route = ROUTES[route_name]
     start = time.perf_counter()
     code = None
     body = b""
+    headers = {"Cache-Control": "no-cache", "Pragma": "no-cache"} if no_cache else {}
     try:
-        with opener.open(origin + route["path"], timeout=timeout) as response:
+        with opener.open(Request(origin + route["path"], headers=headers), timeout=timeout) as response:
             code = response.status
             body = response.read()
     except HTTPError as error:
@@ -128,19 +129,20 @@ def service(binary, extra_args):
             process.wait()
 
 
-def run_serial(opener, origin, route_name, samples, timeout):
-    warm_code, warm_ms, _, warm_error = request_once(opener, origin, route_name, timeout)
+def run_serial(opener, origin, route_name, samples, timeout, no_cache=False):
+    warm_code, warm_ms, _, warm_error = request_once(opener, origin, route_name, timeout, no_cache=no_cache)
     latencies = []
     codes = []
     passed = 0
     for _ in range(samples):
-        code, elapsed, ok, _ = request_once(opener, origin, route_name, timeout)
+        code, elapsed, ok, _ = request_once(opener, origin, route_name, timeout, no_cache=no_cache)
         codes.append(code)
         latencies.append(elapsed)
         passed += int(ok)
     result = summarize(latencies)
     result.update({
         "route": ROUTES[route_name]["path"],
+        "no_cache": no_cache,
         "warmup_ms": round(warm_ms, 1),
         "warmup_code": warm_code,
         "responses_200": sum(1 for c in codes if c == 200),
@@ -151,11 +153,11 @@ def run_serial(opener, origin, route_name, samples, timeout):
     return result
 
 
-def run_parallel(opener, origin, route_name, clients, total, timeout):
+def run_parallel(opener, origin, route_name, clients, total, timeout, no_cache=False):
     start = time.perf_counter()
     with ThreadPoolExecutor(max_workers=clients) as pool:
         outcomes = list(pool.map(
-            lambda _: request_once(opener, origin, route_name, timeout),
+            lambda _: request_once(opener, origin, route_name, timeout, no_cache=no_cache),
             range(total),
         ))
     elapsed = time.perf_counter() - start
@@ -163,6 +165,7 @@ def run_parallel(opener, origin, route_name, clients, total, timeout):
     result = summarize(latencies)
     result.update({
         "route": ROUTES[route_name]["path"],
+        "no_cache": no_cache,
         "clients": clients,
         "requests": total,
         "rps": round(total / elapsed, 2) if elapsed else 0.0,
@@ -192,14 +195,22 @@ def markdown(result):
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for item in result["serial"]:
+        mode = "串行(no-cache)" if item.get("no_cache") else "串行"
         lines.append(
-            f"| `{item['route']}` | 串行 | {item['samples']} | {item['p50_ms']} ms | "
+            f"| `{item['route']}` | {mode} | {item['samples']} | {item['p50_ms']} ms | "
+            f"{item['p95_ms']} ms | {item['p99_ms']} ms | {item['min_ms']} / {item['max_ms']} ms | "
+            f"{item['responses_200']}/{item['samples']} 200 | {item['content_ok']}/{item['samples']} |"
+        )
+    for item in result.get("cached_dynamic", []):
+        lines.append(
+            f"| `{item['route']}` | 串行(带缓存) | {item['samples']} | {item['p50_ms']} ms | "
             f"{item['p95_ms']} ms | {item['p99_ms']} ms | {item['min_ms']} / {item['max_ms']} ms | "
             f"{item['responses_200']}/{item['samples']} 200 | {item['content_ok']}/{item['samples']} |"
         )
     for item in result["parallel"]:
+        mode = "并发 " + str(item['clients']) + ("(no-cache)" if item.get("no_cache") else "")
         lines.append(
-            f"| `{item['route']}` | 并发 {item['clients']} | {item['requests']} | "
+            f"| `{item['route']}` | {mode} | {item['requests']} | "
             f"{item['p50_ms']} ms | {item['p95_ms']} ms | {item['p99_ms']} ms | "
             f"{item['min_ms']} / {item['max_ms']} ms | {item['responses_200']}/{item['requests']} 200 | "
             f"{item['content_ok']}/{item['requests']} |"
@@ -267,11 +278,14 @@ def main():
         serial = []
         for route in routes:
             samples = args.dynamic_samples if route == "dynamic" else args.static_samples
-            serial.append(run_serial(opener, origin, route, samples, args.timeout))
+            serial.append(run_serial(opener, origin, route, samples, args.timeout, no_cache=route == "dynamic"))
+        cached_dynamic = []
+        if "dynamic" in routes:
+            cached_dynamic.append(run_serial(opener, origin, "dynamic", args.dynamic_samples, args.timeout))
         parallel = []
         for clients, total in parallel_tiers:
             for route in routes:
-                parallel.append(run_parallel(opener, origin, route, clients, total, args.timeout))
+                parallel.append(run_parallel(opener, origin, route, clients, total, args.timeout, no_cache=route == "dynamic"))
         stats_after = stats_snapshot(read_stats(opener, origin, args.timeout))
 
     delta = {}
@@ -292,6 +306,7 @@ def main():
         "serial_samples": {"static": args.static_samples, "dynamic": args.dynamic_samples},
         "parallel_tiers": [{"clients": c, "requests": t} for c, t in parallel_tiers],
         "serial": serial,
+        "cached_dynamic": cached_dynamic,
         "parallel": parallel,
         "stats_before": stats_before,
         "stats_after": stats_after,
