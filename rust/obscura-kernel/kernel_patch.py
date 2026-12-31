@@ -76,13 +76,28 @@ var _obscuraVoicesMac = [
   { name: 'Karen', lang: 'en-AU', default: false, localService: true, voiceURI: 'Karen' },
   { name: 'Moira', lang: 'en-IE', default: false, localService: true, voiceURI: 'Moira' }
 ];
-var _obscuraVoicesLinux = [
-  { name: 'English (United States)', lang: 'en-US', default: true, localService: true, voiceURI: 'english-us' }
-];
+var _obscuraVoicesLinux = [];
 function _obscuraVoices() {
   var plat = globalThis.__obscura_ua_platform || 'Windows';
   var src = plat === 'macOS' ? _obscuraVoicesMac : plat === 'Linux' ? _obscuraVoicesLinux : _obscuraVoicesWin;
   return src.map(function (v) { return { name: v.name, lang: v.lang, default: v.default, localService: v.localService, voiceURI: v.voiceURI }; });
+}
+var _obscuraDevicesWin = [
+  { deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' },
+  { deviceId: 'communications', kind: 'audioinput', label: '', groupId: 'communications' },
+  { deviceId: 'default', kind: 'audiooutput', label: '', groupId: 'default' },
+  { deviceId: 'communications', kind: 'audiooutput', label: '', groupId: 'communications' },
+  { deviceId: '', kind: 'videoinput', label: '', groupId: '' }
+];
+var _obscuraDevicesMac = [
+  { deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' },
+  { deviceId: 'default', kind: 'audiooutput', label: '', groupId: 'default' },
+  { deviceId: '', kind: 'videoinput', label: '', groupId: '' }
+];
+function _obscuraDevices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;
+  return src.map(function (d) { return { deviceId: d.deviceId, kind: d.kind, label: d.label, groupId: d.groupId }; });
 }
 
 function _obscuraIdentityLocale() {
@@ -221,13 +236,43 @@ function _obscuraInstallTimezone() {
     }
   } catch (e) {}
 }
+function _obscuraAudioNode(fields) {
+  var n = {
+    context: fields.context,
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    channelCount: 2,
+    channelCountMode: 'max',
+    channelInterpretation: 'speakers',
+    connect: function (dest) { return dest; },
+    disconnect: function () {},
+    addEventListener: function () {},
+    removeEventListener: function () {},
+    dispatchEvent: function () { return true; }
+  };
+  for (var k in fields) n[k] = fields[k];
+  return n;
+}
+function _obscuraAudioListener(context) {
+  var p = function (v) { return _newAudioParam(context, v, -3.4028235e38, 3.4028235e38); };
+  var l = {
+    context: context,
+    positionX: p(0), positionY: p(0), positionZ: p(0),
+    forwardX: p(0), forwardY: p(0), forwardZ: p(-1),
+    upX: p(0), upY: p(1), upZ: p(0),
+    setPosition: function () {},
+    setOrientation: function () {}
+  };
+  try { Object.defineProperty(l, Symbol.toStringTag, { value: 'AudioListener', configurable: true }); } catch (e) {}
+  return l;
+}
 function _obscuraNoiseAudio(buffer) {
   try {
     var nch = buffer.numberOfChannels || 1;
     for (var c = 0; c < nch; c++) {
       var ch = buffer.getChannelData(c);
       var n = ch.length < 8192 ? ch.length : 8192;
-      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 4096 + i) - 0.5) * 4e-5;
+      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;
     }
   } catch (e) {}
 }
@@ -357,14 +402,350 @@ NEW_CROSS_REALM_TOSTRING = """    if (_nativeFnHas(this)) {
     } catch (e) {}
     return _origToString.call(this);"""
 
+ANCHOR_GETBATTERY = """  getBattery() { return Promise.resolve({ charging: _fp('batteryCharging'), chargingTime: _fp('batteryCharging') ? 0 : Infinity, dischargingTime: _fp('batteryCharging') ? Infinity : Math.floor(3600 + _fpRand(250) * 7200), level: _fp('batteryLevel'), addEventListener(){} }); },"""
+
+NEW_GETBATTERY = """  getBattery() {
+    var b = {
+      charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1,
+      onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, onlevelchange: null,
+      addEventListener: _markNative(function addEventListener() {}),
+      removeEventListener: _markNative(function removeEventListener() {}),
+      dispatchEvent: _markNative(function dispatchEvent() { return true; }),
+    };
+    try { Object.defineProperty(b, Symbol.toStringTag, { value: 'BatteryManager', configurable: true }); } catch (e) {}
+    return Promise.resolve(b);
+  },"""
+
+ANCHOR_MEDIA_DEVICES = """  mediaDevices: {
+    enumerateDevices() {
+      return Promise.resolve([
+        {deviceId:"default",kind:"audioinput",label:"",groupId:"default"},
+        {deviceId:"comms",kind:"audioinput",label:"",groupId:"comms"},
+        {deviceId:"default",kind:"audiooutput",label:"",groupId:"default"},
+        {deviceId:"",kind:"videoinput",label:"",groupId:""},
+      ]);
+    },
+    getUserMedia() { return Promise.reject(new DOMException("NotAllowedError")); },
+    getDisplayMedia() { return Promise.reject(new DOMException("NotAllowedError")); },
+    addEventListener(){}, removeEventListener(){},
+  },"""
+
+NEW_MEDIA_DEVICES = """  mediaDevices: (function () {
+    var md = {
+      ondevicechange: null,
+      enumerateDevices: _markNative(function enumerateDevices() {
+        return Promise.resolve(_obscuraDevices());
+      }),
+      getUserMedia: _markNative(function getUserMedia() { return Promise.reject(new DOMException("Permission denied", "NotAllowedError")); }),
+      getDisplayMedia: _markNative(function getDisplayMedia() { return Promise.reject(new DOMException("Permission denied", "NotAllowedError")); }),
+      getSupportedConstraints: _markNative(function getSupportedConstraints() {
+        return { aspectRatio: true, autoGainControl: true, channelCount: true, deviceId: true, echoCancellation: true, facingMode: true, frameRate: true, groupId: true, height: true, latency: true, noiseSuppression: true, resizeMode: true, sampleRate: true, sampleSize: true, width: true };
+      }),
+      addEventListener: _markNative(function addEventListener() {}),
+      removeEventListener: _markNative(function removeEventListener() {}),
+      dispatchEvent: _markNative(function dispatchEvent() { return true; }),
+    };
+    try { Object.defineProperty(md, Symbol.toStringTag, { value: 'MediaDevices', configurable: true }); } catch (e) {}
+    return md;
+  })(),"""
+
+ANCHOR_SPEECH = """globalThis.speechSynthesis = {
+  speaking: false, pending: false, paused: false,
+  getVoices() { return [{ name:'Google US English', lang:'en-US', default:true, localService:true, voiceURI:'Google US English' }]; },
+  speak() {}, cancel() {}, pause() {}, resume() {},
+  addEventListener() {}, removeEventListener() {},
+  onvoiceschanged: null,
+};"""
+
+NEW_SPEECH = """globalThis.speechSynthesis = (function () {
+  var s = {
+    speaking: false, pending: false, paused: false, onvoiceschanged: null,
+    _listeners: {},
+    addEventListener: _markNative(function addEventListener(type, fn) {
+      if (typeof fn !== 'function') return;
+      (this._listeners[type] || (this._listeners[type] = [])).push(fn);
+    }),
+    removeEventListener: _markNative(function removeEventListener(type, fn) {
+      var l = this._listeners[type];
+      if (l) this._listeners[type] = l.filter(function (x) { return x !== fn; });
+    }),
+    dispatchEvent: _markNative(function dispatchEvent(ev) {
+      var l = this._listeners[ev.type] || [];
+      for (var i = 0; i < l.length; i++) { try { l[i].call(this, ev); } catch (e) {} }
+      var h = this['on' + ev.type];
+      if (typeof h === 'function') { try { h.call(this, ev); } catch (e) {} }
+      return true;
+    }),
+    speak: _markNative(function speak(u) {
+      this.speaking = true; this.pending = false;
+      var self = this;
+      Promise.resolve().then(function () {
+        self.speaking = false;
+        try { if (u && typeof u.onend === 'function') u.onend({ type: 'end', utterance: u }); } catch (e) {}
+      });
+    }),
+    cancel: _markNative(function cancel() { this.speaking = false; this.pending = false; }),
+    pause: _markNative(function pause() { this.paused = true; }),
+    resume: _markNative(function resume() { this.paused = false; }),
+  };
+  s.getVoices = _markNative(function getVoices() {
+    if (globalThis.__obscura_stealth) return _obscuraVoices();
+    return [{ name:'Google US English', lang:'en-US', default:true, localService:true, voiceURI:'Google US English' }];
+  });
+  try { Object.defineProperty(s, Symbol.toStringTag, { value: 'SpeechSynthesis', configurable: true }); } catch (e) {}
+  return s;
+})();"""
+
+ANCHOR_AUDIOCONTEXT = """globalThis.AudioContext = class AudioContext {
+  constructor() {
+    this.sampleRate = _fp('audioSampleRate');
+    this.state = 'running';
+    this.currentTime = 0;
+    this.baseLatency = _fp('audioBaseLatency');
+    this.destination = new _OfflineNode(this, 1, 0);
+    this.destination.maxChannelCount = this.destination.channelCount = 2;
+    this._listeners = {};
+  }
+  addEventListener(type, fn) { if (!this._listeners[type]) this._listeners[type]=[]; this._listeners[type].push(fn); }
+  removeEventListener(type, fn) { if (this._listeners[type]) this._listeners[type]=this._listeners[type].filter(h=>h!==fn); }
+  _ap(value, min, max) { return _newAudioParam(this, value, min, max); }
+  createOscillator() { return {context:this,type:'sine',frequency:this._ap(440, -22050, 22050),detune:this._ap(0, -153600, 153600),connect(){},start(){},stop(){},disconnect(){},addEventListener(){},removeEventListener(){}}; }
+  createDynamicsCompressor() { return {context:this,threshold:this._ap(_fp('compThreshold'), -100, 0),knee:this._ap(_fp('compKnee'), 0, 40),ratio:this._ap(_fp('compRatio'), 1, 20),attack:this._ap(0.003, 0, 1),release:this._ap(0.25, 0, 1),reduction:0,connect(){},disconnect(){}}; }
+  createAnalyser() {
+    return new _AnalyserNode(this);
+  }
+  createGain() { return {context:this,gain:this._ap(1),connect(){},disconnect(){}}; }
+  createBiquadFilter() { return {context:this,type:'lowpass',frequency:this._ap(350, 0, 22050),Q:this._ap(1, 0.0001, 1000),gain:this._ap(0, -40, 40),connect(){},disconnect(){}}; }
+  createBufferSource() { return {context:this,buffer:null,connect(){},start(){},stop(){},disconnect(){},loop:false}; }
+  createBuffer(ch, len, rate) { return new _AudioBuffer({numberOfChannels:ch, length:len, sampleRate:rate}); }
+  decodeAudioData(data, success = null, failure = null) {
+    return _decodeAudioData(this.sampleRate, data, success, failure);
+  }
+  createScriptProcessor() { return {connect(){},disconnect(){},onaudioprocess:null}; }
+  resume() { this.state='running'; return Promise.resolve(); }
+  suspend() { this.state='suspended'; return Promise.resolve(); }
+  close() { this.state='closed'; return Promise.resolve(); }
+};"""
+
+NEW_AUDIOCONTEXT = """globalThis.AudioContext = class AudioContext {
+  constructor() {
+    this.sampleRate = _fp('audioSampleRate');
+    this.state = 'suspended';
+    this.currentTime = 0;
+    this.baseLatency = _fp('audioBaseLatency');
+    this.outputLatency = this.baseLatency;
+    this.destination = new _OfflineNode(this, 1, 0);
+    this.destination.maxChannelCount = this.destination.channelCount = 2;
+    this.destination.channelCountMode = 'explicit';
+    this.destination.channelInterpretation = 'speakers';
+    this.listener = _obscuraAudioListener(this);
+    this._listeners = {};
+  }
+  addEventListener(type, fn) { if (!this._listeners[type]) this._listeners[type]=[]; this._listeners[type].push(fn); }
+  removeEventListener(type, fn) { if (this._listeners[type]) this._listeners[type]=this._listeners[type].filter(h=>h!==fn); }
+  dispatchEvent() { return true; }
+  _ap(value, min, max) { return _newAudioParam(this, value, min, max); }
+  _mk(fields) { fields.context = this; return _obscuraAudioNode(fields); }
+  createOscillator() {
+    var n = this._mk({ type:'sine', frequency:this._ap(440, -this.sampleRate / 2, this.sampleRate / 2), detune:this._ap(0, -153600, 153600) });
+    n.start = _markNative(function start() {}); n.stop = _markNative(function stop() {});
+    return n;
+  }
+  createDynamicsCompressor() {
+    return this._mk({ threshold:this._ap(-24, -100, 0), knee:this._ap(30, 0, 40), ratio:this._ap(12, 1, 20), attack:this._ap(0.003, 0, 1), release:this._ap(0.25, 0, 1), reduction:0 });
+  }
+  createAnalyser() { return new _AnalyserNode(this); }
+  createGain() { return this._mk({ gain:this._ap(1, -3.4028235e38, 3.4028235e38) }); }
+  createBiquadFilter() { return this._mk({ type:'lowpass', frequency:this._ap(350, 0, this.sampleRate / 2), detune:this._ap(0, -153600, 153600), Q:this._ap(1, 0.0001, 1000), gain:this._ap(0, -40, 40) }); }
+  createBufferSource() {
+    var n = this._mk({ buffer:null, loop:false, loopStart:0, loopEnd:0, playbackRate:this._ap(1, -3.4028235e38, 3.4028235e38), detune:this._ap(0, -153600, 153600) });
+    n.start = _markNative(function start() {}); n.stop = _markNative(function stop() {});
+    return n;
+  }
+  createConvolver() { return this._mk({ buffer:null, normalize:true }); }
+  createDelay(maxDelayTime = 1) { return this._mk({ delayTime:this._ap(0, 0, maxDelayTime) }); }
+  createStereoPanner() { return this._mk({ pan:this._ap(0, -1, 1) }); }
+  createPanner() { return this._mk({ panningModel:'equalpower', distanceModel:'inverse', refDistance:1, maxDistance:10000, rolloffFactor:1, coneInnerAngle:360, coneOuterAngle:360, coneOuterGain:0, positionX:this._ap(0,-3.4028235e38,3.4028235e38), positionY:this._ap(0,-3.4028235e38,3.4028235e38), positionZ:this._ap(0,-3.4028235e38,3.4028235e38), orientationX:this._ap(1,-3.4028235e38,3.4028235e38), orientationY:this._ap(0,-3.4028235e38,3.4028235e38), orientationZ:this._ap(0,-3.4028235e38,3.4028235e38) }); }
+  createPeriodicWave(real, imag) { var w = { _real:real, _imag:imag }; try { Object.defineProperty(w, Symbol.toStringTag, { value:'PeriodicWave', configurable:true }); } catch (e) {} return w; }
+  createConstantSource() {
+    var n = this._mk({ offset:this._ap(1, -3.4028235e38, 3.4028235e38) });
+    n.start = _markNative(function start() {}); n.stop = _markNative(function stop() {});
+    return n;
+  }
+  createChannelSplitter(numberOfOutputs = 6) { return this._mk({ numberOfOutputs:numberOfOutputs >>> 0, numberOfInputs:1, channelCount:numberOfOutputs >>> 0, channelCountMode:'explicit' }); }
+  createChannelMerger(numberOfInputs = 6) { return this._mk({ numberOfInputs:numberOfInputs >>> 0, numberOfOutputs:1, channelCount:numberOfInputs >>> 0, channelCountMode:'explicit' }); }
+  createWaveShaper() { return this._mk({ curve:null, oversample:'none' }); }
+  createIIRFilter(feedforward, feedback) { return this._mk({ feedforward:Array.from(feedforward || []), feedback:Array.from(feedback || []) }); }
+  createMediaElementSource(el) { return this._mk({ mediaElement:el }); }
+  createMediaStreamSource(ms) { return this._mk({ mediaStream:ms }); }
+  createMediaStreamTrackSource(track) { return this._mk({ mediaStreamTrack:track }); }
+  createMediaStreamDestination() { return this._mk({ stream:new MediaStream() }); }
+  createBuffer(ch, len, rate) { return new _AudioBuffer({numberOfChannels:ch, length:len, sampleRate:rate}); }
+  decodeAudioData(data, success = null, failure = null) {
+    return _decodeAudioData(this.sampleRate, data, success, failure);
+  }
+  createScriptProcessor() { return this._mk({ onaudioprocess:null, bufferSize:0 }); }
+  resume() { this.state='running'; return Promise.resolve(); }
+  suspend() { this.state='suspended'; return Promise.resolve(); }
+  close() { this.state='closed'; return Promise.resolve(); }
+};"""
+
+ANCHOR_COMPRESSOR_NODE = """const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+NEW_COMPRESSOR_NODE = """class _DynamicsCompressorNode extends _OfflineNode {
+  constructor(context, options = {}) {
+    if (!(context instanceof _OfflineAudioContext)) throw new TypeError("Expected an OfflineAudioContext");
+    super(context, 1, 1, options);
+    this.threshold = _newAudioParam(context, -24, -100, 0);
+    this.knee = _newAudioParam(context, 30, 0, 40);
+    this.ratio = _newAudioParam(context, 12, 1, 20);
+    this.attack = _newAudioParam(context, 0.003, 0, 1);
+    this.release = _newAudioParam(context, 0.25, 0, 1);
+    this.reduction = 0;
+    this._env = 0;
+  }
+}
+globalThis.DynamicsCompressorNode = _DynamicsCompressorNode;
+
+const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+ANCHOR_OFFLINE_COMPRESSOR = """  createGain() { return new _GainNode(this); }
+  createAnalyser() { return new _AnalyserNode(this); }"""
+
+NEW_OFFLINE_COMPRESSOR = """  createGain() { return new _GainNode(this); }
+  createDynamicsCompressor() { return new _DynamicsCompressorNode(this); }
+  createAnalyser() { return new _AnalyserNode(this); }"""
+
+ANCHOR_RENDER_COMPRESSOR = """      } else if (node instanceof _GainNode) {
+        for (let i = 0; i < size; i++) {
+          const scale = node.gain._at(start + i);
+          for (const channel of channels) channel[i] *= scale;
+        }
+      } else if (node === context.destination) {"""
+
+NEW_RENDER_COMPRESSOR = """      } else if (node instanceof _GainNode) {
+        for (let i = 0; i < size; i++) {
+          const scale = node.gain._at(start + i);
+          for (const channel of channels) channel[i] *= scale;
+        }
+      } else if (node instanceof _DynamicsCompressorNode) {
+        const sr = output.sampleRate;
+        const thrDb = node.threshold._at(start);
+        const knee = Math.max(0, node.knee._at(start));
+        const ratio = Math.max(1, node.ratio._at(start));
+        const atk = Math.max(1e-5, node.attack._at(start));
+        const rel = Math.max(1e-5, node.release._at(start));
+        const atkCoef = Math.exp(-1 / (sr * atk));
+        const relCoef = Math.exp(-1 / (sr * rel));
+        let env = node._env || 0;
+        let lastGr = 0;
+        for (let i = 0; i < size; i++) {
+          let peak = 0;
+          for (const channel of channels) {
+            const a = Math.abs(channel[i]);
+            if (a > peak) peak = a;
+          }
+          env = peak > env ? atkCoef * env + (1 - atkCoef) * peak : relCoef * env + (1 - relCoef) * peak;
+          let gr = 0;
+          if (env > 0) {
+            const db = 20 * Math.log10(env);
+            const over = db - thrDb;
+            if (knee > 0 && over > -knee / 2 && over < knee / 2) {
+              const x = over + knee / 2;
+              gr = (1 - 1 / ratio) * x * x / (2 * knee);
+            } else if (over >= knee / 2) {
+              gr = over * (1 - 1 / ratio);
+            }
+          }
+          lastGr = gr;
+          const gain = Math.pow(10, -gr / 20);
+          for (const channel of channels) channel[i] *= gain;
+        }
+        node._env = env;
+        node.reduction = -lastGr;
+      } else if (node === context.destination) {"""
+
+ANCHOR_SCREEN = """class Screen {
+  constructor(w, h, availW, availH) {
+    this._w = w; this._h = h;
+    this._availW = availW === undefined ? w : availW;
+    this._availH = availH === undefined ? h - 40 : availH;
+    this.colorDepth = 24; this.pixelDepth = 24; this.availTop = 0; this.availLeft = 0;
+    this.orientation = new ScreenOrientation();
+  }
+  get width() { return this._w; }
+  get height() { return this._h; }
+  get availWidth() { return this._availW; }
+  get availHeight() { return this._availH; }
+}
+['width','height','availWidth','availHeight'].forEach(function(k) {
+  var d = Object.getOwnPropertyDescriptor(Screen.prototype, k);
+  if (d && d.get) _markNative(d.get);
+});
+globalThis.Screen = Screen;
+globalThis.screen = new Screen(1920, 1080);
+function _applyScreenSize(w, h, emulated) {
+  if (globalThis.screen instanceof Screen) {
+    globalThis.screen._w = w;
+    globalThis.screen._h = h;
+    globalThis.screen._availW = w;
+    globalThis.screen._availH = emulated ? h : h - 40;
+  } else {
+    globalThis.screen = new Screen(w, h, w, emulated ? h : h - 40);
+  }"""
+
+NEW_SCREEN = """class Screen {
+  #w; #h; #availW; #availH; #orientation;
+  constructor(w, h, availW, availH) {
+    this.#w = w; this.#h = h;
+    this.#availW = availW === undefined ? w : availW;
+    this.#availH = availH === undefined ? h - 40 : availH;
+    this.#orientation = new ScreenOrientation();
+  }
+  get width() { return this.#w; }
+  get height() { return this.#h; }
+  get availWidth() { return this.#availW; }
+  get availHeight() { return this.#availH; }
+  get colorDepth() { return 24; }
+  get pixelDepth() { return 24; }
+  get availTop() { return 0; }
+  get availLeft() { return 0; }
+  get isExtended() { return false; }
+  get orientation() { return this.#orientation; }
+  _setSize(w, h, availW, availH) { this.#w = w; this.#h = h; this.#availW = availW; this.#availH = availH; }
+}
+['width','height','availWidth','availHeight','colorDepth','pixelDepth','availTop','availLeft','isExtended','orientation'].forEach(function(k) {
+  var d = Object.getOwnPropertyDescriptor(Screen.prototype, k);
+  if (d && d.get) _markNative(d.get);
+});
+try { Object.defineProperty(Screen.prototype, Symbol.toStringTag, { value: 'Screen', configurable: true }); } catch (e) {}
+try { Object.defineProperty(ScreenOrientation.prototype, Symbol.toStringTag, { value: 'ScreenOrientation', configurable: true }); } catch (e) {}
+globalThis.Screen = Screen;
+globalThis.screen = new Screen(1920, 1080);
+function _applyScreenSize(w, h, emulated) {
+  var isLinux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  var availHeight = (emulated || isLinux) ? h : h - 40;
+  if (globalThis.screen instanceof Screen) {
+    globalThis.screen._setSize(w, h, w, availHeight);
+  } else {
+    globalThis.screen = new Screen(w, h, w, availHeight);
+  }"""
+
 PATCHES = [
     ("helpers", ANCHOR_HELPERS, ANCHOR_HELPERS + HELPERS),
+    ("battery", ANCHOR_GETBATTERY, NEW_GETBATTERY),
+    ("mediaDevices", ANCHOR_MEDIA_DEVICES, NEW_MEDIA_DEVICES),
+    ("speech", ANCHOR_SPEECH, NEW_SPEECH),
+    ("audioContext", ANCHOR_AUDIOCONTEXT, NEW_AUDIOCONTEXT),
+    ("compressorNode", ANCHOR_COMPRESSOR_NODE, NEW_COMPRESSOR_NODE),
+    ("offlineCompressor", ANCHOR_OFFLINE_COMPRESSOR, NEW_OFFLINE_COMPRESSOR),
+    ("renderCompressor", ANCHOR_RENDER_COMPRESSOR, NEW_RENDER_COMPRESSOR),
+    ("screen", ANCHOR_SCREEN, NEW_SCREEN),
     ("function.toString name", ANCHOR_FTOSTRING_NAME, NEW_FTOSTRING_NAME),
     ("cross-realm toString", ANCHOR_CROSS_REALM_TOSTRING, NEW_CROSS_REALM_TOSTRING),
     ("getImageData", ANCHOR_GETIMAGEDATA_END, NEW_GETIMAGEDATA_END),
     ("toDataURL", ANCHOR_TODATAURL, NEW_TODATAURL),
     ("toBlob", ANCHOR_TOBLOB, NEW_TOBLOB),
-    ("voices", ANCHOR_VOICES, NEW_VOICES),
     ("fontset.check", ANCHOR_FONTSET_CHECK, NEW_FONTSET_CHECK),
     ("commonfonts.check", ANCHOR_COMMONFONTS_CHECK, NEW_COMMONFONTS_CHECK),
     ("timezone", ANCHOR_FP_RESET, NEW_FP_RESET),
