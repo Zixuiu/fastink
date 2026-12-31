@@ -14,6 +14,7 @@ pub mod js;
 pub mod page;
 pub mod runtime;
 pub mod snapshot;
+pub mod spoof;
 pub mod turnstile;
 
 use std::path::PathBuf;
@@ -41,6 +42,7 @@ pub struct WorkerConfig {
     pub camoufox_executable: Option<PathBuf>,
     pub chromium_executable: Option<PathBuf>,
     pub obscura_stealth: bool,
+    pub spoof: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +82,7 @@ pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>>
         camoufox_executable: config.camoufox_executable,
         chromium_executable: config.chromium_executable,
         obscura_stealth: config.obscura_stealth,
+        spoof: config.spoof,
     })?;
     let (sender, mut receiver) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
