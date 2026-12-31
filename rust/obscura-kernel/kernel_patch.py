@@ -663,6 +663,815 @@ CLI_PATCHES = [
 ]
 CLI_MARKERS = ("--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
 
+
+
+# --- storage subsystem: navigator.storage, ServiceWorker registrations, Cache
+# Storage. Service Worker registrations and cache entries live in a private
+# origin-keyed store on the browser context, so they survive same-context
+# reloads without being visible through localStorage or indexedDB.
+STORAGE_JS = r"""
+/* ---- Obscura storage subsystem: StorageManager / CacheStorage / ServiceWorker ---- */
+(function () {
+  function _ops() { return typeof __obscuraCore !== 'undefined' && __obscuraCore ? __obscuraCore.ops : null; }
+  function _mark(fn) { try { return typeof _markNative === 'function' ? _markNative(fn) : fn; } catch (e) { return fn; } }
+  function _auxCall(cmd, key, value) {
+    try {
+      var raw = _ops().op_aux_storage(cmd, String(key == null ? '' : key), value == null ? '' : String(value));
+      if (cmd === 'usage') return Number(raw) || 0;
+      return JSON.parse(raw);
+    } catch (e) { return cmd === 'list' ? [] : (cmd === 'usage' ? 0 : null); }
+  }
+  function _auxSet(key, value) { _auxCall('set', key, value); }
+  function _auxGet(key) { return _auxCall('get', key, ''); }
+  function _auxList(prefix) { var v = _auxCall('list', prefix, ''); return Array.isArray(v) ? v : []; }
+  function _hasStorage() { try { return globalThis.location.origin !== 'null'; } catch (e) { return false; } }
+
+  // ---------- StorageManager ----------
+  function _storageUsageJson() {
+    try { return JSON.parse(_ops().op_storage_usage()); } catch (e) { return {}; }
+  }
+  function _storageEstimate() {
+    var u = _storageUsageJson();
+    var cacheBytes = _auxCall('usage', 'cache\u001f', '');
+    var swBytes = _auxCall('usage', 'sw\u001f', '');
+    var indexed = u.indexedDB || 0;
+    var local = u.localStorage || 0;
+    var details = { caches: cacheBytes, indexedDB: indexed, serviceWorker: swBytes };
+    var total = indexed + cacheBytes + swBytes + local;
+    var quota = 6442450944;
+    return { quota: quota, usage: total, usageDetails: details };
+  }
+  class StorageManager {
+    estimate() { return Promise.resolve(_storageEstimate()); }
+    persist() {
+      if (!_hasStorage()) return Promise.resolve(false);
+      _auxSet('meta\u001fpersisted', '1');
+      return Promise.resolve(true);
+    }
+    persisted() {
+      if (!_hasStorage()) return Promise.resolve(false);
+      return Promise.resolve(_auxGet('meta\u001fpersisted') === '1');
+    }
+  }
+  Object.defineProperty(StorageManager.prototype, Symbol.toStringTag, { value: 'StorageManager', configurable: true });
+  _mark(StorageManager);
+  _mark(StorageManager.prototype.estimate); _mark(StorageManager.prototype.persist); _mark(StorageManager.prototype.persisted);
+  Object.defineProperty(globalThis, 'StorageManager', { value: StorageManager, writable: true, enumerable: false, configurable: true });
+  var _storageManagerInstance = new StorageManager();
+
+  // ---------- Cache Storage ----------
+  var _cacheToken = {};
+  var _cacheNameFor = new WeakMap();
+  function _stripHash(url) { var i = url.indexOf('#'); return i >= 0 ? url.slice(0, i) : url; }
+  function _resolveUrl(input) {
+    var raw = input;
+    if (input && typeof input === 'object') raw = input.url || input.href || String(input);
+    if (raw == null) raw = globalThis.location.href;
+    try { return _stripHash(new URL(String(raw), globalThis.location.href).href); }
+    catch (e) { return _stripHash(String(raw)); }
+  }
+  function _cacheNameKey() { return 'meta\u001fcaches'; }
+  function _cacheList() {
+    var raw = _auxGet(_cacheNameKey());
+    if (!raw) return [];
+    try { var v = JSON.parse(raw); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  }
+  function _cacheSetNames(names) { _auxSet(_cacheNameKey(), JSON.stringify(names)); }
+  function _cacheEntryPrefix(name) { return 'cache\u001f' + name + '\u001f'; }
+  function _cacheEntries(name) {
+    return _auxList(_cacheEntryPrefix(name)).map(function (pair) { return { key: pair[0], value: pair[1] }; });
+  }
+  function _encodeBytes(bytes) { return btoa(_bytesToBinaryString(bytes)); }
+  function _decodeBytes(b64) { try { return _base64ToUint8Array(b64 || ''); } catch (e) { return new Uint8Array(0); } }
+  function _responseFromStored(json) {
+    var d = JSON.parse(json);
+    var headers = new Headers();
+    (d.headers || []).forEach(function (h) { try { headers.append(h[0], h[1]); } catch (e) {} });
+    var r = new Response(_decodeBytes(d.body), { status: d.status || 200, statusText: d.statusText || '', headers: headers });
+    try { Object.defineProperty(r, 'url', { value: d.url || '', configurable: true }); } catch (e) {}
+    return r;
+  }
+  function _storeResponse(key, response) {
+    return response.arrayBuffer().then(function (buf) {
+      var headers = [];
+      try { response.headers.forEach(function (v, k) { headers.push([k, v]); }); } catch (e) {}
+      var record = { url: key, status: response.status || 200, statusText: response.statusText || '', headers: headers, body: _encodeBytes(new Uint8Array(buf)) };
+      _auxSet(key, JSON.stringify(record));
+    });
+  }
+  function _matchUrl(storedUrl, requestUrl, options) {
+    if (options && options.ignoreSearch) return storedUrl.split('?')[0] === requestUrl.split('?')[0];
+    return storedUrl === requestUrl;
+  }
+  function _requestObject(url) {
+    try { return new Request(url, { method: 'GET' }); } catch (e) { return { url: url, method: 'GET' }; }
+  }
+  class Cache {
+    constructor(token, name) {
+      if (token !== _cacheToken) throw new TypeError('Illegal constructor');
+      _cacheNameFor.set(this, name);
+    }
+    _name() { var n = _cacheNameFor.get(this); if (n === undefined) throw new TypeError('Illegal invocation'); return n; }
+    match(request, options) {
+      var self = this;
+      return new Promise(function (resolve) {
+        var name = self._name();
+        var url = _resolveUrl(request);
+        var method = (request && request.method) || 'GET';
+        if (method !== 'GET' && !(options && options.ignoreMethod)) return resolve(undefined);
+        var found;
+        _cacheEntries(name).some(function (entry) {
+          if (_matchUrl(entry.key, url, options)) { found = entry.value; return true; }
+          return false;
+        });
+        resolve(found === undefined ? undefined : _responseFromStored(found));
+      });
+    }
+    matchAll(request, options) {
+      var self = this;
+      return new Promise(function (resolve) {
+        var name = self._name();
+        var entries = _cacheEntries(name);
+        if (request !== undefined && request !== null) {
+          var url = _resolveUrl(request);
+          var method = (request && request.method) || 'GET';
+          if (method !== 'GET' && !(options && options.ignoreMethod)) return resolve([]);
+          entries = entries.filter(function (entry) { return _matchUrl(entry.key, url, options); });
+        }
+        resolve(entries.map(function (entry) { return _responseFromStored(entry.value); }));
+      });
+    }
+    add(request) {
+      var self = this;
+      return globalThis.fetch(request).then(function (response) {
+        if (!response.ok) throw new TypeError('Request failed');
+        return self.put(request, response);
+      });
+    }
+    addAll(requests) {
+      var self = this;
+      var list = Array.prototype.slice.call(requests || []);
+      return Promise.all(list.map(function (req) { return self.add(req); })).then(function () { return undefined; });
+    }
+    put(request, response) {
+      var self = this;
+      return new Promise(function (resolve, reject) {
+        var name = self._name();
+        var method = (request && request.method) || 'GET';
+        if (method !== 'GET') return reject(new TypeError('Request method must be GET'));
+        var key = _resolveUrl(request);
+        _storeResponse(_cacheEntryPrefix(name) + key, response).then(resolve, reject);
+      });
+    }
+    delete(request, options) {
+      var self = this;
+      return new Promise(function (resolve) {
+        var name = self._name();
+        var url = _resolveUrl(request);
+        var removed = false;
+        _cacheEntries(name).forEach(function (entry) {
+          if (_matchUrl(entry.key, url, options)) { _auxCall('remove', _cacheEntryPrefix(name) + entry.key, ''); removed = true; }
+        });
+        resolve(removed);
+      });
+    }
+    keys(request, options) {
+      var self = this;
+      return new Promise(function (resolve) {
+        var name = self._name();
+        var entries = _cacheEntries(name);
+        if (request !== undefined && request !== null) {
+          var url = _resolveUrl(request);
+          entries = entries.filter(function (entry) { return _matchUrl(entry.key, url, options); });
+        }
+        resolve(entries.map(function (entry) { return _requestObject(entry.key); }));
+      });
+    }
+    get [Symbol.toStringTag]() { return 'Cache'; }
+  }
+  ['match', 'matchAll', 'add', 'addAll', 'put', 'delete', 'keys'].forEach(function (m) { _mark(Cache.prototype[m]); });
+  _mark(Cache);
+  class CacheStorage {
+    open(name) {
+      var n = String(name);
+      var names = _cacheList();
+      if (names.indexOf(n) < 0) { names.push(n); _cacheSetNames(names); }
+      return Promise.resolve(new Cache(_cacheToken, n));
+    }
+    has(name) { return Promise.resolve(_cacheList().indexOf(String(name)) >= 0); }
+    delete(name) {
+      var n = String(name);
+      var names = _cacheList();
+      if (names.indexOf(n) < 0) return Promise.resolve(false);
+      _cacheEntries(n).forEach(function (entry) { _auxCall('remove', _cacheEntryPrefix(n) + entry.key, ''); });
+      _cacheSetNames(names.filter(function (x) { return x !== n; }));
+      return Promise.resolve(true);
+    }
+    keys() { return Promise.resolve(_cacheList().slice()); }
+    match(request, options) {
+      var self = this;
+      var names = _cacheList();
+      function next(i) {
+        if (i >= names.length) return Promise.resolve(undefined);
+        return self.open(names[i]).then(function (cache) { return cache.match(request, options); })
+          .then(function (hit) { return hit !== undefined ? hit : next(i + 1); });
+      }
+      return next(0);
+    }
+    get [Symbol.toStringTag]() { return 'CacheStorage'; }
+  }
+  ['open', 'has', 'delete', 'keys', 'match'].forEach(function (m) { _mark(CacheStorage.prototype[m]); });
+  _mark(CacheStorage);
+  Object.defineProperty(globalThis, 'CacheStorage', { value: CacheStorage, writable: true, enumerable: false, configurable: true });
+  Object.defineProperty(globalThis, 'caches', { value: new CacheStorage(), writable: false, enumerable: false, configurable: true });
+
+  // ---------- Service Worker ----------
+  var _swToken = {};
+  var _swWorkerState = new WeakMap();
+  var _swRegStateFor = new WeakMap();
+  var _swContainerState = new WeakMap();
+  var _SW_PREFIX = 'sw\u001f';
+  var _swContainer = null;
+
+  function _swWorker(scriptURL, state) {
+    var worker = new ServiceWorker(_swToken, scriptURL);
+    _swWorkerState.get(worker).state = state;
+    return worker;
+  }
+  function _swSetState(worker, state) {
+    var st = _swWorkerState.get(worker);
+    if (!st || st.state === state) return;
+    st.state = state;
+    try { _eventTargetDispatch(worker, new Event('statechange'), false); } catch (e) {}
+    if (typeof st.onstatechange === 'function') { try { st.onstatechange.call(worker, new Event('statechange')); } catch (e) {} }
+  }
+  class ServiceWorker {
+    constructor(token, scriptURL) {
+      if (token !== _swToken) throw new TypeError('Illegal constructor');
+      _swWorkerState.set(this, { scriptURL: scriptURL, state: 'installing', onstatechange: null, onmessage: null, onmessageerror: null });
+    }
+    get scriptURL() { return _swWorkerState.get(this).scriptURL; }
+    get state() { return _swWorkerState.get(this).state; }
+    get onstatechange() { return _swWorkerState.get(this).onstatechange; }
+    set onstatechange(v) { _swWorkerState.get(this).onstatechange = typeof v === 'function' ? v : null; }
+    get onmessage() { return _swWorkerState.get(this).onmessage; }
+    set onmessage(v) { _swWorkerState.get(this).onmessage = typeof v === 'function' ? v : null; }
+    get onmessageerror() { return _swWorkerState.get(this).onmessageerror; }
+    set onmessageerror(v) { _swWorkerState.get(this).onmessageerror = typeof v === 'function' ? v : null; }
+    addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); }
+    removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); }
+    dispatchEvent(event) { return _eventTargetDispatch(this, event, true); }
+    postMessage(message) {
+      var data = message;
+      try { if (globalThis.structuredClone) data = structuredClone(message); } catch (e) {}
+      var container = _swContainer;
+      if (container) setTimeout(function () {
+        try { _eventTargetDispatch(container, new MessageEvent('message', { data: data, origin: globalThis.location.origin }), false); } catch (e) {}
+        var st = _swContainerState.get(container);
+        if (st && typeof st.onmessage === 'function') { try { st.onmessage.call(container, new MessageEvent('message', { data: data, origin: globalThis.location.origin })); } catch (e) {} }
+      }, 0);
+    }
+    get [Symbol.toStringTag]() { return 'ServiceWorker'; }
+  }
+  _mark(ServiceWorker);
+  Object.defineProperty(globalThis, 'ServiceWorker', { value: ServiceWorker, writable: true, enumerable: false, configurable: true });
+
+  function _swRecords() {
+    return _auxList(_SW_PREFIX).map(function (pair) {
+      try { return JSON.parse(pair[1]); } catch (e) { return null; }
+    }).filter(Boolean);
+  }
+  function _swPersistRecord(rec) { _auxSet(_SW_PREFIX + rec.scope, JSON.stringify(rec)); }
+  function _swOriginOk() { try { return globalThis.location.origin !== 'null'; } catch (e) { return false; } }
+
+  class ServiceWorkerRegistration {
+    constructor(token) { if (token !== _swToken) throw new TypeError('Illegal constructor'); }
+    get scope() { return _swRegStateFor.get(this).scope; }
+    get updateViaCache() { return _swRegStateFor.get(this).updateViaCache; }
+    get installing() { return _swRegStateFor.get(this).installing; }
+    get waiting() { return _swRegStateFor.get(this).waiting; }
+    get active() { return _swRegStateFor.get(this).active; }
+    get navigationPreload() {
+      var st = _swRegStateFor.get(this);
+      if (!st.navigationPreload) {
+        st.navigationPreload = {
+          enable: function () { return Promise.resolve(); },
+          disable: function () { return Promise.resolve(); },
+          setHeaderValue: function () { return Promise.resolve(); },
+          getState: function () { return Promise.resolve({ enabled: false, headerValue: 'true' }); },
+        };
+      }
+      return st.navigationPreload;
+    }
+    update() { return Promise.resolve(this); }
+    unregister() {
+      var self = this;
+      return new Promise(function (resolve) {
+        var st = _swRegStateFor.get(self);
+        _auxCall('remove', _SW_PREFIX + st.scope, '');
+        if (st.active) _swSetState(st.active, 'redundant');
+        st.active = null; st.installing = null; st.waiting = null;
+        var container = _swContainer;
+        if (container) {
+          var cst = _swContainerState.get(container);
+          cst.registrations.delete(st.scope);
+          if (cst.controller && st.active === cst.controller) cst.controller = null;
+        }
+        resolve(true);
+      });
+    }
+    showNotification(title, options) {
+      return Promise.reject(new TypeError('Notification permission has not been granted.'));
+    }
+    getNotifications() { return Promise.resolve([]); }
+    get [Symbol.toStringTag]() { return 'ServiceWorkerRegistration'; }
+  }
+  _mark(ServiceWorkerRegistration);
+  Object.defineProperty(globalThis, 'ServiceWorkerRegistration', { value: ServiceWorkerRegistration, writable: true, enumerable: false, configurable: true });
+
+  function _swRunScript(text, reg, worker) {
+    var listeners = {};
+    var state = _swRegStateFor.get(reg);
+    var claimed = false;
+    function addListener(type, fn) {
+      if (typeof fn === 'function' || (fn && typeof fn.handleEvent === 'function')) (listeners[type] = listeners[type] || []).push(fn);
+    }
+    var clients = {
+      claim: function () { claimed = true; return Promise.resolve(); },
+      matchAll: function () { return Promise.resolve([]); },
+      get: function () { return Promise.resolve(null); },
+    };
+    var loc = { href: worker.scriptURL, origin: globalThis.location.origin, pathname: '', search: '', hash: '' };
+    try { var u = new URL(worker.scriptURL); loc = { href: u.href, origin: u.origin, pathname: u.pathname, search: u.search, hash: u.hash }; } catch (e) {}
+    var sandbox = {
+      addEventListener: addListener,
+      removeEventListener: function () {},
+      skipWaiting: function () { return Promise.resolve(); },
+      clients: clients,
+      registration: reg,
+      caches: globalThis.caches,
+      fetch: globalThis.fetch,
+      console: globalThis.console,
+      location: loc,
+      importScripts: function () {},
+      setTimeout: setTimeout,
+      clearTimeout: clearTimeout,
+      navigator: globalThis.navigator,
+      origin: globalThis.location.origin,
+    };
+    sandbox.self = sandbox;
+    try {
+      var fn = new Function('self', 'addEventListener', 'removeEventListener', 'skipWaiting', 'clients', 'registration', 'caches', 'fetch', 'console', 'location', 'importScripts', 'setTimeout', 'clearTimeout', text);
+      fn.call(sandbox, sandbox, addListener, sandbox.removeEventListener, sandbox.skipWaiting, clients, reg, globalThis.caches, globalThis.fetch, globalThis.console, loc, sandbox.importScripts, setTimeout, clearTimeout);
+    } catch (e) {}
+    function dispatchLifecycle(type) {
+      var fns = (listeners[type] || []).slice();
+      var pending = [];
+      var event = { type: type, waitUntil: function (p) { try { pending.push(Promise.resolve(p)); } catch (e) {} } };
+      fns.forEach(function (fn) {
+        try {
+          var r = fn.call(sandbox, event);
+          if (r && typeof r.then === 'function') pending.push(r);
+        } catch (e) {}
+      });
+      return Promise.all(pending.map(function (p) { return p.then(function () {}, function () {}); }));
+    }
+    return dispatchLifecycle('install').then(function () {
+      state.installing = null;
+      state.waiting = worker;
+      _swSetState(worker, 'installed');
+      state.waiting = null;
+      state.active = worker;
+      _swSetState(worker, 'activating');
+      return dispatchLifecycle('activate');
+    }).then(function () {
+      _swSetState(worker, 'activated');
+      _swPersistRecord({ scriptURL: worker.scriptURL, scope: state.scope, state: 'active', updateViaCache: state.updateViaCache, updatedAt: Date.now() });
+      var container = _swContainer;
+      if (container) {
+        var cst = _swContainerState.get(container);
+        var current = '';
+        try { current = globalThis.location.href; } catch (e) {}
+        if (claimed && current.indexOf(state.scope) === 0 && cst.controller !== worker) {
+          cst.controller = worker;
+          try { _eventTargetDispatch(container, new Event('controllerchange'), false); } catch (e) {}
+        }
+        if (cst.readyResolve) { var resolve = cst.readyResolve; cst.readyResolve = null; resolve(reg); }
+      }
+    }, function () { _swSetState(worker, 'redundant'); });
+  }
+
+  class ServiceWorkerContainer {
+    constructor(token) {
+      if (token !== _swToken) throw new TypeError('Illegal constructor');
+      var self = this;
+      var st = { controller: null, registrations: new Map(), readyPromise: null, readyResolve: null, oncontrollerchange: null, onmessage: null, onmessageerror: null };
+      _swContainerState.set(this, st);
+      var href = '';
+      try { href = globalThis.location.href; } catch (e) {}
+      var best = null;
+      _swRecords().forEach(function (rec) {
+        if (rec.state !== 'active') return;
+        if (href.indexOf(rec.scope) === 0 && (!best || rec.scope.length > best.scope.length)) best = rec;
+      });
+      if (best) {
+        var reg = self._registrationFor(best);
+        st.controller = _swRegStateFor.get(reg).active;
+      }
+    }
+    get scriptURL() { var s = ''; try { s = globalThis.location.href; } catch (e) {} return s; }
+    get controller() { return _swContainerState.get(this).controller; }
+    get ready() {
+      var st = _swContainerState.get(this);
+      if (st.readyPromise) return st.readyPromise;
+      st.readyPromise = new Promise(function (resolve) { st.readyResolve = resolve; });
+      var active = this._activeRegistration();
+      if (active) { st.readyResolve = null; st.readyPromise = Promise.resolve(active); return st.readyPromise; }
+      return st.readyPromise;
+    }
+    get oncontrollerchange() { return _swContainerState.get(this).oncontrollerchange; }
+    set oncontrollerchange(v) { _swContainerState.get(this).oncontrollerchange = typeof v === 'function' ? v : null; }
+    get onmessage() { return _swContainerState.get(this).onmessage; }
+    set onmessage(v) { _swContainerState.get(this).onmessage = typeof v === 'function' ? v : null; }
+    get onmessageerror() { return _swContainerState.get(this).onmessageerror; }
+    set onmessageerror(v) { _swContainerState.get(this).onmessageerror = typeof v === 'function' ? v : null; }
+    addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); }
+    removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); }
+    dispatchEvent(event) { return _eventTargetDispatch(this, event, true); }
+    startMessages() {}
+    _registrationFor(rec) {
+      var st = _swContainerState.get(this);
+      var reg = st.registrations.get(rec.scope);
+      if (!reg) {
+        reg = new ServiceWorkerRegistration(_swToken);
+        _swRegStateFor.set(reg, { scope: rec.scope, scriptURL: rec.scriptURL, installing: null, waiting: null, active: null, updateViaCache: rec.updateViaCache || 'imports', navigationPreload: null });
+        st.registrations.set(rec.scope, reg);
+      }
+      var state = _swRegStateFor.get(reg);
+      if (rec.state === 'active' && !state.active) {
+        state.active = _swWorker(rec.scriptURL, 'activated');
+        state.installing = null; state.waiting = null;
+      }
+      return reg;
+    }
+    _activeRegistration() {
+      var href = '';
+      try { href = globalThis.location.href; } catch (e) {}
+      var best = null;
+      var self = this;
+      _swRecords().forEach(function (rec) {
+        if (rec.state !== 'active') return;
+        if (href.indexOf(rec.scope) === 0 && (!best || rec.scope.length > best.scope.length)) best = rec;
+      });
+      if (!best) return null;
+      var reg = self._registrationFor(best);
+      return _swRegStateFor.get(reg).active ? reg : null;
+    }
+    register(scriptURL, options) {
+      var self = this;
+      return new Promise(function (resolve, reject) {
+        var loc;
+        try { loc = new URL(String(scriptURL), globalThis.location.href); }
+        catch (e) { reject(new TypeError('Failed to register a ServiceWorker: The script URL is invalid')); return; }
+        if (!_swOriginOk()) { reject(new DOMException('The operation is insecure.', 'SecurityError')); return; }
+        var origin = globalThis.location.origin;
+        if (loc.origin !== origin) { reject(new DOMException('The operation is insecure.', 'SecurityError')); return; }
+        if (loc.protocol !== 'http:' && loc.protocol !== 'https:') { reject(new TypeError('Failed to register a ServiceWorker: The URL protocol of the script is not supported.')); return; }
+        var scopeUrl;
+        try { scopeUrl = options && options.scope !== undefined ? new URL(String(options.scope), globalThis.location.href) : new URL('./', loc); }
+        catch (e) { reject(new TypeError('Failed to register a ServiceWorker: The scope URL is invalid')); return; }
+        if (scopeUrl.origin !== origin) { reject(new DOMException('The operation is insecure.', 'SecurityError')); return; }
+        if (loc.href.indexOf(scopeUrl.href) !== 0) { reject(new DOMException('The operation is insecure.', 'SecurityError')); return; }
+        var scope = scopeUrl.href;
+        var st = _swContainerState.get(self);
+        var rec = { scriptURL: loc.href, scope: scope, state: 'installing', updateViaCache: (options && options.updateViaCache) || 'imports', updatedAt: Date.now() };
+        var reg = self._registrationFor(rec);
+        var rstate = _swRegStateFor.get(reg);
+        rstate.installing = _swWorker(loc.href, 'installing');
+        st.registrations.set(scope, reg);
+        try { _eventTargetDispatch(self, new Event('updatefound'), false); } catch (e) {}
+        globalThis.fetch(loc.href, { credentials: 'same-origin' }).then(function (response) {
+          var ct = '';
+          try { ct = response.headers && response.headers.get ? (response.headers.get('content-type') || '') : ''; } catch (e) {}
+          if (ct && !/^(?:text|application)\/(?:x-)?(?:javascript|ecmascript)/i.test(ct)) {
+            throw new TypeError('Failed to register a ServiceWorker: The script has an unsupported MIME type (' + ct + ').');
+          }
+          if (!response.ok && response.status !== 0) {
+            throw new TypeError('Failed to register a ServiceWorker: A bad HTTP response code (' + response.status + ') was received when fetching the script.');
+          }
+          return response.text();
+        }).then(function (text) {
+          resolve(reg);
+          _swRunScript(text, reg, rstate.installing);
+        }, function (error) {
+          var failed = rstate.installing;
+          rstate.installing = null;
+          if (failed) _swSetState(failed, 'redundant');
+          reject(error instanceof Error ? error : new TypeError('Failed to register a ServiceWorker'));
+        });
+      });
+    }
+    getRegistration(clientURL) {
+      var self = this;
+      var url;
+      try { url = new URL(String(clientURL === undefined ? globalThis.location.href : clientURL), globalThis.location.href).href; } catch (e) { url = ''; }
+      var best = null;
+      _swRecords().forEach(function (rec) { if (url.indexOf(rec.scope) === 0 && (!best || rec.scope.length > best.scope.length)) best = rec; });
+      if (!best) return Promise.resolve(undefined);
+      return Promise.resolve(self._registrationFor(best));
+    }
+    getRegistrations() {
+      var self = this;
+      return Promise.resolve(_swRecords().map(function (rec) { return self._registrationFor(rec); }));
+    }
+    get [Symbol.toStringTag]() { return 'ServiceWorkerContainer'; }
+  }
+  _mark(ServiceWorkerContainer);
+  ['register', 'getRegistration', 'getRegistrations', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'startMessages'].forEach(function (m) { _mark(ServiceWorkerContainer.prototype[m]); });
+  Object.defineProperty(globalThis, 'ServiceWorkerContainer', { value: ServiceWorkerContainer, writable: true, enumerable: false, configurable: true });
+
+  // Install navigator.storage / navigator.serviceWorker as prototype getters,
+  // matching Chrome where neither is an own property of the navigator object.
+  try { delete globalThis.navigator.storage; } catch (e) {}
+  try { delete globalThis.navigator.serviceWorker; } catch (e) {}
+  var _storageGetter = _mark(function () { return _storageManagerInstance; });
+  var _swGetter = _mark(function () {
+    if (!_swContainer) _swContainer = new ServiceWorkerContainer(_swToken);
+    return _swContainer;
+  });
+  try {
+    Object.defineProperty(globalThis.Navigator.prototype, 'storage', { get: _storageGetter, enumerable: true, configurable: true });
+    Object.defineProperty(globalThis.Navigator.prototype, 'serviceWorker', { get: _swGetter, enumerable: true, configurable: true });
+  } catch (e) {}
+})();
+
+"""
+
+ANCHOR_SW_STUB = """  serviceWorker: { ready: new Promise(() => {}), register(){return Promise.resolve();}, getRegistrations(){return Promise.resolve([]);}, controller: null, oncontrollerchange: null, onmessage: null, addEventListener(){}, removeEventListener(){}, dispatchEvent(event){_demoteAuthorEvent(event);return true;} },
+"""
+ANCHOR_STORAGE_STUB = """  storage: {
+    estimate() { return Promise.resolve({ quota: 5000000000, usage: Math.floor(_fpRand(640) * 100000000) }); },
+    persist() { return Promise.resolve(false); },
+    persisted() { return Promise.resolve(false); },
+  },
+"""
+ANCHOR_INDEXED_DB_MARKER = "/* INDEXED_DB */\n"
+
+STORAGE_JS_PATCHES = [
+    ("serviceWorker stub", ANCHOR_SW_STUB, ""),
+    ("storage stub", ANCHOR_STORAGE_STUB, ""),
+    ("storage module", ANCHOR_INDEXED_DB_MARKER, STORAGE_JS + "\n" + ANCHOR_INDEXED_DB_MARKER),
+]
+STORAGE_JS_MARKERS = ("Obscura storage subsystem",)
+
+
+AUX_OPS_ANCHOR_TYPES = """#[derive(Default)]
+pub struct OriginStorage {"""
+AUX_OPS_NEW_TYPES = """/// Origin-keyed auxiliary store shared by every page of a context: Service
+/// Worker registrations, Cache Storage entries and storage metadata. Kept out
+/// of the page-visible storage APIs so it cannot be enumerated.
+#[derive(Default)]
+pub struct AuxStorage {
+    inner: std::sync::Mutex<HashMap<String, String>>,
+}
+
+impl AuxStorage {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn usage(&self, prefix: &str) -> usize {
+        let map = self.lock();
+        map.iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(key, value)| key.len() + value.len())
+            .sum()
+    }
+}
+
+#[derive(Default)]
+pub struct OriginStorage {"""
+
+AUX_OPS_ANCHOR_STATE_FIELD = """    pub indexed_db: Arc<crate::indexed_db::IndexedDbStorage>,
+    pub(crate) indexed_db_owner: Option<crate::indexed_db::IndexedDbOwner>,"""
+AUX_OPS_NEW_STATE_FIELD = """    pub indexed_db: Arc<crate::indexed_db::IndexedDbStorage>,
+    /// Context-scoped private store backing Cache Storage and the Service
+    /// Worker registration table, keyed by origin.
+    pub aux_storage: Arc<AuxStorage>,
+    pub(crate) indexed_db_owner: Option<crate::indexed_db::IndexedDbOwner>,"""
+
+AUX_OPS_ANCHOR_INHERIT = """        self.indexed_db = parent.indexed_db.clone();"""
+AUX_OPS_NEW_INHERIT = """        self.indexed_db = parent.indexed_db.clone();
+        self.aux_storage = parent.aux_storage.clone();"""
+
+AUX_OPS_ANCHOR_NEW = """            indexed_db: Arc::new(crate::indexed_db::IndexedDbStorage::default()),
+            indexed_db_owner: None,"""
+AUX_OPS_NEW_NEW = """            indexed_db: Arc::new(crate::indexed_db::IndexedDbStorage::default()),
+            aux_storage: Arc::new(AuxStorage::default()),
+            indexed_db_owner: None,"""
+
+AUX_OPS_ANCHOR_LOCAL = """/// `localStorage` backend. Returns JSON: an array of `[key, value]` pairs for
+/// "snapshot", a string or null for "get", and a boolean for the mutations so
+/// the shim can raise `QuotaExceededError` exactly where a browser would.
+#[op2]
+#[string]
+fn op_local_storage("""
+AUX_OPS_NEW_LOCAL = """/// Origin-keyed private store for Service Worker registrations and Cache
+/// Storage entries. Shared by every page of the context and invisible to the
+/// page-visible storage APIs.
+#[op2]
+#[string]
+fn op_aux_storage(
+    scope: &mut v8::PinScope,
+    state: &OpState,
+    #[string] command: &str,
+    #[string] key: &str,
+    #[string] value: &str,
+) -> String {
+    let gs = realm_state(scope, state);
+    let (store, origin) = {
+        let gs = gs.borrow();
+        (gs.aux_storage.clone(), storage_origin(&gs).to_string())
+    };
+    if origin == "null" {
+        return if command == "list" || command == "usage" { "0".into() } else { "null".into() };
+    }
+    let prefix = format!("{origin}\\u{1f}");
+    let full = format!("{prefix}{key}");
+    match command {
+        "get" => serde_json::to_string(&store.lock().get(&full).cloned())
+            .unwrap_or_else(|_| "null".into()),
+        "set" => {
+            let mut map = store.lock();
+            if value.is_empty() {
+                map.remove(&full);
+            } else {
+                map.insert(full, value.to_string());
+            }
+            "true".into()
+        }
+        "remove" => {
+            store.lock().remove(&full);
+            "true".into()
+        }
+        "list" => {
+            let map = store.lock();
+            let mut out: Vec<serde_json::Value> = map
+                .iter()
+                .filter_map(|(entry, value)| {
+                    entry
+                        .strip_prefix(&prefix)
+                        .filter(|rest| rest.starts_with(key))
+                        .map(|rest| serde_json::json!([rest, value]))
+                })
+                .collect();
+            out.sort_by(|a, b| a[0].as_str().cmp(&b[0].as_str()));
+            serde_json::to_string(&out).unwrap_or_else(|_| "[]".into())
+        }
+        "usage" => {
+            let map = store.lock();
+            map.iter()
+                .filter(|(entry, _)| {
+                    entry
+                        .strip_prefix(&prefix)
+                        .is_some_and(|rest| rest.starts_with(key))
+                })
+                .map(|(entry, value)| entry.len() + value.len())
+                .sum::<usize>()
+                .to_string()
+        }
+        _ => "null".into(),
+    }
+}
+
+/// Per-origin storage usage for navigator.storage.estimate(), in bytes.
+#[op2]
+#[string]
+fn op_storage_usage(scope: &mut v8::PinScope, state: &OpState) -> String {
+    let gs = realm_state(scope, state);
+    let gs = gs.borrow();
+    let origin = storage_origin(&gs).to_string();
+    if origin == "null" {
+        return "{}".into();
+    }
+    let indexed_db = gs.indexed_db.origin_bytes(&origin);
+    let local_storage = gs.local_storage.as_ref().map_or(0, |store| {
+        store
+            .snapshot(&origin)
+            .iter()
+            .map(|(key, value)| key.len() + value.len())
+            .sum::<usize>()
+    });
+    serde_json::json!({
+        "indexedDB": indexed_db,
+        "localStorage": local_storage,
+        "aux": gs.aux_storage.usage(&format!("{origin}\\u{1f}")),
+    })
+    .to_string()
+}
+
+/// `localStorage` backend. Returns JSON: an array of `[key, value]` pairs for
+/// "snapshot", a string or null for "get", and a boolean for the mutations so
+/// the shim can raise `QuotaExceededError` exactly where a browser would.
+#[op2]
+#[string]
+fn op_local_storage("""
+
+AUX_OPS_ANCHOR_REGISTER = """        op_indexed_db(),
+        op_javascript_task_generation(),"""
+AUX_OPS_NEW_REGISTER = """        op_indexed_db(),
+        op_aux_storage(),
+        op_storage_usage(),
+        op_javascript_task_generation(),"""
+
+AUX_OPS_PATCHES = [
+    ("aux types", AUX_OPS_ANCHOR_TYPES, AUX_OPS_NEW_TYPES),
+    ("state field", AUX_OPS_ANCHOR_STATE_FIELD, AUX_OPS_NEW_STATE_FIELD),
+    ("inherit", AUX_OPS_ANCHOR_INHERIT, AUX_OPS_NEW_INHERIT),
+    ("new", AUX_OPS_ANCHOR_NEW, AUX_OPS_NEW_NEW),
+    ("ops", AUX_OPS_ANCHOR_LOCAL, AUX_OPS_NEW_LOCAL),
+    ("register", AUX_OPS_ANCHOR_REGISTER, AUX_OPS_NEW_REGISTER),
+]
+AUX_OPS_MARKERS = ("op_aux_storage",)
+
+AUX_RUNTIME_ANCHOR = """    pub fn set_indexed_db(&self, storage: std::sync::Arc<crate::indexed_db::IndexedDbStorage>) {
+        let mut state = self.state.borrow_mut();
+        state.indexed_db_owner = None;
+        state.indexed_db = storage;
+    }
+"""
+AUX_RUNTIME_NEW = """    pub fn set_indexed_db(&self, storage: std::sync::Arc<crate::indexed_db::IndexedDbStorage>) {
+        let mut state = self.state.borrow_mut();
+        state.indexed_db_owner = None;
+        state.indexed_db = storage;
+    }
+
+    pub fn set_aux_storage(&self, storage: std::sync::Arc<crate::ops::AuxStorage>) {
+        let mut state = self.state.borrow_mut();
+        state.aux_storage = storage;
+    }
+"""
+AUX_RUNTIME_PATCHES = [("aux setter", AUX_RUNTIME_ANCHOR, AUX_RUNTIME_NEW)]
+AUX_RUNTIME_MARKERS = ("set_aux_storage",)
+
+AUX_CONTEXT_ANCHOR_FIELD = """    pub indexed_db: Arc<obscura_js::indexed_db::IndexedDbStorage>,"""
+AUX_CONTEXT_NEW_FIELD = """    pub indexed_db: Arc<obscura_js::indexed_db::IndexedDbStorage>,
+    pub aux_storage: Arc<obscura_js::ops::AuxStorage>,"""
+AUX_CONTEXT_ANCHOR_INIT = """            indexed_db: Arc::new(obscura_js::indexed_db::IndexedDbStorage::default()),
+            http_client,"""
+AUX_CONTEXT_NEW_INIT = """            indexed_db: Arc::new(obscura_js::indexed_db::IndexedDbStorage::default()),
+            aux_storage: Arc::new(obscura_js::ops::AuxStorage::default()),
+            http_client,"""
+AUX_CONTEXT_ANCHOR_COPY = """        copy.indexed_db = Arc::new(obscura_js::indexed_db::IndexedDbStorage::default());"""
+AUX_CONTEXT_NEW_COPY = """        copy.indexed_db = Arc::new(obscura_js::indexed_db::IndexedDbStorage::default());
+        copy.aux_storage = Arc::new(obscura_js::ops::AuxStorage::default());"""
+AUX_CONTEXT_ANCHOR_PERSIST = """            indexed_db: if persistent { self.indexed_db.clone() }
+                else { Arc::new(obscura_js::indexed_db::IndexedDbStorage::default()) },"""
+AUX_CONTEXT_NEW_PERSIST = """            indexed_db: if persistent { self.indexed_db.clone() }
+                else { Arc::new(obscura_js::indexed_db::IndexedDbStorage::default()) },
+            aux_storage: if persistent { self.aux_storage.clone() }
+                else { Arc::new(obscura_js::ops::AuxStorage::default()) },"""
+AUX_CONTEXT_PATCHES = [
+    ("field", AUX_CONTEXT_ANCHOR_FIELD, AUX_CONTEXT_NEW_FIELD),
+    ("init", AUX_CONTEXT_ANCHOR_INIT, AUX_CONTEXT_NEW_INIT),
+    ("copy", AUX_CONTEXT_ANCHOR_COPY, AUX_CONTEXT_NEW_COPY),
+    ("persist", AUX_CONTEXT_ANCHOR_PERSIST, AUX_CONTEXT_NEW_PERSIST),
+]
+AUX_CONTEXT_MARKERS = ("aux_storage",)
+
+AUX_PAGE_ANCHOR = """        rt.set_indexed_db(self.context.indexed_db.clone());"""
+AUX_PAGE_NEW = """        rt.set_indexed_db(self.context.indexed_db.clone());
+        rt.set_aux_storage(self.context.aux_storage.clone());"""
+AUX_PAGE_PATCHES = [("aux storage", AUX_PAGE_ANCHOR, AUX_PAGE_NEW)]
+AUX_PAGE_MARKERS = ("set_aux_storage",)
+
+IDB_USAGE_ANCHOR = """impl IndexedDbStorage {
+    pub fn has_pending_notifications(&self) -> bool {"""
+IDB_USAGE_NEW = """impl IndexedDbStorage {
+    /// Bytes currently stored for one origin (schemas plus records).
+    pub fn origin_bytes(&self, origin: &str) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner
+            .databases
+            .iter()
+            .filter(|((owner, _), _)| owner == origin)
+            .map(|(_, db)| {
+                let schema: usize = db.schema.iter().map(|value| value.to_string().len()).sum();
+                let records: usize = db
+                    .records
+                    .values()
+                    .flat_map(|store| store.iter())
+                    .map(|(key, value)| key.len() + value.len())
+                    .sum();
+                schema + records
+            })
+            .sum()
+    }
+
+    pub fn has_pending_notifications(&self) -> bool {"""
+IDB_USAGE_PATCHES = [("usage", IDB_USAGE_ANCHOR, IDB_USAGE_NEW)]
+IDB_USAGE_MARKERS = ("origin_bytes",)
+
 SOURCE_PATCHES = [
     ("crates/obscura-js/js/bootstrap.js", JS_MARKERS, PATCHES),
     ("crates/obscura-js/js/bootstrap.js", ("globalThis.__obscura_fingerprint_seed",), SEED_PATCHES),
@@ -673,6 +1482,12 @@ SOURCE_PATCHES = [
     ("crates/obscura-browser/src/page.rs", ("fingerprint_seed: Some(self.context.fingerprint_seed)",), PAGE_PATCHES),
     ("crates/obscura-js/src/runtime.rs", ("__obscura_fingerprint_seed",), RUNTIME_PATCHES),
     ("crates/obscura-cli/src/main.rs", CLI_MARKERS, CLI_PATCHES),
+    ("crates/obscura-js/js/bootstrap.js", STORAGE_JS_MARKERS, STORAGE_JS_PATCHES),
+    ("crates/obscura-js/src/ops.rs", AUX_OPS_MARKERS, AUX_OPS_PATCHES),
+    ("crates/obscura-js/src/runtime.rs", AUX_RUNTIME_MARKERS, AUX_RUNTIME_PATCHES),
+    ("crates/obscura-browser/src/context.rs", AUX_CONTEXT_MARKERS, AUX_CONTEXT_PATCHES),
+    ("crates/obscura-browser/src/page.rs", AUX_PAGE_MARKERS, AUX_PAGE_PATCHES),
+    ("crates/obscura-js/src/indexed_db.rs", IDB_USAGE_MARKERS, IDB_USAGE_PATCHES),
 ]
 
 
