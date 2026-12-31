@@ -76,6 +76,8 @@ struct WorkerArgs {
     camoufox_executable: Option<PathBuf>,
     #[arg(long)]
     chromium_executable: Option<PathBuf>,
+    #[arg(long, default_value_t = 0)]
+    worker_idle_seconds: u64,
 }
 
 #[derive(Parser)]
