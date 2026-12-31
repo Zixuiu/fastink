@@ -3,8 +3,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::json;
-
 use super::page::Page;
 
 const CAMOUFOX_JS: &str = include_str!("spoof_camoufox.js");
@@ -22,13 +20,6 @@ fn seed() -> u64 {
 
 pub async fn install(page: &Page) -> Result<(), String> {
     let script = CAMOUFOX_JS.replace("__FP_SEED__", &seed().to_string());
-    page.cdp
-        .call(
-            "Page.addScriptToEvaluateOnNewDocument",
-            json!({"source": script}),
-            Some(&page.session),
-        )
-        .await
-        .map_err(|error| error.to_string())?;
+    page.add_init_script(&script).await?;
     Ok(())
 }

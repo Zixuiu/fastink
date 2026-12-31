@@ -6,6 +6,8 @@ FastInk 的 Rust 服务是 Obscura 轻量引擎 + 伪装内核的直接组合，
 
 ## 运行
 
+编译所在的机器与并发限制（临时机 4 核，只用 `-j 4`，一台机同一时间只跑一个编译）见[构建说明](docs/build.md)。
+
 在 `rust/` 目录运行。需要稳定版 Rust、C 工具链、Python 3.11+、Playwright。安装 Obscura 0.3.0 后，L3 默认通过 CDP 使用它，路径可用 `--obscura-executable` 指定。服务找不到 Obscura 时使用 Chromium。Chromium 也用于录制参考。
 
 ```sh
