@@ -34,7 +34,7 @@ function go() {
     es.onmessage = function (e) { window.__sse.push(e.data); };
     es.addEventListener('custom', function (e) { window.__sse.push('custom:' + e.data); });
     var ch = new MessageChannel();
-    ch.port1.onmessage = function (e) { window.__port.push(e.data); };
+    ch.port2.onmessage = function (e) { window.__port.push(e.data); };
     ch.port1.postMessage('port-hello');
     var bc = new BroadcastChannel('chan');
     bc.onmessage = function (e) { window.__bc.push(e.data); };

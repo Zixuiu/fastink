@@ -4257,7 +4257,7 @@ ENGINE_HOOK_JS_MODULE = r'''(function _obscuraHookInstall() {
     } catch (e) { return null; }
   };
 
-  globalThis.__obscuraHookSendBeacon = function __obscuraHookSendBeacon(url, data) {
+  globalThis.__obscuraSendBeacon = function __obscuraSendBeacon(url, data) {
     try {
       var resolved = _resolveUrl(String(url));
       var headers = channelHeaders('beacon', resolved, {}, null, 'POST');
@@ -4449,12 +4449,12 @@ def apply_engine_hooks(src_root):
             print(f"FAIL engine hook module anchor in {js_path}")
             return 1
         js = js.replace(ENGINE_HOOK_MODULE_ANCHOR, ENGINE_HOOK_JS_MODULE + "\n" + ENGINE_HOOK_MODULE_ANCHOR)
-    if "__obscuraHookNet" not in js:
+    if "__obscuraHookNet(_hookChannel" not in js:
         if js.count(ENGINE_HOOK_FETCH_ANCHOR) != 1:
             print(f"FAIL engine hook fetch anchor in {js_path}")
             return 1
         js = js.replace(ENGINE_HOOK_FETCH_ANCHOR, ENGINE_HOOK_FETCH_REPL)
-    if "__obscuraSendBeacon" not in js:
+    if "globalThis.__obscuraSendBeacon(url, data)" not in js:
         if js.count(ENGINE_HOOK_BEACON_ANCHOR) != 1:
             print(f"FAIL engine hook beacon anchor in {js_path}")
             return 1
