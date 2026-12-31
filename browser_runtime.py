@@ -17,14 +17,20 @@ class ObscuraServer:
         self.directory = directory
 
     @classmethod
-    async def launch(cls, executable):
+    async def launch(cls, executable, *, stealth=False):
         directory = TemporaryDirectory(prefix="fastink-obscura-")
         ready = Path(directory.name, "ready.json")
+        arguments = [
+            executable, "serve", "--host", "127.0.0.1", "--port", "0",
+            "--max-connections", "1", "--ready-file", str(ready),
+            "--storage-dir", str(ready.with_name("storage")), "--quiet",
+            "--allow-private-network",
+        ]
+        if stealth:
+            arguments.insert(2, "--stealth")
         try:
             process = await asyncio.create_subprocess_exec(
-                executable, "serve", "--host", "127.0.0.1", "--port", "0",
-                "--max-connections", "1", "--ready-file", str(ready),
-                "--storage-dir", str(ready.with_name("storage")), "--quiet",
+                *arguments,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
@@ -58,11 +64,12 @@ class ObscuraServer:
                         self.process.kill()
                     await self.process.wait()
         finally:
-            self.directory.cleanup()
+            with suppress(Exception):
+                self.directory.cleanup()
 
 
 class LaunchedBrowser:
-    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False):
+    def __init__(self, driver, browser, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False, spoof=None):
         self.driver = driver
         self.browser = browser
         self.process = process
@@ -70,11 +77,20 @@ class LaunchedBrowser:
         self.context_limit = context_limit
         self.obscura = obscura
         self.camoucat = camoucat
+        self.spoof = spoof
 
     async def new_context(self, **kwargs):
         if self.camoucat:
             from camoufox.async_api import AsyncNewContext
             return await AsyncNewContext(self.browser, os="linux", **kwargs)
+        if self.spoof == "camoufox":
+            import camoufox_spoof
+            identity = camoufox_spoof.generate_identity()
+            options = camoufox_spoof.context_options(identity)
+            options.update(kwargs)
+            context = await self.browser.new_context(**options)
+            await context.add_init_script(camoufox_spoof.init_script(identity))
+            return context
         return await self.browser.new_context(**kwargs)
 
     async def close(self):
@@ -109,7 +125,7 @@ class LaunchedBrowser:
         return total
 
 
-async def launch(camoufox_executable=None, *, obscura_executable=None):
+async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=None, obscura_stealth=False, spoof=None):
     # The demo owns its Python process. Identify the driver without using
     # Playwright internals or counting browser processes outside this driver.
     process = psutil.Process()
@@ -120,7 +136,7 @@ async def launch(camoufox_executable=None, *, obscura_executable=None):
         children = set(process.children()) - existing
         driver_process = children.pop() if len(children) == 1 else None
         if obscura_executable is not None:
-            obscura, endpoint = await ObscuraServer.launch(obscura_executable)
+            obscura, endpoint = await ObscuraServer.launch(obscura_executable, stealth=obscura_stealth)
             browser = await driver.chromium.connect_over_cdp(endpoint, timeout=5_000)
         elif camoufox_executable is not None:
             camoucat = None
@@ -151,7 +167,12 @@ async def launch(camoufox_executable=None, *, obscura_executable=None):
                     firefox_user_prefs=CAMOUFOX_PREFS,
                 )
         else:
-            browser = await driver.chromium.launch(headless=True)
+            options = {"headless": True}
+            if cdp_port is not None:
+                if not 0 < cdp_port < 65_536:
+                    raise ValueError("Invalid CDP port")
+                options["args"] = [f"--remote-debugging-port={cdp_port}"]
+            browser = await driver.chromium.launch(**options)
         return LaunchedBrowser(
             driver,
             browser,
@@ -160,6 +181,7 @@ async def launch(camoufox_executable=None, *, obscura_executable=None):
             context_limit=1 if camoufox_executable is not None else None,
             obscura=obscura,
             camoucat=bool(camoufox_executable) and camoucat,
+            spoof=spoof if obscura_executable is not None else None,
         )
     except BaseException:
         try:
@@ -243,10 +265,12 @@ class BrowserRuntime:
             if self.closing:
                 raise RuntimeError("Browser runtime is closing")
             if self.instance is None:
+                now = asyncio.get_running_loop().time()
                 self.instance = await self.opener()
                 self.launches += 1
                 self.contexts_closed = 0
-                self.launched_at = asyncio.get_running_loop().time()
+                self.launched_at = now
+                self.last_idle = now
                 self.sample()
 
     async def stop(self):
@@ -311,7 +335,8 @@ class BrowserRuntime:
         return self.closing or (not self.recycling and self.active < limit)
 
     @asynccontextmanager
-    async def context(self, origin, *, inspect_document=None):
+    async def slot(self):
+        """Reserve a concurrency slot and make sure a browser instance exists."""
         async with self.condition:
             await self.condition.wait_for(self.can_open_context)
             if self.closing:
@@ -327,17 +352,36 @@ class BrowserRuntime:
                 self.launched_at = asyncio.get_running_loop().time()
             self.active += 1
         try:
+            yield self.instance
+        finally:
+            async with self.condition:
+                self.active -= 1
+                self.sample()
+                if self.active == 0:
+                    now = asyncio.get_running_loop().time()
+                    self.last_idle = now
+                    if self.recycling:
+                        self.rss_closures += 1
+                        await self.stop()
+                    elif self.should_restart(now):
+                        self.restart_closures += 1
+                        await self.stop()
+                self.condition.notify_all()
+
+    @asynccontextmanager
+    async def context(self, origin, *, inspect_document=None):
+        async with self.slot() as instance:
             # Older Gecko protocols reject newer Playwright viewport fields.
-            context = await self.instance.new_context(
-                service_workers="block", no_viewport=self.instance.no_viewport
+            context = await instance.new_context(
+                service_workers="block", no_viewport=instance.no_viewport
             )
             request_context = None
             try:
-                if self.instance.obscura is not None:
+                if instance.obscura is not None:
                     # Using the browser context's HTTP client waits on CDP during
                     # a paused Obscura navigation. An independent client can
                     # fetch and inspect the response before the browser sees it.
-                    request_context = await self.instance.driver.request.new_context()
+                    request_context = await instance.driver.request.new_context()
 
                 async def filter_request(route):
                     url = urlsplit(route.request.url)
@@ -406,20 +450,6 @@ class BrowserRuntime:
                     if request_context is not None:
                         await request_context.dispose()
                     self.contexts_closed += 1
-        finally:
-            async with self.condition:
-                self.active -= 1
-                self.sample()
-                if self.active == 0:
-                    now = asyncio.get_running_loop().time()
-                    self.last_idle = now
-                    if self.recycling:
-                        self.rss_closures += 1
-                        await self.stop()
-                    elif self.should_restart(now):
-                        self.restart_closures += 1
-                        await self.stop()
-                self.condition.notify_all()
 
     def stats(self):
         return {

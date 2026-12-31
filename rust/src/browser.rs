@@ -110,6 +110,12 @@ impl BrowserStats {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum WorkerKind {
+    Python,
+    Rust,
+}
+
 #[derive(Clone)]
 pub struct Config {
     pub fixture_port: u16,
@@ -123,6 +129,8 @@ pub struct Config {
     pub restart_seconds: u64,
     pub reference: bool,
     pub cgroup: Option<Limit>,
+    pub worker: WorkerKind,
+    pub chromium_executable: Option<PathBuf>,
 }
 
 pub struct Browser {
@@ -294,14 +302,21 @@ impl Browser {
 
     fn start(&self) -> std::io::Result<Worker> {
         let config = &self.config;
-        #[cfg(windows)]
-        const PYTHON: &str = "python";
-        #[cfg(not(windows))]
-        const PYTHON: &str = "python3";
-        let mut command = Command::new(PYTHON);
+        let rust_worker = config.worker == WorkerKind::Rust;
+        let mut command = if rust_worker {
+            let mut command = Command::new(std::env::current_exe()?);
+            command.arg("worker");
+            command
+        } else {
+            #[cfg(windows)]
+            const PYTHON: &str = "python";
+            #[cfg(not(windows))]
+            const PYTHON: &str = "python3";
+            let mut command = Command::new(PYTHON);
+            command.arg("-B").arg(&config.worker_script);
+            command
+        };
         command
-            .arg("-B")
-            .arg(&config.worker_script)
             .arg("--fixture-port")
             .arg(config.fixture_port.to_string())
             .arg("--contexts")
@@ -323,7 +338,10 @@ impl Browser {
         if let Some(executable) = &config.obscura_executable {
             command.arg("--obscura-executable").arg(executable);
         }
-        if config.reference {
+        if let Some(executable) = &config.chromium_executable {
+            command.arg("--chromium-executable").arg(executable);
+        }
+        if config.reference && !rust_worker {
             command.arg("--reference");
         }
         let group = config.cgroup.as_ref().map(Group::create).transpose()?;

@@ -10,6 +10,7 @@ mod recorder;
 mod service;
 mod stats;
 mod targets;
+mod worker;
 
 use std::error::Error;
 #[cfg(unix)]
@@ -24,7 +25,7 @@ use tokio::net::TcpListener;
 #[cfg(unix)]
 use tokio::signal::unix::{signal, SignalKind};
 
-use browser::{Browser, Config};
+use browser::{Browser, Config, WorkerKind};
 use service::Service;
 
 const CHROMIUM_BASELINE: &str = include_str!("../../baseline.chromium.json");
@@ -45,6 +46,30 @@ enum Action {
         #[arg(long)]
         target: Option<String>,
     },
+    /// Run the browser worker process over private stdio.
+    Worker(WorkerArgs),
+}
+
+#[derive(clap::Args)]
+struct WorkerArgs {
+    #[arg(long)]
+    fixture_port: u16,
+    #[arg(long)]
+    contexts: usize,
+    #[arg(long)]
+    idle_seconds: u64,
+    #[arg(long)]
+    rss_mib: u64,
+    #[arg(long, default_value_t = 0)]
+    restart_contexts: usize,
+    #[arg(long, default_value_t = 0)]
+    restart_seconds: u64,
+    #[arg(long)]
+    obscura_executable: Option<PathBuf>,
+    #[arg(long)]
+    camoufox_executable: Option<PathBuf>,
+    #[arg(long)]
+    chromium_executable: Option<PathBuf>,
 }
 
 #[derive(Parser)]
@@ -61,20 +86,30 @@ struct Args {
     camoufox_executable: Option<PathBuf>,
     #[arg(long, global = true)]
     worker_script: Option<PathBuf>,
+    /// Browser worker implementation: the Python script or the Rust worker.
+    #[arg(long, value_enum, default_value_t = WorkerKind::Python, global = true)]
+    worker: WorkerKind,
+    /// Chromium executable for the Rust worker when Obscura is not used.
+    #[arg(long, global = true)]
+    chromium_executable: Option<PathBuf>,
     #[arg(long, default_value_t = 30)]
     cache_ttl_seconds: u64,
-    #[arg(long, default_value_t = 45)]
-    target_cache_ttl_seconds: u64,
     #[arg(long, default_value_t = 200)]
     thin_bytes: usize,
     #[arg(long, default_value_t = 120, global = true)]
     idle_seconds: u64,
     /// Main RSS recycle threshold and, when delegated, the main memory ceiling.
-    #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
-    rss_mib: u64,
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
+    rss_mib: Option<u64>,
     /// Override the L3 context limit (default: CPU cores, capped at 4).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), global = true)]
     l3_contexts: Option<u64>,
+    /// Restart the L3 browser process after this many closed contexts (0 disables).
+    #[arg(long, default_value_t = 50, global = true)]
+    l3_restart_contexts: usize,
+    /// Restart the L3 browser process after this many seconds (0 disables).
+    #[arg(long, default_value_t = 600, global = true)]
+    l3_restart_seconds: u64,
     /// JSON mapping of authorized target names to URLs and optional transforms.
     #[arg(long, global = true)]
     targets: Option<PathBuf>,
@@ -114,6 +149,23 @@ struct Args {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
+    if let Some(Action::Worker(worker_args)) = &args.action {
+        return worker::run(worker::WorkerConfig {
+            fixture_port: worker_args.fixture_port,
+            contexts: worker_args.contexts,
+            idle_seconds: worker_args.idle_seconds,
+            rss_mib: worker_args.rss_mib,
+            restart_contexts: worker_args.restart_contexts,
+            restart_seconds: worker_args.restart_seconds,
+            obscura_executable: worker_args.obscura_executable.clone(),
+            camoufox_executable: worker_args.camoufox_executable.clone(),
+            chromium_executable: worker_args.chromium_executable.clone(),
+        })
+        .await;
+    }
+    let rss_mib = args
+        .rss_mib
+        .unwrap_or(if cfg!(windows) { 512 } else { 256 });
     let obscura_executable = match (args.engine, args.obscura_executable) {
         (Some(Engine::Chromium), Some(_)) => {
             return Err("--engine chromium and --obscura-executable are mutually exclusive".into());
@@ -143,6 +195,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Engine::Camoufox => CAMOUFOX_BASELINE,
     };
     let baseline = serde_json::from_str(baseline)?;
+    if matches!(&args.action, Some(Action::Record { .. })) && args.worker == WorkerKind::Rust {
+        return Err("--worker rust cannot record references; use the Python worker".into());
+    }
     let worker_script = match args.worker_script {
         Some(path) => path.canonicalize()?,
         None => default_worker_path()?,
@@ -193,7 +248,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     #[cfg(unix)]
     if let Some(main) = args.main_cgroup.as_deref().map(Path::canonicalize).transpose()? {
-        platform::configure_memory_cap(&main, args.rss_mib * 1024 * 1024)
+        platform::configure_memory_cap(&main, rss_mib * 1024 * 1024)
             .map_err(|error| format!("Cannot configure the main cgroup: {error}"))?;
     }
     #[cfg(not(unix))]
@@ -214,13 +269,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .l3_contexts
             .map_or_else(|| platform::context_limit(cores), |limit| limit as usize),
         idle_seconds: args.idle_seconds,
-        rss_mib: args.rss_mib,
-        restart_contexts: 0,
-        restart_seconds: 0,
+        rss_mib,
+        restart_contexts: args.l3_restart_contexts,
+        restart_seconds: args.l3_restart_seconds,
         camoufox_executable: None,
         obscura_executable,
         reference: false,
         cgroup: None,
+        worker: args.worker,
+        chromium_executable: args
+            .chromium_executable
+            .as_deref()
+            .map(Path::canonicalize)
+            .transpose()?,
     };
     let mut l4_config = camoufox_executable.map(|path| Config {
         contexts: cores.min(2),
@@ -270,7 +331,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         service::Settings {
             origin: format!("http://127.0.0.1:{fixture_port}"),
             cache_ttl: Duration::from_secs(args.cache_ttl_seconds),
-            target_ttl: Duration::from_secs(args.target_cache_ttl_seconds),
             baseline,
             thin_bytes: args.thin_bytes,
         },
@@ -321,6 +381,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         None => web_server(args.port, Arc::clone(&service)).await,
+        Some(Action::Worker(_)) => Ok(()),
     };
     service.shutdown().await;
     fixture_server.abort();

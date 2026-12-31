@@ -15,16 +15,20 @@ cargo build --locked --release
 
 用 `--port 0` 让系统分配空闲端口。Camoufox 模式需要已安装的 Camoufox 可执行文件。
 
+## Rust 浏览器 worker
+
+L3 的浏览器 worker 默认由同一可执行文件的 `worker` 子命令承担（Rust worker，CDP 直连 Obscura 或 Chromium），不再启动 Python；Camoufox/L4 默认仍用 `browser_worker.py`（Playwright），保持了响应级拦截检查。想回到纯 Python：加 `--worker python`；显式指定 `--worker rust` 可让 Camoufox 也走 Rust worker：它通过 BiDi `network.beforeRequestSent` 做请求级拦截（tracker/跨域/图片/媒体/字体/二进制，可用 `blocked_*` 计数观察），但响应级检查（重定向、内容类型嗅探、挑战正文识别）不如 Playwright 完整，细节见 [docs/worker-protocol.md](docs/worker-protocol.md)。Rust worker 在快照前会等 DOM 正文非空且稳定（最多 4 秒），让延迟渲染的 SPA 也能拿到正文。Chromium 路径按 `--chromium-executable`、`FASTINK_CHROMIUM_EXECUTABLE`、`PATH`、常见安装目录（Chrome/Chromium/Edge 与 Playwright 缓存）依次查找。
+
 ## 请求层与统计
 
-- L0 是进程内 LRU 缓存，容量 256 个条目，键由 URL、Accept、Accept-Language 和出口 IP 组成，TTL 默认 30 秒（`--cache-ttl-seconds`）。过期后用 ETag 或 Last-Modified 做条件请求，304 时刷新条目并计入 `revalidated_304`；错误或回退时移除条目。缓存读取路径带跨请求 single-flight，同一 key 的并发请求只由一个请求访问上游，其余等待后重查缓存。
+- L0 是进程内 LRU 缓存，容量 256 个条目，键由 URL、Accept、Accept-Language 和出口 IP 组成，TTL 默认 30 秒（`--cache-ttl-seconds`）。过期后用 ETag 或 Last-Modified 做条件请求，304 时刷新条目并计入 `revalidated_304`；错误或回退时移除条目。缓存读取路径带跨请求 single-flight，同一 key 的并发请求只由一个请求访问上游，其余等待后重查缓存。授权目标走浏览器渲染成功（200）的结果也会写回同一个 L0 缓存，TTL 内重复请求直接命中缓存、不再进入浏览器。
 - L1 使用标准 HTTP(S)，响应体上限 1 MiB。状态为 200、内容类型为 HTML 且字节摘要匹配时，复用已批准的快照。短响应计入 `thin_http_responses`。
 - L1.5 使用内嵌的 rquickjs（QuickJS 绑定），不是 veri。每次转换创建独立 QuickJS 上下文，内存上限 16 MiB，脚本时限约 100 ms，转换函数只接收响应正文数据。当前正文摘要和已审核摘要一致，且快照与引用逐字段相等时，才返回转换结果并计入 `l1_5_js`。其他情况交给浏览器渲染。
 - HTTP 拒绝、挑战识别和限流返回 422。配置 `--cfsolve-bin` 与 `--cfsolve-profiles` 后，Cloudflare 挑战页先由 L2 调用 cfsolve 子进程换取 `cf_clearance` 并重试一次 L1，clearance 按 host 与出口 IP 缓存；L2 未能解决时降级到 L3，L3 返回 502/504 再进入 L4。profile 轮换与重录见 [docs/profile-recording.md](docs/profile-recording.md)。
 - L3 复用一个 Obscura 进程并为每个任务建立独立 context。服务在回环地址启动 CDP，通过同源 HTTP 客户端检查和回填响应。L3 的信号量上限取 CPU 核数和 4 中较小者。配置 Camoufox 后，授权目标遇到 L3 的 502 或 504 时进入 L4。L4 有独立信号量，上限取 CPU 核数和 2 中较小者，Gecko 兼容适配器串行打开 context。
 - Obscura 样本回退计入 `l3_engine`，显式 Chromium 回放的样本回退计入 `legacy_chromium_requests`。显式 `--engine camoufox` 的样本回放计入 `l4_camoufox`。`/stats` 的 `browser.engine` 和 `l3_browser.engine` 显示实际引擎。
-- 浏览器按需启动，每次渲染使用独立 context。导航等到 `DOMContentLoaded`，上限 15 秒。worker 默认空闲 120 秒，或浏览器进程树 RSS 达到本层回收阈值时，在活动任务完成后回收。普通 worker 的 `--rss-mib` 默认 256 MiB，L4 的 `--l4-memory-mib` 默认 1536 MiB。
-- L4 的 Camoufox 父进程存在 Juggler 内存不回收问题，除水位回收外还会按 `--l4-restart-contexts`（默认 20 个已关闭 context）或 `--l4-restart-seconds`（默认 300 秒）在无活动任务时强制重启，累计次数见 `l4_browser.restart_closures`。安装 `camoufox` Python 包时，L4 通过其 Camoucat 启动器和指纹 context（`os=linux`、`CAMOU_CONFIG_1`/`CAMOU_PREFS_1`、`geoip=False` 跳过离线 IP 地理查询以缩短冷启动、排除 UBO 扩展以省约 200 MiB 并让浏览器能在 1536 MiB 水位内保持热复用）启动浏览器；未安装时退回 Playwright 直接启动并写入压缩内存的 `user.js` prefs（`dom.ipc.processCount=1`、禁用磁盘/内存缓存、关闭合成动画等）。
+- 浏览器按需启动。授权目标每次渲染使用独立 context；本地样本回放复用同一个 context 和预热页面，同一页面每渲染 4 次后重建，避免页面复用的内存增长。导航等到 `DOMContentLoaded`，上限 15 秒。worker 默认空闲 120 秒，或浏览器进程树 RSS 达到本层回收阈值时，在活动任务完成后回收。普通 worker 的 `--rss-mib` 默认 256 MiB（Windows 上 Chromium 为 512 MiB），L4 的 `--l4-memory-mib` 默认 1536 MiB。
+- L4 的 Camoufox 父进程存在 Juggler 内存不回收问题，除水位回收外还会按 `--l4-restart-contexts`（默认 20 个已关闭 context）或 `--l4-restart-seconds`（默认 300 秒）在无活动任务时强制重启，累计次数见 `l4_browser.restart_closures`。L3 也支持同样的周期重启，参数为 `--l3-restart-contexts`（默认 50）和 `--l3-restart-seconds`（默认 600），传 0 关闭，计数见 `l3_browser.restart_closures`。安装 `camoufox` Python 包时，L4 通过其 Camoucat 启动器和指纹 context（`os=linux`、`CAMOU_CONFIG_1`/`CAMOU_PREFS_1`、`geoip=False` 跳过离线 IP 地理查询以缩短冷启动、排除 UBO 扩展以省约 200 MiB 并让浏览器能在 1536 MiB 水位内保持热复用）启动浏览器；未安装时退回 Playwright 直接启动并写入压缩内存的 `user.js` prefs（`dom.ipc.processCount=1`、禁用磁盘/内存缓存、关闭合成动画等）。
 - 授权目标在 L4 渲染时放行 `challenges.cloudflare.com` 的挑战脚本，页面内嵌 Turnstile 组件会在超时内等待 token；未自动通过时关闭 cookie 提示并点击组件复选框，再继续生成快照。单个 L4 目标请求上限 52 秒，worker 整次渲染上限 50 秒，目标请求总预算 70 秒。拦截到的响应以 `accept-encoding: identity` 重新拉取，避免 zstd/gzip 响应体在回填时重复编码。L3 的 CDP 引擎遇到未通过的 Turnstile 只等待 2 秒即按 504 超时返回，让降级状态机尽快进入 L4；同一目标 URL 在 10 分钟内会记住这次超时，后续请求直接跳到 L4，跳过 L3。 L4 的 Camoufox 目标不拦截文档响应，允许整页式 Cloudflare 质询先正常加载，拿到 token 后再等待质询页清除（最长 12 秒）；iframe 内优先按 checkbox/button/label 定位点击，坐标点击兜底。 服务启动后会异步预热一个 L4 Camoucat 浏览器（同样受 120 秒 idle 回收与 1536 MiB 水位约束），缩短首个请求的冷启动；目标可在 JSON 中配置 `allow_images: true` 允许同源图片加载以得到更完整画面（默认拦截），字体、媒体和 tracker 始终拦截。目标配置支持可选 `actions` 数组，在拿到 Turnstile token 后按顺序执行：`fill`（配 `value` 或 `value_env` 环境变量名）、`click`、`wait_selector`、`wait_ms`，已有 `actions` 的目标会跳过 L3 直接走 L4；例如 Pirten 登录可配置填邮箱/密码并点击提交。
 - `/stats` 约每 250 ms 采样一次。`avg_rss_mb` 和 `peak_rss_mb` 统计服务和 L0–L3 的 RSS，`peak_rss_with_l4_mb` 统计服务及全部子进程在同一次采样的总峰值，`l4_peak_rss_mb` 统计 L4 worker 子树的独立峰值。数值均以 MiB 计。RSS 采样在 Linux 读取 `/proc`，在 Windows 使用 ToolHelp 进程快照配合 `GetProcessMemoryInfo` 读取工作集。
 - 代码结构：`platform` 收口各平台差异（Linux cgroup v2、Windows Job Object、RSS 采样）；`fallback` 是目标请求的显式降级状态机（HTTP/L2 → L3 → L4），每次状态迁移都是纯函数；`browser::Engine` 与 `l2_cfsolve::Solver` 是浏览器层和解题层的接口，`service.rs` 里的 mock 测试不需要启动真实浏览器。
@@ -62,7 +66,7 @@ python3 -B test_integration.py ./target/debug/camoufox-replay \
 
 ## Windows
 
-Windows 原生构建运行 `camoufox-replay.exe`。L0–L3 行为与 Linux 相同；L4 的每 worker cgroup v2 在 Windows 上替换为 Job Object（`memory.max` 对应 `--l4-memory-mib`），`--main-cgroup` 与 `--l4-cgroup-root` 在 Windows 上会直接报错。worker 进程使用 `python` 启动。使用 Camoucat/Camoufox 内核时需要 Playwright 1.49.x（新版 Juggler 协议不兼容），可在独立目录安装后用 `PYTHONPATH` 指定。
+Windows 原生构建运行 `camoufox-replay.exe`。L0–L3 行为与 Linux 相同；L4 的每 worker cgroup v2 在 Windows 上替换为 Job Object（`memory.max` 对应 `--l4-memory-mib`），`--main-cgroup` 与 `--l4-cgroup-root` 在 Windows 上会直接报错。L3 worker 默认由 Rust worker 承担，`--worker python` 可切回 Python；Camoufox/L4 默认仍由 `python` 启动。使用 Camoucat/Camoufox 内核时需要 Playwright 1.49.x（新版 Juggler 协议不兼容），可在独立目录安装后用 `PYTHONPATH` 指定。
 
 ```sh
 cargo build --locked --release

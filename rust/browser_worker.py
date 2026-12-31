@@ -77,12 +77,6 @@ TURNSTILE_TOKEN_JS = """() => {
     return Math.max(...fields.map(field => (field.value || '').length));
 }"""
 
-TURNSTILE_READY_JS = f"() => ({TURNSTILE_TOKEN_JS})() > 0"
-
-CHALLENGE_TITLE_JS = (
-    "() => /just a moment|checking your browser|verify you are human/i.test(document.title || '')"
-)
-
 DISMISS_CONSENT_JS = """() => {
     const labels = ['got it', 'accept all', 'accept cookies', 'accept', 'i agree', 'agree',
         '同意', '我同意', '接受', '知道了'];
@@ -372,6 +366,17 @@ async def inspect_document(response):
     return any(marker in lowered for marker in CHALLENGE_DOCUMENT_MARKERS)
 
 
+TURNSTILE_READY_JS = f"() => ({TURNSTILE_TOKEN_JS})() > 0"
+
+CHALLENGE_TITLE_JS = (
+    "() => /just a moment|checking your browser|verify you are human/i.test(document.title || '')"
+)
+
+
+def turnstile_present(page):
+    return any("challenges.cloudflare.com" in frame.url for frame in page.frames)
+
+
 async def wait_for_turnstile_token(page, timeout_ms):
     try:
         await page.wait_for_function(
@@ -639,7 +644,18 @@ async def render(runtime, url, main_selector=None, token=None, actions=None, all
                 await inject_token(page, token)
             elif target:
                 obscura = getattr(runtime.instance, "obscura", None) is not None
-                solved = await solve_turnstile(page, 1.0 if obscura else 40.0)
+                if obscura:
+                    # Obscura cannot solve Turnstile; only give the widget its
+                    # short window when the page really rendered one.
+                    fields = await page.evaluate(TURNSTILE_TOKEN_JS)
+                    if (
+                        (isinstance(fields, int) and fields >= 0)
+                        or turnstile_present(page)
+                        or await page.evaluate(CHALLENGE_TITLE_JS)
+                    ):
+                        await solve_turnstile(page, 1.0)
+                else:
+                    await solve_turnstile(page, 40.0)
                 if await page.evaluate(CHALLENGE_REMAINING_JS):
                     if is_camoufox:
                         await wait_challenge_clear(page, 12.0)
@@ -680,6 +696,78 @@ async def render(runtime, url, main_selector=None, token=None, actions=None, all
             return result
 
 
+async def fixture_snapshot(page, url):
+    response = await page.goto(url, wait_until="domcontentloaded", timeout=15_000)
+    if response is None:
+        raise ValueError("Missing navigation response")
+    if Reply(response.status, "", await response.body()).blocked:
+        raise AccessUnavailable("The fixture denied access during navigation")
+    if response.status != 200:
+        raise ValueError(f"Navigation returned HTTP {response.status}")
+    snapshot = await page.locator("body").aria_snapshot(timeout=5_000)
+    entries = await page.locator("a[href], button").evaluate_all(
+        """elements => elements.map(element => ({
+            role: element.tagName === 'A' ? 'link' : 'button',
+            name: element.innerText.trim()
+        }))"""
+    )
+    refs = {f"e{index}": entry for index, entry in enumerate(entries, start=1)}
+    return {"snapshot": snapshot, "refs": refs}
+
+
+PAGE_RENDERS = 4
+
+
+class FixturePool:
+    """Keep one browser context and warm pages for repeated local fixture renders."""
+
+    def __init__(self, runtime, origin):
+        self.runtime = runtime
+        parts = urlsplit(origin)
+        self.origin = (parts.scheme, parts.netloc)
+        self.instance = None
+        self.context = None
+        self.guard = None
+        self.idle = []
+
+    async def page(self, instance):
+        if self.instance is not instance:
+            self.instance = instance
+            self.context = None
+            self.guard = None
+            self.idle.clear()
+        if self.context is None:
+            self.context = await instance.new_context(
+                service_workers="block", no_viewport=instance.no_viewport
+            )
+            self.guard = resource_guard(self.runtime, self.context, self.origin, None)
+            await self.guard.__aenter__()
+        if self.idle:
+            page, uses = self.idle.pop()
+            return page, uses
+        return await self.context.new_page(), 0
+
+    async def render(self, url):
+        async with self.runtime.slot() as instance:
+            page, uses = await self.page(instance)
+            try:
+                result = await fixture_snapshot(page, url)
+            except BaseException:
+                with suppress(PlaywrightError):
+                    await page.close()
+                raise
+            else:
+                uses += 1
+                if uses >= PAGE_RENDERS:
+                    with suppress(PlaywrightError):
+                        await page.close()
+                else:
+                    self.idle.append((page, uses))
+                return result
+            finally:
+                self.runtime.contexts_closed += 1
+
+
 def send(message):
     print(json.dumps(message, ensure_ascii=True, separators=(",", ":")), flush=True)
 
@@ -690,7 +778,7 @@ async def report(runtime):
         await asyncio.sleep(0.25)
 
 
-async def handle(runtime, origin, reference, request):
+async def handle(runtime, origin, reference, pool, request):
     target = request["target"]
     try:
         if target["kind"] == "warmup":
@@ -716,7 +804,12 @@ async def handle(runtime, origin, reference, request):
             if fixture not in FIXTURES:
                 raise ValueError("Unknown fixture")
             url = f"{origin}/{fixture}"
-            operation = render(runtime, url) if reference is None else reference.render_browser(url)
+            if reference is not None:
+                operation = reference.render_browser(url)
+            elif pool is not None:
+                operation = pool.render(url)
+            else:
+                operation = render(runtime, url)
         result = await asyncio.wait_for(operation, 50)
         send({"id": request["id"], "status": 200, "body": result, "stats": stats(runtime)})
     except AccessUnavailable as error:
@@ -734,7 +827,12 @@ async def handle(runtime, origin, reference, request):
 
 async def main(args):
     runtime = BrowserRuntime(
-        lambda: launch(args.camoufox_executable, obscura_executable=args.obscura_executable),
+        lambda: launch(
+            args.camoufox_executable,
+            obscura_executable=args.obscura_executable,
+            obscura_stealth=args.obscura_stealth,
+            spoof=None if args.spoof == "none" else args.spoof,
+        ),
         idle=args.idle_seconds,
         limit=args.rss_mib * 1024**2,
         poll=0.25,
@@ -745,16 +843,35 @@ async def main(args):
     )
     origin = f"http://127.0.0.1:{args.fixture_port}"
     reference = ReplayService(origin, runtime, {}) if args.reference else None
+    pool = FixturePool(runtime, origin) if reference is None else None
     async with runtime:
         status_task = asyncio.create_task(report(runtime))
         active = set()
+
+        worker_idle = args.worker_idle_seconds or (
+            60 if args.camoufox_executable is not None else 0
+        )
+
+        async def exit_when_idle():
+            idle_since = None
+            while True:
+                await asyncio.sleep(min(worker_idle, 5.0))
+                if runtime.instance is not None or runtime.active or active:
+                    idle_since = None
+                elif idle_since is None:
+                    idle_since = asyncio.get_running_loop().time()
+                elif asyncio.get_running_loop().time() - idle_since >= worker_idle:
+                    os._exit(0)
+
+        if worker_idle > 0:
+            asyncio.create_task(exit_when_idle())
         try:
             while True:
                 line = await asyncio.to_thread(sys.stdin.buffer.readline)
                 if not line:
                     break
                 request = json.loads(line)
-                task = asyncio.create_task(handle(runtime, origin, reference, request))
+                task = asyncio.create_task(handle(runtime, origin, reference, pool, request))
                 active.add(task)
                 task.add_done_callback(active.discard)
         finally:
@@ -773,8 +890,11 @@ if __name__ == "__main__":
     parser.add_argument("--rss-mib", type=int, required=True)
     parser.add_argument("--restart-contexts", type=int, default=0)
     parser.add_argument("--restart-seconds", type=float, default=0)
+    parser.add_argument("--worker-idle-seconds", type=float, default=0)
     engines = parser.add_mutually_exclusive_group()
     engines.add_argument("--camoufox-executable", type=Path)
     engines.add_argument("--obscura-executable", type=Path)
+    parser.add_argument("--obscura-stealth", action="store_true")
+    parser.add_argument("--spoof", choices=("none", "camoufox"), default="none")
     parser.add_argument("--reference", action="store_true")
     asyncio.run(main(parser.parse_args()))
