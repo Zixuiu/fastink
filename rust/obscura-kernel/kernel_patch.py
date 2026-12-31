@@ -3954,14 +3954,18 @@ def apply_fetch_headers(src_root):
 # worker's own script, so CDP script injection is not limited to documents.
 CDP_ATTRIBUTION_MARKER = "pending_fetch_meta"
 
-BOOTSTRAP_ATTRIBUTION_HELPERS = r"""function _obscuraAttributionFrames() {
+BOOTSTRAP_ATTRIBUTION_HELPERS = r"""function _obscuraAttributionFrames(fallbackUrl) {
   const raw = (new Error()).stack || '';
   const frames = [];
   for (const line of raw.split('\n').slice(1)) {
     const m = /^\s*at\s+(?:(.*?)\s+\()?(.*?):(\d+):(\d+)\)?\s*$/.exec(line);
     if (!m) continue;
-    const url = m[2] || '';
-    if (!url || url.startsWith('<') || url.startsWith('obscura://')) continue;
+    let url = m[2] || '';
+    if (!url || url.startsWith('obscura://')) continue;
+    if (url.startsWith('<') || url.startsWith('eval at')) {
+      if (!fallbackUrl) continue;
+      url = fallbackUrl;
+    }
     frames.push({
       functionName: m[1] || '',
       url,
@@ -3979,11 +3983,12 @@ function _obscuraSetFetchMeta(workerHint) {
       : ((typeof __obscura_worker_url === 'string') ? __obscura_worker_url : '');
     let documentUrl = '';
     try { documentUrl = _domParse("document_url") || ''; } catch (_) {}
+    const fallbackUrl = workerUrl || documentUrl;
     __obscuraCore.ops.op_set_fetch_meta(JSON.stringify({
       frameId: _realmFrameId >>> 0,
       workerUrl,
       documentUrl: workerUrl || documentUrl,
-      stack: _obscuraAttributionFrames(),
+      stack: _obscuraAttributionFrames(fallbackUrl),
     }));
   } catch (_) {}
 }
