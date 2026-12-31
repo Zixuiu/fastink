@@ -8,6 +8,7 @@ Usage:
   python3 kernel_patch.py <obscura-source-root>
   python3 kernel_patch.py <bootstrap.js> [<webgl.js> [<ops.rs>]]   # legacy
 """
+import os
 import sys
 from pathlib import Path
 
@@ -1458,6 +1459,43 @@ CLI_PATCHES = [
 ]
 CLI_MARKERS = ("--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
 
+
+# Firefox identity on the JS side: Firefox has no navigator.userAgentData and
+# reports an empty navigator.vendor. Evaluated lazily because __obscura_ua can
+# be assigned after bootstrap loads.
+ANCHOR_NAV_OBJ_END = """    persisted() { return Promise.resolve(false); },
+  },
+};
+
+// Put spoofed navigator props on a thin prototype above Navigator.prototype"""
+
+NEW_NAV_OBJ_END = """    persisted() { return Promise.resolve(false); },
+  },
+};
+
+var _obscuraUaHints = navigator.userAgentData;
+try {
+  Object.defineProperty(navigator, 'userAgentData', {
+    get: function() { return /Firefox\\//.test(globalThis.__obscura_ua || '') ? undefined : _obscuraUaHints; },
+    set: function(v) { _obscuraUaHints = v; },
+    enumerable: true, configurable: true,
+  });
+  Object.defineProperty(navigator, 'vendor', {
+    get: function() { return /Firefox\\//.test(globalThis.__obscura_ua || '') ? '' : 'Google Inc.'; },
+    enumerable: true, configurable: true,
+  });
+  Object.defineProperty(navigator, 'productSub', {
+    get: function() { return /Firefox\\//.test(globalThis.__obscura_ua || '') ? '20100101' : '20030107'; },
+    enumerable: true, configurable: true,
+  });
+} catch (e) {}
+
+// Put spoofed navigator props on a thin prototype above Navigator.prototype"""
+
+FIREFOX_IDENTITY_PATCHES = [
+    ("firefox_identity", ANCHOR_NAV_OBJ_END, NEW_NAV_OBJ_END),
+]
+
 SOURCE_PATCHES = [
     ("crates/obscura-js/js/bootstrap.js", JS_MARKERS, PATCHES),
     ("crates/obscura-js/js/bootstrap.js", ("globalThis.__obscura_fingerprint_seed",), SEED_PATCHES),
@@ -1469,8 +1507,328 @@ SOURCE_PATCHES = [
     ("crates/obscura-js/src/runtime.rs", ("__obscura_fingerprint_seed",), RUNTIME_PATCHES),
     ("crates/obscura-cli/src/main.rs", CLI_MARKERS, CLI_PATCHES),
     ("crates/obscura-js/js/bootstrap.js", WEBAPI_MARKERS, WEBAPI_PATCHES),
+    ("crates/obscura-js/js/bootstrap.js", ("_obscuraUaHints",), FIREFOX_IDENTITY_PATCHES),
 ]
 
+
+# ---- Network-layer fingerprint alignment (TLS / HTTP2 / headers / UA) ----
+# Obscura's stealth transport used wreq's Chrome145 emulation and Chrome UA /
+# sec-ch-ua Client Hints, which Cloudflare and tls.peet.ws flag as a different
+# browser than the Firefox identity we claim. Patch the net crate and the
+# vendored wreq-util Firefox profile to match Camoufox's Firefox 159 on the
+# wire: Firefox151 emulation (TLS/JA3 + HTTP/2 SETTINGS + header order), no
+# sec-ch-ua hints, Firefox Accept, Firefox UA on the wire and in navigator.
+NET_PATCHES = {
+    "crates/obscura-net/src/stealth_platform.rs": {
+        "marker": "Firefox/159.0",
+        "patches": [
+            (
+                """    pub const fn user_agent(self) -> &'static str {
+        match self {
+            Self::Windows => {
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \\
+                 Chrome/145.0.0.0 Safari/537.36"
+            }
+            Self::MacOS => {
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) \\
+                 Chrome/145.0.0.0 Safari/537.36"
+            }
+            Self::Linux => {
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \\
+                 Chrome/145.0.0.0 Safari/537.36"
+            }
+            Self::Android => {
+                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) \\
+                 Chrome/145.0.0.0 Mobile Safari/537.36"
+            }
+        }
+    }""",
+                """    pub const fn user_agent(self) -> &'static str {
+        match self {
+            Self::Windows => {
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0"
+            }
+            Self::MacOS => {
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0"
+            }
+            Self::Linux => {
+                "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0"
+            }
+            Self::Android => {
+                "Mozilla/5.0 (Android 13; Mobile; rv:159.0) Gecko/159.0 Firefox/159.0"
+            }
+        }
+    }""",
+            ),
+        ],
+    },
+    "crates/obscura-net/src/wreq_client.rs": {
+        "marker": "Profile::Firefox151",
+        "patches": [
+            (
+                ".profile(wreq_util::Profile::Chrome145)",
+                ".profile(wreq_util::Profile::Firefox151)",
+            ),
+            (
+                """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        self.user_agent_hints = user_agent.as_deref().map(chrome_client_hints);
+        self.user_agent = user_agent;
+        self
+    }""",
+                """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        self.user_agent_hints = user_agent
+            .as_deref()
+            .filter(|ua| ua.contains("Chrome/"))
+            .map(chrome_client_hints);
+        self.user_agent = user_agent;
+        self
+    }""",
+            ),
+            (
+                """            if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
+                let computed_hints = header_ua.map(chrome_client_hints);
+                req = req.header("user-agent", ua);""",
+                """            if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
+                let computed_hints = header_ua
+                    .filter(|ua| ua.contains("Chrome/"))
+                    .map(chrome_client_hints);
+                req = req.header("user-agent", ua);""",
+            ),
+            (
+                """        if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
+            let computed_hints = header_ua.map(chrome_client_hints);
+            req = req.header("user-agent", ua);""",
+                """        if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
+            let computed_hints = header_ua
+                .filter(|ua| ua.contains("Chrome/"))
+                .map(chrome_client_hints);
+            req = req.header("user-agent", ua);""",
+            ),
+            (
+                """                        if !effective_headers.keys().any(|key| key.eq_ignore_ascii_case(name)) {
+                            req = req.header(name, value);
+                        }
+                    }
+                }
+            }
+            for (k, v) in effective_headers""",
+                """                        if !effective_headers.keys().any(|key| key.eq_ignore_ascii_case(name)) {
+                            req = req.header(name, value);
+                        }
+                    }
+                }
+            }
+            if header_ua.is_none() && self.user_agent.is_none() {
+                req = req.header("user-agent", self.platform.user_agent());
+            }
+            for (k, v) in effective_headers""",
+            ),
+            (
+                """        for (k, v) in extra_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {""",
+                """        if header_ua.is_none() && self.user_agent.is_none() {
+            req = req.header("user-agent", self.platform.user_agent());
+        }
+        for (k, v) in extra_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {""",
+            ),
+        ],
+    },
+    "crates/obscura-net/src/client.rs": {
+        "marker": "X11; Ubuntu; Linux x86_64; rv:159.0",
+        "patches": [
+            (
+                'ResourceType::Document => "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",',
+                'ResourceType::Document => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",',
+            ),
+            (
+                '"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36".to_string(),',
+                '"Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0".to_string(),',
+            ),
+            (
+                'HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36")',
+                'HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0")',
+            ),
+            (
+                """            let (sec_ch_ua, sec_ch_ua_platform, mobile) = chrome_client_hints(&ua);
+            let mut headers = HeaderMap::new();
+            // Chrome's top-level navigation header order. (reqwest appends
+            // accept-encoding/host after these, so accept-encoding lands after
+            // accept-language rather than before it; the rest matches Chrome.)
+            headers.insert(
+                HeaderName::from_static("sec-ch-ua"),
+                HeaderValue::from_str(&sec_ch_ua)
+                    .unwrap_or_else(|_| HeaderValue::from_static("\\"Not:A-Brand\\";v=\\"99\\", \\"Google Chrome\\";v=\\"145\\", \\"Chromium\\";v=\\"145\\"")),
+            );
+            headers.insert(HeaderName::from_static("sec-ch-ua-mobile"), HeaderValue::from_static(mobile));
+            headers.insert(
+                HeaderName::from_static("sec-ch-ua-platform"),
+                HeaderValue::from_str(&sec_ch_ua_platform)
+                    .unwrap_or_else(|_| HeaderValue::from_static("\\"Windows\\"")),
+            );
+""",
+                """            let mut headers = HeaderMap::new();
+            if ua.contains("Chrome/") {
+                let (sec_ch_ua, sec_ch_ua_platform, mobile) = chrome_client_hints(&ua);
+                headers.insert(
+                    HeaderName::from_static("sec-ch-ua"),
+                    HeaderValue::from_str(&sec_ch_ua)
+                        .unwrap_or_else(|_| HeaderValue::from_static("\\"Not:A-Brand\\";v=\\"99\\", \\"Google Chrome\\";v=\\"145\\", \\"Chromium\\";v=\\"145\\"")),
+                );
+                headers.insert(HeaderName::from_static("sec-ch-ua-mobile"), HeaderValue::from_static(mobile));
+                headers.insert(
+                    HeaderName::from_static("sec-ch-ua-platform"),
+                    HeaderValue::from_str(&sec_ch_ua_platform)
+                        .unwrap_or_else(|_| HeaderValue::from_static("\\"Windows\\"")),
+                );
+            }
+""",
+            ),
+        ],
+    },
+    "vendor/wreq-util/src/emulate/profile/firefox/header.rs": {
+        "marker": "Firefox navigation header order",
+        "patches": [
+            (
+                """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    header_firefox_ua!(headers, ua);
+    header_firefox_accept!(zstd, headers);
+    header_firefox_sec_fetch!(headers);
+    headers.insert(
+        HeaderName::from_static("priority"),
+        HeaderValue::from_static("u=0, i"),
+    );
+    headers
+}""",
+                """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
+    // Firefox navigation header order (compared against Firefox 159).
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        HeaderName::from_static("user-agent"),
+        HeaderValue::from_static(ua),
+    );
+    headers.insert(
+        HeaderName::from_static("accept"),
+        HeaderValue::from_static(
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        ),
+    );
+    headers.insert(
+        HeaderName::from_static("accept-language"),
+        HeaderValue::from_static("en-US,en;q=0.9"),
+    );
+    headers.insert(
+        HeaderName::from_static("accept-encoding"),
+        HeaderValue::from_static("gzip, deflate, br, zstd"),
+    );
+    headers.insert(
+        HeaderName::from_static("upgrade-insecure-requests"),
+        HeaderValue::from_static("1"),
+    );
+    headers.insert(
+        HeaderName::from_static("sec-fetch-dest"),
+        HeaderValue::from_static("document"),
+    );
+    headers.insert(
+        HeaderName::from_static("sec-fetch-mode"),
+        HeaderValue::from_static("navigate"),
+    );
+    headers.insert(
+        HeaderName::from_static("sec-fetch-site"),
+        HeaderValue::from_static("none"),
+    );
+    headers.insert(
+        HeaderName::from_static("sec-fetch-user"),
+        HeaderValue::from_static("?1"),
+    );
+    headers.insert(
+        HeaderName::from_static("priority"),
+        HeaderValue::from_static("u=0, i"),
+    );
+    headers.insert(
+        HeaderName::from_static("te"),
+        HeaderValue::from_static("trailers"),
+    );
+    headers
+}""",
+            ),
+        ],
+    },
+    "vendor/wreq-util/src/emulate/profile/firefox/tls.rs": {
+        "marker": '"P-521"\n);',
+        "patches": [
+            (
+                """    "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+    "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+""",
+                "",
+            ),
+            (
+                """pub const CURVES_2: &str = join!(
+    ":",
+    "X25519MLKEM768",
+    "X25519",
+    "P-256",
+    "P-384",
+    "P-521",
+    "ffdhe2048",
+    "ffdhe3072"
+);""",
+                """pub const CURVES_2: &str = join!(
+    ":",
+    "X25519MLKEM768",
+    "X25519",
+    "P-256",
+    "P-384",
+    "P-521"
+);""",
+            ),
+        ],
+    },
+}
+
+NET_REPLACE_ALL = {
+    "vendor/wreq-util/src/emulate/macros.rs": [
+        ('en-US,en;q=0.5', 'en-US,en;q=0.9'),
+        (
+            "macro_rules! header_firefox_accept {",
+            "#[allow(unused_macros, unused_macro_rules)]\nmacro_rules! header_firefox_accept {",
+        ),
+    ],
+}
+
+
+def apply_net(src_root):
+    for rel, spec in NET_PATCHES.items():
+        path = os.path.join(src_root, rel)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if spec["marker"] in src:
+            print(f"already patched: {path}")
+            continue
+        for anchor, repl in spec["patches"]:
+            if anchor not in src:
+                print(f"FAIL network anchor in {path}: not found")
+                return 1
+            src = src.replace(anchor, repl)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched network layer: {path}")
+    for rel, replacements in NET_REPLACE_ALL.items():
+        path = os.path.join(src_root, rel)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        changed = False
+        for anchor, repl in replacements:
+            if anchor in src:
+                src = src.replace(anchor, repl)
+                changed = True
+        if changed:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            print(f"patched network layer: {path}")
+        else:
+            print(f"already patched: {path}")
+    return 0
 
 def apply(path, patches, markers):
     with open(path, "r", encoding="utf-8") as fh:
@@ -1509,8 +1867,15 @@ def main():
             rc = apply(str(root / relative), patches, markers)
             if rc:
                 return rc
+        rc = apply_net(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
+        if rc:
+            return rc
+        root = Path(sys.argv[1]).resolve().parent.parent.parent.parent
+        rc = apply_net(str(root))
         if rc:
             return rc
     else:
