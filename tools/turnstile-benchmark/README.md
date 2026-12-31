@@ -15,7 +15,7 @@ python3 rust/bench_turnstile.py --binary /root/obscura-base --runs 5 --mode stea
   --pages demo_turnstile_workers,solvegate --timeout 20
 ```
 
-`--mode` 可选 `bare`、`stealth`、`both`。`--platform` 透传 Obscura 的 `--stealth --platform`（默认 windows）。`--timeout` 是单轮等待 token 的秒数。
+`--mode` 可选 `bare`、`stealth`、`both`。`--platform` 透传 Obscura 的 `--stealth --platform`（默认 windows）。`--timeout` 是单轮等待 token 的秒数。`--no-click` 关闭自动点击。
 
 ## 页面与判定
 
@@ -27,6 +27,6 @@ python3 rust/bench_turnstile.py --binary /root/obscura-base --runs 5 --mode stea
 | `bypass_so` | https://bypass.so/demo/cloudflare-turnstile | 测试 key 演示 |
 | `solvegate` | https://solvegate.io/demo | 真实 sitekey 的托管质询组件 |
 
-通过条件是页面内 `input/textarea[name="cf-turnstile-response"]` 的 value 非空。脚本不做点击，所以需要人工交互的组件按失败计。
+通过条件是页面内 `input/textarea[name="cf-turnstile-response"]` 的 value 非空。脚本默认会等待 `challenges.cloudflare.com` 的 challenge iframe，自动把鼠标移到复选框位置并点击（最多 2 次）；加 `--no-click` 可恢复只观察、不点击的旧口径。每次运行的点击次数、坐标以及 challenge iframe 标题、body 子节点数、WebGL 支持情况都会写进结果 JSON。
 
 公开页面的实测榜单见 `rust/docs/turnstile-benchmark.md`。
