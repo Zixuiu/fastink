@@ -8,22 +8,24 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 
 统一口径（指标、样本数、并发档位、复现命令）见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)，Windows 与 Linux 都用同一个脚本 `rust/bench_render.py` 采集：每路由预热 1 次后串行采样（static 30 次、dynamic 20 次），并发档位 4×12、8×16，判定为 HTTP 200 且快照内容校验通过。跨平台对照时请连同实际渲染引擎和 `browser.context_limit` 一起看。
 
-### Linux 基线（2026-12-31 02:55 UTC，云电脑 x86_64 共享宿主机 load 78–87，L3=Obscura（`--worker rust`，fixture 复用预热页面），`--base-url http://127.0.0.1:8793`）
+### Linux 基线（2026-12-31 03:35 UTC，云电脑 x86_64 共享宿主机 load ~115，L3=Obscura（1234 二进制，`--worker rust --obscura-stealth --spoof camoufox`，fixture 复用预热页面），`--base-url http://127.0.0.1:8793`）
+
+口径更新：`/render/dynamic` 的串行/并发样本带 `Cache-Control: no-cache` 绕开 L0 量 L3 真实耗时，另单列一组「串行(带缓存)」量同 URL 命中 L0 的端到端延迟（见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)）。
 
 | 路由 | 模式 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/render/static` | 串行 | 30 | 2.7 ms | 31.8 ms | 41.8 ms | 0.8 / 41.9 ms | 30/30 200，内容校验通过 |
-| `/render/dynamic` | 串行 | 20 | 24.3 ms | 44.4 ms | 52.2 ms | 16.2 / 54.1 ms | 20/20 200，内容校验通过 |
-| `/render/static` | 并发 4 | 12 | 1.4 ms | 2.4 ms | 2.6 ms | 0.6 / 2.6 ms | 12/12 200 |
-| `/render/dynamic` | 并发 4 | 12 | 61.6 ms | 104.2 ms | 106.8 ms | 21.1 / 107.4 ms | 12/12 200 |
-| `/render/static` | 并发 8 | 16 | 3.4 ms | 7.4 ms | 7.7 ms | 1.1 / 7.8 ms | 16/16 200 |
-| `/render/dynamic` | 并发 8 | 16 | 201.8 ms | 384.5 ms | 388.2 ms | 24.8 / 389.2 ms | 16/16 200 |
+| `/render/static` | 串行 | 30 | 0.7 ms | 3.0 ms | 6.8 ms | 0.3 / 6.8 ms | 30/30 200，内容校验通过 |
+| `/render/dynamic` | 串行(no-cache) | 20 | 23.6 ms | 41.1 ms | 42.8 ms | 18.1 / 42.8 ms | 20/20 200，内容校验通过 |
+| `/render/dynamic` | 串行(带缓存) | 20 | 0.8 ms | 1.6 ms | 3.1 ms | 0.3 / 3.1 ms | 20/20 200 |
+| `/render/static` | 并发 4 | 12 | 2.2 ms | 3.4 ms | 3.4 ms | 1.1 / 3.4 ms | 12/12 200 |
+| `/render/dynamic` | 并发 4(no-cache) | 12 | 98.3 ms | 245.9 ms | 245.9 ms | 18.3 / 245.9 ms | 12/12 200 |
+| `/render/static` | 并发 8 | 16 | 2.8 ms | 7.9 ms | 7.9 ms | 1.7 / 7.9 ms | 16/16 200 |
+| `/render/dynamic` | 并发 8(no-cache) | 16 | 77.9 ms | 321.4 ms | 321.4 ms | 16.6 / 321.4 ms | 16/16 200 |
 
-`/stats` 增量：requests +122、l0_cache +66、l1_http +1、l3_engine +55、l4_camoufox +0、failed +0；进程树 RSS 峰值 704.6 MB、平均 CPU 8.1%；`browser.launches` 1、`context_limit` 1。
+`/stats` 增量：requests +129、l0_cache +79、l1_http +1、l3_engine +49、l4_camoufox +0、failed +0；`avg_rss_mb` 40.7、`peak_rss_mb` 60.8、`browser.launches` 2、`context_limit` 1。
 
-- 相比上一版（2026-12-30 15:30 UTC，dynamic 串行 p50 230.9 ms、并发 4 p50 636.8 ms、并发 8 p50 1857.4 ms）：串行 p50 降到 24.3 ms（-89%），并发 4/8 分别降到 61.6 ms / 201.8 ms。
-- 变化来自 Rust worker 的 Obscura 本地样本回放改为和 Chromium 一样复用预热页面（同一页面每 4 次重建），不再每请求新建 context/page；宿主机 load 仍在 78–87，串行 dynamic 的数值会随负载波动。
-- 同机 1232 版本（`--worker python`，同一宿主 load ~97→119）的串行 dynamic p50 为 456.0 ms，可作负载对照：这部分差异主要来自宿主 load 和 worker 实现。
+- dynamic 的 L3 真实耗时串行 p50 23.6 ms（上一版 230.9 ms / -90%）；命中 L0 后 0.8 ms。并发档因为 `context_limit=1` 排队，数值随宿主负载波动较大。
+- 与上一轮（2026-12-31 02:55 UTC，`--worker rust` 未开 stealth/spoof，load 78–87）的串行 p50 24.3 ms 基本一致：开 `--obscura-stealth --spoof camoufox` 后耗时没有可见劣化。指纹对比见下文。
 
 ### Obscura 内核轻量化（2026-12-30 22:05 UTC，云电脑 x86_64，load ~364/160 核，CPU 时间口径）
 
