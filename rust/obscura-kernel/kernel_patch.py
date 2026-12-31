@@ -3760,6 +3760,9 @@ def main():
         rc = apply_fetch_headers(str(root))
         if rc:
             return rc
+        rc = apply_engine_hooks(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -3769,6 +3772,9 @@ def main():
         if rc:
             return rc
         rc = apply_fetch_headers(str(root))
+        if rc:
+            return rc
+        rc = apply_engine_hooks(str(root))
         if rc:
             return rc
     else:
@@ -3855,6 +3861,607 @@ def apply_fetch_headers(src_root):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
     print(f"patched fetch headers: {path}")
+    return 0
+
+
+# ---- Engine debugging hooks (items 6-10): lightweight/full record mode, ----
+# ---- unified postMessage capture, response raw bytes, 4xx short bodies, ----
+# ---- and per-channel request header semantics. ----
+# OBSCURA_HOOK_MODE=off (default) | lite | full controls the built-in recorder
+# exposed as the non-enumerable globalThis.__obscuraHook. The same switch is
+# exposed to the page for tests; off keeps all hooks dormant.
+ENGINE_HOOK_OP_ANCHOR = "pub(crate) fn record_uncaught_exception("
+
+ENGINE_HOOK_OP_CODE = """#[op2]
+#[string]
+fn op_hook_mode() -> String {
+    static MODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MODE.get_or_init(|| match std::env::var("OBSCURA_HOOK_MODE") {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "lite" => "lite".to_string(),
+            "full" => "full".to_string(),
+            _ => "off".to_string(),
+        },
+        Err(_) => "off".to_string(),
+    })
+    .clone()
+}
+
+pub(crate) fn record_uncaught_exception("""
+
+ENGINE_HOOK_OP_REGISTER_ANCHOR = """        op_fingerprint_seed(),
+        op_console_msg(),"""
+
+ENGINE_HOOK_OP_REGISTER_REPL = """        op_fingerprint_seed(),
+        op_hook_mode(),
+        op_console_msg(),"""
+
+ENGINE_HOOK_JS_MODULE = r'''(function _obscuraHookInstall() {
+  if (globalThis.__obscuraHook) return;
+  var MAX_RECORDS = 400;
+  var PREFIX_LIMIT = 64;
+  var FULL_TEXT_LIMIT = 262144;
+  var STACK_FRAMES = 6;
+  var _modeOverride = null;
+  var records = [];
+  var seq = 0;
+  var stats = { total: 0, byKind: {}, byChannel: {} };
+
+  function currentMode() {
+    if (_modeOverride !== null) return _modeOverride;
+    var m = 'off';
+    try {
+      if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && typeof __obscuraCore.ops.op_hook_mode === 'function') {
+        m = String(__obscuraCore.ops.op_hook_mode() || 'off');
+      }
+    } catch (e) {}
+    if (m !== 'lite' && m !== 'full') m = 'off';
+    return m;
+  }
+
+  function captureStack() {
+    var raw = '';
+    try { raw = String(new Error().stack || ''); } catch (e) {}
+    var lines = raw.split('\n').slice(1).map(function (line) {
+      return line.replace(/^\s+at\s+/, '').trim();
+    }).filter(function (line) {
+      return line && line.indexOf('_obscuraHook') < 0 && line.indexOf('captureStack') < 0;
+    }).slice(0, STACK_FRAMES);
+    return { summary: lines.join(' <- ').slice(0, 600), frames: lines };
+  }
+
+  function b64(u8) {
+    var s = '';
+    for (var i = 0; i < u8.length; i += 0x8000) {
+      s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    }
+    return btoa(s);
+  }
+
+  function bytesOf(value) {
+    if (value instanceof Uint8Array) return value;
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (value && ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (typeof value === 'string') return new TextEncoder().encode(value);
+    return new Uint8Array(0);
+  }
+
+  function prefixText(u8, limit) {
+    try {
+      var slice = u8.length > 512 ? u8.subarray(0, 512) : u8;
+      return new TextDecoder().decode(slice).slice(0, limit);
+    } catch (e) { return ''; }
+  }
+
+  function decodeBytes(u8) {
+    if (u8.length === 0) return { text: '', error: null };
+    try {
+      return { text: new TextDecoder('utf-8', { fatal: true }).decode(u8), error: null };
+    } catch (e) {
+      var reason = 'utf8: ' + String((e && e.message) || 'decode failed');
+      var text = '';
+      try { text = new TextDecoder('utf-8').decode(u8); } catch (e2) { reason += '; fallback: ' + String((e2 && e2.message) || e2); }
+      return { text: text, error: reason };
+    }
+  }
+
+  function looksJson(text) {
+    var t = text.trim();
+    if (!t) return false;
+    if (t[0] !== '{' && t[0] !== '[' && t[0] !== '"' && t[0] !== '-' && !/[0-9]/.test(t[0]) && t !== 'true' && t !== 'false' && t !== 'null') return false;
+    try { JSON.parse(t); return true; } catch (e) { return false; }
+  }
+
+  function looksText(text) {
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charCodeAt(i);
+      if (c === 9 || c === 10 || c === 13) continue;
+      if (c < 0x20 || c === 0x7f) return false;
+    }
+    return true;
+  }
+
+  function gzipLater(u8, record) {
+    try {
+      if (typeof CompressionStream !== 'function' || typeof Blob !== 'function' || typeof Response !== 'function') {
+        record.rawGzipBase64 = null;
+        record.rawGzipError = 'CompressionStream unavailable';
+        return;
+      }
+      var stream = new Blob([u8]).stream().pipeThrough(new CompressionStream('gzip'));
+      new Response(stream).arrayBuffer().then(function (buf) {
+        record.rawGzipBase64 = b64(new Uint8Array(buf));
+        record.rawGzipBytes = buf.byteLength;
+        record.rawGzipError = null;
+      }, function (err) {
+        record.rawGzipBase64 = null;
+        record.rawGzipError = String((err && err.message) || err);
+      });
+    } catch (err) {
+      record.rawGzipBase64 = null;
+      record.rawGzipError = String((err && err.message) || err);
+    }
+  }
+
+  function headerValue(headers, name) {
+    if (!headers) return '';
+    var lower = String(name).toLowerCase();
+    try {
+      if (typeof headers.forEach === 'function' && typeof headers.get === 'function') {
+        var v = headers.get(name);
+        return v == null ? '' : String(v);
+      }
+      var keys = Object.keys(headers);
+      for (var i = 0; i < keys.length; i++) {
+        if (keys[i].toLowerCase() === lower) return String(headers[keys[i]]);
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function bodySummary(bytes, status, modeNow, responseHeaders) {
+    var len = bytes.length;
+    var out = {
+      length: len,
+      prefix: prefixText(bytes, PREFIX_LIMIT),
+      contentType: headerValue(responseHeaders, 'content-type'),
+    };
+    var dec = decodeBytes(bytes);
+    out.decodeError = dec.error;
+    var cls = 'empty';
+    if (len > 0) {
+      if (dec.error) cls = 'binary';
+      else if (looksJson(dec.text)) cls = 'json';
+      else if (looksText(dec.text)) cls = 'text';
+      else cls = 'binary';
+      if (len === 1) {
+        out.shortChar = dec.error ? '0x' + bytes[0].toString(16).padStart(2, '0') : dec.text;
+        out.isJson = false;
+        out.isText = !dec.error;
+        cls = dec.error ? 'non-text' : 'one-char';
+      } else {
+        out.isJson = cls === 'json';
+        out.isText = cls === 'text' || cls === 'json';
+      }
+    }
+    out.class = cls;
+    var is4xx = status >= 400 && status < 500;
+    var wantRaw = modeNow === 'full' || (is4xx && len <= 64);
+    if (wantRaw) {
+      out.recorded = (modeNow === 'full') ? 'full' : '4xx-short';
+      out.rawBase64 = b64(bytes);
+      out.text = dec.text.slice(0, FULL_TEXT_LIMIT);
+      out.textTruncated = dec.text.length > FULL_TEXT_LIMIT;
+      if (modeNow === 'full') gzipLater(bytes, out);
+    } else {
+      out.recorded = 'meta';
+    }
+    return out;
+  }
+
+  function parseAbs(u) {
+    try { return new URL(String(u), (globalThis.location && globalThis.location.href) || 'about:blank'); } catch (e) { return null; }
+  }
+
+  function docUrl() {
+    var href = '';
+    try { href = (globalThis.location && globalThis.location.href) || ''; } catch (e) {}
+    if (!href || href === 'about:blank') {
+      try { href = _domParse('document_url') || href; } catch (e) {}
+    }
+    return parseAbs(href || 'about:blank');
+  }
+
+  function fetchSite(target) {
+    var doc = docUrl();
+    if (!doc || !target || doc.protocol === 'about:' || doc.protocol === 'data:') return 'cross-site';
+    if (doc.origin === target.origin) return 'same-origin';
+    var dh = doc.hostname.toLowerCase(), th = target.hostname.toLowerCase();
+    if (dh === th || (dh && dh.endsWith('.' + th)) || (th && th.endsWith('.' + dh))) return 'same-site';
+    return 'cross-site';
+  }
+
+  function refererFor(target, site) {
+    var doc = docUrl();
+    if (!doc || !target || doc.protocol === 'about:' || doc.protocol === 'data:') return '';
+    if (doc.protocol === 'https:' && target.protocol === 'http:') return '';
+    if (site === 'same-origin') {
+      var href = doc.href;
+      var hash = href.indexOf('#');
+      if (hash >= 0) href = href.slice(0, hash);
+      return href;
+    }
+    return doc.origin + '/';
+  }
+
+  function hasHeader(h, name) {
+    var k = String(name).toLowerCase();
+    return Object.keys(h).some(function (key) { return key.toLowerCase() === k; });
+  }
+
+  function putHeader(h, name, value) {
+    if (value == null || value === '') return;
+    if (!hasHeader(h, name)) h[String(name).toLowerCase()] = String(value);
+  }
+
+  function randomKey() {
+    try {
+      var bytes = new Uint8Array(16);
+      if (globalThis.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+      else for (var i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+      return b64(bytes);
+    } catch (e) { return btoa('0123456789abcdef'); }
+  }
+
+  function channelHeaders(channel, url, userHeaders, contentType, method) {
+    var out = {};
+    try {
+      if (userHeaders) {
+        var keys = Object.keys(userHeaders);
+        for (var i = 0; i < keys.length; i++) out[keys[i].toLowerCase()] = String(userHeaders[keys[i]]);
+      }
+    } catch (e) {}
+    var target = parseAbs(url);
+    var site = fetchSite(target);
+    var doc = docUrl();
+    var origin = doc ? doc.origin : '';
+    var ch = String(channel || 'fetch').toLowerCase();
+    var referer = refererFor(target, site);
+    if (ch === 'websocket') {
+      putHeader(out, 'upgrade', 'websocket');
+      putHeader(out, 'connection', 'Upgrade');
+      putHeader(out, 'sec-websocket-version', '13');
+      putHeader(out, 'sec-websocket-key', randomKey());
+      putHeader(out, 'origin', origin);
+      putHeader(out, 'sec-fetch-dest', 'websocket');
+      putHeader(out, 'sec-fetch-mode', 'websocket');
+      putHeader(out, 'sec-fetch-site', site);
+      putHeader(out, 'referer', referer);
+      return out;
+    }
+    if (ch === 'eventsource') {
+      putHeader(out, 'accept', 'text/event-stream');
+      putHeader(out, 'cache-control', 'no-cache');
+      putHeader(out, 'sec-fetch-dest', 'empty');
+      putHeader(out, 'sec-fetch-mode', 'cors');
+      putHeader(out, 'sec-fetch-site', site);
+      putHeader(out, 'referer', referer);
+      if (site !== 'same-origin' && origin) putHeader(out, 'origin', origin);
+      return out;
+    }
+    if (ch === 'beacon') {
+      putHeader(out, 'accept', '*/*');
+      putHeader(out, 'sec-fetch-dest', 'empty');
+      putHeader(out, 'sec-fetch-mode', 'no-cors');
+      putHeader(out, 'sec-fetch-site', site);
+      putHeader(out, 'referer', referer);
+      if (origin) putHeader(out, 'origin', origin);
+      if (contentType) putHeader(out, 'content-type', contentType);
+      return out;
+    }
+    putHeader(out, 'accept', '*/*');
+    putHeader(out, 'sec-fetch-dest', 'empty');
+    putHeader(out, 'sec-fetch-mode', method === 'GET' || method === 'HEAD' ? 'cors' : 'cors');
+    putHeader(out, 'sec-fetch-site', site);
+    putHeader(out, 'referer', referer);
+    if (site !== 'same-origin' && origin) putHeader(out, 'origin', origin);
+    return out;
+  }
+
+  function push(rec) {
+    rec.seq = ++seq;
+    rec.ts = Date.now();
+    rec.mode = currentMode();
+    if (records.length >= MAX_RECORDS) records.shift();
+    records.push(rec);
+    stats.total += 1;
+    stats.byKind[rec.kind] = (stats.byKind[rec.kind] || 0) + 1;
+    if (rec.channel) stats.byChannel[rec.channel] = (stats.byChannel[rec.channel] || 0) + 1;
+    return rec;
+  }
+
+  function describeData(value) {
+    try {
+      if (typeof value === 'string') {
+        return { type: 'string', length: value.length, byteLength: value.length, prefix: value.slice(0, PREFIX_LIMIT) };
+      }
+      if (typeof ArrayBuffer !== 'undefined' && value instanceof ArrayBuffer) {
+        var u8 = new Uint8Array(value);
+        return { type: 'arraybuffer', length: u8.length, byteLength: u8.length, prefix: prefixText(u8, PREFIX_LIMIT) };
+      }
+      if (value && ArrayBuffer.isView(value)) {
+        var v8 = bytesOf(value);
+        return { type: (value.constructor && value.constructor.name) || 'view', length: v8.length, byteLength: v8.length, prefix: prefixText(v8, PREFIX_LIMIT) };
+      }
+      if (typeof Blob !== 'undefined' && value instanceof Blob) {
+        return { type: 'blob', length: value.size, byteLength: value.size, prefix: '' };
+      }
+      var json = '';
+      try { json = JSON.stringify(value); } catch (e) { json = ''; }
+      return { type: typeof value, length: json ? json.length : 0, byteLength: json ? json.length : 0, prefix: json.slice(0, PREFIX_LIMIT) };
+    } catch (e) {
+      return { type: 'unknown', length: 0, byteLength: 0, prefix: '' };
+    }
+  }
+
+  function recordMessage(channel, target, message) {
+    var modeNow = currentMode();
+    if (modeNow === 'off') return;
+    var body = describeData(message);
+    push({ kind: 'message', channel: channel, target: String(target || ''), message: body, stack: captureStack() });
+  }
+
+  function wrapPostMessage(ctor, channel) {
+    if (!ctor || !ctor.prototype) return;
+    var original = ctor.prototype.postMessage;
+    if (typeof original !== 'function') return;
+    var wrapped = function postMessage(message) {
+      try {
+        var target = '';
+        if (channel === 'worker' && this && this.url) target = String(this.url);
+        else if (channel === 'broadcastchannel' && this && this.name) target = String(this.name);
+        recordMessage(channel, target, message);
+      } catch (e) {}
+      return original.apply(this, arguments);
+    };
+    try { ctor.prototype.postMessage = wrapped; _markNative(wrapped); } catch (e) {}
+  }
+
+  globalThis.__obscuraHookNet = function __obscuraHookNet(channel, info) {
+    try {
+      var modeNow = currentMode();
+      if (modeNow === 'off') return null;
+      var bytes = info && info.bodyBytes ? bytesOf(info.bodyBytes) : new Uint8Array(0);
+      var status = Number(info && info.status) || 0;
+      var url = String((info && info.url) || '');
+      var method = String((info && info.method) || 'GET');
+      var reqBody = info && info.requestBody != null ? bytesOf(info.requestBody) : new Uint8Array(0);
+      var rec = {
+        kind: 'net',
+        channel: String(channel || 'fetch'),
+        url: url,
+        method: method,
+        status: status,
+        resourceType: String((info && info.resourceType) || ''),
+        request: {
+          length: reqBody.length,
+          byteLength: reqBody.length,
+          prefix: prefixText(reqBody, PREFIX_LIMIT),
+          headers: (info && info.requestHeaders) || {},
+          headersSemantics: channelHeaders(channel, url, (info && info.requestHeaders) || {}, headerValue((info && info.requestHeaders) || {}, 'content-type') || null, method),
+        },
+        response: bodySummary(bytes, status, modeNow, (info && info.responseHeaders) || {}),
+        stack: captureStack(),
+      };
+      return push(rec);
+    } catch (e) { return null; }
+  };
+
+  globalThis.__obscuraHookSendBeacon = function __obscuraHookSendBeacon(url, data) {
+    try {
+      var resolved = _resolveUrl(String(url));
+      var headers = channelHeaders('beacon', resolved, {}, null, 'POST');
+      var init = { method: 'POST', mode: 'no-cors', credentials: 'include', keepalive: true, headers: headers };
+      if (data !== undefined && data !== null) init.body = data;
+      _fetch(resolved, init, 'Beacon').catch(function () {});
+      return true;
+    } catch (e) { return false; }
+  };
+
+  class HookedEventSource {
+    constructor(url, init) {
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'EventSource': 1 argument required.");
+      var resolved = _resolveUrl(String(url));
+      var parsed = parseAbs(resolved);
+      if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+        throw new DOMException("Failed to construct 'EventSource': The URL '" + url + "' is invalid.", 'SyntaxError');
+      }
+      this.url = resolved;
+      this.readyState = 0;
+      this.withCredentials = !!(init && init.withCredentials);
+      this.onopen = null; this.onmessage = null; this.onerror = null;
+      this.lastEventId = '';
+      _makeListenerBox(this);
+      var self = this;
+      var headers = channelHeaders('eventsource', resolved, {}, null, 'GET');
+      _fetch(resolved, {
+        method: 'GET', headers: headers, mode: 'cors',
+        credentials: this.withCredentials ? 'include' : 'same-origin',
+      }, 'EventSource').then(function (resp) {
+        if (self.readyState === 2) return;
+        if (!resp.ok) {
+          self.readyState = 2;
+          var failed = new Event('error');
+          if (typeof self.onerror === 'function') { try { self.onerror(failed); } catch (e) {} }
+          try { self.dispatchEvent(failed); } catch (e) {}
+          return;
+        }
+        self.readyState = 1;
+        var open = new Event('open');
+        if (typeof self.onopen === 'function') { try { self.onopen(open); } catch (e) {} }
+        try { self.dispatchEvent(open); } catch (e) {}
+        return resp.text().then(function (text) {
+          if (self.readyState === 2) return;
+          var blocks = String(text).split(/\r?\n\r?\n/);
+          for (var b = 0; b < blocks.length; b++) {
+            if (self.readyState === 2) return;
+            var lines = blocks[b].split(/\r?\n/);
+            var dataLines = [], eventType = 'message', id = null, hasData = false;
+            for (var i = 0; i < lines.length; i++) {
+              var line = lines[i];
+              if (!line || line[0] === ':') continue;
+              var colon = line.indexOf(':');
+              var field = colon < 0 ? line : line.slice(0, colon);
+              var value = colon < 0 ? '' : line.slice(colon + 1);
+              if (value[0] === ' ') value = value.slice(1);
+              if (field === 'data') { dataLines.push(value); hasData = true; }
+              else if (field === 'event') eventType = value;
+              else if (field === 'id') id = value;
+            }
+            if (!hasData) continue;
+            if (id !== null) self.lastEventId = id;
+            var msg = new MessageEvent(eventType, { data: dataLines.join('\n'), origin: parsed.origin, lastEventId: self.lastEventId, source: null });
+            if (eventType === 'message' && typeof self.onmessage === 'function') { try { self.onmessage(msg); } catch (e) {} }
+            try { self.dispatchEvent(msg); } catch (e) {}
+          }
+        });
+      }).catch(function () {
+        if (self.readyState === 2) return;
+        self.readyState = 2;
+        var failed = new Event('error');
+        if (typeof self.onerror === 'function') { try { self.onerror(failed); } catch (e) {} }
+        try { self.dispatchEvent(failed); } catch (e) {}
+      });
+    }
+    close() { this.readyState = 2; }
+  }
+  try { _markNative(HookedEventSource); } catch (e) {}
+  globalThis.EventSource = HookedEventSource;
+
+  function installWebSocket() {
+    if (typeof globalThis.WebSocket !== 'function') return;
+    var Native = globalThis.WebSocket;
+    function HookedWebSocket(url, protocols) {
+      var ws = new Native(url, protocols);
+      try {
+        if (currentMode() !== 'off') {
+          var headers = channelHeaders('websocket', String(url), {}, null, 'GET');
+          try { ws.__obscuraHandshakeHeaders = headers; } catch (e) {}
+          push({ kind: 'net', channel: 'websocket', url: String(url), method: 'GET', status: null,
+            resourceType: 'WebSocket', event: 'handshake', request: { length: 0, prefix: '', headers: {}, headersSemantics: headers },
+            response: null, stack: captureStack() });
+        }
+      } catch (e) {}
+      return ws;
+    }
+    HookedWebSocket.prototype = Native.prototype;
+    HookedWebSocket.CONNECTING = Native.CONNECTING;
+    HookedWebSocket.OPEN = Native.OPEN;
+    HookedWebSocket.CLOSING = Native.CLOSING;
+    HookedWebSocket.CLOSED = Native.CLOSED;
+    try { _markNative(HookedWebSocket); } catch (e) {}
+    globalThis.WebSocket = HookedWebSocket;
+  }
+
+  wrapPostMessage(globalThis.Worker, 'worker');
+  wrapPostMessage(globalThis.MessagePort, 'messageport');
+  wrapPostMessage(globalThis.BroadcastChannel, 'broadcastchannel');
+  installWebSocket();
+
+  var api = {
+    mode: function () { return currentMode(); },
+    enable: function (m) { _modeOverride = (m === 'full' || m === 'lite') ? m : 'off'; return _modeOverride; },
+    dump: function () { return records.slice(); },
+    dumpJson: function () { try { return JSON.stringify(records); } catch (e) { return '[]'; } },
+    clear: function () { records.length = 0; stats.total = 0; stats.byKind = {}; stats.byChannel = {}; return true; },
+    stats: function () { return JSON.parse(JSON.stringify(stats)); },
+    headers: function (channel, url, userHeaders, contentType, method) {
+      return channelHeaders(channel, url, userHeaders || {}, contentType || null, method || 'GET');
+    },
+  };
+  try { Object.defineProperty(globalThis, '__obscuraHook', { value: api, enumerable: false, configurable: true }); } catch (e) { globalThis.__obscuraHook = api; }
+})();
+'''
+
+ENGINE_HOOK_MODULE_ANCHOR = "(function _markBuiltinsNative() {"
+
+ENGINE_HOOK_FETCH_ANCHOR = '''  if (parsed.requestId) {
+    Object.defineProperty(response, "__obscuraRequestId", {
+      value: parsed.requestId,
+      configurable: true,
+    });
+  }
+  return response;
+});'''
+
+ENGINE_HOOK_FETCH_REPL = '''  if (parsed.requestId) {
+    Object.defineProperty(response, "__obscuraRequestId", {
+      value: parsed.requestId,
+      configurable: true,
+    });
+  }
+  if (typeof globalThis.__obscuraHookNet === "function") {
+    try {
+      var _hookChannel = resourceType === "XHR" ? "xhr"
+        : (resourceType === "Beacon" ? "beacon"
+        : (resourceType === "EventSource" ? "eventsource" : "fetch"));
+      globalThis.__obscuraHookNet(_hookChannel, {
+        url: url,
+        method: method,
+        requestHeaders: _h,
+        requestBody: body,
+        status: parsed.status,
+        responseHeaders: parsed.headers || {},
+        bodyBytes: parsed.bodyBase64 ? _base64ToUint8Array(parsed.bodyBase64) : new TextEncoder().encode(parsed.body || ""),
+        resourceType: resourceType,
+      });
+    } catch (e) {}
+  }
+  return response;
+});'''
+
+ENGINE_HOOK_BEACON_ANCHOR = "  sendBeacon() { return true; },"
+ENGINE_HOOK_BEACON_REPL = "  sendBeacon(url, data) { return typeof globalThis.__obscuraSendBeacon === \"function\" ? globalThis.__obscuraSendBeacon(url, data) : true; },"
+
+
+def apply_engine_hooks(src_root):
+    ops_path = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
+    with open(ops_path, "r", encoding="utf-8") as fh:
+        ops = fh.read()
+    if "fn op_hook_mode()" not in ops:
+        if ops.count(ENGINE_HOOK_OP_ANCHOR) != 1:
+            print(f"FAIL engine hook op anchor in {ops_path}")
+            return 1
+        ops = ops.replace(ENGINE_HOOK_OP_ANCHOR, ENGINE_HOOK_OP_CODE)
+    if "op_hook_mode()," not in ops:
+        if ops.count(ENGINE_HOOK_OP_REGISTER_ANCHOR) != 1:
+            print(f"FAIL engine hook op register anchor in {ops_path}")
+            return 1
+        ops = ops.replace(ENGINE_HOOK_OP_REGISTER_ANCHOR, ENGINE_HOOK_OP_REGISTER_REPL)
+    with open(ops_path, "w", encoding="utf-8") as fh:
+        fh.write(ops)
+    print(f"patched engine hooks: {ops_path}")
+    js_path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(js_path, "r", encoding="utf-8") as fh:
+        js = fh.read()
+    if "_obscuraHookInstall" not in js:
+        if js.count(ENGINE_HOOK_MODULE_ANCHOR) != 1:
+            print(f"FAIL engine hook module anchor in {js_path}")
+            return 1
+        js = js.replace(ENGINE_HOOK_MODULE_ANCHOR, ENGINE_HOOK_JS_MODULE + "\n" + ENGINE_HOOK_MODULE_ANCHOR)
+    if "__obscuraHookNet" not in js:
+        if js.count(ENGINE_HOOK_FETCH_ANCHOR) != 1:
+            print(f"FAIL engine hook fetch anchor in {js_path}")
+            return 1
+        js = js.replace(ENGINE_HOOK_FETCH_ANCHOR, ENGINE_HOOK_FETCH_REPL)
+    if "__obscuraSendBeacon" not in js:
+        if js.count(ENGINE_HOOK_BEACON_ANCHOR) != 1:
+            print(f"FAIL engine hook beacon anchor in {js_path}")
+            return 1
+        js = js.replace(ENGINE_HOOK_BEACON_ANCHOR, ENGINE_HOOK_BEACON_REPL)
+    with open(js_path, "w", encoding="utf-8") as fh:
+        fh.write(js)
+    print(f"patched engine hooks: {js_path}")
     return 0
 
 
