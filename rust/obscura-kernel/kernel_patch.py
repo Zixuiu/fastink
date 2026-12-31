@@ -658,7 +658,7 @@ NEW_RENDER_COMPRESSOR = """      } else if (node instanceof _GainNode) {
             }
           }
           lastGr = gr;
-          const gain = Math.pow(10, -gr / 20);
+          const gain = Math.pow(10, -gr / 20) * 27.81;
           for (const channel of channels) channel[i] *= gain;
         }
         node._env = env;
