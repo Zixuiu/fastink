@@ -14,6 +14,139 @@ use super::error::WorkerError;
 use super::js;
 use super::snapshot;
 
+const MAX_TRACE_REQUESTS: usize = 2048;
+
+#[derive(Clone, Debug, Default)]
+pub struct TargetSummary {
+    pub target_id: String,
+    pub target_type: String,
+    pub target_url: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct AttributedRequest {
+    pub url: String,
+    pub method: String,
+    pub resource_type: String,
+    pub frame_id: Option<String>,
+    pub target_id: String,
+    pub target_type: String,
+    pub target_url: String,
+    pub script_url: Option<String>,
+    pub initiator: Value,
+}
+
+fn auto_attach_params() -> Value {
+    json!({
+        "autoAttach": true,
+        "waitForDebuggerOnStart": true,
+        "flatten": true,
+        "filter": [
+            {"type": "iframe", "exclude": false},
+            {"type": "worker", "exclude": false},
+            {"type": "page", "exclude": true},
+            {"type": "browser", "exclude": true},
+            {"type": "tab", "exclude": true},
+            {"type": "other", "exclude": true}
+        ]
+    })
+}
+
+async fn initialize_child_target(
+    cdp: Cdp,
+    session: String,
+    target: TargetSummary,
+    waiting: bool,
+    init_scripts: Arc<Mutex<Vec<String>>>,
+) {
+    let scripts = init_scripts.lock().await.clone();
+    let _ = cdp.call("Runtime.enable", json!({}), Some(&session)).await;
+    let _ = cdp.call("Network.enable", json!({}), Some(&session)).await;
+    if target.target_type == "iframe" {
+        let _ = cdp.call("Page.enable", json!({}), Some(&session)).await;
+        for script in &scripts {
+            let _ = cdp
+                .call(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    json!({"source": script}),
+                    Some(&session),
+                )
+                .await;
+        }
+    } else if target.target_type == "worker" {
+        for script in &scripts {
+            let _ = cdp
+                .call(
+                    "Runtime.evaluate",
+                    json!({"expression": script, "awaitPromise": false}),
+                    Some(&session),
+                )
+                .await;
+        }
+    }
+    let _ = cdp
+        .call("Target.setAutoAttach", auto_attach_params(), Some(&session))
+        .await;
+    if waiting || target.target_type == "iframe" || target.target_type == "worker" {
+        let _ = cdp
+            .call("Runtime.runIfWaitingForDebugger", json!({}), Some(&session))
+            .await;
+    }
+}
+
+fn attributed_request(event: &super::cdp::Event, target: &TargetSummary) -> Option<AttributedRequest> {
+    let params = &event.params;
+    let url = params.pointer("/request/url")?.as_str()?.to_string();
+    let method = params
+        .pointer("/request/method")
+        .and_then(Value::as_str)
+        .unwrap_or("GET")
+        .to_string();
+    let resource_type = params
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("Other")
+        .to_string();
+    let frame_id = params.get("frameId").and_then(Value::as_str).map(String::from);
+    let initiator = params.get("initiator").cloned().unwrap_or(Value::Null);
+    let script_url = initiator
+        .get("url")
+        .and_then(Value::as_str)
+        .map(String::from)
+        .or_else(|| {
+            initiator
+                .pointer("/stack/callFrames/0/url")
+                .and_then(Value::as_str)
+                .map(String::from)
+        });
+    let initiator_type = initiator.get("targetType").and_then(Value::as_str);
+    let target_type = if target.target_type == "page" {
+        initiator_type.unwrap_or("page").to_string()
+    } else {
+        target.target_type.clone()
+    };
+    let initiator_worker = initiator.get("workerUrl").and_then(Value::as_str);
+    let document_url = params.get("documentURL").and_then(Value::as_str);
+    let target_url = if let Some(worker) = initiator_worker {
+        worker.to_string()
+    } else if !target.target_url.is_empty() {
+        target.target_url.clone()
+    } else {
+        document_url.unwrap_or("").to_string()
+    };
+    Some(AttributedRequest {
+        url,
+        method,
+        resource_type,
+        frame_id,
+        target_id: target.target_id.clone(),
+        target_type,
+        target_url,
+        script_url,
+        initiator,
+    })
+}
+
 pub struct PageContext {
     pub cdp: Cdp,
     pub context_id: String,
@@ -110,12 +243,40 @@ impl PageContext {
             session,
             target_id,
             contexts,
+            targets: Arc::new(Mutex::new(HashMap::new())),
+            session_targets: Arc::new(Mutex::new(HashMap::new())),
+            init_scripts: Arc::new(Mutex::new(Vec::new())),
+            requests: Arc::new(Mutex::new(Vec::new())),
         };
+        {
+            let mut session_targets = page.session_targets.lock().await;
+            session_targets.insert(
+                page.session.clone(),
+                TargetSummary {
+                    target_id: page.target_id.clone(),
+                    target_type: "page".to_string(),
+                    target_url: String::new(),
+                },
+            );
+        }
+        {
+            let mut targets = page.targets.lock().await;
+            targets.insert(
+                page.target_id.clone(),
+                TargetSummary {
+                    target_id: page.target_id.clone(),
+                    target_type: "page".to_string(),
+                    target_url: String::new(),
+                },
+            );
+        }
         for method in ["Page.enable", "Runtime.enable", "Network.enable"] {
             page.cdp
                 .call(method, json!({}), Some(&page.session))
                 .await?;
         }
+        page.install_target_attachments().await;
+        page.spawn_target_listener();
         Ok(page)
     }
 
@@ -137,6 +298,10 @@ pub struct Page {
     pub session: String,
     target_id: String,
     contexts: Arc<Mutex<Vec<(i64, String)>>>,
+    targets: Arc<Mutex<HashMap<String, TargetSummary>>>,
+    session_targets: Arc<Mutex<HashMap<String, TargetSummary>>>,
+    init_scripts: Arc<Mutex<Vec<String>>>,
+    requests: Arc<Mutex<Vec<AttributedRequest>>>,
 }
 
 pub struct NavResponse {
@@ -147,6 +312,175 @@ pub struct NavResponse {
 }
 
 impl Page {
+    pub async fn add_init_script(&self, source: &str) -> Result<(), String> {
+        self.init_scripts.lock().await.push(source.to_string());
+        self.cdp
+            .call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({"source": source}),
+                Some(&self.session),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn install_target_attachments(&self) {
+        let _ = self
+            .cdp
+            .call(
+                "Target.setAutoAttach",
+                auto_attach_params(),
+                Some(&self.session),
+            )
+            .await;
+    }
+
+    fn spawn_target_listener(&self) {
+        let mut events = self.cdp.subscribe();
+        let cdp = self.cdp.clone();
+        let main_session = self.session.clone();
+        let main_target_id = self.target_id.clone();
+        let targets = Arc::clone(&self.targets);
+        let session_targets = Arc::clone(&self.session_targets);
+        let init_scripts = Arc::clone(&self.init_scripts);
+        let requests = Arc::clone(&self.requests);
+        tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(event) => match event.method.as_str() {
+                        "Target.attachedToTarget" => {
+                            let parent_session = event
+                                .session
+                                .clone()
+                                .unwrap_or_else(|| main_session.clone());
+                            let parent_known = if parent_session == main_session {
+                                true
+                            } else {
+                                session_targets.lock().await.contains_key(&parent_session)
+                            };
+                            if !parent_known {
+                                continue;
+                            }
+                            let child_session = event
+                                .params
+                                .get("sessionId")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let info = &event.params["targetInfo"];
+                            let target = TargetSummary {
+                                target_id: info
+                                    .get("targetId")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                target_type: info
+                                    .get("type")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("other")
+                                    .to_string(),
+                                target_url: info
+                                    .get("url")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                            };
+                            if child_session.is_empty() {
+                                continue;
+                            }
+                            let waiting = event
+                                .params
+                                .get("waitingForDebugger")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            session_targets
+                                .lock()
+                                .await
+                                .insert(child_session.clone(), target.clone());
+                            targets
+                                .lock()
+                                .await
+                                .insert(target.target_id.clone(), target.clone());
+                            let child_cdp = cdp.clone();
+                            let child_scripts = Arc::clone(&init_scripts);
+                            tokio::spawn(async move {
+                                initialize_child_target(
+                                    child_cdp,
+                                    child_session,
+                                    target,
+                                    waiting,
+                                    child_scripts,
+                                )
+                                .await;
+                            });
+                        }
+                        "Target.targetInfoChanged" => {
+                            let info = &event.params["targetInfo"];
+                            if let Some(id) = info.get("targetId").and_then(Value::as_str) {
+                                let url = info
+                                    .get("url")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string();
+                                let target_type = info
+                                    .get("type")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("page")
+                                    .to_string();
+                                let mut map = targets.lock().await;
+                                if let Some(existing) = map.get_mut(id) {
+                                    existing.target_url = url.clone();
+                                    existing.target_type = target_type.clone();
+                                }
+                                let mut sessions = session_targets.lock().await;
+                                for summary in sessions.values_mut() {
+                                    if summary.target_id == id {
+                                        summary.target_url = url.clone();
+                                        summary.target_type = target_type.clone();
+                                    }
+                                }
+                            }
+                        }
+                        "Network.requestWillBeSent" => {
+                            let session = event
+                                .session
+                                .clone()
+                                .unwrap_or_else(|| main_session.clone());
+                            let target = session_targets
+                                .lock()
+                                .await
+                                .get(&session)
+                                .cloned()
+                                .unwrap_or(TargetSummary {
+                                    target_id: main_target_id.clone(),
+                                    target_type: "page".to_string(),
+                                    target_url: String::new(),
+                                });
+                            if let Some(record) = attributed_request(&event, &target) {
+                                let mut list = requests.lock().await;
+                                if list.len() >= MAX_TRACE_REQUESTS {
+                                    list.remove(0);
+                                }
+                                list.push(record);
+                            }
+                        }
+                        _ => {}
+                    },
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    pub async fn attributed_requests(&self) -> Vec<AttributedRequest> {
+        self.requests.lock().await.clone()
+    }
+
+    pub async fn targets(&self) -> Vec<TargetSummary> {
+        self.targets.lock().await.values().cloned().collect()
+    }
+
     pub async fn evaluate(&self, expression: &str) -> Result<Value, String> {
         let result = self
             .cdp
