@@ -170,3 +170,49 @@ reports `bwrap: Creating new namespace failed: Operation not permitted`, so the
 WebGL row is verified by build/probe on hosts that allow namespaces. Raw
 `toDataURL` unavailable for WebGL-only canvases; WebGL strings come from
 `_getFp`, the same seeded pool the rest of the identity uses.
+
+
+## Font metrics: real glyphs aligned with the Linux/Camoufox font set
+
+`rust/obscura-kernel/font_patch.py` patches `crates/obscura-render/src/inline.rs`
+and `paint.rs` (applied by `build.sh --patch` after `kernel_patch.py`):
+
+- Lazy host font catalog: configured `--font-dir` directories (fastink passes
+  the Camoufox Linux font pack `L/LM/LW/LMW`, fallback `/usr/share/fonts`) are
+  indexed by reading only each sfnt `name`/`OS/2`/`fvar` table. Font bytes are
+  read on first use, shared through an `Arc` cache bounded at 48 MiB, and never
+  keep the full pack resident.
+- Generic families follow Camoufox on Linux: `sans-serif` -> Noto Sans,
+  `serif` / `system-ui` / default -> Noto Serif, `monospace` -> DejaVu Sans
+  Mono; Arial/Times New Roman/Courier New use Liberation, Helvetica uses Nimbus
+  Sans when available. Default font fallback is serif (Gecko behaviour).
+- Per-document preloading reads only the families referenced by the cascade;
+  CJK text triggers a single regular Noto CJK face on demand.
+- `build.sh --patch` applies both patches; `browser_runtime.py` passes the
+  Camoufox font directories (override with `OBSCURA_FONT_DIRS`).
+
+Verified on a temp devbox (release-dist build of d7f03a4 + both patches,
+16px, same probe page; Camoufox Linux pack as reference):
+
+| Font (16px) | Obscura canvas | Camoufox canvas | Delta | Obscura DOM | Camoufox DOM |
+| --- | --- | --- | --- | --- | --- |
+| Noto Sans (sans-serif) | 334.880 | 333.875 | +1.005 (+0.30%) | 335.0 | 334.933 |
+| Noto Serif (serif/system-ui) | 344.144 | 343.100 | +1.044 (+0.30%) | 345.0 | 344.200 |
+| DejaVu Sans | 359.867 | 358.800 | +1.067 (+0.30%) | 360.0 | 359.783 |
+| DejaVu Sans Mono (monospace) | 414.211 | 412.800 | +1.411 (+0.34%) | 415.0 | 414.233 |
+| Liberation Sans (Arial) | 316.602 | 315.700 | +0.902 (+0.29%) | 317.0 | 316.667 |
+| Liberation Serif (Times New Roman) | 292.375 | 291.550 | +0.825 (+0.28%) | 293.0 | 292.400 |
+
+- Wrapping at 220px matched line count and every line width (for example
+  sans-serif 202/210/202, serif 210/211/205, monospace 183/183/202/173,
+  Arial 190/200/183; CJK 3 lines of 208/208/96).
+- Range.getClientRects now returns one rect per visual line; getBoundingClientRect
+  and canvas measureText use the same shaped glyph advances.
+- Memory on the same runner/page (`--stealth`, one run): no system fonts
+  73.2 MiB peak/steady; with lazy Noto/DejaVu fonts 78.0 / 78.0 MiB (+4.8 MiB),
+  still under the 80 MiB steady gate. CreepJS scroll run peaked 190.1 MiB.
+- Regression: CreepJS `headless 0%`, `like headless 6%`, `stealth 0%` (same as
+  baseline); local probe 12/12 groups stable and reload same identity;
+  FingerprintJS confidence 0.6. BrowserLeaks canvas signature changed from
+  `eb43c562...` to `c220ce8e...` (26498 PNG bytes unchanged) because canvas text
+  is now drawn from real glyph outlines instead of the old placeholder boxes.
