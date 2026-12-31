@@ -3924,7 +3924,7 @@ def apply_cdp_attribution(src_root):
             src, js_path, "fetch-attribution-helpers",
             'const _fetch = (async function _fetch(input, init = {}, resourceType = "Fetch") {',
             BOOTSTRAP_ATTRIBUTION_HELPERS +
-            'const _fetch = (async function _fetch(input, init = {}, resourceType = "Fetch", workerHint = '') {')
+            'const _fetch = (async function _fetch(input, init = {}, resourceType = "Fetch", workerHint = \'\') {')
         src = _replace_once(
             src, js_path, "fetch-attribution-call",
             '  let raw;\n  try {\n    raw = await __obscuraCore.ops.op_fetch_url(',
