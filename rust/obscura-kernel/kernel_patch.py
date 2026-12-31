@@ -649,6 +649,763 @@ JS_MARKERS = ("_obscuraIdentityFonts", "_obscuraIdentityLocale", "_obscuraWebGLV
 OPS_MARKERS = ("One identity per browser process (session)",)
 WEBGL_SANDBOX_MARKERS = ("OBSCURA_WEBGL_UNSANDBOXED",)
 
+WEBAPI_SURFACE = r'''/* ==== obscura web API surface: Permissions / caches / Trusted Types / secure context /
+   service workers / media devices / battery / gamepads / WebAuthn / storage / clipboard ==== */
+(function _obscuraWebApiSurface() {
+  var g = globalThis;
+
+  function _wTag(proto, name) {
+    try { Object.defineProperty(proto, Symbol.toStringTag, { value: name, configurable: true }); } catch (e) {}
+  }
+  function _wGetter(proto, name, getter) {
+    _markNativeGetter(getter, name);
+    Object.defineProperty(proto, name, { get: getter, set: undefined, enumerable: true, configurable: true });
+  }
+  function _wAccessor(proto, name, getter, setter) {
+    _markNativeGetter(getter, name);
+    _markNativeSetter(setter, name);
+    Object.defineProperty(proto, name, { get: getter, set: setter, enumerable: true, configurable: true });
+  }
+  function _wMethod(proto, name, fn) {
+    _markNative(fn);
+    Object.defineProperty(proto, name, { value: fn, writable: true, enumerable: true, configurable: true });
+  }
+  function _wStatic(ctor, name, fn) {
+    _markNative(fn);
+    Object.defineProperty(ctor, name, { value: fn, writable: true, enumerable: true, configurable: true });
+  }
+  function _wIllegal(name) {
+    var fn = function () { throw new TypeError("Illegal constructor"); };
+    try { Object.defineProperty(fn, 'name', { value: name, configurable: true }); } catch (e) {}
+    return _markNative(fn);
+  }
+  function _wEventTarget(proto) {
+    if (typeof EventTarget === 'function') Object.setPrototypeOf(proto, EventTarget.prototype);
+  }
+  function _wEventHandler(proto, slots, attr, type) {
+    _wAccessor(proto, attr, function () { return slots.get(this)[attr] || null; }, function (fn) {
+      var slot = slots.get(this);
+      if (!slot) return;
+      if (slot['_listener_' + attr]) this.removeEventListener(type, slot['_listener_' + attr]);
+      slot['_listener_' + attr] = typeof fn === 'function' ? fn : null;
+      slot[attr] = typeof fn === 'function' ? fn : null;
+      if (slot['_listener_' + attr]) this.addEventListener(type, slot['_listener_' + attr]);
+    });
+  }
+
+  /* ---- secure context ---- */
+  function _obscuraIsSecure() {
+    try {
+      var loc = g.location;
+      var proto = String(loc && loc.protocol || '');
+      if (proto === 'https:' || proto === 'wss:' || proto === 'file:') return true;
+      if (proto === 'http:' || proto === 'ws:') {
+        var host = String(loc.hostname || '').toLowerCase();
+        return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1' ||
+          /\.localhost$/.test(host) || /^127\.\d+\.\d+\.\d+$/.test(host);
+      }
+    } catch (e) {}
+    return false;
+  }
+  try {
+    if (!('isSecureContext' in g)) {
+      var _secureGetter = function () { return _obscuraIsSecure(); };
+      _markNativeGetter(_secureGetter, 'isSecureContext');
+      Object.defineProperty(g, 'isSecureContext', { get: _secureGetter, enumerable: true, configurable: true });
+    }
+    var _coiGetter = function () { return false; };
+    _markNativeGetter(_coiGetter, 'crossOriginIsolated');
+    Object.defineProperty(g, 'crossOriginIsolated', { get: _coiGetter, enumerable: true, configurable: true });
+  } catch (e) {}
+
+  /* ---- Permissions API ---- */
+  var _PERMISSION_NAMES = [
+    'geolocation', 'notifications', 'midi', 'camera', 'microphone', 'background-sync',
+    'persistent-storage', 'push', 'screen-wake-lock', 'payment-handler', 'storage-access',
+    'window-management', 'clipboard-read', 'clipboard-write', 'display-capture',
+    'idle-detection', 'local-fonts', 'accelerometer', 'gyroscope', 'magnetometer'
+  ];
+  var _permSlots = new WeakMap();
+  function PermissionStatus() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(PermissionStatus.prototype);
+  _wTag(PermissionStatus.prototype, 'PermissionStatus');
+  _wGetter(PermissionStatus.prototype, 'state', function () { return _permSlots.get(this).state; });
+  _wGetter(PermissionStatus.prototype, 'name', function () { return _permSlots.get(this).name; });
+  _wEventHandler(PermissionStatus.prototype, _permSlots, 'onchange', 'change');
+  _wMethod(PermissionStatus.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(PermissionStatus.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(PermissionStatus.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.PermissionStatus = _markNative(PermissionStatus);
+
+  function _makePermissionStatus(name, state) {
+    var status = Object.create(PermissionStatus.prototype);
+    _permSlots.set(status, { name: name, state: state, onchange: null });
+    return status;
+  }
+  function _permissionStateFor(name) {
+    if (name === 'notifications') {
+      var permission = g.Notification && g.Notification.permission;
+      return permission === 'granted' || permission === 'denied' ? permission : 'prompt';
+    }
+    return 'prompt';
+  }
+  function Permissions() { throw new TypeError("Illegal constructor"); }
+  _wTag(Permissions.prototype, 'Permissions');
+  _wMethod(Permissions.prototype, 'query', function query(descriptor) {
+    if (descriptor === null || typeof descriptor !== 'object') {
+      return Promise.reject(new TypeError("Failed to execute 'query' on 'Permissions': The provided value is not of type 'PermissionDescriptor'."));
+    }
+    var name = descriptor.name;
+    if (typeof name !== 'string') {
+      return Promise.reject(new TypeError("Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': Required member is undefined."));
+    }
+    if (_PERMISSION_NAMES.indexOf(name) < 0) {
+      return Promise.reject(new TypeError("Failed to execute 'query' on 'Permissions': '" + name + "' is not a valid enum value of type PermissionName."));
+    }
+    return Promise.resolve(_makePermissionStatus(name, _permissionStateFor(name)));
+  });
+  g.Permissions = _markNative(Permissions);
+  var _permissionsInstance = Object.create(Permissions.prototype);
+  try { Object.defineProperty(g.navigator, 'permissions', { value: _permissionsInstance, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  /* ---- CacheStorage (caches) ---- */
+  var _cacheStores = null;
+  function _cacheMap() { if (_cacheStores === null) _cacheStores = new Map(); return _cacheStores; }
+  function _cacheKeyString(input, options) {
+    var url = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input));
+    if (options && options.ignoreSearch) { var q = url.indexOf('?'); if (q >= 0) url = url.slice(0, q); }
+    return url;
+  }
+  function Cache() { throw new TypeError("Illegal constructor"); }
+  _wTag(Cache.prototype, 'Cache');
+  var _cacheNames = new WeakMap();
+  _wGetter(Cache.prototype, 'name', function () { return _cacheNames.get(this); });
+  function _cacheBucket(name) {
+    var stores = _cacheMap();
+    var bucket = stores.get(name);
+    if (!bucket) { bucket = new Map(); stores.set(name, bucket); }
+    return bucket;
+  }
+  function _cacheResultFor(bucket, request, options) {
+    if (request === undefined) return Array.from(bucket.values());
+    var wanted = _cacheKeyString(request, options);
+    var exact = bucket.get(wanted);
+    if (exact) return [exact];
+    return [];
+  }
+  _wMethod(Cache.prototype, 'match', function match(request, options) {
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    var entry = _cacheResultFor(bucket, request, options)[0];
+    return Promise.resolve(entry === undefined ? undefined : (typeof entry.clone === 'function' ? entry.clone() : entry));
+  });
+  _wMethod(Cache.prototype, 'matchAll', function matchAll(request, options) {
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    return Promise.resolve(_cacheResultFor(bucket, request, options).map(function (entry) {
+      return typeof entry.clone === 'function' ? entry.clone() : entry;
+    }));
+  });
+  _wMethod(Cache.prototype, 'put', function put(request, response) {
+    if (!response || typeof response !== 'object') {
+      return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'."));
+    }
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    var key = _cacheKeyString(request);
+    var stored = response;
+    try { if (typeof response.clone === 'function') stored = response.clone(); } catch (e) {}
+    bucket.set(key, stored);
+    return Promise.resolve();
+  });
+  _wMethod(Cache.prototype, 'delete', function (request, options) {
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    var key = _cacheKeyString(request, options);
+    return Promise.resolve(bucket.delete(key));
+  });
+  _wMethod(Cache.prototype, 'keys', function (request, options) {
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    var keys = Array.from(bucket.keys());
+    if (request !== undefined) {
+      var wanted = _cacheKeyString(request, options);
+      keys = keys.indexOf(wanted) >= 0 ? [wanted] : [];
+    }
+    var RequestCtor = g.Request;
+    return Promise.resolve(keys.map(function (url) {
+      try { if (typeof RequestCtor === 'function') return new RequestCtor(url); } catch (e) {}
+      return url;
+    }));
+  });
+  _wMethod(Cache.prototype, 'add', function add(request) {
+    return this.addAll([request]);
+  });
+  _wMethod(Cache.prototype, 'addAll', function addAll(requests) {
+    var self = this;
+    var list = Array.from(requests || []);
+    if (typeof g.fetch !== 'function') return Promise.reject(new TypeError("Failed to execute 'addAll' on 'Cache': fetch is unavailable."));
+    return Promise.all(list.map(function (request) {
+      var url = _cacheKeyString(request);
+      return g.fetch(request).then(function (response) {
+        if (!response || (response.status !== undefined && (response.status < 200 || response.status > 299))) {
+          throw new TypeError("Failed to execute 'addAll' on 'Cache': Request failed");
+        }
+        return self.put(url, response);
+      });
+    })).then(function () { return undefined; });
+  });
+  g.Cache = _markNative(Cache);
+  function CacheStorage() { throw new TypeError("Illegal constructor"); }
+  _wTag(CacheStorage.prototype, 'CacheStorage');
+  function _makeCacheHandle(name) {
+    var handle = Object.create(Cache.prototype);
+    _cacheNames.set(handle, name);
+    return handle;
+  }
+  _wMethod(CacheStorage.prototype, 'open', function open(name) {
+    var key = String(name);
+    var stores = _cacheMap();
+    if (!stores.has(key)) stores.set(key, new Map());
+    return Promise.resolve(_makeCacheHandle(key));
+  });
+  _wMethod(CacheStorage.prototype, 'has', function has(name) {
+    return Promise.resolve(_cacheMap().has(String(name)));
+  });
+  _wMethod(CacheStorage.prototype, 'delete', function (name) {
+    return Promise.resolve(_cacheMap().delete(String(name)));
+  });
+  _wMethod(CacheStorage.prototype, 'keys', function keys() {
+    return Promise.resolve(Array.from(_cacheMap().keys()));
+  });
+  _wMethod(CacheStorage.prototype, 'match', function match(request, options) {
+    var stores = _cacheMap();
+    var entries = [];
+    stores.forEach(function (bucket) {
+      _cacheResultFor(bucket, request, options).forEach(function (entry) { entries.push(entry); });
+    });
+    var first = entries[0];
+    return Promise.resolve(first === undefined ? undefined : (typeof first.clone === 'function' ? first.clone() : first));
+  });
+  g.CacheStorage = _markNative(CacheStorage);
+  var _cachesInstance = Object.create(CacheStorage.prototype);
+  try {
+    var _cachesGetter = function () { return _obscuraIsSecure() ? _cachesInstance : undefined; };
+    _markNativeGetter(_cachesGetter, 'caches');
+    Object.defineProperty(g, 'caches', { get: _cachesGetter, enumerable: true, configurable: true });
+  } catch (e) {}
+
+  /* ---- Trusted Types ---- */
+  var _trustedValues = new WeakMap();
+  function _trustedValueProto(name) {
+    var Ctor = _wIllegal(name);
+    _wMethod(Ctor.prototype, 'toString', function toString() { return _trustedValues.get(this) || ''; });
+    _wMethod(Ctor.prototype, 'toJSON', function toJSON() { return _trustedValues.get(this) || ''; });
+    _wGetter(Ctor.prototype, 'length', function () { return (_trustedValues.get(this) || '').length; });
+    _wTag(Ctor.prototype, name);
+    g[name] = Ctor;
+    return Ctor;
+  }
+  var TrustedHTML = _trustedValueProto('TrustedHTML');
+  var TrustedScript = _trustedValueProto('TrustedScript');
+  var TrustedScriptURL = _trustedValueProto('TrustedScriptURL');
+  var TrustedURL = _trustedValueProto('TrustedURL');
+  function _makeTrusted(Ctor, value) {
+    var obj = Object.create(Ctor.prototype);
+    _trustedValues.set(obj, String(value));
+    return obj;
+  }
+  var _trustedPolicySlots = new WeakMap();
+  var _trustedPolicies = null;
+  var _ttDefaultPolicy = null;
+  var _ttEmptyHTML = null;
+  var _ttEmptyScript = null;
+  function _trustedPolicyMap() { if (_trustedPolicies === null) _trustedPolicies = new Map(); return _trustedPolicies; }
+  function _trustedHook(policy, hook, args) {
+    var slot = _trustedPolicySlots.get(policy);
+    var rules = slot && slot.rules;
+    var fn = rules && rules[hook];
+    var value = args.length ? String(args[0]) : '';
+    if (typeof fn === 'function') value = String(fn.apply(rules, args));
+    else if (args.length > 1 && args[1] && typeof args[1] === 'object' && typeof args[1].toString === 'function') value = String(args[0]);
+    return value;
+  }
+  function TrustedTypePolicy() { throw new TypeError("Illegal constructor"); }
+  _wTag(TrustedTypePolicy.prototype, 'TrustedTypePolicy');
+  _wGetter(TrustedTypePolicy.prototype, 'name', function () { return _trustedPolicySlots.get(this).name; });
+  _wMethod(TrustedTypePolicy.prototype, 'createHTML', function createHTML() {
+    if (!arguments.length) throw new TypeError("Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.");
+    return _makeTrusted(TrustedHTML, _trustedHook(this, 'createHTML', arguments));
+  });
+  _wMethod(TrustedTypePolicy.prototype, 'createScript', function createScript() {
+    if (!arguments.length) throw new TypeError("Failed to execute 'createScript' on 'TrustedTypePolicy': 1 argument required, but only 0 present.");
+    return _makeTrusted(TrustedScript, _trustedHook(this, 'createScript', arguments));
+  });
+  _wMethod(TrustedTypePolicy.prototype, 'createScriptURL', function createScriptURL() {
+    if (!arguments.length) throw new TypeError("Failed to execute 'createScriptURL' on 'TrustedTypePolicy': 1 argument required, but only 0 present.");
+    return _makeTrusted(TrustedScriptURL, _trustedHook(this, 'createScriptURL', arguments));
+  });
+  _wMethod(TrustedTypePolicy.prototype, 'createURL', function createURL() {
+    if (!arguments.length) throw new TypeError("Failed to execute 'createURL' on 'TrustedTypePolicy': 1 argument required, but only 0 present.");
+    return _makeTrusted(TrustedURL, _trustedHook(this, 'createURL', arguments));
+  });
+  g.TrustedTypePolicy = _markNative(TrustedTypePolicy);
+  function TrustedTypePolicyFactory() { throw new TypeError("Illegal constructor"); }
+  _wTag(TrustedTypePolicyFactory.prototype, 'TrustedTypePolicyFactory');
+  _wMethod(TrustedTypePolicyFactory.prototype, 'createPolicy', function createPolicy(name, rules) {
+    var policyName = String(name);
+    if (!policyName) throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy name cannot be empty.");
+    var map = _trustedPolicyMap();
+    if (map.has(policyName)) throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name '" + policyName + "' already exists.");
+    if (rules !== undefined && (rules === null || typeof rules !== 'object')) {
+      throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.");
+    }
+    var policy = Object.create(TrustedTypePolicy.prototype);
+    _trustedPolicySlots.set(policy, { name: policyName, rules: rules || {} });
+    map.set(policyName, policy);
+    if (rules && rules.default && typeof rules.default === 'object' && _ttDefaultPolicy === null) _ttDefaultPolicy = policy;
+    return policy;
+  });
+  _wGetter(TrustedTypePolicyFactory.prototype, 'defaultPolicy', function () { return _ttDefaultPolicy; });
+  _wGetter(TrustedTypePolicyFactory.prototype, 'emptyHTML', function () {
+    if (_ttEmptyHTML === null) _ttEmptyHTML = _makeTrusted(TrustedHTML, '');
+    return _ttEmptyHTML;
+  });
+  _wGetter(TrustedTypePolicyFactory.prototype, 'emptyScript', function () {
+    if (_ttEmptyScript === null) _ttEmptyScript = _makeTrusted(TrustedScript, '');
+    return _ttEmptyScript;
+  });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'isHTML', function isHTML(value) { return !!value && Object.getPrototypeOf(value) === TrustedHTML.prototype; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'isScript', function isScript(value) { return !!value && Object.getPrototypeOf(value) === TrustedScript.prototype; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'isScriptURL', function isScriptURL(value) { return !!value && Object.getPrototypeOf(value) === TrustedScriptURL.prototype; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'isURL', function isURL(value) { return !!value && Object.getPrototypeOf(value) === TrustedURL.prototype; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'getPropertyType', function getPropertyType() { return null; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'getAttributeType', function getAttributeType() { return null; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'getPolicyNames', function getPolicyNames() { return Array.from(_trustedPolicyMap().keys()); });
+  g.TrustedTypePolicyFactory = _markNative(TrustedTypePolicyFactory);
+  var _trustedTypesInstance = Object.create(TrustedTypePolicyFactory.prototype);
+  try {
+    var _trustedTypesGetter = function () { return _obscuraIsSecure() ? _trustedTypesInstance : undefined; };
+    _markNativeGetter(_trustedTypesGetter, 'trustedTypes');
+    Object.defineProperty(g, 'trustedTypes', { get: _trustedTypesGetter, enumerable: true, configurable: true });
+  } catch (e) {}
+
+  /* ---- Service workers ---- */
+  var _swSlots = new WeakMap();
+  function ServiceWorker() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(ServiceWorker.prototype);
+  _wTag(ServiceWorker.prototype, 'ServiceWorker');
+  _wGetter(ServiceWorker.prototype, 'scriptURL', function () { return _swSlots.get(this).scriptURL || ''; });
+  _wGetter(ServiceWorker.prototype, 'state', function () { return _swSlots.get(this).state || 'activated'; });
+  _wEventHandler(ServiceWorker.prototype, _swSlots, 'onstatechange', 'statechange');
+  _wMethod(ServiceWorker.prototype, 'postMessage', function postMessage() {});
+  _wMethod(ServiceWorker.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(ServiceWorker.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(ServiceWorker.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.ServiceWorker = _markNative(ServiceWorker);
+
+  function PushManager() { throw new TypeError("Illegal constructor"); }
+  _wTag(PushManager.prototype, 'PushManager');
+  _wMethod(PushManager.prototype, 'getSubscription', function getSubscription() { return Promise.resolve(null); });
+  _wMethod(PushManager.prototype, 'permissionState', function permissionState() { return Promise.resolve('prompt'); });
+  _wMethod(PushManager.prototype, 'subscribe', function subscribe() { return Promise.reject(new DOMException('Registration failed - push service error', 'AbortError')); });
+  g.PushManager = _markNative(PushManager);
+  var _pushManagerInstance = Object.create(PushManager.prototype);
+
+  function ServiceWorkerRegistration() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(ServiceWorkerRegistration.prototype);
+  _wTag(ServiceWorkerRegistration.prototype, 'ServiceWorkerRegistration');
+  _wGetter(ServiceWorkerRegistration.prototype, 'installing', function () { return null; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'waiting', function () { return null; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'active', function () { return null; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'scope', function () { return (g.location && g.location.origin ? g.location.origin : '') + '/'; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'updateViaCache', function () { return 'imports'; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'navigationPreload', function () { return null; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'pushManager', function () { return _pushManagerInstance; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'onupdatefound', function () { return null; });
+  _wMethod(ServiceWorkerRegistration.prototype, 'update', function update() { return Promise.resolve(this); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'unregister', function unregister() { return Promise.resolve(true); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'showNotification', function showNotification() { return Promise.reject(new TypeError('No notification permission has been granted for this origin.')); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'getNotifications', function getNotifications() { return Promise.resolve([]); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.ServiceWorkerRegistration = _markNative(ServiceWorkerRegistration);
+
+  function ServiceWorkerContainer() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(ServiceWorkerContainer.prototype);
+  _wTag(ServiceWorkerContainer.prototype, 'ServiceWorkerContainer');
+  var _swReadyPromise = null;
+  _wGetter(ServiceWorkerContainer.prototype, 'ready', function () {
+    if (_swReadyPromise === null) _swReadyPromise = new Promise(function () {});
+    return _swReadyPromise;
+  });
+  _wGetter(ServiceWorkerContainer.prototype, 'controller', function () { return null; });
+  _wAccessor(ServiceWorkerContainer.prototype, 'oncontrollerchange',
+    function () { return this._oncontrollerchange || null; },
+    function (fn) { this._oncontrollerchange = typeof fn === 'function' ? fn : null; });
+  _wAccessor(ServiceWorkerContainer.prototype, 'onmessage',
+    function () { return this._onmessage || null; },
+    function (fn) { this._onmessage = typeof fn === 'function' ? fn : null; });
+  _wAccessor(ServiceWorkerContainer.prototype, 'onmessageerror',
+    function () { return this._onmessageerror || null; },
+    function (fn) { this._onmessageerror = typeof fn === 'function' ? fn : null; });
+  _wMethod(ServiceWorkerContainer.prototype, 'register', function register(scriptURL, options) {
+    try { new URL(String(scriptURL), g.location && g.location.href ? g.location.href : undefined); }
+    catch (e) { return Promise.reject(new TypeError("Failed to execute 'register' on 'ServiceWorkerContainer': The provided value cannot be parsed as a URL.")); }
+    if (!_obscuraIsSecure()) return Promise.reject(new DOMException('The operation is insecure.', 'SecurityError'));
+    return Promise.reject(new DOMException('Failed to register a ServiceWorker: ServiceWorker script evaluation failed', 'AbortError'));
+  });
+  _wMethod(ServiceWorkerContainer.prototype, 'getRegistration', function getRegistration() { return Promise.resolve(undefined); });
+  _wMethod(ServiceWorkerContainer.prototype, 'getRegistrations', function getRegistrations() { return Promise.resolve([]); });
+  _wMethod(ServiceWorkerContainer.prototype, 'startMessages', function startMessages() {});
+  _wMethod(ServiceWorkerContainer.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(ServiceWorkerContainer.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(ServiceWorkerContainer.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.ServiceWorkerContainer = _markNative(ServiceWorkerContainer);
+  var _serviceWorkerContainer = Object.create(ServiceWorkerContainer.prototype);
+  try { Object.defineProperty(g.navigator, 'serviceWorker', { value: _serviceWorkerContainer, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  /* ---- MediaDevices & media interfaces ---- */
+  var _mediaDeviceSlots = new WeakMap();
+  function MediaDeviceInfo() { throw new TypeError("Illegal constructor"); }
+  _wTag(MediaDeviceInfo.prototype, 'MediaDeviceInfo');
+  ['deviceId', 'kind', 'label', 'groupId'].forEach(function (key) {
+    _wGetter(MediaDeviceInfo.prototype, key, function () { return _mediaDeviceSlots.get(this)[key]; });
+  });
+  _wMethod(MediaDeviceInfo.prototype, 'toJSON', function toJSON() {
+    var s = _mediaDeviceSlots.get(this);
+    return { deviceId: s.deviceId, kind: s.kind, label: s.label, groupId: s.groupId };
+  });
+  g.MediaDeviceInfo = _markNative(MediaDeviceInfo);
+  function InputDeviceInfo() { throw new TypeError("Illegal constructor"); }
+  Object.setPrototypeOf(InputDeviceInfo.prototype, MediaDeviceInfo.prototype);
+  _wTag(InputDeviceInfo.prototype, 'InputDeviceInfo');
+  _wMethod(InputDeviceInfo.prototype, 'getCapabilities', function getCapabilities() { return { deviceId: _mediaDeviceSlots.get(this).deviceId }; });
+  g.InputDeviceInfo = _markNative(InputDeviceInfo);
+  function _makeMediaDevice(info) {
+    var proto = (info.kind === 'audioinput' || info.kind === 'videoinput') ? InputDeviceInfo.prototype : MediaDeviceInfo.prototype;
+    var obj = Object.create(proto);
+    _mediaDeviceSlots.set(obj, info);
+    return obj;
+  }
+  var _mediaDevicesSlots = new WeakMap();
+  function MediaDevices() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(MediaDevices.prototype);
+  _wTag(MediaDevices.prototype, 'MediaDevices');
+  _wMethod(MediaDevices.prototype, 'enumerateDevices', function enumerateDevices() {
+    return Promise.resolve([
+      { deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' },
+      { deviceId: 'comms', kind: 'audioinput', label: '', groupId: 'comms' },
+      { deviceId: 'default', kind: 'audiooutput', label: '', groupId: 'default' },
+      { deviceId: '', kind: 'videoinput', label: '', groupId: '' }
+    ].map(_makeMediaDevice));
+  });
+  _wMethod(MediaDevices.prototype, 'getUserMedia', function getUserMedia() {
+    return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  });
+  _wMethod(MediaDevices.prototype, 'getDisplayMedia', function getDisplayMedia() {
+    return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  });
+  _wEventHandler(MediaDevices.prototype, _mediaDevicesSlots, 'ondevicechange', 'devicechange');
+  _wMethod(MediaDevices.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(MediaDevices.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(MediaDevices.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.MediaDevices = _markNative(MediaDevices);
+  var _mediaDevicesInstance = Object.create(MediaDevices.prototype);
+  _mediaDevicesSlots.set(_mediaDevicesInstance, { ondevicechange: null });
+  try { Object.defineProperty(g.navigator, 'mediaDevices', { value: _mediaDevicesInstance, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+  (function () {
+    var trackSlots = new WeakMap();
+    function MediaStreamTrack() { throw new TypeError("Illegal constructor"); }
+    _wEventTarget(MediaStreamTrack.prototype);
+    _wTag(MediaStreamTrack.prototype, 'MediaStreamTrack');
+    _wGetter(MediaStreamTrack.prototype, 'kind', function () { return trackSlots.get(this) ? trackSlots.get(this).kind : 'audio'; });
+    _wGetter(MediaStreamTrack.prototype, 'id', function () { return trackSlots.get(this) ? trackSlots.get(this).id : ''; });
+    _wGetter(MediaStreamTrack.prototype, 'label', function () { return trackSlots.get(this) ? trackSlots.get(this).label : ''; });
+    _wGetter(MediaStreamTrack.prototype, 'enabled', function () { return trackSlots.get(this) ? trackSlots.get(this).enabled : true; });
+    _wGetter(MediaStreamTrack.prototype, 'muted', function () { return false; });
+    _wGetter(MediaStreamTrack.prototype, 'readyState', function () { return trackSlots.get(this) ? trackSlots.get(this).readyState : 'live'; });
+    _wMethod(MediaStreamTrack.prototype, 'stop', function stop() { if (trackSlots.get(this)) trackSlots.get(this).readyState = 'ended'; });
+    _wMethod(MediaStreamTrack.prototype, 'clone', function clone() { return _makeTrack('audio', '', ''); });
+    _wMethod(MediaStreamTrack.prototype, 'getCapabilities', function getCapabilities() { return {}; });
+    _wMethod(MediaStreamTrack.prototype, 'getSettings', function getSettings() { return {}; });
+    _wMethod(MediaStreamTrack.prototype, 'getConstraints', function getConstraints() { return {}; });
+    _wMethod(MediaStreamTrack.prototype, 'applyConstraints', function applyConstraints() { return Promise.resolve(); });
+    _wMethod(MediaStreamTrack.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+    _wMethod(MediaStreamTrack.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+    _wMethod(MediaStreamTrack.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+    function _makeTrack(kind, id, label) {
+      var track = Object.create(MediaStreamTrack.prototype);
+      trackSlots.set(track, { kind: kind || 'audio', id: id || '', label: label || '', enabled: true, readyState: 'live' });
+      return track;
+    }
+    g.MediaStreamTrack = _markNative(MediaStreamTrack);
+
+    function MediaStream() { throw new TypeError("Illegal constructor"); }
+    _wEventTarget(MediaStream.prototype);
+    _wTag(MediaStream.prototype, 'MediaStream');
+    var streamSlots = new WeakMap();
+    _wGetter(MediaStream.prototype, 'id', function () { return streamSlots.get(this) ? streamSlots.get(this).id : ''; });
+    _wGetter(MediaStream.prototype, 'active', function () { return true; });
+    _wMethod(MediaStream.prototype, 'getTracks', function getTracks() { return []; });
+    _wMethod(MediaStream.prototype, 'getAudioTracks', function getAudioTracks() { return []; });
+    _wMethod(MediaStream.prototype, 'getVideoTracks', function getVideoTracks() { return []; });
+    _wMethod(MediaStream.prototype, 'getTrackById', function getTrackById() { return null; });
+    _wMethod(MediaStream.prototype, 'addTrack', function addTrack() {});
+    _wMethod(MediaStream.prototype, 'removeTrack', function removeTrack() {});
+    _wMethod(MediaStream.prototype, 'clone', function clone() { return _makeStream(); });
+    _wMethod(MediaStream.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+    _wMethod(MediaStream.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+    _wMethod(MediaStream.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+    function _makeStream() {
+      var stream = Object.create(MediaStream.prototype);
+      streamSlots.set(stream, { id: 'm' + Math.floor(_fpRand(900) * 1e9).toString(36) });
+      return stream;
+    }
+    g.MediaStream = _markNative(MediaStream);
+    function MediaStreamTrackEvent() { throw new TypeError("Illegal constructor"); }
+    _wTag(MediaStreamTrackEvent.prototype, 'MediaStreamTrackEvent');
+    g.MediaStreamTrackEvent = _markNative(MediaStreamTrackEvent);
+  })();
+
+  /* ---- Notification (replaces the minimal stub) ---- */
+  var _notifSlots = new WeakMap();
+  function Notification(title, options) {
+    if (!new.target) throw new TypeError("Failed to construct 'Notification': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    var opts = options && typeof options === 'object' ? options : {};
+    _notifSlots.set(this, {
+      title: String(title),
+      body: opts.body == null ? '' : String(opts.body),
+      icon: opts.icon == null ? '' : String(opts.icon),
+      badge: opts.badge == null ? '' : String(opts.badge),
+      tag: opts.tag == null ? '' : String(opts.tag),
+      data: opts.data === undefined ? null : opts.data,
+      silent: !!opts.silent,
+      requireInteraction: !!opts.requireInteraction,
+      dir: opts.dir || 'auto',
+      lang: opts.lang == null ? '' : String(opts.lang),
+      timestamp: opts.timestamp === undefined ? Date.now() : +opts.timestamp,
+      actions: Array.isArray(opts.actions) ? opts.actions.slice() : [],
+      onclick: null, onclose: null, onerror: null, onshow: null
+    });
+  }
+  Object.setPrototypeOf(Notification.prototype, EventTarget.prototype);
+  _wTag(Notification.prototype, 'Notification');
+  ['title', 'body', 'icon', 'badge', 'tag', 'data', 'silent', 'requireInteraction', 'dir', 'lang', 'timestamp', 'actions'].forEach(function (key) {
+    _wGetter(Notification.prototype, key, function () { var s = _notifSlots.get(this); return s ? s[key] : undefined; });
+  });
+  ['onclick', 'onclose', 'onerror', 'onshow'].forEach(function (attr) {
+    _wAccessor(Notification.prototype, attr,
+      function () { var s = _notifSlots.get(this); return s ? s[attr] : null; },
+      function (fn) { var s = _notifSlots.get(this); if (s) s[attr] = typeof fn === 'function' ? fn : null; });
+  });
+  _wMethod(Notification.prototype, 'close', function close() {});
+  _wMethod(Notification.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(Notification.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(Notification.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  Object.defineProperty(Notification, 'permission', { value: 'default', writable: true, enumerable: true, configurable: true });
+  Object.defineProperty(Notification, 'maxActions', { value: 2, writable: false, enumerable: true, configurable: true });
+  _wStatic(Notification, 'requestPermission', function requestPermission(callback) {
+    var state = Notification.permission === 'granted' ? 'granted' : (Notification.permission === 'denied' ? 'denied' : 'default');
+    var promise = Promise.resolve(state);
+    if (typeof callback === 'function') promise.then(function (value) { callback(value); });
+    return promise;
+  });
+  g.Notification = _markNative(Notification);
+
+  /* ---- Battery ---- */
+  var _batterySlots = new WeakMap();
+  function BatteryManager() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(BatteryManager.prototype);
+  _wTag(BatteryManager.prototype, 'BatteryManager');
+  ['charging', 'chargingTime', 'dischargingTime', 'level'].forEach(function (key) {
+    _wGetter(BatteryManager.prototype, key, function () { return _batterySlots.get(this)[key]; });
+  });
+  ['onchargingchange', 'onchargingtimechange', 'ondischargingtimechange', 'onlevelchange'].forEach(function (attr) {
+    _wAccessor(BatteryManager.prototype, attr,
+      function () { var s = _batterySlots.get(this); return s ? s[attr] : null; },
+      function (fn) { var s = _batterySlots.get(this); if (s) s[attr] = typeof fn === 'function' ? fn : null; });
+  });
+  _wMethod(BatteryManager.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(BatteryManager.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(BatteryManager.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.BatteryManager = _markNative(BatteryManager);
+  var _batteryInstance = null;
+  function _makeBattery() {
+    var charging = _fp('batteryCharging');
+    var battery = Object.create(BatteryManager.prototype);
+    _batterySlots.set(battery, {
+      charging: charging,
+      chargingTime: charging ? 0 : Infinity,
+      dischargingTime: charging ? Infinity : Math.floor(3600 + _fpRand(250) * 7200),
+      level: _fp('batteryLevel'),
+      onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, onlevelchange: null
+    });
+    return battery;
+  }
+  try { Object.defineProperty(g.navigator, 'getBattery', { value: _markNative(function getBattery() { if (_batteryInstance === null) _batteryInstance = _makeBattery(); return Promise.resolve(_batteryInstance); }), writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  /* ---- Gamepads ---- */
+  function Gamepad() { throw new TypeError("Illegal constructor"); }
+  _wTag(Gamepad.prototype, 'Gamepad');
+  _wGetter(Gamepad.prototype, 'id', function () { return ''; });
+  _wGetter(Gamepad.prototype, 'index', function () { return -1; });
+  _wGetter(Gamepad.prototype, 'connected', function () { return false; });
+  _wGetter(Gamepad.prototype, 'timestamp', function () { return 0; });
+  _wGetter(Gamepad.prototype, 'mapping', function () { return 'xr-standard'; });
+  _wGetter(Gamepad.prototype, 'axes', function () { return []; });
+  _wGetter(Gamepad.prototype, 'buttons', function () { return []; });
+  _wGetter(Gamepad.prototype, 'vibrationActuator', function () { return null; });
+  _wGetter(Gamepad.prototype, 'hapticActuators', function () { return []; });
+  g.Gamepad = _markNative(Gamepad);
+  function GamepadButton() { throw new TypeError("Illegal constructor"); }
+  _wTag(GamepadButton.prototype, 'GamepadButton');
+  _wGetter(GamepadButton.prototype, 'pressed', function () { return false; });
+  _wGetter(GamepadButton.prototype, 'touched', function () { return false; });
+  _wGetter(GamepadButton.prototype, 'value', function () { return 0; });
+  g.GamepadButton = _markNative(GamepadButton);
+  function GamepadEvent() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(GamepadEvent.prototype);
+  _wTag(GamepadEvent.prototype, 'GamepadEvent');
+  _wGetter(GamepadEvent.prototype, 'gamepad', function () { return null; });
+  g.GamepadEvent = _markNative(GamepadEvent);
+  function GamepadHapticActuator() { throw new TypeError("Illegal constructor"); }
+  _wTag(GamepadHapticActuator.prototype, 'GamepadHapticActuator');
+  _wGetter(GamepadHapticActuator.prototype, 'type', function () { return 'dual-rumble'; });
+  _wMethod(GamepadHapticActuator.prototype, 'playEffect', function playEffect() { return Promise.resolve('complete'); });
+  _wMethod(GamepadHapticActuator.prototype, 'reset', function reset() { return Promise.resolve('complete'); });
+  g.GamepadHapticActuator = _markNative(GamepadHapticActuator);
+  try { Object.defineProperty(g.navigator, 'getGamepads', { value: _markNative(function getGamepads() { return [null, null, null, null]; }), writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  /* ---- WebAuthn / Credentials ---- */
+  function Credential() { throw new TypeError("Illegal constructor"); }
+  _wTag(Credential.prototype, 'Credential');
+  _wGetter(Credential.prototype, 'id', function () { return ''; });
+  _wGetter(Credential.prototype, 'type', function () { return ''; });
+  _wGetter(Credential.prototype, 'authenticatorAttachment', function () { return null; });
+  g.Credential = _markNative(Credential);
+  function CredentialsContainer() { throw new TypeError("Illegal constructor"); }
+  _wTag(CredentialsContainer.prototype, 'CredentialsContainer');
+  _wMethod(CredentialsContainer.prototype, 'get', function get() { return Promise.reject(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError')); });
+  _wMethod(CredentialsContainer.prototype, 'create', function create() { return Promise.reject(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError')); });
+  _wMethod(CredentialsContainer.prototype, 'store', function store() { return Promise.resolve(); });
+  _wMethod(CredentialsContainer.prototype, 'preventSilentAccess', function preventSilentAccess() { return Promise.resolve(); });
+  g.CredentialsContainer = _markNative(CredentialsContainer);
+  var _credentialsContainer = Object.create(CredentialsContainer.prototype);
+  try { Object.defineProperty(g.navigator, 'credentials', { value: _credentialsContainer, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+  function AuthenticatorResponse() { throw new TypeError("Illegal constructor"); }
+  _wTag(AuthenticatorResponse.prototype, 'AuthenticatorResponse');
+  _wGetter(AuthenticatorResponse.prototype, 'clientDataJSON', function () { return new ArrayBuffer(0); });
+  g.AuthenticatorResponse = _markNative(AuthenticatorResponse);
+  function AuthenticatorAssertionResponse() { throw new TypeError("Illegal constructor"); }
+  Object.setPrototypeOf(AuthenticatorAssertionResponse.prototype, AuthenticatorResponse.prototype);
+  _wTag(AuthenticatorAssertionResponse.prototype, 'AuthenticatorAssertionResponse');
+  _wGetter(AuthenticatorAssertionResponse.prototype, 'authenticatorData', function () { return new ArrayBuffer(0); });
+  _wGetter(AuthenticatorAssertionResponse.prototype, 'signature', function () { return new ArrayBuffer(0); });
+  _wGetter(AuthenticatorAssertionResponse.prototype, 'userHandle', function () { return null; });
+  g.AuthenticatorAssertionResponse = _markNative(AuthenticatorAssertionResponse);
+  function AuthenticatorAttestationResponse() { throw new TypeError("Illegal constructor"); }
+  Object.setPrototypeOf(AuthenticatorAttestationResponse.prototype, AuthenticatorResponse.prototype);
+  _wTag(AuthenticatorAttestationResponse.prototype, 'AuthenticatorAttestationResponse');
+  _wGetter(AuthenticatorAttestationResponse.prototype, 'attestationObject', function () { return new ArrayBuffer(0); });
+  _wMethod(AuthenticatorAttestationResponse.prototype, 'getTransports', function getTransports() { return []; });
+  _wMethod(AuthenticatorAttestationResponse.prototype, 'getAuthenticatorData', function getAuthenticatorData() { return new ArrayBuffer(0); });
+  _wMethod(AuthenticatorAttestationResponse.prototype, 'getPublicKey', function getPublicKey() { return null; });
+  _wMethod(AuthenticatorAttestationResponse.prototype, 'getPublicKeyAlgorithm', function getPublicKeyAlgorithm() { return -7; });
+  g.AuthenticatorAttestationResponse = _markNative(AuthenticatorAttestationResponse);
+  function PublicKeyCredential() { throw new TypeError("Illegal constructor"); }
+  Object.setPrototypeOf(PublicKeyCredential.prototype, Credential.prototype);
+  _wTag(PublicKeyCredential.prototype, 'PublicKeyCredential');
+  _wGetter(PublicKeyCredential.prototype, 'response', function () { return null; });
+  _wMethod(PublicKeyCredential.prototype, 'getClientExtensionResults', function getClientExtensionResults() { return {}; });
+  _wMethod(PublicKeyCredential.prototype, 'toJSON', function toJSON() { return {}; });
+  _wStatic(PublicKeyCredential, 'isUserVerifyingPlatformAuthenticatorAvailable', function isUserVerifyingPlatformAuthenticatorAvailable() { return Promise.resolve(false); });
+  _wStatic(PublicKeyCredential, 'isConditionalMediationAvailable', function isConditionalMediationAvailable() { return Promise.resolve(false); });
+  _wStatic(PublicKeyCredential, 'getClientCapabilities', function getClientCapabilities() { return Promise.resolve({ conditionalCreate: false, conditionalGet: true, hybridTransport: true }); });
+  g.PublicKeyCredential = _markNative(PublicKeyCredential);
+
+  /* ---- StorageManager / Clipboard / SpeechSynthesis ---- */
+  function StorageManager() { throw new TypeError("Illegal constructor"); }
+  _wTag(StorageManager.prototype, 'StorageManager');
+  _wMethod(StorageManager.prototype, 'estimate', function estimate() {
+    return Promise.resolve({ quota: 5000000000, usage: Math.floor(_fpRand(640) * 100000000) });
+  });
+  _wMethod(StorageManager.prototype, 'persist', function persist() { return Promise.resolve(false); });
+  _wMethod(StorageManager.prototype, 'persisted', function persisted() { return Promise.resolve(false); });
+  g.StorageManager = _markNative(StorageManager);
+  var _storageManagerInstance = Object.create(StorageManager.prototype);
+  try { Object.defineProperty(g.navigator, 'storage', { value: _storageManagerInstance, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  function ClipboardItem() {
+    if (!new.target) throw new TypeError("Failed to construct 'ClipboardItem': Please use the 'new' operator.");
+    var items = arguments[0];
+    this._items = items && typeof items === 'object' ? items : {};
+    this._presentationStyle = arguments[1] || 'unspecified';
+  }
+  Object.defineProperty(ClipboardItem.prototype, 'types', { get: _markNativeGetter(function () { return Object.keys(this._items || {}); }, 'types'), enumerable: true, configurable: true });
+  _wMethod(ClipboardItem.prototype, 'getType', function getType(type) {
+    var entry = (this._items || {})[String(type)];
+    return Promise.resolve(entry);
+  });
+  _wStatic(ClipboardItem, 'supports', function supports() { return true; });
+  g.ClipboardItem = _markNative(ClipboardItem);
+  function Clipboard() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(Clipboard.prototype);
+  _wTag(Clipboard.prototype, 'Clipboard');
+  _wMethod(Clipboard.prototype, 'writeText', function writeText() { return Promise.resolve(); });
+  _wMethod(Clipboard.prototype, 'readText', function readText() { return Promise.resolve(''); });
+  _wMethod(Clipboard.prototype, 'write', function write() { return Promise.resolve(); });
+  _wMethod(Clipboard.prototype, 'read', function read() { return Promise.resolve([]); });
+  _wMethod(Clipboard.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(Clipboard.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(Clipboard.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.Clipboard = _markNative(Clipboard);
+  var _clipboardInstance = Object.create(Clipboard.prototype);
+  try { Object.defineProperty(g.navigator, 'clipboard', { value: _clipboardInstance, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  var _speechSlots = new WeakMap();
+  function SpeechSynthesis() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(SpeechSynthesis.prototype);
+  _wTag(SpeechSynthesis.prototype, 'SpeechSynthesis');
+  _wGetter(SpeechSynthesis.prototype, 'speaking', function () { return false; });
+  _wGetter(SpeechSynthesis.prototype, 'pending', function () { return false; });
+  _wGetter(SpeechSynthesis.prototype, 'paused', function () { return false; });
+  _wAccessor(SpeechSynthesis.prototype, 'onvoiceschanged',
+    function () { var s = _speechSlots.get(this); return s ? s.onvoiceschanged : null; },
+    function (fn) { var s = _speechSlots.get(this); if (s) s.onvoiceschanged = typeof fn === 'function' ? fn : null; });
+  _wMethod(SpeechSynthesis.prototype, 'getVoices', function getVoices() {
+    var list = g.__obscura_stealth && typeof _obscuraVoices === 'function'
+      ? _obscuraVoices()
+      : [{ name: 'Google US English', lang: 'en-US', default: true, localService: true, voiceURI: 'Google US English' }];
+    return list.map(function (v) {
+      var voice = Object.create(SpeechSynthesisVoice.prototype);
+      Object.defineProperty(voice, 'name', { value: v.name, enumerable: true });
+      Object.defineProperty(voice, 'lang', { value: v.lang, enumerable: true });
+      Object.defineProperty(voice, 'default', { value: !!v.default, enumerable: true });
+      Object.defineProperty(voice, 'localService', { value: !!v.localService, enumerable: true });
+      Object.defineProperty(voice, 'voiceURI', { value: v.voiceURI, enumerable: true });
+      return voice;
+    });
+  });
+  _wMethod(SpeechSynthesis.prototype, 'speak', function speak() {});
+  _wMethod(SpeechSynthesis.prototype, 'cancel', function cancel() {});
+  _wMethod(SpeechSynthesis.prototype, 'pause', function pause() {});
+  _wMethod(SpeechSynthesis.prototype, 'resume', function resume() {});
+  _wMethod(SpeechSynthesis.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(SpeechSynthesis.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(SpeechSynthesis.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  function SpeechSynthesisVoice() { throw new TypeError("Illegal constructor"); }
+  _wTag(SpeechSynthesisVoice.prototype, 'SpeechSynthesisVoice');
+  g.SpeechSynthesis = _markNative(SpeechSynthesis);
+  g.SpeechSynthesisVoice = _markNative(SpeechSynthesisVoice);
+  var _speechInstance = Object.create(SpeechSynthesis.prototype);
+  _speechSlots.set(_speechInstance, { onvoiceschanged: null });
+  g.speechSynthesis = _speechInstance;
+})();
+
+'''
+
+WEBAPI_MARKERS = ("_obscuraWebApiSurface",)
+WEBAPI_PATCHES = [
+    ("web api surface", "(function _markBuiltinsNative() {", WEBAPI_SURFACE + "(function _markBuiltinsNative() {"),
+]
+
 SOURCE_PATCHES = [
     ("crates/obscura-js/js/bootstrap.js", JS_MARKERS, PATCHES),
     ("crates/obscura-js/js/bootstrap.js", ("globalThis.__obscura_fingerprint_seed",), SEED_PATCHES),
@@ -658,6 +1415,7 @@ SOURCE_PATCHES = [
     ("crates/obscura-browser/src/context.rs", ("fresh_fingerprint_seed",), CONTEXT_PATCHES),
     ("crates/obscura-browser/src/page.rs", ("fingerprint_seed: Some(self.context.fingerprint_seed)",), PAGE_PATCHES),
     ("crates/obscura-js/src/runtime.rs", ("__obscura_fingerprint_seed",), RUNTIME_PATCHES),
+    ("crates/obscura-js/js/bootstrap.js", WEBAPI_MARKERS, WEBAPI_PATCHES),
 ]
 
 

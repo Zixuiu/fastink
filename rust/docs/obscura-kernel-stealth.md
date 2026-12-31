@@ -78,13 +78,64 @@ override from leaking across realms and into stack traces:
   `at Function.[Symbol.hasInstance]` instead of `at toString.[Symbol.hasInstance]`
   (CreepJS's `failed at instanceof check error`).
 
+## Web API surface patch
+
+In addition to the fingerprint surfaces above, `kernel_patch.py` appends an
+`_obscuraWebApiSurface` block to `bootstrap.js` (before the final
+`_markBuiltinsNative()` pass) so ordinary page probes see Chrome's Web API
+surface. The block is not gated on `__obscura_stealth`: it applies to every
+build.
+
+| Surface | Behaviour |
+| --- | --- |
+| `window.isSecureContext` | getter computed from `location` (`https:` / `wss:` / `file:` and `localhost` / `127.0.0.1` / `::1` are potentially trustworthy) |
+| `window.crossOriginIsolated` | getter returning `false` |
+| `Permissions` / `PermissionStatus` | `navigator.permissions instanceof Permissions`; `query()` resolves a `PermissionStatus` (`state: 'prompt'`, `name` echoed, `instanceof EventTarget`, `addEventListener`/`onchange`) for Chrome's accepted permission names, rejects `TypeError` for unknown names; `notifications` mirrors `Notification.permission` |
+| `CacheStorage` / `Cache` / `caches` | `caches` only exists in secure contexts (Chrome behaviour); in-memory per-realm stores allocated on first use; `open`/`has`/`delete`/`keys`/`match` and `Cache.put`/`match`/`matchAll`/`delete`/`keys`/`add`/`addAll` |
+| `trustedTypes` + `TrustedTypePolicyFactory` / `TrustedTypePolicy` / `TrustedHTML` / `TrustedScript` / `TrustedScriptURL` / `TrustedURL` | secure-context only; `createPolicy(name, rules)` rejects duplicate names and runs the rule callbacks; `emptyHTML`, `emptyScript`, `defaultPolicy`, `getPolicyNames()`, `is*()`, `getPropertyType()` / `getAttributeType()` |
+| `ServiceWorkerContainer` / `ServiceWorker` / `ServiceWorkerRegistration` / `PushManager` | `navigator.serviceWorker instanceof ServiceWorkerContainer`; `ready` stays pending, `getRegistrations()` resolves `[]`, `register()` rejects `AbortError` (`SecurityError` on insecure origins); a `ServiceWorkerRegistration` exposes `pushManager` |
+| `MediaDevices` / `MediaDeviceInfo` / `InputDeviceInfo` / `MediaStream` / `MediaStreamTrack` | `navigator.mediaDevices instanceof MediaDevices`; `enumerateDevices()` resolves four `MediaDeviceInfo` instances, `getUserMedia()` / `getDisplayMedia()` reject `NotAllowedError` |
+| `Notification` | class extending `EventTarget` with `title`/`body`/`icon`/`badge`/`tag`/`data`/`actions` getters, `close()`, `maxActions`, callback-aware `requestPermission()` |
+| `BatteryManager` / `Gamepad` / `GamepadButton` / `GamepadEvent` / `GamepadHapticActuator` | `getBattery()` resolves a stable `BatteryManager` instance; `getGamepads()` returns four nulls |
+| `CredentialsContainer` / `PublicKeyCredential` / `Credential` / `AuthenticatorResponse` / `AuthenticatorAssertionResponse` / `AuthenticatorAttestationResponse` | `credentials.get()` / `create()` reject `NotAllowedError`, `store()` / `preventSilentAccess()` resolve; `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolves false |
+| `StorageManager` / `Clipboard` / `ClipboardItem` / `SpeechSynthesis` / `SpeechSynthesisVoice` | `navigator.storage`, `navigator.clipboard` and `speechSynthesis` are instances of their interface classes; `getVoices()` returns `SpeechSynthesisVoice` instances (still seeded by `__obscura_stealth`) |
+
+All new interface methods and accessors are marked through `_markNative` /
+`_markNativeGetter` / `_markNativeSetter`, so `Function.prototype.toString`
+reports `[native code]`; the existing `_markBuiltinsNative()` pass then
+enumerates prototype methods like Chrome does.
+
+Probe: `rust/obscura-kernel/webapi_probe.js` and `webapi_probe.py` (see
+`webapi_probe.py --binary <obscura> --stealth`) compare the API surface before
+and after the patch on a local HTTP page.
+
+### Known API gaps
+
+These are rare in normal page probes and remain unimplemented on purpose (so
+that no extra per-page memory is allocated):
+
+- Worker realm (`DedicatedWorkerGlobalScope`) does not receive the additions
+  above; `caches`/`indexedDB`/`Notification` inside workers still differ from
+  window.
+- No real service worker registration / PushManager subscription; `register()`
+  and `subscribe()` always reject.
+- `WebAuthn` real ceremonies (`credentials.get/create` always reject
+  `NotAllowedError`); `PublicKeyCredential` is a surface-only implementation.
+- `WebTransport`, `Serial`, `HID`, `USB`, `Bluetooth`, `EyeDropper`,
+  `PaymentRequest`, file-system access (`navigator.storage.getDirectory`),
+  `MediaRecorder`, `MediaStreamAudioDestinationNode`, `AudioWorklet`,
+  `WebGPU` (adapter is null), `WakeLock` (request rejects `NotAllowedError`)
+  and `ScreenOrientation.lock()` are missing.
+- `navigator.permissions.query()` always answers `prompt` except for
+  `notifications`, which follows `Notification.permission`.
+
 Apply + build:
 
 ```bash
 SRC=/root/obscura rust/obscura-kernel/build.sh --patch
 # == python3 kernel_patch.py $SRC
 #    (bootstrap.js, webgl.js, ops.rs, obscura-webgl/src/process.rs,
-#     context.rs, page.rs, runtime.rs)
+#     context.rs, page.rs, runtime.rs; bootstrap.js also gets the Web API block)
 #    cargo build --release -p obscura-cli --bins --features render,stealth,native-webgl -j 4
 ```
 
