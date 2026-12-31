@@ -66,6 +66,48 @@
     out.audio = sum;
   } catch (e) { out.audio = 'ERR ' + e; }
   try {
+    var ac = new (window.AudioContext || window.webkitAudioContext)();
+    out.audioContext = {
+      sampleRate: ac.sampleRate,
+      state: ac.state,
+      baseLatency: ac.baseLatency,
+      maxChannelCount: ac.destination.maxChannelCount,
+      channelCount: ac.destination.channelCount,
+      hasCompressor: typeof ac.createDynamicsCompressor,
+      hasAnalyser: typeof ac.createAnalyser,
+      hasGain: typeof ac.createGain,
+      hasStereoPanner: typeof ac.createStereoPanner,
+    };
+    var c2 = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 128, 44100);
+    out.offlineAudio = {
+      hasCompressor: typeof c2.createDynamicsCompressor,
+      maxChannelCount: c2.destination.maxChannelCount,
+    };
+  } catch (e) { out.audioContext = 'ERR ' + e; }
+  try {
+    out.speech = speechSynthesis.getVoices().map(function (v) { return v.name + ':' + v.lang; });
+    out.speechToString = Function.prototype.toString.call(speechSynthesis.getVoices);
+  } catch (e) { out.speech = 'ERR ' + e; }
+  try {
+    out.screenDetails = {
+      width: screen.width, height: screen.height,
+      availWidth: screen.availWidth, availHeight: screen.availHeight,
+      colorDepth: screen.colorDepth, pixelDepth: screen.pixelDepth,
+      isExtended: screen.isExtended,
+      orientation: screen.orientation && screen.orientation.type,
+      tag: Object.prototype.toString.call(screen),
+      ownKeys: Object.keys(screen),
+    };
+  } catch (e) { out.screenDetails = 'ERR ' + e; }
+  try {
+    out.devices = (await navigator.mediaDevices.enumerateDevices()).map(function (d) { return d.kind + ':' + (d.deviceId ? 'id' : 'noid'); });
+    out.enumerateDevicesToString = Function.prototype.toString.call(navigator.mediaDevices.enumerateDevices);
+  } catch (e) { out.devices = 'ERR ' + e; }
+  try {
+    var bat = await navigator.getBattery();
+    out.battery = { charging: bat.charging, level: bat.level, chargingTime: bat.chargingTime, dischargingTime: bat.dischargingTime };
+  } catch (e) { out.battery = 'ERR ' + e; }
+  try {
     var gl = document.createElement('canvas').getContext('webgl');
     if (gl) {
       var dbg = gl.getExtension('WEBGL_debug_renderer_info');
