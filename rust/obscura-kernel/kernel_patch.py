@@ -8,8 +8,47 @@ Usage:
   python3 kernel_patch.py <obscura-source-root>
   python3 kernel_patch.py <bootstrap.js> [<webgl.js> [<ops.rs>]]   # legacy
 """
+import json
 import sys
 from pathlib import Path
+
+# Locale / timezone / navigator.languages profiles. The context fingerprint seed
+# picks one entry; the same entry drives Intl/Date (bootstrap), navigator.language
+# and the Accept-Language request header (obscura-browser/net).
+LOCALE_PROFILES = [
+    ("en-US", "America/New_York", ("en-US", "en")),
+    ("en-US", "America/Chicago", ("en-US", "en")),
+    ("en-US", "America/Los_Angeles", ("en-US", "en")),
+    ("en-US", "America/Denver", ("en-US", "en")),
+    ("en-GB", "Europe/London", ("en-GB", "en")),
+    ("en-CA", "America/Toronto", ("en-CA", "en", "fr-CA")),
+    ("en-AU", "Australia/Sydney", ("en-AU", "en")),
+    ("en-IN", "Asia/Kolkata", ("en-IN", "en")),
+    ("de-DE", "Europe/Berlin", ("de-DE", "de", "en")),
+    ("fr-FR", "Europe/Paris", ("fr-FR", "fr", "en")),
+    ("es-ES", "Europe/Madrid", ("es-ES", "es")),
+    ("pt-BR", "America/Sao_Paulo", ("pt-BR", "pt")),
+    ("ja-JP", "Asia/Tokyo", ("ja-JP", "ja")),
+    ("zh-CN", "Asia/Shanghai", ("zh-CN", "zh")),
+    ("ru-RU", "Europe/Moscow", ("ru-RU", "ru")),
+]
+
+
+def _js_locale_profiles():
+    rows = []
+    for locale, timezone, langs in LOCALE_PROFILES:
+        rows.append("[%s,%s,[%s]]" % (
+            json.dumps(locale), json.dumps(timezone),
+            ",".join(json.dumps(lang) for lang in langs)))
+    return "[" + ",".join(rows) + "]"
+
+
+def _rust_locale_profiles():
+    rows = []
+    for locale, timezone, langs in LOCALE_PROFILES:
+        joined = ", ".join('"%s"' % lang for lang in langs)
+        rows.append('    ("%s", "%s", &[%s]),' % (locale, timezone, joined))
+    return "\n".join(rows)
 
 HELPERS = r"""
 /* ---- obscura stealth kernel patch: seeded canvas noise / voices / fonts ---- */
@@ -100,22 +139,35 @@ function _obscuraDevices() {
   return src.map(function (d) { return { deviceId: d.deviceId, kind: d.kind, label: d.label, groupId: d.groupId }; });
 }
 
+var _obscuraLocaleProfiles = __JS_LOCALE_PROFILES__;
 function _obscuraIdentityLocale() {
+  var injectedTz = typeof globalThis.__obscura_identity_timezone === 'string' ? globalThis.__obscura_identity_timezone : '';
+  if (injectedTz) {
+    var injectedLocale = typeof globalThis.__obscura_language === 'string' && globalThis.__obscura_language
+      ? globalThis.__obscura_language : 'en-US';
+    var key = injectedLocale + '|' + injectedTz;
+    if (_obscuraLocaleCache !== null && _obscuraLocaleKey === key) return _obscuraLocaleCache;
+    _obscuraLocaleCache = { locale: injectedLocale, timezone: injectedTz };
+    _obscuraLocaleKey = key;
+    return _obscuraLocaleCache;
+  }
   if (_obscuraLocaleCache !== null && _obscuraLocaleSeed === _fpSeed) return _obscuraLocaleCache;
-  var profiles = [
-    ['en-US', 'America/New_York'], ['en-US', 'America/Chicago'], ['en-US', 'America/Los_Angeles'],
-    ['en-US', 'America/Denver'], ['en-GB', 'Europe/London'], ['en-CA', 'America/Toronto'],
-    ['en-AU', 'Australia/Sydney'], ['en-IN', 'Asia/Kolkata'], ['de-DE', 'Europe/Berlin'],
-    ['fr-FR', 'Europe/Paris'], ['es-ES', 'Europe/Madrid'], ['pt-BR', 'America/Sao_Paulo'],
-    ['ja-JP', 'Asia/Tokyo'], ['zh-CN', 'Asia/Shanghai'], ['ru-RU', 'Europe/Moscow']
-  ];
-  var p = profiles[Math.floor(_fpRand(8100) * profiles.length)];
+  var p = _obscuraLocaleProfiles[Math.floor(_fpRand(8100) * _obscuraLocaleProfiles.length)];
   _obscuraLocaleCache = { locale: p[0], timezone: p[1] };
   _obscuraLocaleSeed = _fpSeed;
   return _obscuraLocaleCache;
 }
+function _obscuraIdentityLanguages() {
+  var loc = _obscuraIdentityLocale().locale;
+  for (var i = 0; i < _obscuraLocaleProfiles.length; i++) {
+    if (_obscuraLocaleProfiles[i][0] === loc) return _obscuraLocaleProfiles[i][2].slice();
+  }
+  var primary = loc.split('-')[0];
+  return primary && primary !== loc ? [loc, primary] : [loc];
+}
 var _obscuraLocaleCache = null;
 var _obscuraLocaleSeed = -1;
+var _obscuraLocaleKey = null;
 var _obscuraOrigDTF = null;
 function _obscuraTzParts(date, opts) {
   var I = _obscuraIdentityLocale();
@@ -152,16 +204,16 @@ function _obscuraLocalMap(date) {
   return map;
 }
 function _obscuraInstallTimezone() {
-  var I = _obscuraIdentityLocale();
-  try { globalThis.__obscura_language = I.locale; } catch (e) {}
+  try { if (!globalThis.__obscura_language) globalThis.__obscura_language = _obscuraIdentityLocale().locale; } catch (e) {}
+  if (globalThis.__obscura_tz_installed) return;
+  try { globalThis.__obscura_tz_installed = true; } catch (e) {}
   try {
     if (globalThis.navigator) {
-      var langs = [I.locale, I.locale.split('-')[0]];
       Object.defineProperty(globalThis.navigator, 'language', {
-        get: _markNative(function () { return I.locale; }), configurable: true, enumerable: true
+        get: _markNative(function () { return _obscuraIdentityLocale().locale; }), configurable: true, enumerable: true
       });
       Object.defineProperty(globalThis.navigator, 'languages', {
-        get: _markNative(function () { return Object.freeze(langs.slice()); }), configurable: true, enumerable: true
+        get: _markNative(function () { return Object.freeze(_obscuraIdentityLanguages()); }), configurable: true, enumerable: true
       });
     }
   } catch (e) {}
@@ -169,12 +221,12 @@ function _obscuraInstallTimezone() {
     var OrigDTF = Intl.DateTimeFormat;
     _obscuraOrigDTF = OrigDTF;
     var normalize = function (args) {
-      var loc = args[0] === undefined ? I.locale : args[0];
+      var loc = args[0] === undefined ? _obscuraIdentityLocale().locale : args[0];
       var opts = args[1];
       if (opts && typeof opts === 'object' && opts.timeZone) return [loc, opts];
       var o = {};
       if (opts && typeof opts === 'object') for (var k in opts) o[k] = opts[k];
-      o.timeZone = I.timezone;
+      o.timeZone = _obscuraIdentityLocale().timezone;
       return [loc, o];
     };
     var DTFProxy = new Proxy(OrigDTF, {
@@ -193,7 +245,7 @@ function _obscuraInstallTimezone() {
       value: _markNative(function toString() {
         try {
           var m = _obscuraLocalMap(this);
-          if (m) return m.weekday + ' ' + m.month + ' ' + m.day + ' ' + m.year + ' ' + m.hour + ':' + m.minute + ':' + m.second + ' ' + _obscuraGmtSuffix(this) + ' (' + (m.timeZoneName || I.timezone) + ')';
+          if (m) return m.weekday + ' ' + m.month + ' ' + m.day + ' ' + m.year + ' ' + m.hour + ':' + m.minute + ':' + m.second + ' ' + _obscuraGmtSuffix(this) + ' (' + (m.timeZoneName || _obscuraIdentityLocale().timezone) + ')';
         } catch (e) {}
         return origDateToString.call(this);
       }), configurable: true, writable: true
@@ -203,7 +255,7 @@ function _obscuraInstallTimezone() {
       value: _markNative(function toTimeString() {
         try {
           var m = _obscuraLocalMap(this);
-          if (m) return m.hour + ':' + m.minute + ':' + m.second + ' ' + _obscuraGmtSuffix(this) + ' (' + (m.timeZoneName || I.timezone) + ')';
+          if (m) return m.hour + ':' + m.minute + ':' + m.second + ' ' + _obscuraGmtSuffix(this) + ' (' + (m.timeZoneName || _obscuraIdentityLocale().timezone) + ')';
         } catch (e) {}
         return origTimeString.call(this);
       }), configurable: true, writable: true
@@ -227,8 +279,8 @@ function _obscuraInstallTimezone() {
             try {
               var o = {};
               if (options && typeof options === 'object') for (var k in options) o[k] = options[k];
-              if (!o.timeZone) o.timeZone = I.timezone;
-              return new Intl.DateTimeFormat(locales === undefined ? I.locale : locales, o).format(this);
+              if (!o.timeZone) o.timeZone = _obscuraIdentityLocale().timezone;
+              return new Intl.DateTimeFormat(locales === undefined ? _obscuraIdentityLocale().locale : locales, o).format(this);
             } catch (e) { return orig.apply(this, arguments); }
           }), configurable: true, writable: true
         });
@@ -289,6 +341,8 @@ function _obscuraCanPlayType(type) {
   return '';
 }
 """
+
+HELPERS = HELPERS.replace("__JS_LOCALE_PROFILES__", _js_locale_profiles())
 
 ANCHOR_HELPERS = "function _fpNoise(x, y, channel) {\n  return (_fpRand(x * 7919 + y * 6271 + channel * 8923) - 0.5) * 4;\n}\n"
 
@@ -958,7 +1012,50 @@ CONTEXT_PATCHES = [
         "context helpers",
         """impl BrowserContext {
     pub fn new(id: String) -> Self {""",
-        """/// Explicit `OBSCURA_FINGERPRINT_SEED` pins every context to one identity.
+        """/// Locale / timezone / languages table shared with the V8 bootstrap identity.
+const IDENTITY_LOCALES: &[(&str, &str, &[&str])] = &[
+__RUST_LOCALE_PROFILES__
+];
+
+/// Seeded identity profile: the same selection as the bootstrap's `_fpRand(8100)`.
+pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {
+    let mut h = seed ^ 8100;
+    h = (h ^ (h >> 16)).wrapping_mul(0x45d9_f3b);
+    h = (h ^ (h >> 13)).wrapping_mul(0x45d9_f3b);
+    h ^= h >> 16;
+    let index = ((f64::from(h) / 4_294_967_296.0) * IDENTITY_LOCALES.len() as f64).floor() as usize;
+    IDENTITY_LOCALES[index.min(IDENTITY_LOCALES.len() - 1)]
+}
+
+/// Accept-Language header matching a locale / language list.
+pub fn accept_language_for(languages: &[&str]) -> String {
+    let mut out = String::new();
+    for (index, language) in languages.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+            out.push_str(language);
+            if index > 1 {
+                out.push_str(&format!(";q=0.{}", 10 - index));
+            } else {
+                out.push_str(";q=0.9");
+            }
+        } else {
+            out.push_str(language);
+        }
+    }
+    out
+}
+
+pub fn accept_language_for_locale(locale: &str) -> String {
+    if let Some((_, _, languages)) = IDENTITY_LOCALES.iter().find(|row| row.0 == locale) {
+        return accept_language_for(languages);
+    }
+    let primary = locale.split('-').next().unwrap_or(locale);
+    let languages: Vec<&str> = if primary != locale { vec![locale, primary] } else { vec![locale] };
+    accept_language_for(&languages)
+}
+
+/// Explicit `OBSCURA_FINGERPRINT_SEED` pins every context to one identity.
 fn pinned_fingerprint_seed() -> Option<u32> {
     match std::env::var("OBSCURA_FINGERPRINT_SEED") {
         Ok(value) => {
@@ -1001,15 +1098,49 @@ impl BrowserContext {
     pub fn new(id: String) -> Self {""",
     ),
     (
+        "context ctor client",
+        """        if stealth {
+            client.block_trackers = true;
+        }""",
+        """        let identity_seed = pinned_fingerprint_seed()
+            .unwrap_or_else(|| fresh_fingerprint_seed(None));
+        if stealth {
+            client.block_trackers = true;
+            let (_, _, languages) = identity_profile(identity_seed);
+            if let Ok(mut guard) = client.accept_language.try_write() {
+                *guard = accept_language_for(languages);
+            }
+        }""",
+    ),
+    (
         "context init",
         """            obey_robots: false,
             stealth,
             allow_file_access: false,""",
         """            obey_robots: false,
             stealth,
-            fingerprint_seed: pinned_fingerprint_seed()
-                .unwrap_or_else(|| fresh_fingerprint_seed(None)),
+            fingerprint_seed: identity_seed,
             allow_file_access: false,""",
+    ),
+    (
+        "context copy client",
+        """        if self.stealth {
+            client.block_trackers = true;
+        }""",
+        """        let identity_seed = pinned_fingerprint_seed().unwrap_or_else(|| {
+            if persistent {
+                self.fingerprint_seed
+            } else {
+                fresh_fingerprint_seed(Some(self.fingerprint_seed))
+            }
+        });
+        if self.stealth {
+            client.block_trackers = true;
+            let (_, _, languages) = identity_profile(identity_seed);
+            if let Ok(mut guard) = client.accept_language.try_write() {
+                *guard = accept_language_for(languages);
+            }
+        }""",
     ),
     (
         "context copy",
@@ -1018,13 +1149,7 @@ impl BrowserContext {
             allow_file_access: self.allow_file_access,""",
         """            obey_robots: self.obey_robots,
             stealth: self.stealth,
-            fingerprint_seed: pinned_fingerprint_seed().unwrap_or_else(|| {
-                if persistent {
-                    self.fingerprint_seed
-                } else {
-                    fresh_fingerprint_seed(Some(self.fingerprint_seed))
-                }
-            }),
+            fingerprint_seed: identity_seed,
             allow_file_access: self.allow_file_access,""",
     ),
 ]
@@ -1040,6 +1165,7 @@ RUNTIME_PATCHES = [
     pub locale: Option<&'a str>,
     pub geolocation: Option<(f64, f64)>,
     pub fingerprint_seed: Option<u32>,
+    pub identity_timezone: Option<&'a str>,
 }""",
     ),
     (
@@ -1050,6 +1176,12 @@ RUNTIME_PATCHES = [
                 let key = v8::String::new(scope, "__obscura_fingerprint_seed").unwrap();
                 let value = v8::Number::new(scope, f64::from(seed));
                 let _ = global.set(scope, key.into(), value.into());
+            }
+            if let Some(timezone) = nav.identity_timezone {
+                let key = v8::String::new(scope, "__obscura_identity_timezone").unwrap();
+                if let Some(value) = v8::String::new(scope, timezone) {
+                    let _ = global.set(scope, key.into(), value.into());
+                }
             }
             if let Some((lat, lon)) = nav.geolocation {
                 for (name, number) in [("__obscura_geo_lat", lat), ("__obscura_geo_lon", lon)] {""",
@@ -1062,11 +1194,22 @@ RUNTIME_PATCHES = [
         """                        locale: configured.then_some("fr-CA"),
                         geolocation: configured.then_some((-0.0, 4.25)),
                         fingerprint_seed: configured.then_some(7),
+                        identity_timezone: configured.then_some("Europe/Berlin"),
                     };""",
     ),
 ]
 
 PAGE_PATCHES = [
+    (
+        "page locale identity",
+        """        let locale = self.locale_override.as_deref();
+        let geolocation = env_geolocation();""",
+        """        let (identity_locale, identity_timezone, _) = crate::context::identity_profile(self.context.fingerprint_seed);
+        let stealth_identity = self.context.stealth;
+        let locale = self.locale_override.as_deref().or_else(|| stealth_identity.then_some(identity_locale));
+        let identity_timezone = stealth_identity.then_some(identity_timezone);
+        let geolocation = env_geolocation();""",
+    ),
     (
         "default navigator seed",
         """                platform: &self.context.platform,
@@ -1083,7 +1226,23 @@ PAGE_PATCHES = [
                 locale,
                 geolocation,
                 fingerprint_seed: Some(self.context.fingerprint_seed),
+                identity_timezone,
             });""",
+    ),
+    (
+        "stealth client accept-language",
+        """            ).with_user_agent(context.user_agent_override.clone());
+            client.allow_file_access = context.allow_file_access;
+            Some(Arc::new(client))""",
+        """            ).with_user_agent(context.user_agent_override.clone());
+            client.allow_file_access = context.allow_file_access;
+            {
+                let (_, _, languages) = crate::context::identity_profile(context.fingerprint_seed);
+                if let Ok(mut extra) = client.extra_headers.try_write() {
+                    extra.insert("accept-language".to_string(), crate::context::accept_language_for(languages));
+                }
+            }
+            Some(Arc::new(client))""",
     ),
     (
         "stealth navigator seed",
@@ -1101,10 +1260,14 @@ PAGE_PATCHES = [
                 locale,
                 geolocation,
                 fingerprint_seed: Some(self.context.fingerprint_seed),
+                identity_timezone,
             });""",
     ),
 ]
 
+
+CONTEXT_PATCHES = [(name, anchor, repl.replace("__RUST_LOCALE_PROFILES__", _rust_locale_profiles())) for name, anchor, repl in CONTEXT_PATCHES]
+RUNTIME_PATCHES = [(name, anchor, repl.replace("__RUST_LOCALE_PROFILES__", _rust_locale_profiles())) for name, anchor, repl in RUNTIME_PATCHES]
 
 JS_MARKERS = ("_obscuraIdentityFonts", "_obscuraIdentityLocale", "_obscuraWebGLVendor()")
 OPS_MARKERS = ("One identity per browser process (session)",)
@@ -1883,6 +2046,66 @@ CLI_PATCHES = [
 ]
 CLI_MARKERS = ("--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
 
+EMULATION_PATCHES = [
+    (
+        "locale override header",
+        """        "setLocaleOverride" => {
+            let locale = params
+                .get("locale")
+                .and_then(Value::as_str)
+                .ok_or("Emulation.setLocaleOverride requires locale")?;
+            let page = ctx
+                .get_session_page_mut(session_id)
+                .ok_or("No page for session")?;
+            page.set_locale_override((!locale.is_empty()).then(|| locale.to_string()));
+            Ok(json!({}))
+        }""",
+        """        "setLocaleOverride" => {
+            let locale = params
+                .get("locale")
+                .and_then(Value::as_str)
+                .ok_or("Emulation.setLocaleOverride requires locale")?;
+            let (locale, http_client) = {
+                let page = ctx
+                    .get_session_page_mut(session_id)
+                    .ok_or("No page for session")?;
+                let locale = (!locale.is_empty()).then(|| locale.to_string());
+                page.set_locale_override(locale.clone());
+                (locale, page.http_client.clone())
+            };
+            if let Some(locale) = &locale {
+                let accept_language = obscura_browser::context::accept_language_for_locale(locale);
+                http_client.set_accept_language(&accept_language).await;
+                #[cfg(feature = "stealth")]
+                {
+                    let stealth = ctx
+                        .get_session_page(session_id)
+                        .and_then(|page| page.stealth_client.clone());
+                    if let Some(stealth) = stealth {
+                        stealth
+                            .extra_headers
+                            .write()
+                            .await
+                            .insert("accept-language".to_string(), accept_language);
+                    }
+                }
+                #[cfg(not(feature = "stealth"))]
+                let _ = accept_language;
+            }
+            Ok(json!({}))
+        }""",
+    ),
+    (
+        "locale override header test",
+        """        assert_eq!(http_client.accept_language.read().await.as_str(), "de-DE");""",
+        """        assert_eq!(
+            http_client.accept_language.read().await.as_str(),
+            "de-DE,de;q=0.9"
+        );""",
+    ),
+]
+EMULATION_MARKERS = ("accept_language_for_locale",)
+
 SOURCE_PATCHES = [
     ("crates/obscura-js/js/bootstrap.js", JS_MARKERS, PATCHES),
     ("crates/obscura-js/js/bootstrap.js", ("globalThis.__obscura_fingerprint_seed",), SEED_PATCHES),
@@ -1895,6 +2118,7 @@ SOURCE_PATCHES = [
     ("crates/obscura-js/src/runtime.rs", ("__obscura_fingerprint_seed",), RUNTIME_PATCHES),
     ("crates/obscura-cli/src/main.rs", CLI_MARKERS, CLI_PATCHES),
     ("crates/obscura-js/js/bootstrap.js", WEBAPI_MARKERS, WEBAPI_PATCHES),
+    ("crates/obscura-cdp/src/domains/emulation.rs", EMULATION_MARKERS, EMULATION_PATCHES),
 ]
 
 
