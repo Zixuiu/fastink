@@ -3870,8 +3870,8 @@ T3_BOOTSTRAP_PATCHES = [
     ),
     (
         "tier3 worker script id",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { __obscuraCore.ops.op_t3_script_register(String(source), String(this._url || \"\"), \"worker\"); } catch (_t3e) {}\n      const failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { __obscuraCore.ops.op_t3_script_register(String(source), String(this._url || \"\"), \"worker\"); } catch (_t3e) {}",
     ),
 ]
 T3_BOOTSTRAP_MARKERS = ("__obscuraCoverage",)
