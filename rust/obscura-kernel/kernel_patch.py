@@ -4414,6 +4414,11 @@ T3_CLI_PATCHES = [
     ("tier3 session handle", T3_CLI_HANDLE_ANCHOR, T3_CLI_HANDLE_REPL),
     ("tier3 session profile", T3_CLI_PROFILE_ANCHOR, T3_CLI_PROFILE_REPL),
     ("tier3 session funcs", T3_CLI_FUNCS_ANCHOR, T3_CLI_FUNCS_NEW),
+    (
+        "tier3 session unreachable",
+        '        Some(Command::Identity { .. }) => unreachable!("handled before setup"),',
+        '        Some(Command::Identity { .. }) => unreachable!("handled before setup"),\n        Some(Command::Session { .. }) => unreachable!("handled before setup"),',
+    ),
 ]
 T3_CLI_MARKERS = ("run_session_command",)
 

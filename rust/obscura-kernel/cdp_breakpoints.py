@@ -91,88 +91,126 @@ class BreakpointHelper:
         self.page = page
         self.session = page.context.new_cdp_session(page)
         self.events = []
-        self._paused_handler = None
+        self._auto_resume = False
+        self._filter_condition = None
+        self._filter_callback = None
         self.session.on("Debugger.paused", self._on_paused)
 
     def _on_paused(self, event):
         self.events.append(event)
-
-    def _call(self, method, params=None, timeout=4000):
-        started = time.time()
-        result = self.session.send(method, params or {})
-        return result, (time.time() - started) * 1000.0
+        if self._filter_condition is not None:
+            call_frame_id = None
+            frames = event.get("callFrames") or []
+            if frames:
+                call_frame_id = frames[0].get("callFrameId")
+            hit = False
+            if call_frame_id:
+                try:
+                    result = self.session.send("Debugger.evaluateOnCallFrame", {
+                        "callFrameId": call_frame_id,
+                        "expression": self._filter_condition,
+                        "returnByValue": True,
+                    })
+                    hit = bool((result.get("result") or {}).get("value"))
+                except Exception:
+                    hit = False
+            try:
+                self.session.send("Debugger.resume")
+            except Exception:
+                pass
+            if hit and self._filter_callback:
+                self._filter_callback(event)
+            return
+        if self._auto_resume:
+            try:
+                self.session.send("Debugger.resume")
+            except Exception:
+                pass
 
     # ---- capability probe -------------------------------------------------
     def probe(self):
         """Return {'supported': bool, 'conditional': bool, 'mode': str}."""
-        report = {"supported": False, "conditional": False, "mode": "capture_all",
-                  "probeError": None}
-        if not self._enable_debugger():
-            report["probeError"] = "Debugger.enable failed"
-            return report
-        probe_line = "window.__probe = (x) => { const y = x + 1; return y; };"
-        self.page.evaluate("() => { " + probe_line + " }")
-        source_url = self.page.url
-        try:
-            first_line = 1
-            self.session.send("Debugger.setBreakpointByUrl", {
-                "lineNumber": 0,
-                "url": source_url,
-                "condition": "false",
-            })
-        except Exception as error:  # method missing or rejected
-            report["probeError"] = _error_text(error)
-            return report
-        report["supported"] = True
-        report["conditional"] = self._condition_honoured(source_url)
-        report["mode"] = "conditional" if report["conditional"] else "pause_all_filter"
-        try:
-            self.session.send("Debugger.disable")
-        except Exception:
-            pass
-        return report
-
-    def _enable_debugger(self):
+        report = {"supported": False, "conditional": False,
+                  "mode": "capture_all", "probeError": None, "probePauses": 0}
         try:
             self.session.send("Debugger.enable")
-            return True
         except Exception as error:
-            if "not found" in str(error).lower() or "-32601" in str(error):
-                return False
-            return True
-
-    def _condition_honoured(self, source_url):
-        # Set a breakpoint that never fires because condition is false; run
-        # the function; expect no pause within a short deadline.
+            report["probeError"] = _error_text(error)
+            return report
+        try:
+            self.page.evaluate("""() => {
+              if (window.__cdpBpProbeInstalled) return;
+              window.__cdpBpProbeInstalled = true;
+              const script = document.createElement('script');
+              script.textContent = 'window.__cdpBpProbe = function(x){ var y = x + 1; return y; };\\n//# sourceURL=cdp-bp-probe.js';
+              document.head.appendChild(script);
+            }""")
+            result = self.session.send("Debugger.setBreakpointByUrl", {
+                "lineNumber": 0, "url": "cdp-bp-probe.js", "condition": "false"})
+        except Exception as error:
+            report["probeError"] = _error_text(error)
+            return report
+        breakpoint_id = result.get("breakpointId") if isinstance(result, dict) else None
+        if not breakpoint_id:
+            report["probeError"] = (
+                "Debugger.setBreakpointByUrl returned no breakpointId (Debugger domain unsupported)")
+            return report
+        report["supported"] = True
         self.events.clear()
+        self._auto_resume = True
         try:
-            self.session.send("Debugger.setBreakpointByUrl", {
-                "lineNumber": 0, "url": source_url, "condition": "false",
-            })
-        except Exception:
-            return False
-        try:
-            self.page.evaluate("() => { for (let i = 0; i < 3; i++) window.__probe(i); }")
+            self.page.evaluate(
+                "() => setTimeout(() => { try { window.__cdpBpProbe(1); } catch (e) {} }, 0)")
+            self.page.wait_for_timeout(200)
         except Exception:
             pass
-        return len(self.events) == 0
+        finally:
+            self._auto_resume = False
+        paused = len(self.events)
+        report["probePauses"] = paused
+        if breakpoint_id:
+            try:
+                self.session.send("Debugger.removeBreakpoint", {"breakpointId": breakpoint_id})
+            except Exception:
+                pass
+        report["conditional"] = paused == 0
+        report["mode"] = "conditional" if report["conditional"] else "pause_all_filter"
+        return report
 
     # ---- conditional breakpoint with explicit fallback --------------------
     def set_conditional_breakpoint(self, url, line_number, condition, on_hit=None):
         probe = self.probe()
         if probe["mode"] == "conditional":
+            try:
+                self.session.send("Debugger.enable")
+            except Exception:
+                pass
             breakpoint_id = self._set(url, line_number, condition)
             return {"mode": "conditional", "probe": probe, "breakpointId": breakpoint_id}
         if probe["mode"] == "pause_all_filter":
-            breakpoint_id = self._set(url, line_number, None)
-            self._pause_filter_condition = condition
-            self._pause_filter_callback = on_hit
-            return {"mode": "pause_all_filter", "probe": probe, "breakpointId": breakpoint_id}
+            result = self.set_unconditional_filtered_breakpoint(
+                url, line_number, condition, on_hit)
+            result["probe"] = probe
+            return result
         # No Debugger domain: capture everything and let the caller filter.
         self.page.evaluate(CAPTURE_ALL_JS)
         return {"mode": "capture_all", "probe": probe,
                 "reason": probe.get("probeError") or "Debugger domain unsupported",
                 "records": self.captured()}
+
+    def set_unconditional_filtered_breakpoint(self, url, line_number, condition, on_hit=None):
+        """Fallback for engines that ignore ``condition`` on breakpoints: set an
+        unconditional breakpoint and evaluate the condition on every pause with
+        Debugger.evaluateOnCallFrame, resuming and reporting only truthy hits."""
+        try:
+            self.session.send("Debugger.enable")
+        except Exception:
+            pass
+        breakpoint_id = self._set(url, line_number, None)
+        self._filter_condition = condition
+        self._filter_callback = on_hit
+        return {"mode": "pause_all_filter", "breakpointId": breakpoint_id,
+                "condition": condition}
 
     def _set(self, url, line_number, condition):
         params = {"lineNumber": line_number, "url": url}
