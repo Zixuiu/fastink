@@ -58,6 +58,20 @@ export OBSCURA_WEBGL_CPU_SECONDS=120
 - **按需初始化**：helper 只在页面真的调用 `canvas.getContext('webgl')` 时才启动；不开 WebGL 的页面 0 个 helper 进程。
 - **单进程与上限**：上游每个 WebGL context 起一个 helper（同一 document 最 4 个），尚未做多 context 共进程；可通过 `OBSCURA_WEBGL_AS_MIB`、`OBSCURA_WEBGL_CPU_SECONDS` 设每个 helper 的上限，helper 自身还有 seccomp 和每 context 资源预算。
 
+## 复测记录（云电脑 4GB / AMD EPYC 9655P / 无 GPU，release 构建）
+
+| 项目 | 结果 |
+| --- | --- |
+| `getContext('webgl')` / `webgl2` | 都成功，`isContextLost() === false` |
+| SwiftShader 绘制 | 画红三角：`readPixels` 两次读哈希一致 `7437bbc5`，中心像素 `[255,0,0,255]`，`glError=0` |
+| `VENDOR` / `RENDERER`（stealth） | 按身份种子：`Google Inc. (NVIDIA)` / `ANGLE (NVIDIA, ... Direct3D11 ...)`（Chrome 的 `WebKit` / `WebKit WebGL` 语义还没改，延后） |
+| `VERSION` / `SHADING_LANGUAGE_VERSION` | `WebGL 1.0 (OpenGL ES 2.0 Chromium)` / `WebGL GLSL ES 1.0 (... Chromium)` |
+| 扩展 | `WEBGL_debug_renderer_info`, `WEBGL_lose_context`（2 个） |
+| 参数 | `MAX_TEXTURE_SIZE=4096`、`highFloatPrecision=127/127/23` |
+| 指纹探针 | `webgl.available=true`；同 context 刷新后整体 ID 不变；种子 123/456 画布签名不同 |
+| 内存（`obscura fetch` 进程树采样） | 普通无 WebGL 页峰值 42.5 MiB（单进程）；带 WebGL 页峰值 80.8 MiB（父 51.4 + helper 18.0 + 其它 11.4） |
+| CreepJS（160 核临时机，`--stealth` 带 WebGL） | `FP ID: f847e896...`、`headless 0%`、`like headless 6%`、`stealth 0%`（改前 `headless 0% / like headless 6% / stealth 20%`，不变差）；云电脑 1.25 核上 CreepJS 大脚本会撞 Obscura 内置 5 秒脚本超时（带/不带 WebGL 一样，都是 96 字节），属环境限制 |
+
 ## 复测命令
 
 ```sh
