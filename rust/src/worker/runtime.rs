@@ -31,6 +31,7 @@ pub struct Settings {
     pub obscura_executable: Option<PathBuf>,
     pub camoufox_executable: Option<PathBuf>,
     pub chromium_executable: Option<PathBuf>,
+    pub obscura_stealth: bool,
 }
 
 pub struct Instance {
@@ -188,7 +189,10 @@ impl Runtime {
         }
         let connections = self.settings.contexts.max(1);
         let launched = match self.kind {
-            Kind::Obscura => Launched::launch_obscura(&self.executable, connections).await,
+            Kind::Obscura => {
+                Launched::launch_obscura(&self.executable, connections, self.settings.obscura_stealth)
+                    .await
+            }
             _ => Launched::launch_chromium(&self.executable).await,
         }
         .map_err(failure)?;
