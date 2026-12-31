@@ -1,0 +1,22 @@
+{
+  "updated": "2026-12-30",
+  "source": "rust/docs/fingerprint-baseline.md (2026-12-30 23:37 UTC 种子修复版 release-dist)",
+  "gate": {"peak_mib": 250, "steady_mib": 100},
+  "engines": {
+    "obscura": {
+      "peak_mib": 172.8,
+      "steady_mib": 69.3,
+      "note": "Obscura 裸跑峰值中位 / 稳态中位"
+    },
+    "obscura-stealth": {
+      "peak_mib": 169.2,
+      "steady_mib": 71.5,
+      "note": "Obscura --stealth 峰值中位 / 稳态中位"
+    },
+    "camoufox": {
+      "peak_mib": 1509.8,
+      "steady_mib": 1162.9,
+      "note": "Camoucat 159 对照组（L4 兜底，不进内存门线）"
+    }
+  }
+}

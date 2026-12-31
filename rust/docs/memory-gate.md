@@ -1,0 +1,82 @@
+# 内存门线（功能补齐后的低水位守门）
+
+「功能满足的前提下占得非常低」的量化门线，以及复跑 / 发现超标的方法。
+功能（WebGL、API 面、字体）补齐后内存会上涨，所以这里用 `tools/fingerprint-baseline` 同一把尺子
+每轮 5 次称引擎的内存，和历史基线对比，超线即失败。
+
+## 门线（2026-12-31 定）
+
+| 指标 | 口径 | 门线 |
+| --- | --- | --- |
+| 峰值 RSS | `run_baseline.py` 进程树 RSS，0.25 s 采样，5 轮里的**最大值** | ≤ 250 MiB |
+| 稳态 RSS | 探针页算完后读取的进程树 RSS（`rss_after_probe_mb`），5 轮里的**最大值** | ≤ 100 MiB |
+
+- 只卡 L3 Obscura（默认引擎）。L4 Camoufox（Camoucat 159）是对照组，峰值 1.5 GiB 级、不进门线。
+- 历史基线放在 `tools/fingerprint-baseline/results/memory-baseline.json`（2026-12-30 种子修复版
+  release-dist：裸跑 172.8 / 69.3 MiB，`--stealth` 169.2 / 71.5 MiB），每次跑完自动给差值。
+- 门线口径沿用 `rust/docs/fingerprint-baseline.md` 的 2026-12-30 判定（当时峰值 < 200 MiB / 稳态 < 80 MiB），
+  功能补齐后放宽到 250 / 100 MiB，作为「不回退到 GB 级」的上限；历史值仍会显示在对比行里。
+
+## 复跑
+
+```sh
+cd tools/fingerprint-baseline
+python3 memory_gate.py --engine obscura --binary /opt/obscura/obscura --runs 5 --public
+python3 memory_gate.py --engine obscura --stealth --binary /opt/obscura/obscura --runs 5 --public
+# 不重跑、只判定已有的结果 JSON：
+python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
+```
+
+脚本会调用 `run_baseline.py`（5 轮、`--public`，每轮新起引擎进程），打印峰值 / 稳态的中位数和最大值、
+与历史基线的差值，最后给 `PASS` / `FAIL`。退出码 0 = 通过，1 = 超线；超线项后面会标 `EXCEEDED`。
+`--peak-mib` / `--steady-mib` 可临时改门线做实验，但正式判定用默认值。
+
+## 2026-12-31 基准结果（云电脑设备 77bafd8cc1db，`/opt/obscura/obscura` 0.3.0）
+
+| 运行 | 轮数 | 峰值 RSS 中位 / 最大 | 稳态 RSS 中位 / 最大 | 相对历史基线 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| 裸跑 `--public` | 5 | 169.9 / 172.4 MiB | 70.4 / 74.2 MiB | 峰值 −2.9 MiB，稳态 +1.1 MiB | PASS |
+| `--stealth --public` | 5 | 172.0 / 172.5 MiB | 72.6 / 74.1 MiB | 峰值 +2.8 MiB，稳态 +1.1 MiB | PASS |
+| `--stealth --public`，V8 堆上限 1024 → 256 MiB（实验） | 5 | 159.8 / 163.7 MiB | 62.9 / 63.1 MiB | 比 1024 档峰值 −12.2、稳态 −9.7 MiB；公开页 5/5 全部成功 | PASS |
+
+- 裸跑 / stealth 两行与 12-30 的 172.8 / 69.3 和 169.2 / 71.5 基本一致（差值与宿主负载、随机指纹页有关），
+  说明功能补齐（WebGL、字体表、API 面）没有把引擎内存重新推高；两条门线都有 50 MiB 以上的余量。
+- 引擎空闲（`serve` 起好、还没开页面）RSS：V8 上限 1024 时 27.5 MiB，256 时 25.1 MiB；
+  峰值的大头是公开页面（CreepJS / FingerprintJS）跑起来时的 V8 堆，而不是引擎固定开销。
+- `--public` 页面把峰值从 ~25 MiB 的 idle 拉到 ~160–172 MiB；探针只跑本页时峰值明显更低（稳态 ~63–74 MiB）。
+
+## 内存大头与优化清单（按需初始化 / 共享 / 上限可配）
+
+| 大头 | 现状 | 能做的 | 状态 |
+| --- | --- | --- | --- |
+| V8 老生代堆上限（`--max-old-space-size`） | 生产 `browser_runtime.py` 和内核补丁默认都是 1024 MiB；公开页面峰值的大头 | 上限降到 256 MiB（年轻代仍 1 MiB + `--optimize-for-size`），可用环境变量 `FASTINK_OBSCURA_V8_FLAGS` 覆盖 | **已做**：`browser_runtime.py`、`rust/obscura-kernel/kernel_patch.py`；实测峰值 −12.2 / 稳态 −9.7 MiB，页面 5/5 正常 |
+| L0 结果缓存 | 只按 256 条淘汰，没有字节上限，大页面 JSON 会一直堆到 256 条 | 加字节上限，默认 16 MiB，先淘汰最旧的条目；CLI 可调 `--cache-max-mib`；`/stats.cache` 增加 `max_bytes` | **已做**：`l0_cache.rs`、`service.rs`、`main.rs` |
+| 字体表 | 身份字体表是按种子从 12–16 个名字里抽的子集，结果缓存在 `_obscuraFontsCache`（同种子只算一次）；实际字体文件在 worker 里默认按 `font` 资源拦截（`blocked_fonts`） | 保持「按需生成 + 按种子缓存」，不要把整张系统字体表加载进 JS 或每次 `fonts.check` 重算 | 现状 OK（约百字节级，不是大头） |
+| Worker 进程（Python + Playwright node 驱动） | FastInk 走 `browser_worker.py` 时固定带一个 Python worker + node 驱动，这部分不在 `run_baseline` 的引擎数字里，但是线上服务固定开销 | 复用：一个 tier 只拉一个 worker（已是）；按需：L4 不开（`--enable-l4` 默认关）就不起 worker；后续可考虑 Obscura 直连 CDP 去掉 node 驱动 | 部分已做（L4 默认关）；直连 CDP 留作后续 |
+| Context 池（`FixturePool`） | 每个并发槽保留一个热 context + 一个热 page（每个 page 4 次后重建），上限 = `min(contexts, context_limit)`，1.25 核机器是 1；空闲 120 s 整浏览器回收 | 低内存部署用 `--l3-contexts 1`；保持「一槽一 context」不预热多余 context；`--idle-seconds` 调小让空闲更快回收 | 现状 OK；可配 `--l3-contexts` / `--idle-seconds` |
+| L4 Camoufox 预热 | 启用 L4 时服务启动会异步预热一个 Camoufox；在 8793 旧二进制上观察到 L4 进程树 163 MiB、峰值 432 MiB、`l4_peak_rss_mb` 1168 MiB | L4 默认不开；低内存部署加 `--no-prewarm` 或只在 L3 失败时再拉起；L4 自身用 `--l4-memory-mib` / `--l4-restart-*` 回收 | 建议（配置层面） |
+| WebGL / 新功能 | 新增能力在页面内分配对象，峰值跟页面内容走 | 每次加功能先跑一遍 `memory_gate.py`，再合并 | 流程 |
+
+小结：功能补齐没有破坏水位（两条门线余量 > 50 MiB / 25 MiB）；把 V8 堆上限从 1024 降到 256 MiB 是当前
+最大的一笔可做减项（峰值 −12 MiB），L0 缓存补了 16 MiB 字节上限防止长期运行后慢慢涨。
+
+## 超标时怎么发现
+
+1. **本地 / 合并前**：改完功能跑 `memory_gate.py`，退出码非 0 或输出里出现 `EXCEEDED` 即超线；
+   PR 前跑一次 5 轮 `--public` 的裸跑和 `--stealth` 即可（各约 80 秒，只需 Python 3 标准库）。
+2. **线上 `/stats`**（服务树采样，和引擎基线不是同一个口径，但趋势一致）：
+   - `peak_rss_mb` / `avg_rss_mb`、`browser.process_tree_rss_bytes`：服务树和 L3 进程树的内存；
+   - `browser.rss_closures`：`--rss-mib`（默认 256 MiB）回收阈值被触发的次数，持续增加说明某个引擎实例在涨；
+   - `browser.cgroup_oom_kills`：cgroup 内存上限打死过进程，> 0 说明已经撞墙；
+   - `l4_peak_rss_mb` / `l4_browser.*`：L4 兜底的内存，超了就用 `--l4-memory-mib` / 周期重启兜住；
+   - `cache.approx_bytes` 与 `cache.max_bytes`：L0 缓存占用，接近上限说明字节上限在生效。
+3. **宿主 / 容器**：`free -m`、cgroup `memory.current`、`/root/oc/disk-guard.sh` 的状态；
+   容器 OOM 会直接重启进程（`browser.cgroup_oom_kills` 也记一次）。
+4. 每次改功能或换引擎版本后，把新数字补进 `rust/docs/fingerprint-baseline.md` 和本页的基准表；
+   如果是有意抬高门线，必须在 PR 描述里写清楚原因。
+
+## 已知限制
+
+- 每次测量在共享宿主上跑，时间类指标有噪声；内存（峰值 / 稳态）不受影响，但宿主同时跑别的重活会略微抬高数字。
+- 门线只覆盖引擎进程树；FastInk 服务自身（Python worker + Playwright 驱动）的内存看 `/stats`，不在 `memory_gate.py` 里。
+- `--public` 依赖公网站点时快时慢；`--from-json` 可以离线对已有结果做判定。

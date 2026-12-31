@@ -115,13 +115,28 @@ var _obscuraVoicesMac = [
   { name: 'Karen', lang: 'en-AU', default: false, localService: true, voiceURI: 'Karen' },
   { name: 'Moira', lang: 'en-IE', default: false, localService: true, voiceURI: 'Moira' }
 ];
-var _obscuraVoicesLinux = [
-  { name: 'English (United States)', lang: 'en-US', default: true, localService: true, voiceURI: 'english-us' }
-];
+var _obscuraVoicesLinux = [];
 function _obscuraVoices() {
   var plat = globalThis.__obscura_ua_platform || 'Windows';
   var src = plat === 'macOS' ? _obscuraVoicesMac : plat === 'Linux' ? _obscuraVoicesLinux : _obscuraVoicesWin;
   return src.map(function (v) { return { name: v.name, lang: v.lang, default: v.default, localService: v.localService, voiceURI: v.voiceURI }; });
+}
+var _obscuraDevicesWin = [
+  { deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' },
+  { deviceId: 'communications', kind: 'audioinput', label: '', groupId: 'communications' },
+  { deviceId: 'default', kind: 'audiooutput', label: '', groupId: 'default' },
+  { deviceId: 'communications', kind: 'audiooutput', label: '', groupId: 'communications' },
+  { deviceId: '', kind: 'videoinput', label: '', groupId: '' }
+];
+var _obscuraDevicesMac = [
+  { deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' },
+  { deviceId: 'default', kind: 'audiooutput', label: '', groupId: 'default' },
+  { deviceId: '', kind: 'videoinput', label: '', groupId: '' }
+];
+function _obscuraDevices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;
+  return src.map(function (d) { return { deviceId: d.deviceId, kind: d.kind, label: d.label, groupId: d.groupId }; });
 }
 
 var _obscuraLocaleProfiles = __JS_LOCALE_PROFILES__;
@@ -273,18 +288,58 @@ function _obscuraInstallTimezone() {
     }
   } catch (e) {}
 }
+function _obscuraAudioNode(fields) {
+  var n = {
+    context: fields.context,
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    channelCount: 2,
+    channelCountMode: 'max',
+    channelInterpretation: 'speakers',
+    connect: function (dest) { return dest; },
+    disconnect: function () {},
+    addEventListener: function () {},
+    removeEventListener: function () {},
+    dispatchEvent: function () { return true; }
+  };
+  for (var k in fields) n[k] = fields[k];
+  return n;
+}
+function _obscuraAudioListener(context) {
+  var p = function (v) { return _newAudioParam(context, v, -3.4028235e38, 3.4028235e38); };
+  var l = {
+    context: context,
+    positionX: p(0), positionY: p(0), positionZ: p(0),
+    forwardX: p(0), forwardY: p(0), forwardZ: p(-1),
+    upX: p(0), upY: p(1), upZ: p(0),
+    setPosition: function () {},
+    setOrientation: function () {}
+  };
+  try { Object.defineProperty(l, Symbol.toStringTag, { value: 'AudioListener', configurable: true }); } catch (e) {}
+  return l;
+}
 function _obscuraNoiseAudio(buffer) {
   try {
     var nch = buffer.numberOfChannels || 1;
     for (var c = 0; c < nch; c++) {
       var ch = buffer.getChannelData(c);
       var n = ch.length < 8192 ? ch.length : 8192;
-      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 4096 + i) - 0.5) * 4e-5;
+      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;
     }
   } catch (e) {}
 }
 function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
 function _obscuraWebGLRenderer() { return _fp('gpu'); }
+function _obscuraCanPlayType(type) {
+  var t = String(type || '').toLowerCase();
+  if (!t) return '';
+  if (/^video\/(mp4|webm|ogg)/.test(t)) {
+    if (/avc1|avc3|h264|mp4v|vp8|vp9|av01|mp4a|opus|vorbis/.test(t)) return 'probably';
+    return 'maybe';
+  }
+  if (/^audio\/(mpeg|mp3|wav|wave|flac|ogg|opus|aac|mp4)/.test(t)) return 'probably';
+  return '';
+}
 """
 
 HELPERS = HELPERS.replace("__JS_LOCALE_PROFILES__", _js_locale_profiles())
@@ -411,14 +466,377 @@ NEW_CROSS_REALM_TOSTRING = """    if (_nativeFnHas(this)) {
     } catch (e) {}
     return _origToString.call(this);"""
 
+ANCHOR_CANPLAYTYPE = """  canPlayType(type) {
+    if (!arguments.length) throw new TypeError("Expected a content type");
+    // Convert the required DOMString even when no decoder is available.
+    `${type}`;
+    return '';
+  }"""
+
+NEW_CANPLAYTYPE = """  canPlayType(type) {
+    if (!arguments.length) throw new TypeError("Expected a content type");
+    // Convert the required DOMString even when no decoder is available.
+    const _type = `${type}`;
+    if (globalThis.__obscura_stealth) return _obscuraCanPlayType(_type);
+    return '';
+  }"""
+
+ANCHOR_NAV_APPNAME = """  defGetter('platform', function() {
+    return globalThis.__obscura_platform || "Win32";
+  });"""
+
+NEW_NAV_APPNAME = """  defGetter('platform', function() {
+    return globalThis.__obscura_platform || "Win32";
+  });
+  defGetter('appName', function() { return "Netscape"; });
+  defGetter('appCodeName', function() { return "Mozilla"; });"""
+
+ANCHOR_GETBATTERY = """  getBattery() { return Promise.resolve({ charging: _fp('batteryCharging'), chargingTime: _fp('batteryCharging') ? 0 : Infinity, dischargingTime: _fp('batteryCharging') ? Infinity : Math.floor(3600 + _fpRand(250) * 7200), level: _fp('batteryLevel'), addEventListener(){} }); },"""
+
+NEW_GETBATTERY = """  getBattery() {
+    var b = {
+      charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1,
+      onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, onlevelchange: null,
+      addEventListener: _markNative(function addEventListener() {}),
+      removeEventListener: _markNative(function removeEventListener() {}),
+      dispatchEvent: _markNative(function dispatchEvent() { return true; }),
+    };
+    try { Object.defineProperty(b, Symbol.toStringTag, { value: 'BatteryManager', configurable: true }); } catch (e) {}
+    return Promise.resolve(b);
+  },"""
+
+ANCHOR_MEDIA_DEVICES = """  mediaDevices: {
+    enumerateDevices() {
+      return Promise.resolve([
+        {deviceId:"default",kind:"audioinput",label:"",groupId:"default"},
+        {deviceId:"comms",kind:"audioinput",label:"",groupId:"comms"},
+        {deviceId:"default",kind:"audiooutput",label:"",groupId:"default"},
+        {deviceId:"",kind:"videoinput",label:"",groupId:""},
+      ]);
+    },
+    getUserMedia() { return Promise.reject(new DOMException("NotAllowedError")); },
+    getDisplayMedia() { return Promise.reject(new DOMException("NotAllowedError")); },
+    addEventListener(){}, removeEventListener(){},
+  },"""
+
+NEW_MEDIA_DEVICES = """  mediaDevices: (function () {
+    var md = {
+      ondevicechange: null,
+      enumerateDevices: _markNative(function enumerateDevices() {
+        return Promise.resolve(_obscuraDevices());
+      }),
+      getUserMedia: _markNative(function getUserMedia() { return Promise.reject(new DOMException("Permission denied", "NotAllowedError")); }),
+      getDisplayMedia: _markNative(function getDisplayMedia() { return Promise.reject(new DOMException("Permission denied", "NotAllowedError")); }),
+      getSupportedConstraints: _markNative(function getSupportedConstraints() {
+        return { aspectRatio: true, autoGainControl: true, channelCount: true, deviceId: true, echoCancellation: true, facingMode: true, frameRate: true, groupId: true, height: true, latency: true, noiseSuppression: true, resizeMode: true, sampleRate: true, sampleSize: true, width: true };
+      }),
+      addEventListener: _markNative(function addEventListener() {}),
+      removeEventListener: _markNative(function removeEventListener() {}),
+      dispatchEvent: _markNative(function dispatchEvent() { return true; }),
+    };
+    try { Object.defineProperty(md, Symbol.toStringTag, { value: 'MediaDevices', configurable: true }); } catch (e) {}
+    return md;
+  })(),"""
+
+ANCHOR_SPEECH = """globalThis.speechSynthesis = {
+  speaking: false, pending: false, paused: false,
+  getVoices() { return [{ name:'Google US English', lang:'en-US', default:true, localService:true, voiceURI:'Google US English' }]; },
+  speak() {}, cancel() {}, pause() {}, resume() {},
+  addEventListener() {}, removeEventListener() {},
+  onvoiceschanged: null,
+};"""
+
+NEW_SPEECH = """globalThis.speechSynthesis = (function () {
+  var s = {
+    speaking: false, pending: false, paused: false, onvoiceschanged: null,
+    _listeners: {},
+    addEventListener: _markNative(function addEventListener(type, fn) {
+      if (typeof fn !== 'function') return;
+      (this._listeners[type] || (this._listeners[type] = [])).push(fn);
+    }),
+    removeEventListener: _markNative(function removeEventListener(type, fn) {
+      var l = this._listeners[type];
+      if (l) this._listeners[type] = l.filter(function (x) { return x !== fn; });
+    }),
+    dispatchEvent: _markNative(function dispatchEvent(ev) {
+      var l = this._listeners[ev.type] || [];
+      for (var i = 0; i < l.length; i++) { try { l[i].call(this, ev); } catch (e) {} }
+      var h = this['on' + ev.type];
+      if (typeof h === 'function') { try { h.call(this, ev); } catch (e) {} }
+      return true;
+    }),
+    speak: _markNative(function speak(u) {
+      this.speaking = true; this.pending = false;
+      var self = this;
+      Promise.resolve().then(function () {
+        self.speaking = false;
+        try { if (u && typeof u.onend === 'function') u.onend({ type: 'end', utterance: u }); } catch (e) {}
+      });
+    }),
+    cancel: _markNative(function cancel() { this.speaking = false; this.pending = false; }),
+    pause: _markNative(function pause() { this.paused = true; }),
+    resume: _markNative(function resume() { this.paused = false; }),
+  };
+  s.getVoices = _markNative(function getVoices() {
+    if (globalThis.__obscura_stealth) return _obscuraVoices();
+    return [{ name:'Google US English', lang:'en-US', default:true, localService:true, voiceURI:'Google US English' }];
+  });
+  try { Object.defineProperty(s, Symbol.toStringTag, { value: 'SpeechSynthesis', configurable: true }); } catch (e) {}
+  return s;
+})();"""
+
+ANCHOR_AUDIOCONTEXT = """globalThis.AudioContext = class AudioContext {
+  constructor() {
+    this.sampleRate = _fp('audioSampleRate');
+    this.state = 'running';
+    this.currentTime = 0;
+    this.baseLatency = _fp('audioBaseLatency');
+    this.destination = new _OfflineNode(this, 1, 0);
+    this.destination.maxChannelCount = this.destination.channelCount = 2;
+    this._listeners = {};
+  }
+  addEventListener(type, fn) { if (!this._listeners[type]) this._listeners[type]=[]; this._listeners[type].push(fn); }
+  removeEventListener(type, fn) { if (this._listeners[type]) this._listeners[type]=this._listeners[type].filter(h=>h!==fn); }
+  _ap(value, min, max) { return _newAudioParam(this, value, min, max); }
+  createOscillator() { return {context:this,type:'sine',frequency:this._ap(440, -22050, 22050),detune:this._ap(0, -153600, 153600),connect(){},start(){},stop(){},disconnect(){},addEventListener(){},removeEventListener(){}}; }
+  createDynamicsCompressor() { return {context:this,threshold:this._ap(_fp('compThreshold'), -100, 0),knee:this._ap(_fp('compKnee'), 0, 40),ratio:this._ap(_fp('compRatio'), 1, 20),attack:this._ap(0.003, 0, 1),release:this._ap(0.25, 0, 1),reduction:0,connect(){},disconnect(){}}; }
+  createAnalyser() {
+    return new _AnalyserNode(this);
+  }
+  createGain() { return {context:this,gain:this._ap(1),connect(){},disconnect(){}}; }
+  createBiquadFilter() { return {context:this,type:'lowpass',frequency:this._ap(350, 0, 22050),Q:this._ap(1, 0.0001, 1000),gain:this._ap(0, -40, 40),connect(){},disconnect(){}}; }
+  createBufferSource() { return {context:this,buffer:null,connect(){},start(){},stop(){},disconnect(){},loop:false}; }
+  createBuffer(ch, len, rate) { return new _AudioBuffer({numberOfChannels:ch, length:len, sampleRate:rate}); }
+  decodeAudioData(data, success = null, failure = null) {
+    return _decodeAudioData(this.sampleRate, data, success, failure);
+  }
+  createScriptProcessor() { return {connect(){},disconnect(){},onaudioprocess:null}; }
+  resume() { this.state='running'; return Promise.resolve(); }
+  suspend() { this.state='suspended'; return Promise.resolve(); }
+  close() { this.state='closed'; return Promise.resolve(); }
+};"""
+
+NEW_AUDIOCONTEXT = """globalThis.AudioContext = class AudioContext {
+  constructor() {
+    this.sampleRate = _fp('audioSampleRate');
+    this.state = 'suspended';
+    this.currentTime = 0;
+    this.baseLatency = _fp('audioBaseLatency');
+    this.outputLatency = this.baseLatency;
+    this.destination = new _OfflineNode(this, 1, 0);
+    this.destination.maxChannelCount = this.destination.channelCount = 2;
+    this.destination.channelCountMode = 'explicit';
+    this.destination.channelInterpretation = 'speakers';
+    this.listener = _obscuraAudioListener(this);
+    this._listeners = {};
+  }
+  addEventListener(type, fn) { if (!this._listeners[type]) this._listeners[type]=[]; this._listeners[type].push(fn); }
+  removeEventListener(type, fn) { if (this._listeners[type]) this._listeners[type]=this._listeners[type].filter(h=>h!==fn); }
+  dispatchEvent() { return true; }
+  _ap(value, min, max) { return _newAudioParam(this, value, min, max); }
+  _mk(fields) { fields.context = this; return _obscuraAudioNode(fields); }
+  createOscillator() {
+    var n = this._mk({ type:'sine', frequency:this._ap(440, -this.sampleRate / 2, this.sampleRate / 2), detune:this._ap(0, -153600, 153600) });
+    n.start = _markNative(function start() {}); n.stop = _markNative(function stop() {});
+    return n;
+  }
+  createDynamicsCompressor() {
+    return this._mk({ threshold:this._ap(-24, -100, 0), knee:this._ap(30, 0, 40), ratio:this._ap(12, 1, 20), attack:this._ap(0.003, 0, 1), release:this._ap(0.25, 0, 1), reduction:0 });
+  }
+  createAnalyser() { return new _AnalyserNode(this); }
+  createGain() { return this._mk({ gain:this._ap(1, -3.4028235e38, 3.4028235e38) }); }
+  createBiquadFilter() { return this._mk({ type:'lowpass', frequency:this._ap(350, 0, this.sampleRate / 2), detune:this._ap(0, -153600, 153600), Q:this._ap(1, 0.0001, 1000), gain:this._ap(0, -40, 40) }); }
+  createBufferSource() {
+    var n = this._mk({ buffer:null, loop:false, loopStart:0, loopEnd:0, playbackRate:this._ap(1, -3.4028235e38, 3.4028235e38), detune:this._ap(0, -153600, 153600) });
+    n.start = _markNative(function start() {}); n.stop = _markNative(function stop() {});
+    return n;
+  }
+  createConvolver() { return this._mk({ buffer:null, normalize:true }); }
+  createDelay(maxDelayTime = 1) { return this._mk({ delayTime:this._ap(0, 0, maxDelayTime) }); }
+  createStereoPanner() { return this._mk({ pan:this._ap(0, -1, 1) }); }
+  createPanner() { return this._mk({ panningModel:'equalpower', distanceModel:'inverse', refDistance:1, maxDistance:10000, rolloffFactor:1, coneInnerAngle:360, coneOuterAngle:360, coneOuterGain:0, positionX:this._ap(0,-3.4028235e38,3.4028235e38), positionY:this._ap(0,-3.4028235e38,3.4028235e38), positionZ:this._ap(0,-3.4028235e38,3.4028235e38), orientationX:this._ap(1,-3.4028235e38,3.4028235e38), orientationY:this._ap(0,-3.4028235e38,3.4028235e38), orientationZ:this._ap(0,-3.4028235e38,3.4028235e38) }); }
+  createPeriodicWave(real, imag) { var w = { _real:real, _imag:imag }; try { Object.defineProperty(w, Symbol.toStringTag, { value:'PeriodicWave', configurable:true }); } catch (e) {} return w; }
+  createConstantSource() {
+    var n = this._mk({ offset:this._ap(1, -3.4028235e38, 3.4028235e38) });
+    n.start = _markNative(function start() {}); n.stop = _markNative(function stop() {});
+    return n;
+  }
+  createChannelSplitter(numberOfOutputs = 6) { return this._mk({ numberOfOutputs:numberOfOutputs >>> 0, numberOfInputs:1, channelCount:numberOfOutputs >>> 0, channelCountMode:'explicit' }); }
+  createChannelMerger(numberOfInputs = 6) { return this._mk({ numberOfInputs:numberOfInputs >>> 0, numberOfOutputs:1, channelCount:numberOfInputs >>> 0, channelCountMode:'explicit' }); }
+  createWaveShaper() { return this._mk({ curve:null, oversample:'none' }); }
+  createIIRFilter(feedforward, feedback) { return this._mk({ feedforward:Array.from(feedforward || []), feedback:Array.from(feedback || []) }); }
+  createMediaElementSource(el) { return this._mk({ mediaElement:el }); }
+  createMediaStreamSource(ms) { return this._mk({ mediaStream:ms }); }
+  createMediaStreamTrackSource(track) { return this._mk({ mediaStreamTrack:track }); }
+  createMediaStreamDestination() { return this._mk({ stream:new MediaStream() }); }
+  createBuffer(ch, len, rate) { return new _AudioBuffer({numberOfChannels:ch, length:len, sampleRate:rate}); }
+  decodeAudioData(data, success = null, failure = null) {
+    return _decodeAudioData(this.sampleRate, data, success, failure);
+  }
+  createScriptProcessor() { return this._mk({ onaudioprocess:null, bufferSize:0 }); }
+  resume() { this.state='running'; return Promise.resolve(); }
+  suspend() { this.state='suspended'; return Promise.resolve(); }
+  close() { this.state='closed'; return Promise.resolve(); }
+};"""
+
+ANCHOR_COMPRESSOR_NODE = """const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+NEW_COMPRESSOR_NODE = """class _DynamicsCompressorNode extends _OfflineNode {
+  constructor(context, options = {}) {
+    if (!(context instanceof _OfflineAudioContext)) throw new TypeError("Expected an OfflineAudioContext");
+    super(context, 1, 1, options);
+    this.threshold = _newAudioParam(context, -24, -100, 0);
+    this.knee = _newAudioParam(context, 30, 0, 40);
+    this.ratio = _newAudioParam(context, 12, 1, 20);
+    this.attack = _newAudioParam(context, 0.003, 0, 1);
+    this.release = _newAudioParam(context, 0.25, 0, 1);
+    this.reduction = 0;
+    this._env = 0;
+  }
+}
+globalThis.DynamicsCompressorNode = _DynamicsCompressorNode;
+
+const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+ANCHOR_OFFLINE_COMPRESSOR = """  createGain() { return new _GainNode(this); }
+  createAnalyser() { return new _AnalyserNode(this); }"""
+
+NEW_OFFLINE_COMPRESSOR = """  createGain() { return new _GainNode(this); }
+  createDynamicsCompressor() { return new _DynamicsCompressorNode(this); }
+  createAnalyser() { return new _AnalyserNode(this); }"""
+
+ANCHOR_RENDER_COMPRESSOR = """      } else if (node instanceof _GainNode) {
+        for (let i = 0; i < size; i++) {
+          const scale = node.gain._at(start + i);
+          for (const channel of channels) channel[i] *= scale;
+        }
+      } else if (node === context.destination) {"""
+
+NEW_RENDER_COMPRESSOR = """      } else if (node instanceof _GainNode) {
+        for (let i = 0; i < size; i++) {
+          const scale = node.gain._at(start + i);
+          for (const channel of channels) channel[i] *= scale;
+        }
+      } else if (node instanceof _DynamicsCompressorNode) {
+        const sr = output.sampleRate;
+        const thrDb = node.threshold._at(start);
+        const knee = Math.max(0, node.knee._at(start));
+        const ratio = Math.max(1, node.ratio._at(start));
+        const atk = Math.max(1e-5, node.attack._at(start));
+        const rel = Math.max(1e-5, node.release._at(start));
+        const atkCoef = Math.exp(-1 / (sr * atk));
+        const relCoef = Math.exp(-1 / (sr * rel));
+        let env = node._env || 0;
+        let lastGr = 0;
+        for (let i = 0; i < size; i++) {
+          let peak = 0;
+          for (const channel of channels) {
+            const a = Math.abs(channel[i]);
+            if (a > peak) peak = a;
+          }
+          env = peak > env ? atkCoef * env + (1 - atkCoef) * peak : relCoef * env + (1 - relCoef) * peak;
+          let gr = 0;
+          if (env > 0) {
+            const db = 20 * Math.log10(env);
+            const over = db - thrDb;
+            if (knee > 0 && over > -knee / 2 && over < knee / 2) {
+              const x = over + knee / 2;
+              gr = (1 - 1 / ratio) * x * x / (2 * knee);
+            } else if (over >= knee / 2) {
+              gr = over * (1 - 1 / ratio);
+            }
+          }
+          lastGr = gr;
+          const gain = Math.pow(10, -gr / 20) * 27.81;
+          for (const channel of channels) channel[i] *= gain;
+        }
+        node._env = env;
+        node.reduction = -lastGr;
+      } else if (node === context.destination) {"""
+
+ANCHOR_SCREEN = """class Screen {
+  constructor(w, h, availW, availH) {
+    this._w = w; this._h = h;
+    this._availW = availW === undefined ? w : availW;
+    this._availH = availH === undefined ? h - 40 : availH;
+    this.colorDepth = 24; this.pixelDepth = 24; this.availTop = 0; this.availLeft = 0;
+    this.orientation = new ScreenOrientation();
+  }
+  get width() { return this._w; }
+  get height() { return this._h; }
+  get availWidth() { return this._availW; }
+  get availHeight() { return this._availH; }
+}
+['width','height','availWidth','availHeight'].forEach(function(k) {
+  var d = Object.getOwnPropertyDescriptor(Screen.prototype, k);
+  if (d && d.get) _markNative(d.get);
+});
+globalThis.Screen = Screen;
+globalThis.screen = new Screen(1920, 1080);
+function _applyScreenSize(w, h, emulated) {
+  if (globalThis.screen instanceof Screen) {
+    globalThis.screen._w = w;
+    globalThis.screen._h = h;
+    globalThis.screen._availW = w;
+    globalThis.screen._availH = emulated ? h : h - 40;
+  } else {
+    globalThis.screen = new Screen(w, h, w, emulated ? h : h - 40);
+  }"""
+
+NEW_SCREEN = """class Screen {
+  #w; #h; #availW; #availH; #orientation;
+  constructor(w, h, availW, availH) {
+    this.#w = w; this.#h = h;
+    this.#availW = availW === undefined ? w : availW;
+    this.#availH = availH === undefined ? h - 40 : availH;
+    this.#orientation = new ScreenOrientation();
+  }
+  get width() { return this.#w; }
+  get height() { return this.#h; }
+  get availWidth() { return this.#availW; }
+  get availHeight() { return this.#availH; }
+  get colorDepth() { return 24; }
+  get pixelDepth() { return 24; }
+  get availTop() { return 0; }
+  get availLeft() { return 0; }
+  get isExtended() { return false; }
+  get orientation() { return this.#orientation; }
+  _setSize(w, h, availW, availH) { this.#w = w; this.#h = h; this.#availW = availW; this.#availH = availH; }
+}
+['width','height','availWidth','availHeight','colorDepth','pixelDepth','availTop','availLeft','isExtended','orientation'].forEach(function(k) {
+  var d = Object.getOwnPropertyDescriptor(Screen.prototype, k);
+  if (d && d.get) _markNative(d.get);
+});
+try { Object.defineProperty(Screen.prototype, Symbol.toStringTag, { value: 'Screen', configurable: true }); } catch (e) {}
+try { Object.defineProperty(ScreenOrientation.prototype, Symbol.toStringTag, { value: 'ScreenOrientation', configurable: true }); } catch (e) {}
+globalThis.Screen = Screen;
+globalThis.screen = new Screen(1920, 1080);
+function _applyScreenSize(w, h, emulated) {
+  var isLinux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  var availHeight = (emulated || isLinux) ? h : h - 40;
+  if (globalThis.screen instanceof Screen) {
+    globalThis.screen._setSize(w, h, w, availHeight);
+  } else {
+    globalThis.screen = new Screen(w, h, w, availHeight);
+  }"""
+
 PATCHES = [
     ("helpers", ANCHOR_HELPERS, ANCHOR_HELPERS + HELPERS),
+    ("canPlayType", ANCHOR_CANPLAYTYPE, NEW_CANPLAYTYPE),
+    ("navigator appName/appCodeName", ANCHOR_NAV_APPNAME, NEW_NAV_APPNAME),
+    ("battery", ANCHOR_GETBATTERY, NEW_GETBATTERY),
+    ("mediaDevices", ANCHOR_MEDIA_DEVICES, NEW_MEDIA_DEVICES),
+    ("speech", ANCHOR_SPEECH, NEW_SPEECH),
+    ("audioContext", ANCHOR_AUDIOCONTEXT, NEW_AUDIOCONTEXT),
+    ("compressorNode", ANCHOR_COMPRESSOR_NODE, NEW_COMPRESSOR_NODE),
+    ("offlineCompressor", ANCHOR_OFFLINE_COMPRESSOR, NEW_OFFLINE_COMPRESSOR),
+    ("renderCompressor", ANCHOR_RENDER_COMPRESSOR, NEW_RENDER_COMPRESSOR),
+    ("screen", ANCHOR_SCREEN, NEW_SCREEN),
     ("function.toString name", ANCHOR_FTOSTRING_NAME, NEW_FTOSTRING_NAME),
     ("cross-realm toString", ANCHOR_CROSS_REALM_TOSTRING, NEW_CROSS_REALM_TOSTRING),
     ("getImageData", ANCHOR_GETIMAGEDATA_END, NEW_GETIMAGEDATA_END),
     ("toDataURL", ANCHOR_TODATAURL, NEW_TODATAURL),
     ("toBlob", ANCHOR_TOBLOB, NEW_TOBLOB),
-    ("voices", ANCHOR_VOICES, NEW_VOICES),
     ("fontset.check", ANCHOR_FONTSET_CHECK, NEW_FONTSET_CHECK),
     ("commonfonts.check", ANCHOR_COMMONFONTS_CHECK, NEW_COMMONFONTS_CHECK),
     ("timezone", ANCHOR_FP_RESET, NEW_FP_RESET),
@@ -516,8 +934,51 @@ NEW_WEBGL_SANDBOX_ARGS = """            let mut command = sandbox_for(&helper, &
             {
                 command.args([mode, "--runtime-dir", "/runtime"]);
             }
-            let child = command
-                .env_clear()"""
+            command.env_clear();
+            for key in ["OBSCURA_WEBGL_AS_MIB", "OBSCURA_WEBGL_CPU_SECONDS"] {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+            let child = command"""
+
+ANCHOR_WEBGL_LIMITS = """pub fn apply() -> Result<()> {
+    for (resource, ceiling) in [
+        (libc::RLIMIT_AS, 1024 * 1024 * 1024),
+        (libc::RLIMIT_CPU, 5),"""
+
+NEW_WEBGL_LIMITS = """const DEFAULT_AS_MIB: u64 = 6144;
+const DEFAULT_CPU_SECONDS: u64 = 120;
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+// The upstream 1 GiB address-space cap is below what SwiftShader reserves
+// (ANGLE + Vulkan + a >=192 MiB arena per worker thread): its allocator gets
+// NULL from mmap and the Subzero JIT then segfaults on the first draw.
+pub fn apply() -> Result<()> {
+    let as_bytes = env_u64("OBSCURA_WEBGL_AS_MIB", DEFAULT_AS_MIB) * 1024 * 1024;
+    let cpu_seconds = env_u64("OBSCURA_WEBGL_CPU_SECONDS", DEFAULT_CPU_SECONDS);
+    for (resource, ceiling) in [
+        (libc::RLIMIT_AS, as_bytes),
+        (libc::RLIMIT_CPU, cpu_seconds),"""
+
+ANCHOR_WEBGL_LIMITS_TEST = """        assert!(actual.rlim_cur <= 5 && actual.rlim_max <= 5);"""
+
+NEW_WEBGL_LIMITS_TEST = """        assert!(
+            actual.rlim_cur <= super::DEFAULT_CPU_SECONDS
+                && actual.rlim_max <= super::DEFAULT_CPU_SECONDS
+        );"""
+
+WEBGL_LIMITS_PATCHES = [
+    ("limits", ANCHOR_WEBGL_LIMITS, NEW_WEBGL_LIMITS),
+    ("limits test", ANCHOR_WEBGL_LIMITS_TEST, NEW_WEBGL_LIMITS_TEST),
+]
 
 WEBGL_SANDBOX_PATCHES = [
     ("sandbox_for", ANCHOR_WEBGL_SANDBOX_FN, NEW_WEBGL_SANDBOX_FN),
@@ -811,20 +1272,779 @@ RUNTIME_PATCHES = [(name, anchor, repl.replace("__RUST_LOCALE_PROFILES__", _rust
 JS_MARKERS = ("_obscuraIdentityFonts", "_obscuraIdentityLocale", "_obscuraWebGLVendor()")
 OPS_MARKERS = ("One identity per browser process (session)",)
 WEBGL_SANDBOX_MARKERS = ("OBSCURA_WEBGL_UNSANDBOXED",)
+WEBGL_LIMITS_MARKERS = ("OBSCURA_WEBGL_AS_MIB",)
 
+WEBAPI_SURFACE = r'''/* ==== obscura web API surface: Permissions / caches / Trusted Types / secure context /
+   service workers / media devices / battery / gamepads / WebAuthn / storage / clipboard ==== */
+(function _obscuraWebApiSurface() {
+  var g = globalThis;
+
+  function _wTag(proto, name) {
+    try { Object.defineProperty(proto, Symbol.toStringTag, { value: name, configurable: true }); } catch (e) {}
+  }
+  function _wGetter(proto, name, getter) {
+    _markNativeGetter(getter, name);
+    Object.defineProperty(proto, name, { get: getter, set: undefined, enumerable: true, configurable: true });
+  }
+  function _wAccessor(proto, name, getter, setter) {
+    _markNativeGetter(getter, name);
+    _markNativeSetter(setter, name);
+    Object.defineProperty(proto, name, { get: getter, set: setter, enumerable: true, configurable: true });
+  }
+  function _wMethod(proto, name, fn) {
+    _markNative(fn);
+    Object.defineProperty(proto, name, { value: fn, writable: true, enumerable: true, configurable: true });
+  }
+  function _wStatic(ctor, name, fn) {
+    _markNative(fn);
+    Object.defineProperty(ctor, name, { value: fn, writable: true, enumerable: true, configurable: true });
+  }
+  function _wIllegal(name) {
+    var fn = function () { throw new TypeError("Illegal constructor"); };
+    try { Object.defineProperty(fn, 'name', { value: name, configurable: true }); } catch (e) {}
+    return _markNative(fn);
+  }
+  function _wEventTarget(proto) {
+    if (typeof EventTarget === 'function') Object.setPrototypeOf(proto, EventTarget.prototype);
+  }
+  function _wEventHandler(proto, slots, attr, type) {
+    _wAccessor(proto, attr, function () { return slots.get(this)[attr] || null; }, function (fn) {
+      var slot = slots.get(this);
+      if (!slot) return;
+      if (slot['_listener_' + attr]) this.removeEventListener(type, slot['_listener_' + attr]);
+      slot['_listener_' + attr] = typeof fn === 'function' ? fn : null;
+      slot[attr] = typeof fn === 'function' ? fn : null;
+      if (slot['_listener_' + attr]) this.addEventListener(type, slot['_listener_' + attr]);
+    });
+  }
+
+  /* ---- secure context ---- */
+  function _obscuraIsSecure() {
+    try {
+      var loc = g.location;
+      var proto = String(loc && loc.protocol || '');
+      if (proto === 'https:' || proto === 'wss:' || proto === 'file:') return true;
+      if (proto === 'http:' || proto === 'ws:') {
+        var host = String(loc.hostname || '').toLowerCase();
+        return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1' ||
+          /\.localhost$/.test(host) || /^127\.\d+\.\d+\.\d+$/.test(host);
+      }
+    } catch (e) {}
+    return false;
+  }
+  try {
+    if (!('isSecureContext' in g)) {
+      var _secureGetter = function () { return _obscuraIsSecure(); };
+      _markNativeGetter(_secureGetter, 'isSecureContext');
+      Object.defineProperty(g, 'isSecureContext', { get: _secureGetter, enumerable: true, configurable: true });
+    }
+    var _coiGetter = function () { return false; };
+    _markNativeGetter(_coiGetter, 'crossOriginIsolated');
+    Object.defineProperty(g, 'crossOriginIsolated', { get: _coiGetter, enumerable: true, configurable: true });
+  } catch (e) {}
+
+  /* ---- Permissions API ---- */
+  var _PERMISSION_NAMES = [
+    'geolocation', 'notifications', 'midi', 'camera', 'microphone', 'background-sync',
+    'persistent-storage', 'push', 'screen-wake-lock', 'payment-handler', 'storage-access',
+    'window-management', 'clipboard-read', 'clipboard-write', 'display-capture',
+    'idle-detection', 'local-fonts', 'accelerometer', 'gyroscope', 'magnetometer'
+  ];
+  var _permSlots = new WeakMap();
+  function PermissionStatus() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(PermissionStatus.prototype);
+  _wTag(PermissionStatus.prototype, 'PermissionStatus');
+  _wGetter(PermissionStatus.prototype, 'state', function () { return _permSlots.get(this).state; });
+  _wGetter(PermissionStatus.prototype, 'name', function () { return _permSlots.get(this).name; });
+  _wEventHandler(PermissionStatus.prototype, _permSlots, 'onchange', 'change');
+  _wMethod(PermissionStatus.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(PermissionStatus.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(PermissionStatus.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.PermissionStatus = _markNative(PermissionStatus);
+
+  function _makePermissionStatus(name, state) {
+    var status = Object.create(PermissionStatus.prototype);
+    _permSlots.set(status, { name: name, state: state, onchange: null });
+    return status;
+  }
+  function _permissionStateFor(name) {
+    if (name === 'notifications') {
+      var permission = g.Notification && g.Notification.permission;
+      return permission === 'granted' || permission === 'denied' ? permission : 'prompt';
+    }
+    return 'prompt';
+  }
+  function Permissions() { throw new TypeError("Illegal constructor"); }
+  _wTag(Permissions.prototype, 'Permissions');
+  _wMethod(Permissions.prototype, 'query', function query(descriptor) {
+    if (descriptor === null || typeof descriptor !== 'object') {
+      return Promise.reject(new TypeError("Failed to execute 'query' on 'Permissions': The provided value is not of type 'PermissionDescriptor'."));
+    }
+    var name = descriptor.name;
+    if (typeof name !== 'string') {
+      return Promise.reject(new TypeError("Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': Required member is undefined."));
+    }
+    if (_PERMISSION_NAMES.indexOf(name) < 0) {
+      return Promise.reject(new TypeError("Failed to execute 'query' on 'Permissions': '" + name + "' is not a valid enum value of type PermissionName."));
+    }
+    return Promise.resolve(_makePermissionStatus(name, _permissionStateFor(name)));
+  });
+  g.Permissions = _markNative(Permissions);
+  var _permissionsInstance = Object.create(Permissions.prototype);
+  try { Object.defineProperty(g.navigator, 'permissions', { value: _permissionsInstance, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  /* ---- CacheStorage (caches) ---- */
+  var _cacheStores = null;
+  function _cacheMap() { if (_cacheStores === null) _cacheStores = new Map(); return _cacheStores; }
+  function _cacheKeyString(input, options) {
+    var url = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input));
+    if (options && options.ignoreSearch) { var q = url.indexOf('?'); if (q >= 0) url = url.slice(0, q); }
+    return url;
+  }
+  function Cache() { throw new TypeError("Illegal constructor"); }
+  _wTag(Cache.prototype, 'Cache');
+  var _cacheNames = new WeakMap();
+  _wGetter(Cache.prototype, 'name', function () { return _cacheNames.get(this); });
+  function _cacheBucket(name) {
+    var stores = _cacheMap();
+    var bucket = stores.get(name);
+    if (!bucket) { bucket = new Map(); stores.set(name, bucket); }
+    return bucket;
+  }
+  function _cacheResultFor(bucket, request, options) {
+    if (request === undefined) return Array.from(bucket.values());
+    var wanted = _cacheKeyString(request, options);
+    var exact = bucket.get(wanted);
+    if (exact) return [exact];
+    return [];
+  }
+  _wMethod(Cache.prototype, 'match', function match(request, options) {
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    var entry = _cacheResultFor(bucket, request, options)[0];
+    return Promise.resolve(entry === undefined ? undefined : (typeof entry.clone === 'function' ? entry.clone() : entry));
+  });
+  _wMethod(Cache.prototype, 'matchAll', function matchAll(request, options) {
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    return Promise.resolve(_cacheResultFor(bucket, request, options).map(function (entry) {
+      return typeof entry.clone === 'function' ? entry.clone() : entry;
+    }));
+  });
+  _wMethod(Cache.prototype, 'put', function put(request, response) {
+    if (!response || typeof response !== 'object') {
+      return Promise.reject(new TypeError("Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'."));
+    }
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    var key = _cacheKeyString(request);
+    var stored = response;
+    try { if (typeof response.clone === 'function') stored = response.clone(); } catch (e) {}
+    bucket.set(key, stored);
+    return Promise.resolve();
+  });
+  _wMethod(Cache.prototype, 'delete', function (request, options) {
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    var key = _cacheKeyString(request, options);
+    return Promise.resolve(bucket.delete(key));
+  });
+  _wMethod(Cache.prototype, 'keys', function (request, options) {
+    var bucket = _cacheBucket(_cacheNames.get(this));
+    var keys = Array.from(bucket.keys());
+    if (request !== undefined) {
+      var wanted = _cacheKeyString(request, options);
+      keys = keys.indexOf(wanted) >= 0 ? [wanted] : [];
+    }
+    var RequestCtor = g.Request;
+    return Promise.resolve(keys.map(function (url) {
+      try { if (typeof RequestCtor === 'function') return new RequestCtor(url); } catch (e) {}
+      return url;
+    }));
+  });
+  _wMethod(Cache.prototype, 'add', function add(request) {
+    return this.addAll([request]);
+  });
+  _wMethod(Cache.prototype, 'addAll', function addAll(requests) {
+    var self = this;
+    var list = Array.from(requests || []);
+    if (typeof g.fetch !== 'function') return Promise.reject(new TypeError("Failed to execute 'addAll' on 'Cache': fetch is unavailable."));
+    return Promise.all(list.map(function (request) {
+      var url = _cacheKeyString(request);
+      return g.fetch(request).then(function (response) {
+        if (!response || (response.status !== undefined && (response.status < 200 || response.status > 299))) {
+          throw new TypeError("Failed to execute 'addAll' on 'Cache': Request failed");
+        }
+        return self.put(url, response);
+      });
+    })).then(function () { return undefined; });
+  });
+  g.Cache = _markNative(Cache);
+  function CacheStorage() { throw new TypeError("Illegal constructor"); }
+  _wTag(CacheStorage.prototype, 'CacheStorage');
+  function _makeCacheHandle(name) {
+    var handle = Object.create(Cache.prototype);
+    _cacheNames.set(handle, name);
+    return handle;
+  }
+  _wMethod(CacheStorage.prototype, 'open', function open(name) {
+    var key = String(name);
+    var stores = _cacheMap();
+    if (!stores.has(key)) stores.set(key, new Map());
+    return Promise.resolve(_makeCacheHandle(key));
+  });
+  _wMethod(CacheStorage.prototype, 'has', function has(name) {
+    return Promise.resolve(_cacheMap().has(String(name)));
+  });
+  _wMethod(CacheStorage.prototype, 'delete', function (name) {
+    return Promise.resolve(_cacheMap().delete(String(name)));
+  });
+  _wMethod(CacheStorage.prototype, 'keys', function keys() {
+    return Promise.resolve(Array.from(_cacheMap().keys()));
+  });
+  _wMethod(CacheStorage.prototype, 'match', function match(request, options) {
+    var stores = _cacheMap();
+    var entries = [];
+    stores.forEach(function (bucket) {
+      _cacheResultFor(bucket, request, options).forEach(function (entry) { entries.push(entry); });
+    });
+    var first = entries[0];
+    return Promise.resolve(first === undefined ? undefined : (typeof first.clone === 'function' ? first.clone() : first));
+  });
+  g.CacheStorage = _markNative(CacheStorage);
+  var _cachesInstance = Object.create(CacheStorage.prototype);
+  try {
+    var _cachesGetter = function () { return _obscuraIsSecure() ? _cachesInstance : undefined; };
+    _markNativeGetter(_cachesGetter, 'caches');
+    Object.defineProperty(g, 'caches', { get: _cachesGetter, enumerable: true, configurable: true });
+  } catch (e) {}
+
+  /* ---- Trusted Types ---- */
+  var _trustedValues = new WeakMap();
+  function _trustedValueProto(name) {
+    var Ctor = _wIllegal(name);
+    _wMethod(Ctor.prototype, 'toString', function toString() { return _trustedValues.get(this) || ''; });
+    _wMethod(Ctor.prototype, 'toJSON', function toJSON() { return _trustedValues.get(this) || ''; });
+    _wGetter(Ctor.prototype, 'length', function () { return (_trustedValues.get(this) || '').length; });
+    _wTag(Ctor.prototype, name);
+    g[name] = Ctor;
+    return Ctor;
+  }
+  var TrustedHTML = _trustedValueProto('TrustedHTML');
+  var TrustedScript = _trustedValueProto('TrustedScript');
+  var TrustedScriptURL = _trustedValueProto('TrustedScriptURL');
+  var TrustedURL = _trustedValueProto('TrustedURL');
+  function _makeTrusted(Ctor, value) {
+    var obj = Object.create(Ctor.prototype);
+    _trustedValues.set(obj, String(value));
+    return obj;
+  }
+  var _trustedPolicySlots = new WeakMap();
+  var _trustedPolicies = null;
+  var _ttDefaultPolicy = null;
+  var _ttEmptyHTML = null;
+  var _ttEmptyScript = null;
+  function _trustedPolicyMap() { if (_trustedPolicies === null) _trustedPolicies = new Map(); return _trustedPolicies; }
+  function _trustedHook(policy, hook, args) {
+    var slot = _trustedPolicySlots.get(policy);
+    var rules = slot && slot.rules;
+    var fn = rules && rules[hook];
+    var value = args.length ? String(args[0]) : '';
+    if (typeof fn === 'function') value = String(fn.apply(rules, args));
+    else if (args.length > 1 && args[1] && typeof args[1] === 'object' && typeof args[1].toString === 'function') value = String(args[0]);
+    return value;
+  }
+  function TrustedTypePolicy() { throw new TypeError("Illegal constructor"); }
+  _wTag(TrustedTypePolicy.prototype, 'TrustedTypePolicy');
+  _wGetter(TrustedTypePolicy.prototype, 'name', function () { return _trustedPolicySlots.get(this).name; });
+  _wMethod(TrustedTypePolicy.prototype, 'createHTML', function createHTML() {
+    if (!arguments.length) throw new TypeError("Failed to execute 'createHTML' on 'TrustedTypePolicy': 1 argument required, but only 0 present.");
+    return _makeTrusted(TrustedHTML, _trustedHook(this, 'createHTML', arguments));
+  });
+  _wMethod(TrustedTypePolicy.prototype, 'createScript', function createScript() {
+    if (!arguments.length) throw new TypeError("Failed to execute 'createScript' on 'TrustedTypePolicy': 1 argument required, but only 0 present.");
+    return _makeTrusted(TrustedScript, _trustedHook(this, 'createScript', arguments));
+  });
+  _wMethod(TrustedTypePolicy.prototype, 'createScriptURL', function createScriptURL() {
+    if (!arguments.length) throw new TypeError("Failed to execute 'createScriptURL' on 'TrustedTypePolicy': 1 argument required, but only 0 present.");
+    return _makeTrusted(TrustedScriptURL, _trustedHook(this, 'createScriptURL', arguments));
+  });
+  _wMethod(TrustedTypePolicy.prototype, 'createURL', function createURL() {
+    if (!arguments.length) throw new TypeError("Failed to execute 'createURL' on 'TrustedTypePolicy': 1 argument required, but only 0 present.");
+    return _makeTrusted(TrustedURL, _trustedHook(this, 'createURL', arguments));
+  });
+  g.TrustedTypePolicy = _markNative(TrustedTypePolicy);
+  function TrustedTypePolicyFactory() { throw new TypeError("Illegal constructor"); }
+  _wTag(TrustedTypePolicyFactory.prototype, 'TrustedTypePolicyFactory');
+  _wMethod(TrustedTypePolicyFactory.prototype, 'createPolicy', function createPolicy(name, rules) {
+    var policyName = String(name);
+    if (!policyName) throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy name cannot be empty.");
+    var map = _trustedPolicyMap();
+    if (map.has(policyName)) throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name '" + policyName + "' already exists.");
+    if (rules !== undefined && (rules === null || typeof rules !== 'object')) {
+      throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value is not of type 'TrustedTypePolicyOptions'.");
+    }
+    var policy = Object.create(TrustedTypePolicy.prototype);
+    _trustedPolicySlots.set(policy, { name: policyName, rules: rules || {} });
+    map.set(policyName, policy);
+    if (rules && rules.default && typeof rules.default === 'object' && _ttDefaultPolicy === null) _ttDefaultPolicy = policy;
+    return policy;
+  });
+  _wGetter(TrustedTypePolicyFactory.prototype, 'defaultPolicy', function () { return _ttDefaultPolicy; });
+  _wGetter(TrustedTypePolicyFactory.prototype, 'emptyHTML', function () {
+    if (_ttEmptyHTML === null) _ttEmptyHTML = _makeTrusted(TrustedHTML, '');
+    return _ttEmptyHTML;
+  });
+  _wGetter(TrustedTypePolicyFactory.prototype, 'emptyScript', function () {
+    if (_ttEmptyScript === null) _ttEmptyScript = _makeTrusted(TrustedScript, '');
+    return _ttEmptyScript;
+  });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'isHTML', function isHTML(value) { return !!value && Object.getPrototypeOf(value) === TrustedHTML.prototype; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'isScript', function isScript(value) { return !!value && Object.getPrototypeOf(value) === TrustedScript.prototype; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'isScriptURL', function isScriptURL(value) { return !!value && Object.getPrototypeOf(value) === TrustedScriptURL.prototype; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'isURL', function isURL(value) { return !!value && Object.getPrototypeOf(value) === TrustedURL.prototype; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'getPropertyType', function getPropertyType() { return null; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'getAttributeType', function getAttributeType() { return null; });
+  _wMethod(TrustedTypePolicyFactory.prototype, 'getPolicyNames', function getPolicyNames() { return Array.from(_trustedPolicyMap().keys()); });
+  g.TrustedTypePolicyFactory = _markNative(TrustedTypePolicyFactory);
+  var _trustedTypesInstance = Object.create(TrustedTypePolicyFactory.prototype);
+  try {
+    var _trustedTypesGetter = function () { return _obscuraIsSecure() ? _trustedTypesInstance : undefined; };
+    _markNativeGetter(_trustedTypesGetter, 'trustedTypes');
+    Object.defineProperty(g, 'trustedTypes', { get: _trustedTypesGetter, enumerable: true, configurable: true });
+  } catch (e) {}
+
+  /* ---- Service workers ---- */
+  var _swSlots = new WeakMap();
+  function ServiceWorker() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(ServiceWorker.prototype);
+  _wTag(ServiceWorker.prototype, 'ServiceWorker');
+  _wGetter(ServiceWorker.prototype, 'scriptURL', function () { return _swSlots.get(this).scriptURL || ''; });
+  _wGetter(ServiceWorker.prototype, 'state', function () { return _swSlots.get(this).state || 'activated'; });
+  _wEventHandler(ServiceWorker.prototype, _swSlots, 'onstatechange', 'statechange');
+  _wMethod(ServiceWorker.prototype, 'postMessage', function postMessage() {});
+  _wMethod(ServiceWorker.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(ServiceWorker.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(ServiceWorker.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.ServiceWorker = _markNative(ServiceWorker);
+
+  function PushManager() { throw new TypeError("Illegal constructor"); }
+  _wTag(PushManager.prototype, 'PushManager');
+  _wMethod(PushManager.prototype, 'getSubscription', function getSubscription() { return Promise.resolve(null); });
+  _wMethod(PushManager.prototype, 'permissionState', function permissionState() { return Promise.resolve('prompt'); });
+  _wMethod(PushManager.prototype, 'subscribe', function subscribe() { return Promise.reject(new DOMException('Registration failed - push service error', 'AbortError')); });
+  g.PushManager = _markNative(PushManager);
+  var _pushManagerInstance = Object.create(PushManager.prototype);
+
+  function ServiceWorkerRegistration() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(ServiceWorkerRegistration.prototype);
+  _wTag(ServiceWorkerRegistration.prototype, 'ServiceWorkerRegistration');
+  _wGetter(ServiceWorkerRegistration.prototype, 'installing', function () { return null; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'waiting', function () { return null; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'active', function () { return null; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'scope', function () { return (g.location && g.location.origin ? g.location.origin : '') + '/'; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'updateViaCache', function () { return 'imports'; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'navigationPreload', function () { return null; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'pushManager', function () { return _pushManagerInstance; });
+  _wGetter(ServiceWorkerRegistration.prototype, 'onupdatefound', function () { return null; });
+  _wMethod(ServiceWorkerRegistration.prototype, 'update', function update() { return Promise.resolve(this); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'unregister', function unregister() { return Promise.resolve(true); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'showNotification', function showNotification() { return Promise.reject(new TypeError('No notification permission has been granted for this origin.')); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'getNotifications', function getNotifications() { return Promise.resolve([]); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(ServiceWorkerRegistration.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.ServiceWorkerRegistration = _markNative(ServiceWorkerRegistration);
+
+  function ServiceWorkerContainer() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(ServiceWorkerContainer.prototype);
+  _wTag(ServiceWorkerContainer.prototype, 'ServiceWorkerContainer');
+  var _swReadyPromise = null;
+  _wGetter(ServiceWorkerContainer.prototype, 'ready', function () {
+    if (_swReadyPromise === null) _swReadyPromise = new Promise(function () {});
+    return _swReadyPromise;
+  });
+  _wGetter(ServiceWorkerContainer.prototype, 'controller', function () { return null; });
+  _wAccessor(ServiceWorkerContainer.prototype, 'oncontrollerchange',
+    function () { return this._oncontrollerchange || null; },
+    function (fn) { this._oncontrollerchange = typeof fn === 'function' ? fn : null; });
+  _wAccessor(ServiceWorkerContainer.prototype, 'onmessage',
+    function () { return this._onmessage || null; },
+    function (fn) { this._onmessage = typeof fn === 'function' ? fn : null; });
+  _wAccessor(ServiceWorkerContainer.prototype, 'onmessageerror',
+    function () { return this._onmessageerror || null; },
+    function (fn) { this._onmessageerror = typeof fn === 'function' ? fn : null; });
+  _wMethod(ServiceWorkerContainer.prototype, 'register', function register(scriptURL, options) {
+    try { new URL(String(scriptURL), g.location && g.location.href ? g.location.href : undefined); }
+    catch (e) { return Promise.reject(new TypeError("Failed to execute 'register' on 'ServiceWorkerContainer': The provided value cannot be parsed as a URL.")); }
+    if (!_obscuraIsSecure()) return Promise.reject(new DOMException('The operation is insecure.', 'SecurityError'));
+    return Promise.reject(new DOMException('Failed to register a ServiceWorker: ServiceWorker script evaluation failed', 'AbortError'));
+  });
+  _wMethod(ServiceWorkerContainer.prototype, 'getRegistration', function getRegistration() { return Promise.resolve(undefined); });
+  _wMethod(ServiceWorkerContainer.prototype, 'getRegistrations', function getRegistrations() { return Promise.resolve([]); });
+  _wMethod(ServiceWorkerContainer.prototype, 'startMessages', function startMessages() {});
+  _wMethod(ServiceWorkerContainer.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(ServiceWorkerContainer.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(ServiceWorkerContainer.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.ServiceWorkerContainer = _markNative(ServiceWorkerContainer);
+  var _serviceWorkerContainer = Object.create(ServiceWorkerContainer.prototype);
+  try { Object.defineProperty(g.navigator, 'serviceWorker', { value: _serviceWorkerContainer, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  /* ---- MediaDevices & media interfaces ---- */
+  var _mediaDeviceSlots = new WeakMap();
+  function MediaDeviceInfo() { throw new TypeError("Illegal constructor"); }
+  _wTag(MediaDeviceInfo.prototype, 'MediaDeviceInfo');
+  ['deviceId', 'kind', 'label', 'groupId'].forEach(function (key) {
+    _wGetter(MediaDeviceInfo.prototype, key, function () { return _mediaDeviceSlots.get(this)[key]; });
+  });
+  _wMethod(MediaDeviceInfo.prototype, 'toJSON', function toJSON() {
+    var s = _mediaDeviceSlots.get(this);
+    return { deviceId: s.deviceId, kind: s.kind, label: s.label, groupId: s.groupId };
+  });
+  g.MediaDeviceInfo = _markNative(MediaDeviceInfo);
+  function InputDeviceInfo() { throw new TypeError("Illegal constructor"); }
+  Object.setPrototypeOf(InputDeviceInfo.prototype, MediaDeviceInfo.prototype);
+  _wTag(InputDeviceInfo.prototype, 'InputDeviceInfo');
+  _wMethod(InputDeviceInfo.prototype, 'getCapabilities', function getCapabilities() { return { deviceId: _mediaDeviceSlots.get(this).deviceId }; });
+  g.InputDeviceInfo = _markNative(InputDeviceInfo);
+  function _makeMediaDevice(info) {
+    var proto = (info.kind === 'audioinput' || info.kind === 'videoinput') ? InputDeviceInfo.prototype : MediaDeviceInfo.prototype;
+    var obj = Object.create(proto);
+    _mediaDeviceSlots.set(obj, info);
+    return obj;
+  }
+  var _mediaDevicesSlots = new WeakMap();
+  function MediaDevices() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(MediaDevices.prototype);
+  _wTag(MediaDevices.prototype, 'MediaDevices');
+  _wMethod(MediaDevices.prototype, 'enumerateDevices', function enumerateDevices() {
+    return Promise.resolve([
+      { deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' },
+      { deviceId: 'comms', kind: 'audioinput', label: '', groupId: 'comms' },
+      { deviceId: 'default', kind: 'audiooutput', label: '', groupId: 'default' },
+      { deviceId: '', kind: 'videoinput', label: '', groupId: '' }
+    ].map(_makeMediaDevice));
+  });
+  _wMethod(MediaDevices.prototype, 'getUserMedia', function getUserMedia() {
+    return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  });
+  _wMethod(MediaDevices.prototype, 'getDisplayMedia', function getDisplayMedia() {
+    return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  });
+  _wEventHandler(MediaDevices.prototype, _mediaDevicesSlots, 'ondevicechange', 'devicechange');
+  _wMethod(MediaDevices.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(MediaDevices.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(MediaDevices.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.MediaDevices = _markNative(MediaDevices);
+  var _mediaDevicesInstance = Object.create(MediaDevices.prototype);
+  _mediaDevicesSlots.set(_mediaDevicesInstance, { ondevicechange: null });
+  try { Object.defineProperty(g.navigator, 'mediaDevices', { value: _mediaDevicesInstance, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+  (function () {
+    var trackSlots = new WeakMap();
+    function MediaStreamTrack() { throw new TypeError("Illegal constructor"); }
+    _wEventTarget(MediaStreamTrack.prototype);
+    _wTag(MediaStreamTrack.prototype, 'MediaStreamTrack');
+    _wGetter(MediaStreamTrack.prototype, 'kind', function () { return trackSlots.get(this) ? trackSlots.get(this).kind : 'audio'; });
+    _wGetter(MediaStreamTrack.prototype, 'id', function () { return trackSlots.get(this) ? trackSlots.get(this).id : ''; });
+    _wGetter(MediaStreamTrack.prototype, 'label', function () { return trackSlots.get(this) ? trackSlots.get(this).label : ''; });
+    _wGetter(MediaStreamTrack.prototype, 'enabled', function () { return trackSlots.get(this) ? trackSlots.get(this).enabled : true; });
+    _wGetter(MediaStreamTrack.prototype, 'muted', function () { return false; });
+    _wGetter(MediaStreamTrack.prototype, 'readyState', function () { return trackSlots.get(this) ? trackSlots.get(this).readyState : 'live'; });
+    _wMethod(MediaStreamTrack.prototype, 'stop', function stop() { if (trackSlots.get(this)) trackSlots.get(this).readyState = 'ended'; });
+    _wMethod(MediaStreamTrack.prototype, 'clone', function clone() { return _makeTrack('audio', '', ''); });
+    _wMethod(MediaStreamTrack.prototype, 'getCapabilities', function getCapabilities() { return {}; });
+    _wMethod(MediaStreamTrack.prototype, 'getSettings', function getSettings() { return {}; });
+    _wMethod(MediaStreamTrack.prototype, 'getConstraints', function getConstraints() { return {}; });
+    _wMethod(MediaStreamTrack.prototype, 'applyConstraints', function applyConstraints() { return Promise.resolve(); });
+    _wMethod(MediaStreamTrack.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+    _wMethod(MediaStreamTrack.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+    _wMethod(MediaStreamTrack.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+    function _makeTrack(kind, id, label) {
+      var track = Object.create(MediaStreamTrack.prototype);
+      trackSlots.set(track, { kind: kind || 'audio', id: id || '', label: label || '', enabled: true, readyState: 'live' });
+      return track;
+    }
+    g.MediaStreamTrack = _markNative(MediaStreamTrack);
+
+    function MediaStream() { throw new TypeError("Illegal constructor"); }
+    _wEventTarget(MediaStream.prototype);
+    _wTag(MediaStream.prototype, 'MediaStream');
+    var streamSlots = new WeakMap();
+    _wGetter(MediaStream.prototype, 'id', function () { return streamSlots.get(this) ? streamSlots.get(this).id : ''; });
+    _wGetter(MediaStream.prototype, 'active', function () { return true; });
+    _wMethod(MediaStream.prototype, 'getTracks', function getTracks() { return []; });
+    _wMethod(MediaStream.prototype, 'getAudioTracks', function getAudioTracks() { return []; });
+    _wMethod(MediaStream.prototype, 'getVideoTracks', function getVideoTracks() { return []; });
+    _wMethod(MediaStream.prototype, 'getTrackById', function getTrackById() { return null; });
+    _wMethod(MediaStream.prototype, 'addTrack', function addTrack() {});
+    _wMethod(MediaStream.prototype, 'removeTrack', function removeTrack() {});
+    _wMethod(MediaStream.prototype, 'clone', function clone() { return _makeStream(); });
+    _wMethod(MediaStream.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+    _wMethod(MediaStream.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+    _wMethod(MediaStream.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+    function _makeStream() {
+      var stream = Object.create(MediaStream.prototype);
+      streamSlots.set(stream, { id: 'm' + Math.floor(_fpRand(900) * 1e9).toString(36) });
+      return stream;
+    }
+    g.MediaStream = _markNative(MediaStream);
+    function MediaStreamTrackEvent() { throw new TypeError("Illegal constructor"); }
+    _wTag(MediaStreamTrackEvent.prototype, 'MediaStreamTrackEvent');
+    g.MediaStreamTrackEvent = _markNative(MediaStreamTrackEvent);
+  })();
+
+  /* ---- Notification (replaces the minimal stub) ---- */
+  var _notifSlots = new WeakMap();
+  function Notification(title, options) {
+    if (!new.target) throw new TypeError("Failed to construct 'Notification': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    var opts = options && typeof options === 'object' ? options : {};
+    _notifSlots.set(this, {
+      title: String(title),
+      body: opts.body == null ? '' : String(opts.body),
+      icon: opts.icon == null ? '' : String(opts.icon),
+      badge: opts.badge == null ? '' : String(opts.badge),
+      tag: opts.tag == null ? '' : String(opts.tag),
+      data: opts.data === undefined ? null : opts.data,
+      silent: !!opts.silent,
+      requireInteraction: !!opts.requireInteraction,
+      dir: opts.dir || 'auto',
+      lang: opts.lang == null ? '' : String(opts.lang),
+      timestamp: opts.timestamp === undefined ? Date.now() : +opts.timestamp,
+      actions: Array.isArray(opts.actions) ? opts.actions.slice() : [],
+      onclick: null, onclose: null, onerror: null, onshow: null
+    });
+  }
+  Object.setPrototypeOf(Notification.prototype, EventTarget.prototype);
+  _wTag(Notification.prototype, 'Notification');
+  ['title', 'body', 'icon', 'badge', 'tag', 'data', 'silent', 'requireInteraction', 'dir', 'lang', 'timestamp', 'actions'].forEach(function (key) {
+    _wGetter(Notification.prototype, key, function () { var s = _notifSlots.get(this); return s ? s[key] : undefined; });
+  });
+  ['onclick', 'onclose', 'onerror', 'onshow'].forEach(function (attr) {
+    _wAccessor(Notification.prototype, attr,
+      function () { var s = _notifSlots.get(this); return s ? s[attr] : null; },
+      function (fn) { var s = _notifSlots.get(this); if (s) s[attr] = typeof fn === 'function' ? fn : null; });
+  });
+  _wMethod(Notification.prototype, 'close', function close() {});
+  _wMethod(Notification.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(Notification.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(Notification.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  Object.defineProperty(Notification, 'permission', { value: 'default', writable: true, enumerable: true, configurable: true });
+  Object.defineProperty(Notification, 'maxActions', { value: 2, writable: false, enumerable: true, configurable: true });
+  _wStatic(Notification, 'requestPermission', function requestPermission(callback) {
+    var state = Notification.permission === 'granted' ? 'granted' : (Notification.permission === 'denied' ? 'denied' : 'default');
+    var promise = Promise.resolve(state);
+    if (typeof callback === 'function') promise.then(function (value) { callback(value); });
+    return promise;
+  });
+  g.Notification = _markNative(Notification);
+
+  /* ---- Battery ---- */
+  var _batterySlots = new WeakMap();
+  function BatteryManager() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(BatteryManager.prototype);
+  _wTag(BatteryManager.prototype, 'BatteryManager');
+  ['charging', 'chargingTime', 'dischargingTime', 'level'].forEach(function (key) {
+    _wGetter(BatteryManager.prototype, key, function () { return _batterySlots.get(this)[key]; });
+  });
+  ['onchargingchange', 'onchargingtimechange', 'ondischargingtimechange', 'onlevelchange'].forEach(function (attr) {
+    _wAccessor(BatteryManager.prototype, attr,
+      function () { var s = _batterySlots.get(this); return s ? s[attr] : null; },
+      function (fn) { var s = _batterySlots.get(this); if (s) s[attr] = typeof fn === 'function' ? fn : null; });
+  });
+  _wMethod(BatteryManager.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(BatteryManager.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(BatteryManager.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.BatteryManager = _markNative(BatteryManager);
+  var _batteryInstance = null;
+  function _makeBattery() {
+    var charging = _fp('batteryCharging');
+    var battery = Object.create(BatteryManager.prototype);
+    _batterySlots.set(battery, {
+      charging: charging,
+      chargingTime: charging ? 0 : Infinity,
+      dischargingTime: charging ? Infinity : Math.floor(3600 + _fpRand(250) * 7200),
+      level: _fp('batteryLevel'),
+      onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, onlevelchange: null
+    });
+    return battery;
+  }
+  try { Object.defineProperty(g.navigator, 'getBattery', { value: _markNative(function getBattery() { if (_batteryInstance === null) _batteryInstance = _makeBattery(); return Promise.resolve(_batteryInstance); }), writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  /* ---- Gamepads ---- */
+  function Gamepad() { throw new TypeError("Illegal constructor"); }
+  _wTag(Gamepad.prototype, 'Gamepad');
+  _wGetter(Gamepad.prototype, 'id', function () { return ''; });
+  _wGetter(Gamepad.prototype, 'index', function () { return -1; });
+  _wGetter(Gamepad.prototype, 'connected', function () { return false; });
+  _wGetter(Gamepad.prototype, 'timestamp', function () { return 0; });
+  _wGetter(Gamepad.prototype, 'mapping', function () { return 'xr-standard'; });
+  _wGetter(Gamepad.prototype, 'axes', function () { return []; });
+  _wGetter(Gamepad.prototype, 'buttons', function () { return []; });
+  _wGetter(Gamepad.prototype, 'vibrationActuator', function () { return null; });
+  _wGetter(Gamepad.prototype, 'hapticActuators', function () { return []; });
+  g.Gamepad = _markNative(Gamepad);
+  function GamepadButton() { throw new TypeError("Illegal constructor"); }
+  _wTag(GamepadButton.prototype, 'GamepadButton');
+  _wGetter(GamepadButton.prototype, 'pressed', function () { return false; });
+  _wGetter(GamepadButton.prototype, 'touched', function () { return false; });
+  _wGetter(GamepadButton.prototype, 'value', function () { return 0; });
+  g.GamepadButton = _markNative(GamepadButton);
+  function GamepadEvent() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(GamepadEvent.prototype);
+  _wTag(GamepadEvent.prototype, 'GamepadEvent');
+  _wGetter(GamepadEvent.prototype, 'gamepad', function () { return null; });
+  g.GamepadEvent = _markNative(GamepadEvent);
+  function GamepadHapticActuator() { throw new TypeError("Illegal constructor"); }
+  _wTag(GamepadHapticActuator.prototype, 'GamepadHapticActuator');
+  _wGetter(GamepadHapticActuator.prototype, 'type', function () { return 'dual-rumble'; });
+  _wMethod(GamepadHapticActuator.prototype, 'playEffect', function playEffect() { return Promise.resolve('complete'); });
+  _wMethod(GamepadHapticActuator.prototype, 'reset', function reset() { return Promise.resolve('complete'); });
+  g.GamepadHapticActuator = _markNative(GamepadHapticActuator);
+  try { Object.defineProperty(g.navigator, 'getGamepads', { value: _markNative(function getGamepads() { return [null, null, null, null]; }), writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  /* ---- WebAuthn / Credentials ---- */
+  function Credential() { throw new TypeError("Illegal constructor"); }
+  _wTag(Credential.prototype, 'Credential');
+  _wGetter(Credential.prototype, 'id', function () { return ''; });
+  _wGetter(Credential.prototype, 'type', function () { return ''; });
+  _wGetter(Credential.prototype, 'authenticatorAttachment', function () { return null; });
+  g.Credential = _markNative(Credential);
+  function CredentialsContainer() { throw new TypeError("Illegal constructor"); }
+  _wTag(CredentialsContainer.prototype, 'CredentialsContainer');
+  _wMethod(CredentialsContainer.prototype, 'get', function get() { return Promise.reject(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError')); });
+  _wMethod(CredentialsContainer.prototype, 'create', function create() { return Promise.reject(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError')); });
+  _wMethod(CredentialsContainer.prototype, 'store', function store() { return Promise.resolve(); });
+  _wMethod(CredentialsContainer.prototype, 'preventSilentAccess', function preventSilentAccess() { return Promise.resolve(); });
+  g.CredentialsContainer = _markNative(CredentialsContainer);
+  var _credentialsContainer = Object.create(CredentialsContainer.prototype);
+  try { Object.defineProperty(g.navigator, 'credentials', { value: _credentialsContainer, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+  function AuthenticatorResponse() { throw new TypeError("Illegal constructor"); }
+  _wTag(AuthenticatorResponse.prototype, 'AuthenticatorResponse');
+  _wGetter(AuthenticatorResponse.prototype, 'clientDataJSON', function () { return new ArrayBuffer(0); });
+  g.AuthenticatorResponse = _markNative(AuthenticatorResponse);
+  function AuthenticatorAssertionResponse() { throw new TypeError("Illegal constructor"); }
+  Object.setPrototypeOf(AuthenticatorAssertionResponse.prototype, AuthenticatorResponse.prototype);
+  _wTag(AuthenticatorAssertionResponse.prototype, 'AuthenticatorAssertionResponse');
+  _wGetter(AuthenticatorAssertionResponse.prototype, 'authenticatorData', function () { return new ArrayBuffer(0); });
+  _wGetter(AuthenticatorAssertionResponse.prototype, 'signature', function () { return new ArrayBuffer(0); });
+  _wGetter(AuthenticatorAssertionResponse.prototype, 'userHandle', function () { return null; });
+  g.AuthenticatorAssertionResponse = _markNative(AuthenticatorAssertionResponse);
+  function AuthenticatorAttestationResponse() { throw new TypeError("Illegal constructor"); }
+  Object.setPrototypeOf(AuthenticatorAttestationResponse.prototype, AuthenticatorResponse.prototype);
+  _wTag(AuthenticatorAttestationResponse.prototype, 'AuthenticatorAttestationResponse');
+  _wGetter(AuthenticatorAttestationResponse.prototype, 'attestationObject', function () { return new ArrayBuffer(0); });
+  _wMethod(AuthenticatorAttestationResponse.prototype, 'getTransports', function getTransports() { return []; });
+  _wMethod(AuthenticatorAttestationResponse.prototype, 'getAuthenticatorData', function getAuthenticatorData() { return new ArrayBuffer(0); });
+  _wMethod(AuthenticatorAttestationResponse.prototype, 'getPublicKey', function getPublicKey() { return null; });
+  _wMethod(AuthenticatorAttestationResponse.prototype, 'getPublicKeyAlgorithm', function getPublicKeyAlgorithm() { return -7; });
+  g.AuthenticatorAttestationResponse = _markNative(AuthenticatorAttestationResponse);
+  function PublicKeyCredential() { throw new TypeError("Illegal constructor"); }
+  Object.setPrototypeOf(PublicKeyCredential.prototype, Credential.prototype);
+  _wTag(PublicKeyCredential.prototype, 'PublicKeyCredential');
+  _wGetter(PublicKeyCredential.prototype, 'response', function () { return null; });
+  _wMethod(PublicKeyCredential.prototype, 'getClientExtensionResults', function getClientExtensionResults() { return {}; });
+  _wMethod(PublicKeyCredential.prototype, 'toJSON', function toJSON() { return {}; });
+  _wStatic(PublicKeyCredential, 'isUserVerifyingPlatformAuthenticatorAvailable', function isUserVerifyingPlatformAuthenticatorAvailable() { return Promise.resolve(false); });
+  _wStatic(PublicKeyCredential, 'isConditionalMediationAvailable', function isConditionalMediationAvailable() { return Promise.resolve(false); });
+  _wStatic(PublicKeyCredential, 'getClientCapabilities', function getClientCapabilities() { return Promise.resolve({ conditionalCreate: false, conditionalGet: true, hybridTransport: true }); });
+  g.PublicKeyCredential = _markNative(PublicKeyCredential);
+
+  /* ---- StorageManager / Clipboard / SpeechSynthesis ---- */
+  function StorageManager() { throw new TypeError("Illegal constructor"); }
+  _wTag(StorageManager.prototype, 'StorageManager');
+  _wMethod(StorageManager.prototype, 'estimate', function estimate() {
+    return Promise.resolve({ quota: 5000000000, usage: Math.floor(_fpRand(640) * 100000000) });
+  });
+  _wMethod(StorageManager.prototype, 'persist', function persist() { return Promise.resolve(false); });
+  _wMethod(StorageManager.prototype, 'persisted', function persisted() { return Promise.resolve(false); });
+  g.StorageManager = _markNative(StorageManager);
+  var _storageManagerInstance = Object.create(StorageManager.prototype);
+  try { Object.defineProperty(g.navigator, 'storage', { value: _storageManagerInstance, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  function ClipboardItem() {
+    if (!new.target) throw new TypeError("Failed to construct 'ClipboardItem': Please use the 'new' operator.");
+    var items = arguments[0];
+    this._items = items && typeof items === 'object' ? items : {};
+    this._presentationStyle = arguments[1] || 'unspecified';
+  }
+  Object.defineProperty(ClipboardItem.prototype, 'types', { get: _markNativeGetter(function () { return Object.keys(this._items || {}); }, 'types'), enumerable: true, configurable: true });
+  _wMethod(ClipboardItem.prototype, 'getType', function getType(type) {
+    var entry = (this._items || {})[String(type)];
+    return Promise.resolve(entry);
+  });
+  _wStatic(ClipboardItem, 'supports', function supports() { return true; });
+  g.ClipboardItem = _markNative(ClipboardItem);
+  function Clipboard() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(Clipboard.prototype);
+  _wTag(Clipboard.prototype, 'Clipboard');
+  _wMethod(Clipboard.prototype, 'writeText', function writeText() { return Promise.resolve(); });
+  _wMethod(Clipboard.prototype, 'readText', function readText() { return Promise.resolve(''); });
+  _wMethod(Clipboard.prototype, 'write', function write() { return Promise.resolve(); });
+  _wMethod(Clipboard.prototype, 'read', function read() { return Promise.resolve([]); });
+  _wMethod(Clipboard.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(Clipboard.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(Clipboard.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  g.Clipboard = _markNative(Clipboard);
+  var _clipboardInstance = Object.create(Clipboard.prototype);
+  try { Object.defineProperty(g.navigator, 'clipboard', { value: _clipboardInstance, writable: true, enumerable: true, configurable: true }); } catch (e) {}
+
+  var _speechSlots = new WeakMap();
+  function SpeechSynthesis() { throw new TypeError("Illegal constructor"); }
+  _wEventTarget(SpeechSynthesis.prototype);
+  _wTag(SpeechSynthesis.prototype, 'SpeechSynthesis');
+  _wGetter(SpeechSynthesis.prototype, 'speaking', function () { return false; });
+  _wGetter(SpeechSynthesis.prototype, 'pending', function () { return false; });
+  _wGetter(SpeechSynthesis.prototype, 'paused', function () { return false; });
+  _wAccessor(SpeechSynthesis.prototype, 'onvoiceschanged',
+    function () { var s = _speechSlots.get(this); return s ? s.onvoiceschanged : null; },
+    function (fn) { var s = _speechSlots.get(this); if (s) s.onvoiceschanged = typeof fn === 'function' ? fn : null; });
+  _wMethod(SpeechSynthesis.prototype, 'getVoices', function getVoices() {
+    var list = g.__obscura_stealth && typeof _obscuraVoices === 'function'
+      ? _obscuraVoices()
+      : [{ name: 'Google US English', lang: 'en-US', default: true, localService: true, voiceURI: 'Google US English' }];
+    return list.map(function (v) {
+      var voice = Object.create(SpeechSynthesisVoice.prototype);
+      Object.defineProperty(voice, 'name', { value: v.name, enumerable: true });
+      Object.defineProperty(voice, 'lang', { value: v.lang, enumerable: true });
+      Object.defineProperty(voice, 'default', { value: !!v.default, enumerable: true });
+      Object.defineProperty(voice, 'localService', { value: !!v.localService, enumerable: true });
+      Object.defineProperty(voice, 'voiceURI', { value: v.voiceURI, enumerable: true });
+      return voice;
+    });
+  });
+  _wMethod(SpeechSynthesis.prototype, 'speak', function speak() {});
+  _wMethod(SpeechSynthesis.prototype, 'cancel', function cancel() {});
+  _wMethod(SpeechSynthesis.prototype, 'pause', function pause() {});
+  _wMethod(SpeechSynthesis.prototype, 'resume', function resume() {});
+  _wMethod(SpeechSynthesis.prototype, 'addEventListener', function addEventListener(type, callback, options) { _eventTargetAdd(this, type, callback, options); });
+  _wMethod(SpeechSynthesis.prototype, 'removeEventListener', function removeEventListener(type, callback, options) { _eventTargetRemove(this, type, callback, options); });
+  _wMethod(SpeechSynthesis.prototype, 'dispatchEvent', function dispatchEvent(event) { return _eventTargetDispatch(this, event, true); });
+  function SpeechSynthesisVoice() { throw new TypeError("Illegal constructor"); }
+  _wTag(SpeechSynthesisVoice.prototype, 'SpeechSynthesisVoice');
+  g.SpeechSynthesis = _markNative(SpeechSynthesis);
+  g.SpeechSynthesisVoice = _markNative(SpeechSynthesisVoice);
+  var _speechInstance = Object.create(SpeechSynthesis.prototype);
+  _speechSlots.set(_speechInstance, { onvoiceschanged: null });
+  g.speechSynthesis = _speechInstance;
+})();
+
+'''
+
+WEBAPI_MARKERS = ("_obscuraWebApiSurface",)
+WEBAPI_PATCHES = [
+    ("web api surface", "(function _markBuiltinsNative() {", WEBAPI_SURFACE + "(function _markBuiltinsNative() {"),
+]
 # `serve` otherwise forces `--no-optimize-for-size --min-semi-space-size=4`,
 # which keeps V8's young generation large enough to push Obscura past the
 # 200 MiB peak / 80 MiB steady RSS gates on the fingerprint baseline. Use the
-# same memory-lean V8 profile browser_runtime.py already passes in production.
+# same memory-lean V8 profile browser_runtime.py already passes in production;
+# the 256 MiB old-space cap saves another ~12 MiB peak / ~10 MiB steady over
+# the 1024 MiB cap on the 5-round fingerprint baseline (see rust/docs/memory-gate.md).
 ANCHOR_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--no-optimize-for-size --min-semi-space-size=4"));'
-NEW_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
+NEW_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
 ANCHOR_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --no-optimize-for-size --min-semi-space-size=4"));'
-NEW_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
+NEW_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
 CLI_PATCHES = [
     ("serve v8 flags", ANCHOR_CLI_V8_FLAGS, NEW_CLI_V8_FLAGS),
     ("serve v8 flags test", ANCHOR_CLI_V8_TEST, NEW_CLI_V8_TEST),
 ]
-CLI_MARKERS = ("--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
+CLI_MARKERS = ("--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
 
 EMULATION_PATCHES = [
     (
@@ -892,10 +2112,12 @@ SOURCE_PATCHES = [
     ("crates/obscura-js/js/webgl.js", JS_MARKERS, WEBGL_PATCHES),
     ("crates/obscura-js/src/ops.rs", OPS_MARKERS, OPS_PATCHES),
     ("crates/obscura-webgl/src/process.rs", WEBGL_SANDBOX_MARKERS, WEBGL_SANDBOX_PATCHES),
+    ("crates/obscura-webgl/src/limits.rs", WEBGL_LIMITS_MARKERS, WEBGL_LIMITS_PATCHES),
     ("crates/obscura-browser/src/context.rs", ("fresh_fingerprint_seed",), CONTEXT_PATCHES),
     ("crates/obscura-browser/src/page.rs", ("fingerprint_seed: Some(self.context.fingerprint_seed)",), PAGE_PATCHES),
     ("crates/obscura-js/src/runtime.rs", ("__obscura_fingerprint_seed",), RUNTIME_PATCHES),
     ("crates/obscura-cli/src/main.rs", CLI_MARKERS, CLI_PATCHES),
+    ("crates/obscura-js/js/bootstrap.js", WEBAPI_MARKERS, WEBAPI_PATCHES),
     ("crates/obscura-cdp/src/domains/emulation.rs", EMULATION_MARKERS, EMULATION_PATCHES),
 ]
 
