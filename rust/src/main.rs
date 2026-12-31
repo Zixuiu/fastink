@@ -184,6 +184,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             obscura_executable: worker_args.obscura_executable.clone(),
             camoufox_executable: worker_args.camoufox_executable.clone(),
             chromium_executable: worker_args.chromium_executable.clone(),
+            obscura_stealth: args.obscura_stealth,
         })
         .await;
     }

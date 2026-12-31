@@ -40,6 +40,7 @@ pub struct WorkerConfig {
     pub obscura_executable: Option<PathBuf>,
     pub camoufox_executable: Option<PathBuf>,
     pub chromium_executable: Option<PathBuf>,
+    pub obscura_stealth: bool,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +79,7 @@ pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>>
         obscura_executable: config.obscura_executable,
         camoufox_executable: config.camoufox_executable,
         chromium_executable: config.chromium_executable,
+        obscura_stealth: config.obscura_stealth,
     })?;
     let (sender, mut receiver) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {

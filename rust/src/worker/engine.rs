@@ -49,24 +49,32 @@ pub struct Launched {
 }
 
 impl Launched {
-    pub async fn launch_obscura(executable: &Path, connections: usize) -> Result<Launched, String> {
+    pub async fn launch_obscura(
+        executable: &Path,
+        connections: usize,
+        stealth: bool,
+    ) -> Result<Launched, String> {
         let connections = connections.max(1);
         let temp = TempDir::new("fastink-obscura").map_err(|error| error.to_string())?;
         let ready = temp.path().join("ready.json");
         let storage = temp.path().join("storage");
         let mut command = Command::new(executable);
+        let mut arguments = vec![
+            "serve".to_string(),
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--port".into(),
+            "0".into(),
+            "--max-connections".into(),
+            connections.to_string(),
+            "--allow-private-network".into(),
+        ];
+        if stealth {
+            arguments.push("--stealth".into());
+        }
+        arguments.push("--storage-dir".into());
         command
-            .args([
-                "serve",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "0",
-                "--max-connections",
-                &connections.to_string(),
-                "--allow-private-network",
-                "--storage-dir",
-            ])
+            .args(&arguments)
             .arg(&storage)
             .arg("--quiet")
             .arg("--ready-file")
