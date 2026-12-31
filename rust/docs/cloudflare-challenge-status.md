@@ -78,3 +78,21 @@ obscura fetch --stealth --wait 15 --timeout 30 --dump html "https://nopecha.com/
   - 之前一轮（未带 Firefox 网络对齐的 `/opt/obscura/obscura`）是发出 `POST /fo/...` 但返回 `400 {"d":"..."}`，同样拿不到 token。
 - 发现并修掉一个引擎级请求头问题：Obscura 的脚本 `fetch()` / `XMLHttpRequest` 沿用了 wreq Firefox 配置的**顶层导航默认头**（`Accept: text/html,...`、`Sec-Fetch-Dest: document`、`Sec-Fetch-Mode: navigate`、`Sec-Fetch-Site: none`）且**不带 Referer**。用 httpbun.com 回显对比确认后，在 `kernel_patch.py` 的 `stealth_fetch_all` 里补成 fetch/XHR 语义（`Accept: */*`、`Sec-Fetch-Dest: empty`、`Sec-Fetch-Mode: cors`、`Sec-Fetch-Site: same-origin|cross-site`、`Referer` 为文档冷启动源）。修后 `/fo/` 的 400 仍然复现，TypeError 也未消失，但请求头现在与浏览器一致。
 - 仍缺：CF 的 Turnstile 真实挑战在 Obscura 里是 `undefined` 被当函数调用。已比对 Firefox 159（Camoufox）与 Obscura 的 `window`/`navigator`/`document` API 差集，并把缺失的 Firefox API（`find`/`createExpression`/`queryCommand*`/`requestStorageAccess`/`userActivation` 等）用 init script 补齐后复测，仍是同一个 TypeError，说明不是这些顶层 API 缺失。
+
+### CAPY-234 后续尝试（2026-12-31 10:30 UTC）
+
+在固定挑战脚本后对 `if(cond)throw new TypeError` 做通用插桩（从 throw 反向找配对的 `if(`，打印条件文本 + 各标识符 `typeof`），反复看到的是同一形态：
+
+- `!Dwb(kind, op, twb, value)` → `twb(value)` 为 false；`value` 是 `undefined`；
+- `!B(206215, hs, yy)` / `!C8(Zz)` / `!MDb(..., MW, wU)` → 被检查的变量是 `undefined`；
+- 其中一次定位到失败发生在一个形如 `function h3(yy){ ... if(!B(206215,hs,yy))throw new TypeError; ... }` 的入口（CF 字节码解释器调用操作）。
+
+没走通的尝试：
+
+1. 把挑战脚本里的 `throw new TypeError` 全改成 `console.error` 跳过 → 仍失败；
+2. 把断言换成可调用 Proxy 继续跑 → 页面卡死/超时；
+3. 补齐 Firefox 有而 Obscura 缺的接口（`navigator.usb/bluetooth/serial/hid/scheduling/xr/vibrate/registerProtocolHandler/mediaSession/userActivation/managed`、`Document.createExpression/hasStorageAccess/startViewTransition`、`Element.requestFullscreen` 等）→ 同一个 TypeError；
+4. 给挑战脚本字符串表里的 399 个 window 上未定义的标识符装 getter 陷阱 → api.js 的 postMessage handler 先抛 `Cannot read properties of undefined`，流程被打断；
+5. CDP `Debugger.setPauseOnExceptions('all')` 抓异常上下文 → Obscura 的 Debugger 域没有发出 `paused` 事件。
+
+探针脚本留在临时机 `~/.capy/work/fi/`（`p31` 固定脚本重放、`p33/p35/p38` 抛错条件插桩、`p26` 请求头回显、`p28/p40` API 面差集、`p41` window getter 陷阱），细报告见 CAPY-234。
