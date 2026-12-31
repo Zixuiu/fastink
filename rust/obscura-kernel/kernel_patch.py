@@ -652,16 +652,18 @@ WEBGL_SANDBOX_MARKERS = ("OBSCURA_WEBGL_UNSANDBOXED",)
 # `serve` otherwise forces `--no-optimize-for-size --min-semi-space-size=4`,
 # which keeps V8's young generation large enough to push Obscura past the
 # 200 MiB peak / 80 MiB steady RSS gates on the fingerprint baseline. Use the
-# same memory-lean V8 profile browser_runtime.py already passes in production.
+# same memory-lean V8 profile browser_runtime.py already passes in production;
+# the 256 MiB old-space cap saves another ~12 MiB peak / ~10 MiB steady over
+# the 1024 MiB cap on the 5-round fingerprint baseline (see rust/docs/memory-gate.md).
 ANCHOR_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--no-optimize-for-size --min-semi-space-size=4"));'
-NEW_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
+NEW_CLI_V8_FLAGS = '        return effective_v8_flags(Some("--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
 ANCHOR_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --no-optimize-for-size --min-semi-space-size=4"));'
-NEW_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
+NEW_CLI_V8_TEST = '            assert_eq!(fetch, format!("{DEFAULT_V8_FLAGS} --max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size"));'
 CLI_PATCHES = [
     ("serve v8 flags", ANCHOR_CLI_V8_FLAGS, NEW_CLI_V8_FLAGS),
     ("serve v8 flags test", ANCHOR_CLI_V8_TEST, NEW_CLI_V8_TEST),
 ]
-CLI_MARKERS = ("--max-old-space-size=1024 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
+CLI_MARKERS = ("--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",)
 
 SOURCE_PATCHES = [
     ("crates/obscura-js/js/bootstrap.js", JS_MARKERS, PATCHES),

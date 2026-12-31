@@ -12,8 +12,12 @@ import psutil
 from playwright.async_api import Error as PlaywrightError, async_playwright
 
 
-OBSCURA_V8_FLAGS = (
-    "--max-old-space-size=1024 --max-semi-space-size=1 --optimize-for-size"
+# Old-space cap is configurable so low-memory deployments can tighten it without
+# a rebuild; 256 MiB keeps every fingerprint-baseline page healthy while saving
+# ~12 MiB peak / ~10 MiB steady over 1024 MiB (rust/docs/memory-gate.md).
+OBSCURA_V8_FLAGS = os.environ.get(
+    "FASTINK_OBSCURA_V8_FLAGS",
+    "--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",
 )
 
 

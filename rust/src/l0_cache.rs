@@ -9,6 +9,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 use crate::l1_http::Validators;
 
 const CAPACITY: usize = 256;
+const BYTE_LIMIT: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
@@ -48,6 +49,7 @@ struct Inner {
 pub struct Cache {
     inner: Mutex<Inner>,
     ttl: Duration,
+    max_bytes: usize,
 }
 
 #[derive(Clone)]
@@ -61,6 +63,10 @@ pub struct Entry {
 
 impl Cache {
     pub fn new(ttl: Duration) -> Self {
+        Self::with_max_bytes(ttl, BYTE_LIMIT)
+    }
+
+    pub fn with_max_bytes(ttl: Duration, max_bytes: usize) -> Self {
         Self {
             inner: Mutex::new(Inner {
                 entries: HashMap::new(),
@@ -69,6 +75,7 @@ impl Cache {
                 evictions: 0,
             }),
             ttl,
+            max_bytes,
         }
     }
 
@@ -107,13 +114,17 @@ impl Cache {
             inner.bytes += entry.bytes;
         }
         touch(&mut inner, &key);
-        while inner.entries.len() > CAPACITY {
+        while inner.entries.len() > CAPACITY
+            || (inner.bytes > self.max_bytes && inner.entries.len() > 1)
+        {
             let Some(oldest) = inner.order.pop_front() else {
                 break;
             };
-            if let Some(removed) = inner.entries.remove(&oldest) {
-                inner.bytes = inner.bytes.saturating_sub(removed.bytes);
-                inner.evictions += 1;
+            if inner.entries.contains_key(&oldest) {
+                if let Some(removed) = inner.entries.remove(&oldest) {
+                    inner.bytes = inner.bytes.saturating_sub(removed.bytes);
+                    inner.evictions += 1;
+                }
             }
         }
     }
@@ -158,6 +169,7 @@ impl Cache {
         json!({
             "ttl_seconds": self.ttl.as_secs(),
             "max_entries": CAPACITY,
+            "max_bytes": self.max_bytes,
             "entries": inner.entries.len(),
             "approx_bytes": inner.bytes,
             "evictions": inner.evictions,
@@ -356,6 +368,22 @@ mod tests {
         assert_eq!(report["entries"], CAPACITY);
         assert_eq!(report["evictions"], 1);
         assert!(report["approx_bytes"].as_u64().unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn evicts_oldest_entries_past_the_byte_limit() {
+        let cache = Cache::with_max_bytes(Duration::from_secs(30), 64);
+        for index in 0..8 {
+            cache
+                .insert(key(&format!("http://{index}")), entry(&"x".repeat(40)))
+                .await;
+        }
+        let report = cache.report().await;
+        assert!(report["entries"].as_u64().unwrap() < 8);
+        assert!(report["approx_bytes"].as_u64().unwrap() <= 64);
+        assert_eq!(report["max_bytes"], 64);
+        assert!(cache.fresh(&key("http://0")).await.is_none());
+        assert!(cache.fresh(&key("http://7")).await.is_some());
     }
 
     #[tokio::test]
