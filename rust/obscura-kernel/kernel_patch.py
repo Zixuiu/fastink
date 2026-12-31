@@ -211,7 +211,7 @@ function _obscuraInstallTimezone() {
       if (opts && typeof opts === 'object' && opts.timeZone) return [loc, opts];
       var o = {};
       if (opts && typeof opts === 'object') for (var k in opts) o[k] = opts[k];
-      o.timeZone = I.timezone;
+      o.timeZone = _obscuraIdentityLocale().timezone;
       return [loc, o];
     };
     var DTFProxy = new Proxy(OrigDTF, {
@@ -230,7 +230,7 @@ function _obscuraInstallTimezone() {
       value: _markNative(function toString() {
         try {
           var m = _obscuraLocalMap(this);
-          if (m) return m.weekday + ' ' + m.month + ' ' + m.day + ' ' + m.year + ' ' + m.hour + ':' + m.minute + ':' + m.second + ' ' + _obscuraGmtSuffix(this) + ' (' + (m.timeZoneName || I.timezone) + ')';
+          if (m) return m.weekday + ' ' + m.month + ' ' + m.day + ' ' + m.year + ' ' + m.hour + ':' + m.minute + ':' + m.second + ' ' + _obscuraGmtSuffix(this) + ' (' + (m.timeZoneName || _obscuraIdentityLocale().timezone) + ')';
         } catch (e) {}
         return origDateToString.call(this);
       }), configurable: true, writable: true
@@ -240,7 +240,7 @@ function _obscuraInstallTimezone() {
       value: _markNative(function toTimeString() {
         try {
           var m = _obscuraLocalMap(this);
-          if (m) return m.hour + ':' + m.minute + ':' + m.second + ' ' + _obscuraGmtSuffix(this) + ' (' + (m.timeZoneName || I.timezone) + ')';
+          if (m) return m.hour + ':' + m.minute + ':' + m.second + ' ' + _obscuraGmtSuffix(this) + ' (' + (m.timeZoneName || _obscuraIdentityLocale().timezone) + ')';
         } catch (e) {}
         return origTimeString.call(this);
       }), configurable: true, writable: true
@@ -264,7 +264,7 @@ function _obscuraInstallTimezone() {
             try {
               var o = {};
               if (options && typeof options === 'object') for (var k in options) o[k] = options[k];
-              if (!o.timeZone) o.timeZone = I.timezone;
+              if (!o.timeZone) o.timeZone = _obscuraIdentityLocale().timezone;
               return new Intl.DateTimeFormat(locales === undefined ? _obscuraIdentityLocale().locale : locales, o).format(this);
             } catch (e) { return orig.apply(this, arguments); }
           }), configurable: true, writable: true
@@ -776,9 +776,9 @@ PAGE_PATCHES = [
         """            ).with_user_agent(context.user_agent_override.clone());
             client.allow_file_access = context.allow_file_access;
             {
-                let (_, _, languages) = identity_profile(context.fingerprint_seed);
+                let (_, _, languages) = crate::context::identity_profile(context.fingerprint_seed);
                 if let Ok(mut extra) = client.extra_headers.try_write() {
-                    extra.insert("accept-language".to_string(), accept_language_for(languages));
+                    extra.insert("accept-language".to_string(), crate::context::accept_language_for(languages));
                 }
             }
             Some(Arc::new(client))""",

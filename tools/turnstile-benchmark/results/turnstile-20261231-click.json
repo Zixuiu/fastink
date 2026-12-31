@@ -1,0 +1,444 @@
+{
+  "binary": "/opt/obscura/obscura",
+  "version": "obscura 0.3.0",
+  "host": {
+    "platform": "Linux-6.12.38+deb13-amd64-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "python": "3.12.3"
+  },
+  "timestamp": "2026-12-31T00:18:38Z",
+  "settings": {
+    "runs": 5,
+    "timeout_s": 8.0,
+    "platform": null,
+    "interact": true
+  },
+  "pages": {
+    "solvegate": {
+      "url": "https://solvegate.io/demo",
+      "note": "Live managed Turnstile widget with a real sitekey and server-side siteverify"
+    }
+  },
+  "results": {
+    "bare": {
+      "solvegate": {
+        "summary": {
+          "runs": 5,
+          "passed": 0,
+          "pass_rate_pct": 0.0,
+          "rss_peak_mb": {
+            "median": 194.6,
+            "max": 206.5
+          }
+        },
+        "runs": [
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.22,
+            "rss_after_mb": 206.5,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/8n6gz/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 836978
+            },
+            "startup_s": 0.078,
+            "rss_peak_mb": 206.5
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.36,
+            "rss_after_mb": 166.5,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/zb61c/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 836987
+            },
+            "startup_s": 0.031,
+            "rss_peak_mb": 194.6
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.54,
+            "rss_after_mb": 178.6,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/vryxy/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 815494
+            },
+            "startup_s": 0.042,
+            "rss_peak_mb": 181.8
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.55,
+            "rss_after_mb": 167.2,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/eyn1x/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 838935
+            },
+            "startup_s": 0.033,
+            "rss_peak_mb": 196.1
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.42,
+            "rss_after_mb": 162.8,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/lhmlj/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 835282
+            },
+            "startup_s": 0.086,
+            "rss_peak_mb": 191.2
+          }
+        ]
+      }
+    },
+    "stealth": {
+      "solvegate": {
+        "summary": {
+          "runs": 5,
+          "passed": 0,
+          "pass_rate_pct": 0.0,
+          "rss_peak_mb": {
+            "median": 175.5,
+            "max": 199.1
+          }
+        },
+        "runs": [
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.74,
+            "rss_after_mb": 151.8,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/obuau/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 846534
+            },
+            "startup_s": 0.167,
+            "rss_peak_mb": 172.0
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.36,
+            "rss_after_mb": 199.1,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/94s5x/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 869521
+            },
+            "startup_s": 0.071,
+            "rss_peak_mb": 199.1
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.47,
+            "rss_after_mb": 175.5,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/ctz92/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 851999
+            },
+            "startup_s": 0.042,
+            "rss_peak_mb": 175.5
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.4,
+            "rss_after_mb": 149.8,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/h8t1l/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 831954
+            },
+            "startup_s": 0.091,
+            "rss_peak_mb": 175.1
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "click_attempts": 2,
+            "click_points": [
+              [
+                182.0,
+                359.5
+              ],
+              [
+                182.0,
+                359.5
+              ]
+            ],
+            "elapsed_s": 8.73,
+            "rss_after_mb": 173.4,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "diagnostics": {
+              "webgl": false,
+              "webgl2": false,
+              "iframes": 0,
+              "widget_rect": {
+                "x": 154,
+                "y": 327,
+                "w": 453,
+                "h": 65
+              },
+              "challenge_frames": 1,
+              "frame_url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/ldpwf/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto",
+              "title": "Checking your Browser…",
+              "ready": "complete",
+              "body_children": 0,
+              "body_text_len": 0,
+              "doc_len": 836770
+            },
+            "startup_s": 0.084,
+            "rss_peak_mb": 183.1
+          }
+        ]
+      }
+    }
+  }
+}
