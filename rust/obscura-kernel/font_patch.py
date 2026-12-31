@@ -228,6 +228,15 @@ fn cached_system_font_bytes(path: &std::path::Path) -> Option<Arc<Vec<u8>>> {
     Some(arc)
 }
 
+fn text_may_need_cjk(text: &str) -> bool {
+    text.chars().any(|ch| {
+        let cp = ch as u32;
+        matches!(cp,
+            0x1100..=0x11FF | 0x2E80..=0xA4CF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+    })
+}
+
 fn font_family_lookup_candidates(name: &str) -> Vec<String> {
     let normalized = name.trim().trim_matches(|c| c == '"' || c == '\'')
         .trim().to_ascii_lowercase();
@@ -342,11 +351,34 @@ PRELOAD_METHODS = '''
         for stack in stacks { self.preload_font_family(&stack); }
     }
 
+    fn preload_text_fonts(&mut self, text: &str) {
+        if !text_may_need_cjk(text) { return; }
+        if self.loaded_families.contains_key("noto sans cjk sc")
+            || self.loaded_families.contains_key("noto serif cjk sc")
+            || self.loaded_families.contains_key("droid sans fallback") { return; }
+        let Some(catalog) = system_font_catalog() else { return; };
+        for family in ["Noto Sans CJK SC", "Noto Serif CJK SC", "Droid Sans Fallback"] {
+            if catalog.by_family.contains_key(&family.to_ascii_lowercase()) {
+                self.ensure_system_family_filtered(family, true);
+                return;
+            }
+        }
+    }
+
     fn ensure_system_family(&mut self, family: &str) {
+        self.ensure_system_family_filtered(family, false);
+    }
+
+    fn ensure_system_family_filtered(&mut self, family: &str, regular_only: bool) {
         let key = family.trim().to_ascii_lowercase();
         if key.is_empty() || self.loaded_families.contains_key(&key) { return; }
         let Some(catalog) = system_font_catalog() else { return; };
-        let Some(entries) = catalog.by_family.get(&key).cloned() else { return; };
+        let Some(mut entries) = catalog.by_family.get(&key).cloned() else { return; };
+        if regular_only {
+            entries.retain(|entry| entry.weight.0 <= 400 && 400 <= entry.weight.1 && !entry.italic);
+            entries.truncate(1);
+        }
+        if entries.is_empty() { return; }
         let mut declarations = Vec::new();
         for entry in entries {
             let Some(data) = cached_system_font_bytes(&entry.path) else { continue; };
@@ -376,6 +408,7 @@ SHAPE_DIRECT_NEW = '''        let italic = style.and_then(|s| s.font_style_itali
             Some(stack) => self.preload_font_family(stack),
             None => self.preload_font_family("serif"),
         }
+        self.preload_text_fonts(shaped_text);
         let font = resolve_loaded_font(family_stack, weight, italic, &self.loaded_families);'''
 
 BASE_OLD = '''        declarations.extend(
@@ -470,6 +503,9 @@ def patch_inline(root: Path):
          "    pub(crate) fn font_box_height_for_size(&self, style: &LayoutStyle, font_size: f32) -> f32 {",
          PRELOAD_METHODS + "\n    pub(crate) fn font_box_height_for_size(&self, style: &LayoutStyle, font_size: f32) -> f32 {"),
         ("shape direct preload", SHAPE_DIRECT_OLD, SHAPE_DIRECT_NEW),
+        ("shaped item cjk preload",
+         "        let white_space = base.white_space.unwrap_or_default();\n        let layout_wrap = if spans",
+         "        if spans.iter().any(|(text, _)| text_may_need_cjk(text)) {\n            self.preload_text_fonts(\"中\");\n        }\n        let white_space = base.white_space.unwrap_or_default();\n        let layout_wrap = if spans"),
     ]
     return patch(path, edits)
 
