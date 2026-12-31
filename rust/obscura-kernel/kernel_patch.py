@@ -2086,7 +2086,8 @@ fn op_aux_storage(
     let gs = realm_state(scope, state);
     let (store, origin) = {
         let gs = gs.borrow();
-        (gs.aux_storage.clone(), storage_origin(&gs).to_string())
+        let origin = storage_origin(&gs).to_string();
+        (gs.aux_storage.clone(), origin)
     };
     if origin == "null" {
         return if command == "list" || command == "usage" { "0".into() } else { "null".into() };
