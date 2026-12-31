@@ -3879,7 +3879,7 @@ BOOTSTRAP_ATTRIBUTION_HELPERS = r"""function _obscuraAttributionFrames() {
     const m = /^\s*at\s+(?:(.*?)\s+\()?(.*?):(\d+):(\d+)\)?\s*$/.exec(line);
     if (!m) continue;
     const url = m[2] || '';
-    if (!url || url === '<eval-remote>' || url.startsWith('obscura://')) continue;
+    if (!url || url.startsWith('<') || url.startsWith('obscura://')) continue;
     frames.push({
       functionName: m[1] || '',
       url,
@@ -3890,9 +3890,11 @@ BOOTSTRAP_ATTRIBUTION_HELPERS = r"""function _obscuraAttributionFrames() {
   }
   return frames;
 }
-function _obscuraSetFetchMeta() {
+function _obscuraSetFetchMeta(workerHint) {
   try {
-    const workerUrl = (typeof __obscura_worker_url === 'string') ? __obscura_worker_url : '';
+    const workerUrl = (typeof workerHint === 'string' && workerHint)
+      ? workerHint
+      : ((typeof __obscura_worker_url === 'string') ? __obscura_worker_url : '');
     let documentUrl = '';
     try { documentUrl = _domParse("document_url") || ''; } catch (_) {}
     __obscuraCore.ops.op_set_fetch_meta(JSON.stringify({
@@ -3922,11 +3924,11 @@ def apply_cdp_attribution(src_root):
             src, js_path, "fetch-attribution-helpers",
             'const _fetch = (async function _fetch(input, init = {}, resourceType = "Fetch") {',
             BOOTSTRAP_ATTRIBUTION_HELPERS +
-            'const _fetch = (async function _fetch(input, init = {}, resourceType = "Fetch") {')
+            'const _fetch = (async function _fetch(input, init = {}, resourceType = "Fetch", workerHint = '') {')
         src = _replace_once(
             src, js_path, "fetch-attribution-call",
             '  let raw;\n  try {\n    raw = await __obscuraCore.ops.op_fetch_url(',
-            '  let raw;\n  try {\n    _obscuraSetFetchMeta();\n    raw = await __obscuraCore.ops.op_fetch_url(')
+            '  let raw;\n  try {\n    _obscuraSetFetchMeta(workerHint);\n    raw = await __obscuraCore.ops.op_fetch_url(')
         src = _replace_once(
             src, js_path, "sync-xhr-attribution-call",
             '  #sendSync() {\n    const raw = __obscuraCore.ops.op_fetch_url_sync(',
@@ -3935,6 +3937,19 @@ def apply_cdp_attribution(src_root):
             src, js_path, "worker-url-marker",
             '    scope.self = scope;\n    // Opaque origins can start workers.',
             '    scope.self = scope;\n    Object.defineProperty(scope, \'__obscura_worker_url\', { value: workerUrl, writable: true, configurable: true });\n    // Opaque origins can start workers.')
+        src = _replace_once(
+            src, js_path, "worker-fetch-attribution",
+            '''      fetch(input, init = {}) {
+        try {
+          return fetchImpl.call(this, input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href, init);
+        } catch (error) { return Promise.reject(error); }
+      },''',
+            '''      fetch(input, init = {}) {
+        try {
+          const target = input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href;
+          return _fetch(target, init, 'Fetch', workerUrl);
+        } catch (error) { return Promise.reject(error); }
+      },''')
         src = _replace_once(
             src, js_path, "worker-preload-scripts",
             "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);",

@@ -26,8 +26,8 @@ import threading
 import time
 import urllib.request
 
-MAIN_HTML = b"""<!doctype html><html><body><main>
-<iframe src="http://localhost:%(frame_port)d/frame.html"></iframe>
+MAIN_HTML = """<!doctype html><html><body><main>
+<iframe src="http://localhost:{frame_port}/frame.html"></iframe>
 <script>
 console.log('main-marker', globalThis.__cdp_marker);
 fetch('/main-fetch').then(r => r.text());
@@ -138,7 +138,7 @@ def main():
     frame_port = free_port()
     main_port = free_port()
     Handler.pages = {
-        '/': MAIN_HTML % {'frame_port': frame_port},
+        '/': MAIN_HTML.format(frame_port=frame_port).encode(),
         '/frame.html': FRAME_HTML,
         '/worker.js': WORKER_JS,
     }
