@@ -118,7 +118,7 @@ for line in sys.stdin:
                 "fallback": {"url": f"http://127.0.0.1:{port}/fallback"},
                 "denial": {"url": f"http://127.0.0.1:{port}/deny"},
             }))
-            args = ["--camoufox-executable", str(worker), "--worker-script", str(worker),
+            args = ["--camoufox-executable", str(worker), "--enable-l4", "--worker-script", str(worker),
                     "--targets", str(targets)]
             with run_service(binary, args) as origin:
                 assert get(origin, "/render/fallback") == (200, {"snapshot": "L4 result", "refs": {}})
@@ -141,7 +141,8 @@ for line in sys.stdin:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", nargs="?", default=str(PROJECT / "target/release/camoufox-replay.exe"))
+    default_name = "camoufox-replay.exe" if sys.platform == "win32" else "camoufox-replay"
+    parser.add_argument("binary", nargs="?", default=str(PROJECT / "target/release" / default_name))
     args = parser.parse_args()
     binary = Path(args.binary).resolve()
     report = {

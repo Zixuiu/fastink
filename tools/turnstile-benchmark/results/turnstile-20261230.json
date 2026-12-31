@@ -1,0 +1,713 @@
+{
+  "binary": "/root/obscura-base",
+  "version": "obscura 0.1.0-dev+d7f03a4",
+  "host": {
+    "platform": "Linux-6.12.122+deb13-amd64-x86_64-with-glibc2.41",
+    "machine": "x86_64",
+    "python": "3.13.5"
+  },
+  "timestamp": "2026-12-30T23:18:54Z",
+  "settings": {
+    "runs": 5,
+    "timeout_s": 20.0,
+    "platform": null
+  },
+  "pages": {
+    "demo_turnstile_workers": {
+      "url": "https://demo.turnstile.workers.dev/",
+      "note": "Cloudflare Turnstile dummy login demo (test sitekey 1x...AA, always passes)"
+    },
+    "captcha_test_turnstile": {
+      "url": "https://captcha-test.pages.dev/?type=turnstile",
+      "note": "Captcha test page, Turnstile tab (test sitekey 1x...AA, always passes)"
+    },
+    "halit_test_keys": {
+      "url": "https://projects.halit.org/nest-cloudflare-turnstile/demo/",
+      "note": "Turnstile demo with Cloudflare public test keys (default 1x...AA)"
+    },
+    "bypass_so": {
+      "url": "https://bypass.so/demo/cloudflare-turnstile",
+      "note": "Turnstile demo using the always-passes test sitekey (1x...AA)"
+    },
+    "solvegate": {
+      "url": "https://solvegate.io/demo",
+      "note": "Live managed Turnstile widget with a real sitekey and server-side siteverify"
+    }
+  },
+  "results": {
+    "bare": {
+      "demo_turnstile_workers": {
+        "summary": {
+          "runs": 5,
+          "passed": 5,
+          "pass_rate_pct": 100.0,
+          "token_ms": {
+            "median": 2531,
+            "min": 2123,
+            "max": 3011
+          },
+          "rss_peak_mb": {
+            "median": 91.4,
+            "max": 91.6
+          }
+        },
+        "runs": [
+          {
+            "ok": true,
+            "token_ms": 2123,
+            "elapsed_s": 2.74,
+            "rss_after_mb": 91.4,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.308,
+            "rss_peak_mb": 91.4
+          },
+          {
+            "ok": true,
+            "token_ms": 3011,
+            "elapsed_s": 3.68,
+            "rss_after_mb": 89.8,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.238,
+            "rss_peak_mb": 89.8
+          },
+          {
+            "ok": true,
+            "token_ms": 2531,
+            "elapsed_s": 3.01,
+            "rss_after_mb": 91.6,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.166,
+            "rss_peak_mb": 91.6
+          },
+          {
+            "ok": true,
+            "token_ms": 2483,
+            "elapsed_s": 2.97,
+            "rss_after_mb": 90.8,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.256,
+            "rss_peak_mb": 90.8
+          },
+          {
+            "ok": true,
+            "token_ms": 2565,
+            "elapsed_s": 3.16,
+            "rss_after_mb": 91.4,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.311,
+            "rss_peak_mb": 91.4
+          }
+        ]
+      },
+      "captcha_test_turnstile": {
+        "summary": {
+          "runs": 5,
+          "passed": 5,
+          "pass_rate_pct": 100.0,
+          "token_ms": {
+            "median": 2532,
+            "min": 2420,
+            "max": 3125
+          },
+          "rss_peak_mb": {
+            "median": 88.8,
+            "max": 91.1
+          }
+        },
+        "runs": [
+          {
+            "ok": true,
+            "token_ms": 2444,
+            "elapsed_s": 3.02,
+            "rss_after_mb": 88.8,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.247,
+            "rss_peak_mb": 88.8
+          },
+          {
+            "ok": true,
+            "token_ms": 2532,
+            "elapsed_s": 3.22,
+            "rss_after_mb": 86.8,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.279,
+            "rss_peak_mb": 86.8
+          },
+          {
+            "ok": true,
+            "token_ms": 3125,
+            "elapsed_s": 3.85,
+            "rss_after_mb": 89.4,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.313,
+            "rss_peak_mb": 89.6
+          },
+          {
+            "ok": true,
+            "token_ms": 2420,
+            "elapsed_s": 3.16,
+            "rss_after_mb": 90.7,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.304,
+            "rss_peak_mb": 91.1
+          },
+          {
+            "ok": true,
+            "token_ms": 2788,
+            "elapsed_s": 3.69,
+            "rss_after_mb": 84.8,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.316,
+            "rss_peak_mb": 85.3
+          }
+        ]
+      },
+      "halit_test_keys": {
+        "summary": {
+          "runs": 5,
+          "passed": 5,
+          "pass_rate_pct": 100.0,
+          "token_ms": {
+            "median": 5947,
+            "min": 4531,
+            "max": 7031
+          },
+          "rss_peak_mb": {
+            "median": 120.6,
+            "max": 121.9
+          }
+        },
+        "runs": [
+          {
+            "ok": true,
+            "token_ms": 6258,
+            "elapsed_s": 7.26,
+            "rss_after_mb": 116.2,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.45,
+            "rss_peak_mb": 119.5
+          },
+          {
+            "ok": true,
+            "token_ms": 4531,
+            "elapsed_s": 5.05,
+            "rss_after_mb": 116.3,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.129,
+            "rss_peak_mb": 119.2
+          },
+          {
+            "ok": true,
+            "token_ms": 5578,
+            "elapsed_s": 6.23,
+            "rss_after_mb": 120.8,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.327,
+            "rss_peak_mb": 121.9
+          },
+          {
+            "ok": true,
+            "token_ms": 7031,
+            "elapsed_s": 7.64,
+            "rss_after_mb": 120.5,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.266,
+            "rss_peak_mb": 120.6
+          },
+          {
+            "ok": true,
+            "token_ms": 5947,
+            "elapsed_s": 6.52,
+            "rss_after_mb": 121.7,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.22,
+            "rss_peak_mb": 121.7
+          }
+        ]
+      },
+      "bypass_so": {
+        "summary": {
+          "runs": 5,
+          "passed": 5,
+          "pass_rate_pct": 100.0,
+          "token_ms": {
+            "median": 2411,
+            "min": 2352,
+            "max": 2722
+          },
+          "rss_peak_mb": {
+            "median": 92.9,
+            "max": 94.7
+          }
+        },
+        "runs": [
+          {
+            "ok": true,
+            "token_ms": 2494,
+            "elapsed_s": 3.39,
+            "rss_after_mb": 94.7,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.245,
+            "rss_peak_mb": 94.7
+          },
+          {
+            "ok": true,
+            "token_ms": 2411,
+            "elapsed_s": 3.31,
+            "rss_after_mb": 92.9,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.203,
+            "rss_peak_mb": 92.9
+          },
+          {
+            "ok": true,
+            "token_ms": 2722,
+            "elapsed_s": 3.39,
+            "rss_after_mb": 94.0,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.159,
+            "rss_peak_mb": 94.0
+          },
+          {
+            "ok": true,
+            "token_ms": 2411,
+            "elapsed_s": 2.99,
+            "rss_after_mb": 91.6,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.139,
+            "rss_peak_mb": 91.6
+          },
+          {
+            "ok": true,
+            "token_ms": 2352,
+            "elapsed_s": 2.79,
+            "rss_after_mb": 92.5,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.149,
+            "rss_peak_mb": 92.5
+          }
+        ]
+      },
+      "solvegate": {
+        "summary": {
+          "runs": 5,
+          "passed": 0,
+          "pass_rate_pct": 0.0,
+          "rss_peak_mb": {
+            "median": 192.8,
+            "max": 207.7
+          }
+        },
+        "runs": [
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 21.31,
+            "rss_after_mb": 198.5,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.199,
+            "rss_peak_mb": 199.7
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 21.67,
+            "rss_after_mb": 175.5,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.738,
+            "rss_peak_mb": 192.8
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 20.67,
+            "rss_after_mb": 178.5,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.261,
+            "rss_peak_mb": 187.2
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 20.83,
+            "rss_after_mb": 172.0,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.337,
+            "rss_peak_mb": 186.0
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 20.41,
+            "rss_after_mb": 192.3,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.141,
+            "rss_peak_mb": 207.7
+          }
+        ]
+      }
+    },
+    "stealth": {
+      "demo_turnstile_workers": {
+        "summary": {
+          "runs": 5,
+          "passed": 5,
+          "pass_rate_pct": 100.0,
+          "token_ms": {
+            "median": 2490,
+            "min": 2143,
+            "max": 3092
+          },
+          "rss_peak_mb": {
+            "median": 100.1,
+            "max": 103.9
+          }
+        },
+        "runs": [
+          {
+            "ok": true,
+            "token_ms": 3092,
+            "elapsed_s": 3.66,
+            "rss_after_mb": 103.9,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.291,
+            "rss_peak_mb": 103.9
+          },
+          {
+            "ok": true,
+            "token_ms": 2745,
+            "elapsed_s": 3.2,
+            "rss_after_mb": 100.1,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.162,
+            "rss_peak_mb": 100.1
+          },
+          {
+            "ok": true,
+            "token_ms": 2143,
+            "elapsed_s": 2.69,
+            "rss_after_mb": 99.8,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.161,
+            "rss_peak_mb": 99.8
+          },
+          {
+            "ok": true,
+            "token_ms": 2490,
+            "elapsed_s": 2.9,
+            "rss_after_mb": 100.4,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.198,
+            "rss_peak_mb": 100.4
+          },
+          {
+            "ok": true,
+            "token_ms": 2399,
+            "elapsed_s": 2.91,
+            "rss_after_mb": 98.0,
+            "title": "Turnstile ‐ Dummy Login Demo",
+            "has_widget": true,
+            "startup_s": 0.216,
+            "rss_peak_mb": 98.0
+          }
+        ]
+      },
+      "captcha_test_turnstile": {
+        "summary": {
+          "runs": 5,
+          "passed": 5,
+          "pass_rate_pct": 100.0,
+          "token_ms": {
+            "median": 2242,
+            "min": 2159,
+            "max": 2552
+          },
+          "rss_peak_mb": {
+            "median": 93.8,
+            "max": 95.7
+          }
+        },
+        "runs": [
+          {
+            "ok": true,
+            "token_ms": 2552,
+            "elapsed_s": 2.92,
+            "rss_after_mb": 93.8,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.158,
+            "rss_peak_mb": 93.8
+          },
+          {
+            "ok": true,
+            "token_ms": 2339,
+            "elapsed_s": 2.88,
+            "rss_after_mb": 93.0,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.195,
+            "rss_peak_mb": 93.8
+          },
+          {
+            "ok": true,
+            "token_ms": 2228,
+            "elapsed_s": 2.92,
+            "rss_after_mb": 93.3,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.351,
+            "rss_peak_mb": 94.0
+          },
+          {
+            "ok": true,
+            "token_ms": 2159,
+            "elapsed_s": 2.5,
+            "rss_after_mb": 95.5,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.137,
+            "rss_peak_mb": 95.7
+          },
+          {
+            "ok": true,
+            "token_ms": 2242,
+            "elapsed_s": 2.64,
+            "rss_after_mb": 89.6,
+            "title": "Contact us",
+            "has_widget": true,
+            "startup_s": 0.125,
+            "rss_peak_mb": 89.6
+          }
+        ]
+      },
+      "halit_test_keys": {
+        "summary": {
+          "runs": 5,
+          "passed": 5,
+          "pass_rate_pct": 100.0,
+          "token_ms": {
+            "median": 4157,
+            "min": 3253,
+            "max": 4444
+          },
+          "rss_peak_mb": {
+            "median": 122.1,
+            "max": 124.6
+          }
+        },
+        "runs": [
+          {
+            "ok": true,
+            "token_ms": 4297,
+            "elapsed_s": 4.86,
+            "rss_after_mb": 121.9,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.275,
+            "rss_peak_mb": 121.9
+          },
+          {
+            "ok": true,
+            "token_ms": 4444,
+            "elapsed_s": 5.18,
+            "rss_after_mb": 124.4,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.189,
+            "rss_peak_mb": 124.6
+          },
+          {
+            "ok": true,
+            "token_ms": 3750,
+            "elapsed_s": 4.2,
+            "rss_after_mb": 122.1,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.212,
+            "rss_peak_mb": 122.1
+          },
+          {
+            "ok": true,
+            "token_ms": 3253,
+            "elapsed_s": 3.63,
+            "rss_after_mb": 120.4,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.177,
+            "rss_peak_mb": 121.0
+          },
+          {
+            "ok": true,
+            "token_ms": 4157,
+            "elapsed_s": 4.81,
+            "rss_after_mb": 123.3,
+            "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+            "has_widget": false,
+            "startup_s": 0.199,
+            "rss_peak_mb": 123.3
+          }
+        ]
+      },
+      "bypass_so": {
+        "summary": {
+          "runs": 5,
+          "passed": 5,
+          "pass_rate_pct": 100.0,
+          "token_ms": {
+            "median": 2590,
+            "min": 2301,
+            "max": 2847
+          },
+          "rss_peak_mb": {
+            "median": 98.6,
+            "max": 102.1
+          }
+        },
+        "runs": [
+          {
+            "ok": true,
+            "token_ms": 2443,
+            "elapsed_s": 3.21,
+            "rss_after_mb": 99.3,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.253,
+            "rss_peak_mb": 99.3
+          },
+          {
+            "ok": true,
+            "token_ms": 2617,
+            "elapsed_s": 3.28,
+            "rss_after_mb": 98.6,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.174,
+            "rss_peak_mb": 98.6
+          },
+          {
+            "ok": true,
+            "token_ms": 2847,
+            "elapsed_s": 3.53,
+            "rss_after_mb": 102.1,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.183,
+            "rss_peak_mb": 102.1
+          },
+          {
+            "ok": true,
+            "token_ms": 2590,
+            "elapsed_s": 3.13,
+            "rss_after_mb": 98.0,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.19,
+            "rss_peak_mb": 98.0
+          },
+          {
+            "ok": true,
+            "token_ms": 2301,
+            "elapsed_s": 2.96,
+            "rss_after_mb": 94.5,
+            "title": "Cloudflare Turnstile demo · bypass.so",
+            "has_widget": true,
+            "startup_s": 0.172,
+            "rss_peak_mb": 94.5
+          }
+        ]
+      },
+      "solvegate": {
+        "summary": {
+          "runs": 5,
+          "passed": 0,
+          "pass_rate_pct": 0.0,
+          "rss_peak_mb": {
+            "median": 191.3,
+            "max": 215.1
+          }
+        },
+        "runs": [
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 20.75,
+            "rss_after_mb": 180.5,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.401,
+            "rss_peak_mb": 191.3
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 20.76,
+            "rss_after_mb": 186.0,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.189,
+            "rss_peak_mb": 207.6
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 20.67,
+            "rss_after_mb": 168.0,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.179,
+            "rss_peak_mb": 178.8
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 20.57,
+            "rss_after_mb": 173.1,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.141,
+            "rss_peak_mb": 183.8
+          },
+          {
+            "ok": false,
+            "token_ms": null,
+            "elapsed_s": 20.74,
+            "rss_after_mb": 195.8,
+            "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+            "has_widget": true,
+            "startup_s": 0.245,
+            "rss_peak_mb": 215.1
+          }
+        ]
+      }
+    }
+  }
+}

@@ -124,10 +124,13 @@ pub struct Config {
     pub obscura_executable: Option<PathBuf>,
     pub contexts: usize,
     pub idle_seconds: u64,
+    pub worker_idle_seconds: u64,
     pub rss_mib: u64,
     pub restart_contexts: usize,
     pub restart_seconds: u64,
     pub reference: bool,
+    pub obscura_stealth: bool,
+    pub spoof: Option<String>,
     pub cgroup: Option<Limit>,
     pub worker: WorkerKind,
     pub chromium_executable: Option<PathBuf>,
@@ -323,6 +326,8 @@ impl Browser {
             .arg(config.contexts.to_string())
             .arg("--idle-seconds")
             .arg(config.idle_seconds.to_string())
+            .arg("--worker-idle-seconds")
+            .arg(config.worker_idle_seconds.to_string())
             .arg("--rss-mib")
             .arg(config.rss_mib.to_string())
             .arg("--restart-contexts")
@@ -340,6 +345,12 @@ impl Browser {
         }
         if let Some(executable) = &config.chromium_executable {
             command.arg("--chromium-executable").arg(executable);
+        }
+        if config.obscura_stealth {
+            command.arg("--obscura-stealth");
+        }
+        if let Some(spoof) = &config.spoof {
+            command.arg("--spoof").arg(spoof);
         }
         if config.reference && !rust_worker {
             command.arg("--reference");

@@ -1,6 +1,6 @@
 # 本地验收数据与平台说明
 
-以下数据于 2026-12-30 在 Windows x86_64 本机用 release 二进制和仓库内置样本测得，命令为 `python -B measure_stats.py ./target/release/camoufox-replay.exe`。这是本地固定样本（含本地 mock L4 worker），不是真实线上流量，命中率和比例不代表部署后的真实表现。
+以下数据于 2026-12-30 在 Windows x86_64 本机用 release 二进制和仓库内置样本测得，命令为 `python -B measure_stats.py`（不传二进制时按平台取 `./target/release/camoufox-replay[.exe]`）。这是本地固定样本（含本地 mock L4 worker），不是真实线上流量，命中率和比例不代表部署后的真实表现。渲染延迟基线（串行/并发 p50/p95/p99）统一按 [perf-standard.md](perf-standard.md) 用 `bench_render.py` 测量，Windows/Linux 数值见该文档。
 
 ## 本地样本 `/stats` 结果
 

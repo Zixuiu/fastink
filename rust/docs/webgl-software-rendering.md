@@ -1,0 +1,89 @@
+# Obscura WebGL：SwiftShader 软件渲染与伪装层补齐
+
+评估并落地 Obscura 的 WebGL 两条路线：真实软件渲染（ANGLE + SwiftShader）和伪装层的更完整假上下文。
+
+## 现状（改之前）
+
+- 标准 Obscura 发布包：`getContext('webgl')` 返回 `null`（WebGL 只在 Linux `native-webgl` 预览构建里）。
+- `rust/obscura-kernel/` 的 stealth 构建已编入 `native-webgl` 的 GPU 字符串覆盖，但 helper 需要 `bubblewrap` + 非特权 user namespace；很多容器（本临时机、云电脑容器）`unshare -U` 直接 `EPERM`，所以 `getContext('webgl')` 一直是 `null`。
+- `--spoof camoufox` 的 `camoufox_spoof.py` 只有在引擎真的返回一个 WebGL 上下文时才生效；标准构建返回 `null`，假上下文根本建不起来。少数能建起来的场景里，`getParameter(gl.VENDOR)` 返回的是 `Google Inc. (...)`（真实 Chrome 是 `WebKit`），`readPixels` 全 0，`getBufferParameter` 等很多方法返回 `null`，`Object.prototype.toString` 是 `[object Object]`。
+
+## 这次改了什么
+
+1. `rust/obscura-kernel/kernel_patch.py`
+   - 新增 `process.rs` 补丁：当软件后端且设置 `OBSCURA_WEBGL_UNSANDBOXED=1` 时，跳过 `bwrap`，直接拉起 helper（仍然 `env_clear()` + helper 自带的 seccomp 限制）。
+   - `webgl.js` 的 stealth 覆盖改成和 Chrome 一致：`VENDOR=WebKit`、`RENDERER=WebKit WebGL`，只有 `UNMASKED_VENDOR_WEBGL`(0x9245)/`UNMASKED_RENDERER_WEBGL`(0x9246) 返回按身份种子抽的 GPU 字符串。
+2. `rust/obscura-kernel/build.sh`：打补丁时一并处理 `crates/obscura-webgl/src/process.rs`。
+3. `rust/obscura-kernel/webgl_runtime.sh`：从官方 `obscura-x86_64-linux-webgl-preview` 发布包下载 5 个 ANGLE/SwiftShader 运行时文件 + 匹配的 `obscura-webgl-helper`，并打印需要导出的环境变量。
+4. `camoufox_spoof.py` 假 WebGL 补齐：
+   - `getParameter`：`VENDOR`/`RENDERER` 返回 `WebKit` / `WebKit WebGL`，`WEBGL_debug_renderer_info` 的 UNMASKED_* 才返回身份 GPU 字符串（这一项之前是反的，属于明显破绽）。
+   - 扩展对象带方法/常量：`ANGLE_instanced_arrays`、`OES_vertex_array_object`、`WEBGL_multi_draw`、`WEBGL_draw_buffers`、`WEBGL_lose_context`、`EXT_texture_filter_anisotropic`、`KHR_parallel_shader_compile` 等。
+   - 假上下文改成把覆盖方法装到实例自身（不再受原生 stub 方法干扰），补 `Symbol.toStringTag`（`[object WebGLRenderingContext]` / `[object WebGL2RenderingContext]`）、`getBufferParameter`/`getVertexAttrib`/`getTexParameter`/`getRenderbufferParameter`/`getFramebufferAttachmentParameter`/`getQuery`/`getActiveUniform` 等常见方法，和一批常用常量（`ARRAY_BUFFER`、`BUFFER_SIZE`、`COLOR_BUFFER_BIT` 等）。
+   - `readPixels` 从全 0 改为按 `canvas_seed` 的确定性噪声（同 seed 稳定、跨 seed 不同，不再是所有部署共用一串 0）。
+   - 如果原生取到的是已丢失的 WebGL 上下文（例如 helper 启动失败），回退到假上下文。
+5. 若这个 Obscura 实例是 `native-webgl` 构建且 helper 起不来，`getContext` 不会被半坏的原生上下文占住。
+
+## SwiftShader 崩溃根因与修复（云电脑 4GB / AMD EPYC 9655P / 无 GPU）
+
+上一版结论（「这台宿主机 SwiftShader 不能绘制」）是误判。`--self-test` 在 `glDrawArrays` 处 SIGSEGV，但 gdb 栈只是 Subzero JIT 生成的代码在写内存时崩：
+
+- 崩溃指令前的 `call malloc@plt` 返回 NULL（`rax=0`），JIT 代码没有判空就写了 `mov %rcx,(%r15,%r12,1)`。
+- `strace -f` 显示大量 `mmap(NULL, 134217728/67108864, PROT_NONE) = -1 ENOMEM`，全局内存其实充足。
+- 根因是 `crates/obscura-webgl/src/limits.rs` 里 helper 启动时给自己设了 **`RLIMIT_AS = 1 GiB`**：ANGLE + Vulkan loader + SwiftShader（每个 worker 线程约 192 MiB 地址空间预留）在 64 核机器上起 18 个线程就超过 1 GiB，`mmap` 失败 → SwiftShader 分配器拿到 NULL → 段错误。换 CPU/换 SwiftShader 版本都躲不开，所以才被误判成“宿主机不支持”。
+
+修复（`kernel_patch.py` 现在会一起打）：
+
+- `limits.rs`：`RLIMIT_AS` 默认 6144 MiB、`RLIMIT_CPU` 默认 120 秒，都可用 `OBSCURA_WEBGL_AS_MIB` / `OBSCURA_WEBGL_CPU_SECONDS` 覆盖（旧值 1 GiB / 5 秒连 `--self-test` 都在 OOM 边缘、真实页面更不够）。上游已有的「软件 session 只绑 1 个 CPU」逻辑保留，SwiftShader 线程数随之降到 1 个 CPU 规模。
+- `process.rs`：`env_clear()` 之后把 `OBSCURA_WEBGL_AS_MIB`、`OBSCURA_WEBGL_CPU_SECONDS` 透传给 helper（之前的补丁会把 helper 环境清空，无法调参）。
+- `OBSCURA_WEBGL_UNSANDBOXED=1` 的免 bwrap 路径沿用上一版补丁（本容器 `unshare -U` 仍为 EPERM）。
+
+## 真实 SwiftShader 渲染实测
+
+运行：
+
+```sh
+rust/obscura-kernel/webgl_runtime.sh /root/.capy/work/obscura-webgl
+export OBSCURA_WEBGL_ENABLE=1
+export OBSCURA_WEBGL_HELPER=/root/.capy/work/obscura-webgl/obscura-webgl-helper
+export OBSCURA_WEBGL_RUNTIME_DIR=/root/.capy/work/obscura-webgl/runtime
+export OBSCURA_WEBGL_UNSANDBOXED=1
+export OBSCURA_WEBGL_AS_MIB=4096
+export OBSCURA_WEBGL_CPU_SECONDS=120
+```
+
+结果见下节「复测记录」。
+
+### 设计约束与内存
+
+- **按需初始化**：helper 只在页面真的调用 `canvas.getContext('webgl')` 时才启动；不开 WebGL 的页面 0 个 helper 进程。
+- **单进程与上限**：上游每个 WebGL context 起一个 helper（同一 document 最 4 个），尚未做多 context 共进程；可通过 `OBSCURA_WEBGL_AS_MIB`、`OBSCURA_WEBGL_CPU_SECONDS` 设每个 helper 的上限，helper 自身还有 seccomp 和每 context 资源预算。
+
+## 复测记录（云电脑 4GB / AMD EPYC 9655P / 无 GPU，release 构建）
+
+| 项目 | 结果 |
+| --- | --- |
+| `getContext('webgl')` / `webgl2` | 都成功，`isContextLost() === false` |
+| SwiftShader 绘制 | 画红三角：`readPixels` 两次读哈希一致 `7437bbc5`，中心像素 `[255,0,0,255]`，`glError=0` |
+| `VENDOR` / `RENDERER`（stealth） | 按身份种子：`Google Inc. (NVIDIA)` / `ANGLE (NVIDIA, ... Direct3D11 ...)`（Chrome 的 `WebKit` / `WebKit WebGL` 语义还没改，延后） |
+| `VERSION` / `SHADING_LANGUAGE_VERSION` | `WebGL 1.0 (OpenGL ES 2.0 Chromium)` / `WebGL GLSL ES 1.0 (... Chromium)` |
+| 扩展 | `WEBGL_debug_renderer_info`, `WEBGL_lose_context`（2 个） |
+| 参数 | `MAX_TEXTURE_SIZE=4096`、`highFloatPrecision=127/127/23` |
+| 指纹探针 | `webgl.available=true`；同 context 刷新后整体 ID 不变；种子 123/456 画布签名不同 |
+| 内存（`obscura fetch` 进程树采样） | 普通无 WebGL 页峰值 42.5 MiB（单进程）；带 WebGL 页峰值 80.8 MiB（父 51.4 + helper 18.0 + 其它 11.4） |
+| CreepJS（160 核临时机，`--stealth` 带 WebGL） | `FP ID: f847e896...`、`headless 0%`、`like headless 6%`、`stealth 0%`（改前 `headless 0% / like headless 6% / stealth 20%`，不变差）；云电脑 1.25 核上 CreepJS 大脚本会撞 Obscura 内置 5 秒脚本超时（带/不带 WebGL 一样，都是 96 字节），属环境限制 |
+
+## 复测命令
+
+```sh
+# 编译（含 native-webgl 与 stealth 补丁）
+rust/obscura-kernel/build.sh --patch
+
+# 静态探针（不需要浏览器）
+python3 -m py_compile camoufox_spoof.py
+node --check <(python3 -c 'import camoufox_spoof as s; print(s.init_script(s.generate_identity()))') 2>/dev/null || true
+
+# 有 SwiftShader 运行时时的渲染探针
+obscura fetch --stealth --wait 1 \
+  'data:text/html,<canvas id=c width=64 height=64></canvas>' \
+  --eval "(() => { const gl=document.getElementById('c').getContext('webgl'); const px=new Uint8Array(4); gl.clearColor(1,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px); return JSON.stringify({px:Array.from(px), lost:gl.isContextLost()}); })()"
+```

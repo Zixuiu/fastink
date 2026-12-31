@@ -719,13 +719,18 @@ PAGE_RENDERS = 4
 
 
 class FixturePool:
+<<<<<<< HEAD
     """Keep one browser context and warm pages for repeated local fixture renders."""
+=======
+    """Keep one warm context per concurrency slot for repeated fixture renders."""
+>>>>>>> origin/main
 
     def __init__(self, runtime, origin):
         self.runtime = runtime
         parts = urlsplit(origin)
         self.origin = (parts.scheme, parts.netloc)
         self.instance = None
+<<<<<<< HEAD
         self.context = None
         self.guard = None
         self.idle = []
@@ -765,6 +770,71 @@ class FixturePool:
                     self.idle.append((page, uses))
                 return result
             finally:
+=======
+        self.channels = []
+        self.available = None
+        self.lock = asyncio.Lock()
+
+    async def channel(self, instance):
+        async with self.lock:
+            if self.instance is not instance:
+                self.instance = instance
+                self.channels = []
+                self.available = asyncio.Queue()
+                limit = self.runtime.contexts
+                if instance.context_limit is not None:
+                    limit = min(limit, instance.context_limit)
+                self.limit = max(1, limit)
+            if not self.available.empty():
+                return self.available.get_nowait()
+            if len(self.channels) < self.limit:
+                context = await instance.new_context(
+                    service_workers="block", no_viewport=instance.no_viewport
+                )
+                guard = resource_guard(self.runtime, context, self.origin, None)
+                await guard.__aenter__()
+                channel = {"context": context, "guard": guard, "idle": []}
+                self.channels.append(channel)
+                return channel
+        return await self.available.get()
+
+    async def page(self, channel):
+        if channel["idle"]:
+            return channel["idle"].pop()
+        return await channel["context"].new_page(), 0
+
+    async def warm(self):
+        async with self.runtime.slot() as instance:
+            channel = await self.channel(instance)
+            try:
+                if not channel["idle"]:
+                    page, uses = await self.page(channel)
+                    channel["idle"].append((page, uses))
+            finally:
+                self.available.put_nowait(channel)
+
+    async def render(self, url):
+        async with self.runtime.slot() as instance:
+            channel = await self.channel(instance)
+            try:
+                page, uses = await self.page(channel)
+                try:
+                    result = await fixture_snapshot(page, url)
+                except BaseException:
+                    with suppress(PlaywrightError):
+                        await page.close()
+                    raise
+                else:
+                    uses += 1
+                    if uses >= PAGE_RENDERS:
+                        with suppress(PlaywrightError):
+                            await page.close()
+                    else:
+                        channel["idle"].append((page, uses))
+                    return result
+            finally:
+                self.available.put_nowait(channel)
+>>>>>>> origin/main
                 self.runtime.contexts_closed += 1
 
 
@@ -782,7 +852,10 @@ async def handle(runtime, origin, reference, pool, request):
     target = request["target"]
     try:
         if target["kind"] == "warmup":
-            await asyncio.wait_for(runtime.warm(), 40)
+            if pool is not None:
+                await asyncio.wait_for(pool.warm(), 40)
+            else:
+                await asyncio.wait_for(runtime.warm(), 40)
             send({
                 "id": request["id"],
                 "status": 200,
@@ -832,6 +905,10 @@ async def main(args):
             obscura_executable=args.obscura_executable,
             obscura_stealth=args.obscura_stealth,
             spoof=None if args.spoof == "none" else args.spoof,
+<<<<<<< HEAD
+=======
+            connections=args.contexts,
+>>>>>>> origin/main
         ),
         idle=args.idle_seconds,
         limit=args.rss_mib * 1024**2,
