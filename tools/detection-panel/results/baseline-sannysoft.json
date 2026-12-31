@@ -1,0 +1,568 @@
+{
+  "generated_at": "2026-12-31T00:30:56Z",
+  "engine": {
+    "executable": "/opt/obscura/obscura",
+    "stealth": true,
+    "spoof": false,
+    "platform": "linux",
+    "bootstrap": null
+  },
+  "sites": {
+    "sannysoft": {
+      "url": "https://bot.sannysoft.com/",
+      "common": {
+        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+        "platform": "Linux x86_64",
+        "webdriver": false,
+        "languages": [
+          "en-US",
+          "en"
+        ],
+        "plugins": [
+          "PDF Viewer",
+          "Chrome PDF Viewer",
+          "Chromium PDF Viewer",
+          "Microsoft Edge PDF Viewer",
+          "WebKit built-in PDF"
+        ],
+        "mimeTypes": 2,
+        "hardwareConcurrency": 6,
+        "deviceMemory": 8,
+        "maxTouchPoints": 0,
+        "pdfViewerEnabled": true,
+        "hasChrome": true,
+        "permissions": "prompt",
+        "webgl": null
+      },
+      "extract": {
+        "rows": [
+          {
+            "name": "Test Name",
+            "result": "Result",
+            "raw": "Test Name | Result"
+          },
+          {
+            "name": "User Agent (Old)",
+            "result": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+            "raw": "User Agent (Old) | Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
+          },
+          {
+            "name": "WebDriver (New)",
+            "result": "missing (passed)",
+            "raw": "WebDriver (New) | missing (passed)"
+          },
+          {
+            "name": "WebDriver Advanced",
+            "result": "passed",
+            "raw": "WebDriver Advanced | passed"
+          },
+          {
+            "name": "Chrome (New)",
+            "result": "present (passed)",
+            "raw": "Chrome (New) | present (passed)"
+          },
+          {
+            "name": "Permissions (New)",
+            "result": "prompt",
+            "raw": "Permissions (New) | prompt"
+          },
+          {
+            "name": "Plugins Length (Old)",
+            "result": "5",
+            "raw": "Plugins Length (Old) | 5"
+          },
+          {
+            "name": "Plugins is of type PluginArray",
+            "result": "passed",
+            "raw": "Plugins is of type PluginArray | passed"
+          },
+          {
+            "name": "Languages (Old)",
+            "result": "en-US,en",
+            "raw": "Languages (Old) | en-US,en"
+          },
+          {
+            "name": "WebGL Vendor",
+            "result": "Canvas has no webgl context",
+            "raw": "WebGL Vendor | Canvas has no webgl context"
+          },
+          {
+            "name": "WebGL Renderer",
+            "result": "Canvas has no webgl context",
+            "raw": "WebGL Renderer | Canvas has no webgl context"
+          },
+          {
+            "name": "Broken Image Dimensions",
+            "result": "0x0",
+            "raw": "Broken Image Dimensions | 0x0"
+          },
+          {
+            "name": "PHANTOM_UA",
+            "result": "ok",
+            "raw": "PHANTOM_UA | ok | { \"userAgent\": \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36\" }"
+          },
+          {
+            "name": "PHANTOM_PROPERTIES",
+            "result": "ok",
+            "raw": "PHANTOM_PROPERTIES | ok | { \"attributesFound\": [ false, false, false ] }"
+          },
+          {
+            "name": "PHANTOM_ETSL",
+            "result": "ok",
+            "raw": "PHANTOM_ETSL | ok | { \"etsl\": 33 }"
+          },
+          {
+            "name": "PHANTOM_LANGUAGE",
+            "result": "ok",
+            "raw": "PHANTOM_LANGUAGE | ok | { \"languages\": [ \"en-US\", \"en\" ] }"
+          },
+          {
+            "name": "PHANTOM_WEBSOCKET",
+            "result": "ok",
+            "raw": "PHANTOM_WEBSOCKET | ok | { \"error\": \"Failed to construct 'WebSocket': The URL 'itsgonnafail' is invalid.\" }"
+          },
+          {
+            "name": "MQ_SCREEN",
+            "result": "ok",
+            "raw": "MQ_SCREEN | ok | {}"
+          },
+          {
+            "name": "PHANTOM_OVERFLOW",
+            "result": "ok",
+            "raw": "PHANTOM_OVERFLOW | ok | { \"depth\": 8231, \"errorMessage\": \"Maximum call stack size exceeded\", \"errorName\": \"RangeError\", \"errorStacklength\": 894 }"
+          },
+          {
+            "name": "PHANTOM_WINDOW_HEIGHT",
+            "result": "ok",
+            "raw": "PHANTOM_WINDOW_HEIGHT | ok | { \"wInnerHeight\": 720, \"wOuterHeight\": 720, \"wOuterWidth\": 1280, \"wInnerWidth\": 1280, \"wScreenX\": 0, \"wPageXOffset\": 0, \"wPageYOffset\": 0, \"cWidth\": 1264, \"cHeight\": 1879, \"sWidth\": 1280, \"sHeight\": 720, \"sAvailWidth\": 1280, \"sAvailHeight\": 720, \"sColorDepth\": 24, \"sPixelDepth\": 24, \"wDevicePixelRatio\": 1 }"
+          },
+          {
+            "name": "HEADCHR_UA",
+            "result": "ok",
+            "raw": "HEADCHR_UA | ok | { \"userAgent\": \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36\" }"
+          },
+          {
+            "name": "HEADCHR_CHROME_OBJ",
+            "result": "ok",
+            "raw": "HEADCHR_CHROME_OBJ | ok | {}"
+          },
+          {
+            "name": "HEADCHR_PERMISSIONS",
+            "result": "ok",
+            "raw": "HEADCHR_PERMISSIONS | ok | {}"
+          },
+          {
+            "name": "HEADCHR_PLUGINS",
+            "result": "ok",
+            "raw": "HEADCHR_PLUGINS | ok | { \"plugins\": [ \"PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format,~~,~~,~~,~~\", \"Chrome PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format,~~,~~,~~,~~\", \"Chromium PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format,~~,~~,~~,~~\", \"Microsoft Edge PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format,~~,~~,~~,~~\", \"WebKit built-in PDF::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format,~~,~~,~~,~~\" ] }"
+          },
+          {
+            "name": "HEADCHR_IFRAME",
+            "result": "ok",
+            "raw": "HEADCHR_IFRAME | ok | {}"
+          },
+          {
+            "name": "CHR_DEBUG_TOOLS",
+            "result": "ok",
+            "raw": "CHR_DEBUG_TOOLS | ok | {}"
+          },
+          {
+            "name": "SELENIUM_DRIVER",
+            "result": "ok",
+            "raw": "SELENIUM_DRIVER | ok | { \"attributesFound\": [ false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false ] }"
+          },
+          {
+            "name": "CHR_BATTERY",
+            "result": "ok",
+            "raw": "CHR_BATTERY | ok | {}"
+          },
+          {
+            "name": "CHR_MEMORY",
+            "result": "ok",
+            "raw": "CHR_MEMORY | ok | {}"
+          },
+          {
+            "name": "TRANSPARENT_PIXEL",
+            "result": "ok",
+            "raw": "TRANSPARENT_PIXEL | ok | { \"0\": 0, \"1\": 0, \"2\": 0, \"3\": 0 }"
+          },
+          {
+            "name": "SEQUENTUM",
+            "result": "ok",
+            "raw": "SEQUENTUM | ok | {}"
+          },
+          {
+            "name": "VIDEO_CODECS",
+            "result": "WARN",
+            "raw": "VIDEO_CODECS | WARN | { \"h264\": \"\" }"
+          },
+          {
+            "name": "navigator.cookieEnabled",
+            "result": "truetruetrueMozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36Google Inc.false128072024en-USLinux x86_64",
+            "raw": "navigator.cookieEnabled | truetruetrueMozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36Google Inc.false128072024en-USLinux x86_64"
+          },
+          {
+            "name": "navigator.doNotTrack",
+            "result": "",
+            "raw": "navigator.doNotTrack | "
+          },
+          {
+            "name": "navigator.msDoNotTrack",
+            "result": "",
+            "raw": "navigator.msDoNotTrack | "
+          },
+          {
+            "name": "navigator.sendBeacon",
+            "result": "",
+            "raw": "navigator.sendBeacon | "
+          },
+          {
+            "name": "navigator.cookieEnabled",
+            "result": "",
+            "raw": "navigator.cookieEnabled | "
+          },
+          {
+            "name": "navigator.userAgent",
+            "result": "",
+            "raw": "navigator.userAgent | "
+          },
+          {
+            "name": "navigator.appName",
+            "result": "",
+            "raw": "navigator.appName | "
+          },
+          {
+            "name": "navigator.vendor",
+            "result": "",
+            "raw": "navigator.vendor | "
+          },
+          {
+            "name": "navigator.appCodeName",
+            "result": "",
+            "raw": "navigator.appCodeName | "
+          },
+          {
+            "name": "navigator.getUserMedia",
+            "result": "",
+            "raw": "navigator.getUserMedia | "
+          },
+          {
+            "name": "navigator.sayswho",
+            "result": "",
+            "raw": "navigator.sayswho | "
+          },
+          {
+            "name": "navigator.javaEnabled",
+            "result": "",
+            "raw": "navigator.javaEnabled | "
+          },
+          {
+            "name": "navigator.plugins",
+            "result": "",
+            "raw": "navigator.plugins | "
+          },
+          {
+            "name": "screen.width",
+            "result": "",
+            "raw": "screen.width | "
+          },
+          {
+            "name": "screen.height",
+            "result": "",
+            "raw": "screen.height | "
+          },
+          {
+            "name": "screen.colorDepth",
+            "result": "",
+            "raw": "screen.colorDepth | "
+          },
+          {
+            "name": "navigator.language",
+            "result": "",
+            "raw": "navigator.language | "
+          },
+          {
+            "name": "navigator.loadPurpose",
+            "result": "",
+            "raw": "navigator.loadPurpose | "
+          },
+          {
+            "name": "navigator.platform",
+            "result": "",
+            "raw": "navigator.platform | "
+          },
+          {
+            "name": "navigator.mediaDevices",
+            "result": "audioinput: id = default audioinput: id = comms audiooutput: id = default videoinput: id =",
+            "raw": "navigator.mediaDevices | audioinput: id = default audioinput: id = comms audiooutput: id = default videoinput: id ="
+          },
+          {
+            "name": "navigator.getBattery details",
+            "result": "Charging: true Level: 0.5874685150338337",
+            "raw": "navigator.getBattery details | Charging: true Level: 0.5874685150338337"
+          },
+          {
+            "name": "Canvas1",
+            "result": "Hash: 463768013",
+            "raw": "Canvas1 | Hash: 463768013"
+          },
+          {
+            "name": "Canvas2",
+            "result": "Hash: 463768013",
+            "raw": "Canvas2 | Hash: 463768013"
+          },
+          {
+            "name": "Canvas3 (iframe sandbox)",
+            "result": "Hash: -1251598877",
+            "raw": "Canvas3 (iframe sandbox) | Hash: -1251598877"
+          },
+          {
+            "name": "Canvas4 (iframe sandbox)",
+            "result": "Hash: 968494172",
+            "raw": "Canvas4 (iframe sandbox) | Hash: 968494172"
+          },
+          {
+            "name": "Canvas5 (iframe)",
+            "result": "Hash: -238437491",
+            "raw": "Canvas5 (iframe) | Hash: -238437491"
+          }
+        ],
+        "images": [
+          {
+            "name": "Test Name",
+            "imgs": []
+          },
+          {
+            "name": "User Agent\n(Old)",
+            "imgs": []
+          },
+          {
+            "name": "WebDriver\n(New)",
+            "imgs": []
+          },
+          {
+            "name": "WebDriver Advanced",
+            "imgs": []
+          },
+          {
+            "name": "Chrome\n(New)",
+            "imgs": []
+          },
+          {
+            "name": "Permissions\n(New)",
+            "imgs": []
+          },
+          {
+            "name": "Plugins Length\n(Old)",
+            "imgs": []
+          },
+          {
+            "name": "Plugins is of type PluginArray",
+            "imgs": []
+          },
+          {
+            "name": "Languages\n(Old)",
+            "imgs": []
+          },
+          {
+            "name": "WebGL Vendor",
+            "imgs": []
+          },
+          {
+            "name": "WebGL Renderer",
+            "imgs": []
+          },
+          {
+            "name": "Broken Image Dimensions",
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_UA",
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_PROPERTIES",
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_ETSL",
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_LANGUAGE",
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_WEBSOCKET",
+            "imgs": []
+          },
+          {
+            "name": "MQ_SCREEN",
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_OVERFLOW",
+            "imgs": []
+          },
+          {
+            "name": "PHANTOM_WINDOW_HEIGHT",
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_UA",
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_CHROME_OBJ",
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_PERMISSIONS",
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_PLUGINS",
+            "imgs": []
+          },
+          {
+            "name": "HEADCHR_IFRAME",
+            "imgs": []
+          },
+          {
+            "name": "CHR_DEBUG_TOOLS",
+            "imgs": []
+          },
+          {
+            "name": "SELENIUM_DRIVER",
+            "imgs": []
+          },
+          {
+            "name": "CHR_BATTERY",
+            "imgs": []
+          },
+          {
+            "name": "CHR_MEMORY",
+            "imgs": []
+          },
+          {
+            "name": "TRANSPARENT_PIXEL",
+            "imgs": []
+          },
+          {
+            "name": "SEQUENTUM",
+            "imgs": []
+          },
+          {
+            "name": "VIDEO_CODECS",
+            "imgs": []
+          },
+          {
+            "name": "navigator.cookieEnabled",
+            "imgs": []
+          },
+          {
+            "name": "navigator.doNotTrack",
+            "imgs": []
+          },
+          {
+            "name": "navigator.msDoNotTrack",
+            "imgs": []
+          },
+          {
+            "name": "navigator.sendBeacon",
+            "imgs": []
+          },
+          {
+            "name": "navigator.cookieEnabled",
+            "imgs": []
+          },
+          {
+            "name": "navigator.userAgent",
+            "imgs": []
+          },
+          {
+            "name": "navigator.appName",
+            "imgs": []
+          },
+          {
+            "name": "navigator.vendor",
+            "imgs": []
+          },
+          {
+            "name": "navigator.appCodeName",
+            "imgs": []
+          },
+          {
+            "name": "navigator.getUserMedia",
+            "imgs": []
+          },
+          {
+            "name": "navigator.sayswho",
+            "imgs": []
+          },
+          {
+            "name": "navigator.javaEnabled",
+            "imgs": []
+          },
+          {
+            "name": "navigator.plugins",
+            "imgs": []
+          },
+          {
+            "name": "screen.width",
+            "imgs": []
+          },
+          {
+            "name": "screen.height",
+            "imgs": []
+          },
+          {
+            "name": "screen.colorDepth",
+            "imgs": []
+          },
+          {
+            "name": "navigator.language",
+            "imgs": []
+          },
+          {
+            "name": "navigator.loadPurpose",
+            "imgs": []
+          },
+          {
+            "name": "navigator.platform",
+            "imgs": []
+          },
+          {
+            "name": "navigator.mediaDevices",
+            "imgs": []
+          },
+          {
+            "name": "navigator.getBattery details",
+            "imgs": []
+          },
+          {
+            "name": "Canvas1",
+            "imgs": []
+          },
+          {
+            "name": "Canvas2",
+            "imgs": []
+          },
+          {
+            "name": "Canvas3 (iframe sandbox)",
+            "imgs": []
+          },
+          {
+            "name": "Canvas4 (iframe sandbox)",
+            "imgs": []
+          },
+          {
+            "name": "Canvas5 (iframe)",
+            "imgs": []
+          }
+        ]
+      },
+      "title": "Antibot"
+    }
+  }
+}

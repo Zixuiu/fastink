@@ -1,0 +1,644 @@
+{
+  "binary": "/opt/obscura/obscura",
+  "version": "obscura 0.3.0",
+  "platform": "Linux-6.12.122+deb13-amd64-x86_64-with-glibc2.41",
+  "timestamp": "2026-12-31T00:54:34Z",
+  "settings": {
+    "runs": 3,
+    "platform": null
+  },
+  "sites": {
+    "sannysoft": {
+      "url": "https://bot.sannysoft.com",
+      "note": "Intoli bot detection table (WebDriver, plugins, permissions, WebGL, headless checks)",
+      "wait_s": 6
+    },
+    "browserleaks_canvas": {
+      "url": "https://browserleaks.com/canvas",
+      "note": "BrowserLeaks canvas fingerprint",
+      "wait_s": 6
+    },
+    "nopecha_turnstile": {
+      "url": "https://nopecha.com/demo/turnstile",
+      "note": "NopeCHA Turnstile demo widget",
+      "wait_s": 14
+    },
+    "nopecha_cloudflare": {
+      "url": "https://nopecha.com/demo/cloudflare",
+      "note": "NopeCHA full-page Cloudflare challenge (managed challenge)",
+      "wait_s": 15
+    },
+    "scrapingcourse_cloudflare": {
+      "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+      "note": "ScrapingCourse Cloudflare challenge page",
+      "wait_s": 15
+    },
+    "pixelscan_fingerprint": {
+      "url": "https://pixelscan.net/fingerprint-check",
+      "note": "Pixelscan browser fingerprint scan",
+      "wait_s": 22
+    }
+  },
+  "results": {
+    "bare": {
+      "sannysoft": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 3,
+          "fail": 0,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "partial",
+            "webgl": "Canvas has no webgl context",
+            "bad": [
+              "other: Test Name = Result",
+              "other: User Agent (Old) = Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)",
+              "other: Permissions (New) = prompt",
+              "other: WebGL Vendor = Canvas has no webgl context",
+              "other: WebGL Renderer = Canvas has no webgl context",
+              "warn: VIDEO_CODECS = WARN { \"h264\": \"\" }",
+              "other: navigator.mediaDevices = audioinput: id = default audioinput: id = comms audiooutput: id = default videoi",
+              "other: navigator.getBattery details = Charging: true Level: 0.9121454298729077",
+              "other: Canvas1 = Hash: -1152887489",
+              "other: Canvas2 = Hash: -1152887489",
+              "other: Canvas3 (iframe sandbox) = Hash: -1564043464",
+              "other: Canvas4 (iframe sandbox) = Hash: -1379155113"
+            ],
+            "rows": 57,
+            "elapsed_s": 6.7,
+            "rss_peak_mb": 104.4
+          }
+        },
+        "runs": [
+          {
+            "verdict": "partial",
+            "webgl": "Canvas has no webgl context",
+            "bad": [
+              "other: Test Name = Result",
+              "other: User Agent (Old) = Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)",
+              "other: Permissions (New) = prompt",
+              "other: WebGL Vendor = Canvas has no webgl context",
+              "other: WebGL Renderer = Canvas has no webgl context",
+              "warn: VIDEO_CODECS = WARN { \"h264\": \"\" }",
+              "other: navigator.mediaDevices = audioinput: id = default audioinput: id = comms audiooutput: id = default videoi",
+              "other: navigator.getBattery details = Charging: true Level: 0.9121454298729077",
+              "other: Canvas1 = Hash: -1152887489",
+              "other: Canvas2 = Hash: -1152887489",
+              "other: Canvas3 (iframe sandbox) = Hash: -1564043464",
+              "other: Canvas4 (iframe sandbox) = Hash: -1379155113"
+            ],
+            "rows": 57,
+            "elapsed_s": 6.7,
+            "rss_peak_mb": 104.4
+          },
+          {
+            "verdict": "partial",
+            "webgl": "Canvas has no webgl context",
+            "bad": [
+              "other: Test Name = Result",
+              "other: User Agent (Old) = Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)",
+              "other: Permissions (New) = prompt",
+              "other: WebGL Vendor = Canvas has no webgl context",
+              "other: WebGL Renderer = Canvas has no webgl context",
+              "warn: VIDEO_CODECS = WARN { \"h264\": \"\" }",
+              "other: navigator.mediaDevices = audioinput: id = default audioinput: id = comms audiooutput: id = default videoi",
+              "other: navigator.getBattery details = Charging: true Level: 0.523918044869788",
+              "other: Canvas1 = Hash: -1127790150",
+              "other: Canvas2 = Hash: -1127790150",
+              "other: Canvas3 (iframe sandbox) = Hash: -1880153963",
+              "other: Canvas4 (iframe sandbox) = Hash: 572630033"
+            ],
+            "rows": 57,
+            "elapsed_s": 6.5,
+            "rss_peak_mb": 104.2
+          },
+          {
+            "verdict": "partial",
+            "webgl": "Canvas has no webgl context",
+            "bad": [
+              "other: Test Name = Result",
+              "other: User Agent (Old) = Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)",
+              "other: Permissions (New) = prompt",
+              "other: WebGL Vendor = Canvas has no webgl context",
+              "other: WebGL Renderer = Canvas has no webgl context",
+              "warn: VIDEO_CODECS = WARN { \"h264\": \"\" }",
+              "other: navigator.mediaDevices = audioinput: id = default audioinput: id = comms audiooutput: id = default videoi",
+              "other: navigator.getBattery details = Charging: true Level: 0.7926857629790902",
+              "other: Canvas1 = Hash: -678108220",
+              "other: Canvas2 = Hash: -678108220",
+              "other: Canvas3 (iframe sandbox) = Hash: 1101551212",
+              "other: Canvas4 (iframe sandbox) = Hash: 661685066"
+            ],
+            "rows": 57,
+            "elapsed_s": 6.5,
+            "rss_peak_mb": 103.5
+          }
+        ]
+      },
+      "browserleaks_canvas": {
+        "summary": {
+          "runs": 3,
+          "pass": 3,
+          "partial": 0,
+          "fail": 0,
+          "pass_rate_pct": 100.0,
+          "sample": {
+            "verdict": "pass",
+            "signature": "e641caba6c2b5d492985eb599ac674a3",
+            "uniqueness": "100% (The signature is unique to our database)",
+            "elapsed_s": 7.0,
+            "rss_peak_mb": 73.1
+          }
+        },
+        "runs": [
+          {
+            "verdict": "pass",
+            "signature": "e641caba6c2b5d492985eb599ac674a3",
+            "uniqueness": "100% (The signature is unique to our database)",
+            "elapsed_s": 7.0,
+            "rss_peak_mb": 73.1
+          },
+          {
+            "verdict": "pass",
+            "signature": "5a07d66973a369ceacdd05aa2dda4bb1",
+            "uniqueness": "100% (The signature is unique to our database)",
+            "elapsed_s": 7.0,
+            "rss_peak_mb": 70.5
+          },
+          {
+            "verdict": "pass",
+            "signature": "3848c5aca64ff6ac5f578092adcd733a",
+            "uniqueness": "100% (The signature is unique to our database)",
+            "elapsed_s": 6.9,
+            "rss_peak_mb": 75.3
+          }
+        ]
+      },
+      "nopecha_turnstile": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 0,
+          "fail": 3,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "fail",
+            "token_len": 0,
+            "widgets": 2,
+            "api": true,
+            "title": "NopeCHA - Turnstile Demo",
+            "elapsed_s": 15.1,
+            "rss_peak_mb": 85.8
+          }
+        },
+        "runs": [
+          {
+            "verdict": "fail",
+            "token_len": 0,
+            "widgets": 2,
+            "api": true,
+            "title": "NopeCHA - Turnstile Demo",
+            "elapsed_s": 15.1,
+            "rss_peak_mb": 85.8
+          },
+          {
+            "verdict": "fail",
+            "token_len": 0,
+            "widgets": 2,
+            "api": true,
+            "title": "NopeCHA - Turnstile Demo",
+            "elapsed_s": 15.2,
+            "rss_peak_mb": 86.2
+          },
+          {
+            "verdict": "fail",
+            "token_len": 0,
+            "widgets": 2,
+            "api": true,
+            "title": "NopeCHA - Turnstile Demo",
+            "elapsed_s": 14.8,
+            "rss_peak_mb": 85.5
+          }
+        ]
+      },
+      "nopecha_cloudflare": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 0,
+          "fail": 3,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "nopecha.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed ",
+            "elapsed_s": 15.8,
+            "rss_peak_mb": 193.3
+          }
+        },
+        "runs": [
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "nopecha.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed ",
+            "elapsed_s": 15.8,
+            "rss_peak_mb": 193.3
+          },
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "nopecha.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed ",
+            "elapsed_s": 15.9,
+            "rss_peak_mb": 213.1
+          },
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "nopecha.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed ",
+            "elapsed_s": 15.8,
+            "rss_peak_mb": 194.1
+          }
+        ]
+      },
+      "scrapingcourse_cloudflare": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 0,
+          "fail": 3,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is",
+            "elapsed_s": 16.8,
+            "rss_peak_mb": 173.2
+          }
+        },
+        "runs": [
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is",
+            "elapsed_s": 16.8,
+            "rss_peak_mb": 173.2
+          },
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is",
+            "elapsed_s": 15.8,
+            "rss_peak_mb": 221.5
+          },
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is",
+            "elapsed_s": 16.2,
+            "rss_peak_mb": 208.8
+          }
+        ]
+      },
+      "pixelscan_fingerprint": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 3,
+          "fail": 0,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "partial",
+            "collecting": true,
+            "snippet": "Join Pixelscan Community Fingerprint Scan Your Browser Fingerprint is scanning… Collecting Data… Browser Opera-0-11 Check Geo API Collecting Data… Location Collecting Data… Proxy Collecting Data… Fing",
+            "elapsed_s": 22.9,
+            "rss_peak_mb": 142.2
+          }
+        },
+        "runs": [
+          {
+            "verdict": "partial",
+            "collecting": true,
+            "snippet": "Join Pixelscan Community Fingerprint Scan Your Browser Fingerprint is scanning… Collecting Data… Browser Opera-0-11 Check Geo API Collecting Data… Location Collecting Data… Proxy Collecting Data… Fing",
+            "elapsed_s": 22.9,
+            "rss_peak_mb": 142.2
+          },
+          {
+            "verdict": "partial",
+            "collecting": true,
+            "snippet": "Join Pixelscan Community Fingerprint Scan Your Browser Fingerprint is scanning… Collecting Data… Browser Opera-0-11 Check Geo API Collecting Data… Location Collecting Data… Proxy Collecting Data… Fing",
+            "elapsed_s": 22.8,
+            "rss_peak_mb": 140.5
+          },
+          {
+            "verdict": "partial",
+            "collecting": true,
+            "snippet": "Join Pixelscan Community Fingerprint Scan Your Browser Fingerprint is scanning… Collecting Data… Browser Opera-0-11 Check Geo API Collecting Data… Location Collecting Data… Proxy Collecting Data… Fing",
+            "elapsed_s": 22.9,
+            "rss_peak_mb": 141.0
+          }
+        ]
+      }
+    },
+    "stealth": {
+      "sannysoft": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 3,
+          "fail": 0,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "partial",
+            "webgl": "Canvas has no webgl context",
+            "bad": [
+              "other: Test Name = Result",
+              "other: User Agent (Old) = Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)",
+              "other: Permissions (New) = prompt",
+              "other: WebGL Vendor = Canvas has no webgl context",
+              "other: WebGL Renderer = Canvas has no webgl context",
+              "warn: VIDEO_CODECS = WARN { \"h264\": \"\" }",
+              "other: navigator.mediaDevices = audioinput: id = default audioinput: id = comms audiooutput: id = default videoi",
+              "other: navigator.getBattery details = Charging: true Level: 0.5104807503521442",
+              "other: Canvas1 = Hash: -1425333346",
+              "other: Canvas2 = Hash: -1425333346",
+              "other: Canvas3 (iframe sandbox) = Hash: -429461201",
+              "other: Canvas4 (iframe sandbox) = Hash: 768410593"
+            ],
+            "rows": 57,
+            "elapsed_s": 7.2,
+            "rss_peak_mb": 108.5
+          }
+        },
+        "runs": [
+          {
+            "verdict": "partial",
+            "webgl": "Canvas has no webgl context",
+            "bad": [
+              "other: Test Name = Result",
+              "other: User Agent (Old) = Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)",
+              "other: Permissions (New) = prompt",
+              "other: WebGL Vendor = Canvas has no webgl context",
+              "other: WebGL Renderer = Canvas has no webgl context",
+              "warn: VIDEO_CODECS = WARN { \"h264\": \"\" }",
+              "other: navigator.mediaDevices = audioinput: id = default audioinput: id = comms audiooutput: id = default videoi",
+              "other: navigator.getBattery details = Charging: true Level: 0.5104807503521442",
+              "other: Canvas1 = Hash: -1425333346",
+              "other: Canvas2 = Hash: -1425333346",
+              "other: Canvas3 (iframe sandbox) = Hash: -429461201",
+              "other: Canvas4 (iframe sandbox) = Hash: 768410593"
+            ],
+            "rows": 57,
+            "elapsed_s": 7.2,
+            "rss_peak_mb": 108.5
+          },
+          {
+            "verdict": "partial",
+            "webgl": "Canvas has no webgl context",
+            "bad": [
+              "other: Test Name = Result",
+              "other: User Agent (Old) = Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)",
+              "other: Permissions (New) = prompt",
+              "other: WebGL Vendor = Canvas has no webgl context",
+              "other: WebGL Renderer = Canvas has no webgl context",
+              "warn: VIDEO_CODECS = WARN { \"h264\": \"\" }",
+              "other: navigator.mediaDevices = audioinput: id = default audioinput: id = comms audiooutput: id = default videoi",
+              "other: navigator.getBattery details = Charging: true Level: 0.9006350665586069",
+              "other: Canvas1 = Hash: -998496448",
+              "other: Canvas2 = Hash: -998496448",
+              "other: Canvas3 (iframe sandbox) = Hash: 706551583",
+              "other: Canvas4 (iframe sandbox) = Hash: -1468895135"
+            ],
+            "rows": 57,
+            "elapsed_s": 7.2,
+            "rss_peak_mb": 106.2
+          },
+          {
+            "verdict": "partial",
+            "webgl": "Canvas has no webgl context",
+            "bad": [
+              "other: Test Name = Result",
+              "other: User Agent (Old) = Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)",
+              "other: Permissions (New) = prompt",
+              "other: WebGL Vendor = Canvas has no webgl context",
+              "other: WebGL Renderer = Canvas has no webgl context",
+              "warn: VIDEO_CODECS = WARN { \"h264\": \"\" }",
+              "other: navigator.mediaDevices = audioinput: id = default audioinput: id = comms audiooutput: id = default videoi",
+              "other: navigator.getBattery details = Charging: false Level: 0.8364451270317659",
+              "other: Canvas1 = Hash: 1333521287",
+              "other: Canvas2 = Hash: 1333521287",
+              "other: Canvas3 (iframe sandbox) = Hash: 686180422",
+              "other: Canvas4 (iframe sandbox) = Hash: -1502988429"
+            ],
+            "rows": 57,
+            "elapsed_s": 7.2,
+            "rss_peak_mb": 106.4
+          }
+        ]
+      },
+      "browserleaks_canvas": {
+        "summary": {
+          "runs": 3,
+          "pass": 3,
+          "partial": 0,
+          "fail": 0,
+          "pass_rate_pct": 100.0,
+          "sample": {
+            "verdict": "pass",
+            "signature": "482489de4f30990c0ad56374f88fcb51",
+            "uniqueness": "100% (The signature is unique to our database)",
+            "elapsed_s": 7.5,
+            "rss_peak_mb": 76.7
+          }
+        },
+        "runs": [
+          {
+            "verdict": "pass",
+            "signature": "482489de4f30990c0ad56374f88fcb51",
+            "uniqueness": "100% (The signature is unique to our database)",
+            "elapsed_s": 7.5,
+            "rss_peak_mb": 76.7
+          },
+          {
+            "verdict": "pass",
+            "signature": "752b71188432dbd9bf059b5c1f2c8b17",
+            "uniqueness": "100% (The signature is unique to our database)",
+            "elapsed_s": 7.4,
+            "rss_peak_mb": 75.1
+          },
+          {
+            "verdict": "pass",
+            "signature": "707015307c0aff5c8b7721a357c1ac78",
+            "uniqueness": "100% (The signature is unique to our database)",
+            "elapsed_s": 7.7,
+            "rss_peak_mb": 77.8
+          }
+        ]
+      },
+      "nopecha_turnstile": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 0,
+          "fail": 3,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "fail",
+            "token_len": 0,
+            "widgets": 2,
+            "api": true,
+            "title": "NopeCHA - Turnstile Demo",
+            "elapsed_s": 15.5,
+            "rss_peak_mb": 87.6
+          }
+        },
+        "runs": [
+          {
+            "verdict": "fail",
+            "token_len": 0,
+            "widgets": 2,
+            "api": true,
+            "title": "NopeCHA - Turnstile Demo",
+            "elapsed_s": 15.5,
+            "rss_peak_mb": 87.6
+          },
+          {
+            "verdict": "fail",
+            "token_len": 0,
+            "widgets": 2,
+            "api": true,
+            "title": "NopeCHA - Turnstile Demo",
+            "elapsed_s": 16.2,
+            "rss_peak_mb": 87.4
+          },
+          {
+            "verdict": "fail",
+            "token_len": 0,
+            "widgets": 2,
+            "api": true,
+            "title": "NopeCHA - Turnstile Demo",
+            "elapsed_s": 16.1,
+            "rss_peak_mb": 87.7
+          }
+        ]
+      },
+      "nopecha_cloudflare": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 0,
+          "fail": 3,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "nopecha.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed ",
+            "elapsed_s": 16.8,
+            "rss_peak_mb": 203.1
+          }
+        },
+        "runs": [
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "nopecha.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed ",
+            "elapsed_s": 16.8,
+            "rss_peak_mb": 203.1
+          },
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "nopecha.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed ",
+            "elapsed_s": 15.9,
+            "rss_peak_mb": 195.6
+          },
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "nopecha.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed ",
+            "elapsed_s": 16.1,
+            "rss_peak_mb": 219.4
+          }
+        ]
+      },
+      "scrapingcourse_cloudflare": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 0,
+          "fail": 3,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is",
+            "elapsed_s": 16.4,
+            "rss_peak_mb": 228.0
+          }
+        },
+        "runs": [
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is",
+            "elapsed_s": 16.4,
+            "rss_peak_mb": 228.0
+          },
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is",
+            "elapsed_s": 16.3,
+            "rss_peak_mb": 202.8
+          },
+          {
+            "verdict": "fail",
+            "title": "Just a moment...",
+            "snippet": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is",
+            "elapsed_s": 16.3,
+            "rss_peak_mb": 191.4
+          }
+        ]
+      },
+      "pixelscan_fingerprint": {
+        "summary": {
+          "runs": 3,
+          "pass": 0,
+          "partial": 3,
+          "fail": 0,
+          "pass_rate_pct": 0.0,
+          "sample": {
+            "verdict": "partial",
+            "collecting": true,
+            "snippet": "Join Pixelscan Community Fingerprint Scan Your Browser Fingerprint is scanning… Collecting Data… Browser Opera-0-11 Check Geo API Collecting Data… Location Collecting Data… Proxy Collecting Data… Fing",
+            "elapsed_s": 23.8,
+            "rss_peak_mb": 130.3
+          }
+        },
+        "runs": [
+          {
+            "verdict": "partial",
+            "collecting": true,
+            "snippet": "Join Pixelscan Community Fingerprint Scan Your Browser Fingerprint is scanning… Collecting Data… Browser Opera-0-11 Check Geo API Collecting Data… Location Collecting Data… Proxy Collecting Data… Fing",
+            "elapsed_s": 23.8,
+            "rss_peak_mb": 130.3
+          },
+          {
+            "verdict": "partial",
+            "collecting": true,
+            "snippet": "Join Pixelscan Community Fingerprint Scan Your Browser Fingerprint is scanning… Collecting Data… Browser Opera-0-11 Check Geo API Collecting Data… Location Collecting Data… Proxy Collecting Data… Fing",
+            "elapsed_s": 23.3,
+            "rss_peak_mb": 130.8
+          },
+          {
+            "verdict": "partial",
+            "collecting": true,
+            "snippet": "Join Pixelscan Community Fingerprint Scan Your Browser Fingerprint is scanning… Collecting Data… Browser Opera-0-11 Check Geo API Collecting Data… Location Collecting Data… Proxy Collecting Data… Fing",
+            "elapsed_s": 24.1,
+            "rss_peak_mb": 126.6
+          }
+        ]
+      }
+    }
+  }
+}
