@@ -280,6 +280,52 @@ const ENTERPRISE_SCREENS: &[(u32, u32, f64)] = &[
 ];
 
 impl Identity {
+    /// The same identity in the shape the Obscura kernel parses from
+    /// `FASTINK_DEVICE_PROFILE` (navigator / screen / locale / timezone).
+    pub fn device_profile_json(&self) -> serde_json::Value {
+        let app_version = self
+            .user_agent
+            .strip_prefix("Mozilla/")
+            .unwrap_or(&self.user_agent)
+            .to_string();
+        serde_json::json!({
+            "userAgent": self.user_agent,
+            "appVersion": app_version,
+            "appName": "Netscape",
+            "appCodeName": "Mozilla",
+            "platform": self.platform,
+            "product": "Gecko",
+            "productSub": "20030107",
+            "vendor": "Google Inc.",
+            "vendorSub": "",
+            "language": self.languages.first().cloned().unwrap_or_else(|| self.locale.clone()),
+            "languages": self.languages,
+            "hardwareConcurrency": self.hardware_concurrency,
+            "deviceMemory": self.device_memory,
+            "maxTouchPoints": 0,
+            "webdriver": false,
+            "cookieEnabled": true,
+            "onLine": true,
+            "pdfViewerEnabled": true,
+            "uaPlatform": self.ua_platform,
+            "uaPlatformVersion": self.ua_platform_version,
+            "locale": self.locale,
+            "timezone": self.timezone,
+            "screen": {
+                "width": self.screen_width,
+                "height": self.screen_height,
+                "availWidth": self.screen_width,
+                "availHeight": self.screen_height,
+                "availLeft": 0,
+                "availTop": 0,
+                "colorDepth": 24,
+                "pixelDepth": 24,
+                "dpr": self.dpr,
+            },
+            "fingerprintSeed": self.seed,
+        })
+    }
+
     /// Generate one coherent identity for the given policy profile tier.
     /// Both tiers run the same engine; only the device profile differs.
     pub fn generate(seed: u64, policy: Policy) -> Self {

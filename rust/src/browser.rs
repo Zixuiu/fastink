@@ -326,6 +326,10 @@ impl Browser {
             command.env("FASTINK_IDENTITY", override_json);
             command.env("FASTINK_IDENTITY_SEED", identity.seed.to_string());
             command.env("OBSCURA_FINGERPRINT_SEED", identity.seed.to_string());
+            command.env(
+                "FASTINK_DEVICE_PROFILE",
+                identity.device_profile_json().to_string(),
+            );
         }
         if let Some(proxy) = &config.proxy {
             command.env("FASTINK_PROXY", proxy);
