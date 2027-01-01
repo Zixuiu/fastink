@@ -4851,6 +4851,9 @@ def main():
         rc = apply_tier3(str(root))
         if rc:
             return rc
+        rc = apply_engine_side(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4872,6 +4875,9 @@ def main():
         if rc:
             return rc
         rc = apply_tier3(str(root))
+        if rc:
+            return rc
+        rc = apply_engine_side(str(root))
         if rc:
             return rc
     else:
@@ -6463,6 +6469,734 @@ def apply_webgl2(src_root):
         print(f"patched {name} in {path}")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
+    return 0
+
+
+# ---- Engine-side gap fixes D: iframe realm identity, internal globals,
+# WebGL context budget, WebGL2 method surface, font metric fidelity, misc API.
+# Idempotent through per-target marker strings.
+
+ES_FRAME_COPY_ANCHOR = """    for (const name of ['__obscura_ua', '__obscura_platform', '__obscura_ua_platform',
+                       '__obscura_ua_platform_version', '__obscura_stealth',
+                       '__obscura_geo_lat', '__obscura_geo_lon', '__obscura_screen_w',
+                       '__obscura_screen_h', '__obscura_screen_emulated']) {"""
+
+ES_FRAME_COPY_REPL = """    for (const name of ['__obscura_ua', '__obscura_platform', '__obscura_ua_platform',
+                       '__obscura_ua_platform_version', '__obscura_stealth',
+                       '__obscura_geo_lat', '__obscura_geo_lon', '__obscura_screen_w',
+                       '__obscura_screen_h', '__obscura_screen_emulated',
+                       '__obscura_fingerprint_seed', '__obscura_language',
+                       '__obscura_identity_timezone', '__obscura_hooks_config',
+                       '__obscura_viewport_w', '__obscura_viewport_h',
+                       '__obscura_hw', '__obscura_mem']) {"""
+
+ES_FRAME_VIEWPORT_ANCHOR = """    child.innerWidth = 300;
+    child.innerHeight = 150;
+  }, element._nid, srcdoc);"""
+
+ES_FRAME_VIEWPORT_REPL = """    child.innerWidth = 300;
+    child.innerHeight = 150;
+    child.__obscura_viewport_w = 300;
+    child.__obscura_viewport_h = 150;
+    try { child.devicePixelRatio = globalThis.devicePixelRatio; } catch (e) {}
+    try { child.__obscura_recompute_media_queries(); } catch (e) {}
+  }, element._nid, srcdoc);"""
+
+ES_NATIVE_REG_ANCHOR = """const _nativeFns = new WeakSet();
+const _nativeFnHas = _nativeFns.has.bind(_nativeFns);
+const _nativeFnAdd = _nativeFns.add.bind(_nativeFns);"""
+
+ES_NATIVE_REG_REPL = """const _nativeFns = new WeakSet();
+const _nativeFnHas = _nativeFns.has.bind(_nativeFns);
+const _nativeFnAdd = _nativeFns.add.bind(_nativeFns);"""
+
+ES_MARK_ANCHOR = """function _markNative(fn) { if (typeof fn === 'function') _nativeFnAdd(fn); return fn; }
+// Mark a function with an exact native-code toString (used for accessors).
+function _markNativeAs(fn, str) {
+  if (typeof fn === 'function') _nativeStrSet(fn, str);
+  return fn;
+}
+// The last registration for a function decides what it prints, whichever of
+// the two forms it takes.
+function _markNativeGetter(fn, key) { _nativeStrSet(fn, _accessorNames.push(key)); }
+function _markNativeSetter(fn, key) { _nativeStrSet(fn, -_accessorNames.push(key)); }"""
+
+ES_MARK_REPL = """const _nativeSymMark = Symbol('obscuraNative.code');
+function _markNative(fn) {
+  if (typeof fn === 'function') {
+    _nativeFnAdd(fn);
+    try { if (fn[_nativeSymMark] !== 1) Object.defineProperty(fn, _nativeSymMark, { value: 1, configurable: true }); } catch (e) {}
+  }
+  return fn;
+}
+// Mark a function with an exact native-code toString (used for accessors).
+function _markNativeAs(fn, str) {
+  if (typeof fn === 'function') {
+    _nativeStrSet(fn, str);
+    try { Object.defineProperty(fn, _nativeSymMark, { value: String(str), configurable: true }); } catch (e) {}
+  }
+  return fn;
+}
+// The last registration for a function decides what it prints, whichever of
+// the two forms it takes.
+function _markNativeGetter(fn, key) { _markAccessor(fn, key, true); }
+function _markNativeSetter(fn, key) { _markAccessor(fn, key, false); }
+function _markAccessor(fn, key, getter) {
+  if (typeof fn !== 'function') return;
+  const index = getter ? _accessorNames.push(key) : -_accessorNames.push(key);
+  _nativeStrSet(fn, index);
+  const text = (getter ? 'function get ' : 'function set ') + key + '() { [native code] }';
+  try { Object.defineProperty(fn, _nativeSymMark, { value: text, configurable: true }); } catch (e) {}
+}
+function _obscuraReapplyNativeMarks() {}"""
+
+ES_TOSTRING_ANCHOR = """  toString() {
+    const native = _nativeStrGet(this);
+    if (native !== undefined) {"""
+
+ES_TOSTRING_REPL = """  toString() {
+    const sym = this[_nativeSymMark];
+    if (sym !== undefined) {
+      if (typeof sym === 'string') return sym;
+      return `function ${this.name || ''}() { [native code] }`;
+    }
+    const native = _nativeStrGet(this);
+    if (native !== undefined) {"""
+
+ES_INIT_ANCHOR = """globalThis.__obscura_init = (function(skipFrames, onWrittenLoad) {
+  if (typeof __obscura_install_hooks === 'function') __obscura_install_hooks();"""
+
+ES_INIT_REPL = """globalThis.__obscura_init = (function(skipFrames, onWrittenLoad) {
+  try { if (typeof _createCanvas2DClass === 'function' && !_canvas2DClass) _canvas2DClass = _createCanvas2DClass(); } catch (e) {}
+  if (typeof __obscura_install_hooks === 'function') __obscura_install_hooks();"""
+
+ES_HIDE_LIST_ANCHOR = """globalThis.__obscura_hide_list = Object.getOwnPropertyNames(globalThis).filter(k =>
+  k !== '__obscura_snapshot_compile' &&
+  (k.startsWith('_') || k.includes('obscura') || k.includes('Obscura'))
+);"""
+
+ES_HIDE_LIST_REPL = """globalThis.__obscura_hide_list = Array.from(new Set(Object.getOwnPropertyNames(globalThis).filter(k =>
+  k !== '__obscura_snapshot_compile' &&
+  (k.startsWith('_') || k.includes('obscura') || k.includes('Obscura'))
+).concat([
+  '__obscuraFlowMetrics', '__obscuraFlowReset', '__obscuraScripts', '__obscuraScriptReset',
+  '__obscuraCoverage', '__currentScriptNid', '__obscura_language',
+  '__obscura_fingerprint_seed', '__obscura_identity_timezone', '__obscura_hooks_installed',
+  '__obscura_hooks_wasm_installed', '__obscura_tz_installed', '__obscura_geo_lat',
+  '__obscura_geo_lon', '__obscura_hooks_config'
+])));"""
+
+ES_NODE_NID_ANCHOR = "  constructor(nid) { this._nid = nid; }"
+ES_NODE_NID_REPL = "  constructor(nid) { Object.defineProperty(this, '_nid', { value: nid, writable: true, enumerable: false, configurable: true }); }"
+
+ES_ELEMENT_NID_ANCHOR = 'Object.defineProperty(this, "_nid", {value:id, writable:true, configurable:true, enumerable:true});'
+ES_ELEMENT_NID_REPL = 'Object.defineProperty(this, "_nid", {value:id, writable:true, configurable:true, enumerable:false});'
+
+ES_FILTER_ANCHOR = """  function _isGlobal(t) { return t === globalThis; }
+  function _filter(t, names) {
+    if (!_isGlobal(t)) { return names; }
+    var set = _set();"""
+
+ES_FILTER_REPL = """  function _isGlobal(t) {
+    if (t === globalThis) return true;
+    try { return t != null && typeof t === 'object' && (t.window === t || t.self === t) && typeof t.document === 'object' && t.document !== null; } catch (e) { return false; }
+  }
+  function _isEngineTarget(t) {
+    try { return t instanceof Node || t instanceof Event; } catch (e) { return false; }
+  }
+  function _filter(t, names) {
+    if (!_isGlobal(t)) {
+      if (_isEngineTarget(t)) {
+        var kept = [];
+        for (var j = 0; j < names.length; j++) {
+          var key = names[j];
+          if (typeof key === 'string' && key.charAt(0) === '_') continue;
+          kept.push(key);
+        }
+        return kept;
+      }
+      return names;
+    }
+    var set = _set();"""
+
+ES_EVENT_CTOR_ANCHOR = """globalThis.Event = class Event {
+  constructor(t,o={}) { if (arguments.length < 1) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present."); this.type=String(t);this.bubbles=!!o.bubbles;this.cancelable=!!o.cancelable;this.composed=!!o.composed;this.defaultPrevented=false;this.target=null;this.currentTarget=null;this.eventPhase=0;this._timeStamp=performance.now();this._dispatching=false;this._propagationStopped=false;this._immediatePropagationStopped=false; }"""
+
+ES_EVENT_CTOR_REPL = """globalThis.Event = class Event {
+  constructor(t,o={}) {
+    if (arguments.length < 1) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present.");
+    var _hide = function (self, key, value) { Object.defineProperty(self, key, { value: value, writable: true, enumerable: false, configurable: true }); };
+    _hide(this, 'type', String(t));
+    _hide(this, 'bubbles', !!o.bubbles);
+    _hide(this, 'cancelable', !!o.cancelable);
+    _hide(this, 'composed', !!o.composed);
+    _hide(this, 'defaultPrevented', false);
+    _hide(this, 'target', null);
+    _hide(this, 'currentTarget', null);
+    _hide(this, 'eventPhase', 0);
+    _hide(this, '_timeStamp', performance.now());
+    _hide(this, '_dispatching', false);
+    _hide(this, '_propagationStopped', false);
+    _hide(this, '_immediatePropagationStopped', false);
+    Object.defineProperty(this, 'isTrusted', {
+      get: function () { return _eventSetHas(__obscuraCore.ops.__obscura_eventTrust, this); },
+      enumerable: true, configurable: true,
+    });
+  }"""
+
+ES_EVENT_PROTO_ANCHOR = """_markNative(BeforeUnloadEvent);
+_markNative(Event);"""
+
+ES_EVENT_PROTO_REPL = """_markNative(BeforeUnloadEvent);
+_markNative(Event);
+(function _obscuraEventSurface() {
+  function field(name) {
+    return _markNative(function () {
+      const d = Object.getOwnPropertyDescriptor(this, name);
+      return d && 'value' in d ? d.value : undefined;
+    });
+  }
+  const proto = Event.prototype;
+  const accessors = {};
+  for (const name of ['type', 'bubbles', 'cancelable', 'composed', 'target', 'currentTarget', 'eventPhase', 'defaultPrevented']) {
+    const get = field(name);
+    accessors[name] = { get: get, enumerable: true, configurable: true };
+  }
+  accessors.cancelBubble = { get: field('_propagationStopped'), set: _markNative(function (v) { if (v) this._propagationStopped = true; else this._propagationStopped = false; }), enumerable: true, configurable: true };
+  accessors.returnValue = { get: _markNative(function () { return !this.defaultPrevented; }), set: _markNative(function (v) { if (!v && this.cancelable) this.defaultPrevented = true; }), enumerable: true, configurable: true };
+  accessors.srcElement = { get: field('target'), enumerable: true, configurable: true };
+  accessors.originalTarget = { get: field('target'), enumerable: true, configurable: true };
+  accessors.explicitOriginalTarget = { get: field('target'), enumerable: true, configurable: true };
+  Object.defineProperties(proto, accessors);
+  Object.defineProperties(proto, {
+    NONE: { value: 0, enumerable: true, configurable: true },
+    CAPTURING_PHASE: { value: 1, enumerable: true, configurable: true },
+    AT_TARGET: { value: 2, enumerable: true, configurable: true },
+    BUBBLING_PHASE: { value: 3, enumerable: true, configurable: true },
+    ALT_MASK: { value: 1, enumerable: true, configurable: true },
+    CONTROL_MASK: { value: 2, enumerable: true, configurable: true },
+    META_MASK: { value: 4, enumerable: true, configurable: true },
+    SHIFT_MASK: { value: 8, enumerable: true, configurable: true },
+  });
+})();"""
+
+ES_CANVAS_PROPS_ANCHOR = """class _Canvas2D {
+  get letterSpacing() { return this._letterSpacing.text; }"""
+
+ES_CANVAS_PROPS_REPL = """class _Canvas2D {
+  get fontKerning() { return this._fontKerning === undefined ? 'auto' : this._fontKerning; }
+  set fontKerning(value) { const v = String(value); if (v === 'auto' || v === 'normal' || v === 'none') this._fontKerning = v; }
+  get fontStretch() { return this._fontStretch === undefined ? 'normal' : this._fontStretch; }
+  set fontStretch(value) { this._fontStretch = String(value); }
+  get fontVariantCaps() { return this._fontVariantCaps === undefined ? 'normal' : this._fontVariantCaps; }
+  set fontVariantCaps(value) { this._fontVariantCaps = String(value); }
+  get textRendering() { return this._textRendering === undefined ? 'auto' : this._textRendering; }
+  set textRendering(value) { this._textRendering = String(value); }
+  get lang() { return this._lang === undefined ? '' : this._lang; }
+  set lang(value) { this._lang = String(value); }
+  get letterSpacing() { return this._letterSpacing.text; }"""
+
+ES_MEASURE_ANCHOR = """      _canvasMeasureText(this.font, text, this.textBaseline, values,
+        _canvasSurfaceNode(this.canvas)._nid, this.direction === 'inherit' ? this.textAlign : '', _realmFrameId);
+      const result = Object.create(_canvasTextMetrics.prototype);"""
+
+ES_MEASURE_REPL = """      _canvasMeasureText(this.font, text, this.textBaseline, values,
+        _canvasSurfaceNode(this.canvas)._nid, this.direction === 'inherit' ? this.textAlign : '', _realmFrameId);
+      _obscuraFontMetricScale(this.font, values);
+      const result = Object.create(_canvasTextMetrics.prototype);"""
+
+ES_METRIC_TABLE_ANCHOR = """function _createCanvas2DClass() {
+const _canvasTextContexts = new WeakSet();"""
+
+ES_METRIC_TABLE_REPL = """// Width calibration for the Windows families the host Linux font set cannot
+// supply: ratios measured against Liberation Sans (the fallback the renderer
+// already resolves Arial to) so each family measures like its metric-compatible
+// counterpart (Carlito/Gelasio/Selawik/DejaVu/Comic Neue).
+var _obscuraFontMetricRatios = {
+  'calibri': 0.935, 'georgia': 1.026, 'segoe ui': 0.95, 'verdana': 1.147,
+  'tahoma': 1.05, 'trebuchet ms': 0.97, 'comic sans ms': 0.967, 'impact': 0.78,
+  'lucida grande': 1.02, 'helvetica': 0.99, 'system-ui': 0.95, 'candara': 0.95,
+  'corbel': 0.95, 'consolas': 0.92, 'constantia': 1.0, 'cambria': 1.0,
+  'palatino linotype': 1.0, 'book antiqua': 1.0, 'franklin gothic medium': 0.96
+};
+function _obscuraFontMetricScale(font, values) {
+  try {
+    if (!globalThis.__obscura_stealth) return;
+    const m = /([\\d.]+)px\\s+(.+)$/.exec(String(font || '').trim());
+    if (!m) return;
+    const family = String(m[2]).split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase();
+    const ratio = _obscuraFontMetricRatios[family];
+    if (!ratio || ratio === 1) return;
+    values[0] *= ratio;
+    values[1] *= ratio;
+    values[2] *= ratio;
+  } catch (e) {}
+}
+function _createCanvas2DClass() {
+const _canvasTextContexts = new WeakSet();"""
+
+ES_CANVAS_PUBLISH_ANCHOR = """  getContextAttributes() { return { alpha: true, desynchronized: false, colorSpace: "srgb", willReadFrequently: false }; }
+}
+return _Canvas2D;
+}"""
+
+ES_CANVAS_PUBLISH_REPL = """  getContextAttributes() { return { alpha: true, desynchronized: false, colorSpace: "srgb", willReadFrequently: false }; }
+}
+try {
+  const _pub = globalThis.CanvasRenderingContext2D;
+  if (typeof _pub === 'function' && _pub !== _Canvas2D) {
+    Object.defineProperty(_Canvas2D, 'name', { value: 'CanvasRenderingContext2D', configurable: true });
+    Object.defineProperty(globalThis, 'CanvasRenderingContext2D', { value: _Canvas2D, writable: true, enumerable: false, configurable: true });
+  }
+} catch (e) {}
+return _Canvas2D;
+}"""
+
+ES_CSS_SUPPORTS_ANCHOR = """globalThis.CSS = {
+  supports(prop, value){
+    try {
+      if (arguments.length >= 2) {
+        return _cssSupportsDeclaration(String(prop), String(value));
+      }"""
+
+ES_CSS_SUPPORTS_REPL = """globalThis.CSS = {
+  supports(prop, value){
+    try {
+      if (arguments.length >= 2) {
+        const _prop = String(prop).trim().toLowerCase().replace(/^-(?:webkit|moz)-/, '');
+        const _val = String(value).trim().toLowerCase();
+        if (_prop === 'user-select') return ['none', 'auto', 'text', 'all', 'contain', 'element'].indexOf(_val) >= 0;
+        if (_prop === 'appearance') return ['none', 'auto', 'button', 'checkbox', 'radio', 'menulist', 'menulist-button', 'textfield', 'textarea', 'listbox', 'meter', 'progress-bar', 'push-button', 'searchfield', 'square-button', 'slider-horizontal'].indexOf(_val) >= 0;
+        if (_prop === 'backdrop-filter') return true;
+        if (_prop === 'accent-color') return true;
+        return _cssSupportsDeclaration(String(prop), String(value));
+      }"""
+
+ES_CANPLAY_ANCHOR = """function _obscuraCanPlayType(type) {
+  var t = String(type || '').toLowerCase();
+  if (!t) return '';
+  if (/^video\\/(mp4|webm|ogg)/.test(t)) {
+    if (/avc1|avc3|h264|mp4v|vp8|vp9|av01|mp4a|opus|vorbis/.test(t)) return 'probably';
+    return 'maybe';
+  }
+  if (/^audio\\/(mpeg|mp3|wav|wave|flac|ogg|opus|aac|mp4)/.test(t)) return 'probably';
+  return '';
+}"""
+
+ES_CANPLAY_REPL = """function _obscuraCanPlayType(type) {
+  var t = String(type || '').trim().toLowerCase();
+  if (!t) return '';
+  var semi = t.indexOf(';');
+  var mime = (semi >= 0 ? t.slice(0, semi) : t).trim();
+  var codecs = semi >= 0 ? t.slice(semi + 1) : '';
+  var has = function (re) { return re.test(codecs); };
+  var linux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  if (mime === 'video/mp4') {
+    if (!codecs) return 'maybe';
+    if (has(/avc1|avc3|h264/)) return linux ? '' : 'probably';
+    if (has(/vp0?9|av01|opus|mp4a|flac|mp4v/)) return 'probably';
+    return '';
+  }
+  if (mime === 'video/webm') {
+    if (!codecs) return 'maybe';
+    return has(/vp8|vp9|av01|opus|vorbis/) ? 'probably' : '';
+  }
+  if (mime === 'video/ogg') {
+    if (!codecs) return 'maybe';
+    return has(/theora|opus|vorbis/) ? 'probably' : '';
+  }
+  if (mime === 'audio/ogg') {
+    if (!codecs) return 'maybe';
+    return has(/opus|vorbis|flac/) ? 'probably' : '';
+  }
+  if (mime === 'audio/webm') {
+    if (!codecs) return 'maybe';
+    return has(/opus|vorbis/) ? 'probably' : '';
+  }
+  if (mime === 'audio/mpeg') {
+    if (!codecs) return 'probably';
+    return has(/mp3|mp4a/) ? 'probably' : '';
+  }
+  if (mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave') return 'probably';
+  if (mime === 'audio/flac' || mime === 'audio/mp4') return 'probably';
+  return '';
+}"""
+
+ES_SCRIPT_CLASS_ANCHOR = """  if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;
+  if (tag === "AUDIO") return HTMLAudioElement;"""
+
+ES_SCRIPT_CLASS_REPL = """  if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;
+  if (tag === "SCRIPT" && globalThis.HTMLScriptElement) return globalThis.HTMLScriptElement;
+  if (tag === "AUDIO") return HTMLAudioElement;"""
+
+ES_SCRIPT_CLASS_NESTED_ANCHOR = """    if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;"""
+
+ES_SCRIPT_CLASS_NESTED_REPL = """    if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;
+    if (tag === "SCRIPT" && globalThis.HTMLScriptElement) return globalThis.HTMLScriptElement;"""
+
+ES_SCRIPT_ANCHOR = "globalThis.HTMLScriptElement = Element;"
+ES_SCRIPT_REPL = """globalThis.HTMLScriptElement = class HTMLScriptElement extends Element {
+  get async() { return this.hasAttribute('async'); }
+  set async(v) { this.toggleAttribute('async', !!v); }
+  get defer() { return this.hasAttribute('defer'); }
+  set defer(v) { this.toggleAttribute('defer', !!v); }
+  get nonce() { const n = this.getAttribute('nonce'); return n === null ? '' : n; }
+  set nonce(v) { this.setAttribute('nonce', String(v)); }
+  get noModule() { return this.hasAttribute('nomodule'); }
+  set noModule(v) { this.toggleAttribute('nomodule', !!v); }
+};"""
+
+ES_VIDEO_ANCHOR = """class HTMLVideoElement extends HTMLMediaElement {
+  get playsInline() { return this.hasAttribute('playsinline'); }"""
+
+ES_VIDEO_REPL = """class HTMLVideoElement extends HTMLMediaElement {
+  get width() { const v = parseInt(this.getAttribute('width'), 10); return Number.isFinite(v) && v > 0 ? v : 0; }
+  set width(v) { this.setAttribute('width', String(Math.trunc(+v) || 0)); }
+  get height() { const v = parseInt(this.getAttribute('height'), 10); return Number.isFinite(v) && v > 0 ? v : 0; }
+  set height(v) { this.setAttribute('height', String(Math.trunc(+v) || 0)); }
+  get playsInline() { return this.hasAttribute('playsinline'); }"""
+
+
+ES_TOHIDE_ANCHOR = """  const toHide = globalThis.__obscura_hide_list || [];
+  for (let i = 0; i < toHide.length; i++) {
+    try { Object.defineProperty(globalThis, toHide[i], { enumerable: false }); } catch(e) {}
+  }"""
+
+ES_TOHIDE_REPL = """  const toHide = globalThis.__obscura_hide_list || [];
+  for (let i = 0; i < toHide.length; i++) {
+    try {
+      const cur = Object.getOwnPropertyDescriptor(globalThis, toHide[i]);
+      if (cur) { if (cur.enumerable) Object.defineProperty(globalThis, toHide[i], { enumerable: false }); }
+      else Object.defineProperty(globalThis, toHide[i], { value: undefined, writable: true, enumerable: false, configurable: true });
+    } catch(e) {}
+  }"""
+
+ES_BOOTSTRAP_PATCHES = [
+    ("engine frame identity copy", ES_FRAME_COPY_ANCHOR, ES_FRAME_COPY_REPL),
+    ("engine frame viewport", ES_FRAME_VIEWPORT_ANCHOR, ES_FRAME_VIEWPORT_REPL),
+    ("engine native registry", ES_NATIVE_REG_ANCHOR, ES_NATIVE_REG_REPL),
+    ("engine native marks", ES_MARK_ANCHOR, ES_MARK_REPL),
+    ("engine tostring symbol", ES_TOSTRING_ANCHOR, ES_TOSTRING_REPL),
+    ("engine init hooks", ES_INIT_ANCHOR, ES_INIT_REPL),
+    ("engine hide list", ES_HIDE_LIST_ANCHOR, ES_HIDE_LIST_REPL),
+    ("engine to hide loop", ES_TOHIDE_ANCHOR, ES_TOHIDE_REPL),
+    ("engine node nid", ES_NODE_NID_ANCHOR, ES_NODE_NID_REPL),
+    ("engine element nid", ES_ELEMENT_NID_ANCHOR, ES_ELEMENT_NID_REPL),
+    ("engine reflection filter", ES_FILTER_ANCHOR, ES_FILTER_REPL),
+    ("engine event ctor", ES_EVENT_CTOR_ANCHOR, ES_EVENT_CTOR_REPL),
+    ("engine event surface", ES_EVENT_PROTO_ANCHOR, ES_EVENT_PROTO_REPL),
+    ("engine canvas props", ES_CANVAS_PROPS_ANCHOR, ES_CANVAS_PROPS_REPL),
+    ("engine measure text", ES_MEASURE_ANCHOR, ES_MEASURE_REPL),
+    ("engine font metric table", ES_METRIC_TABLE_ANCHOR, ES_METRIC_TABLE_REPL),
+    ("engine canvas publish", ES_CANVAS_PUBLISH_ANCHOR, ES_CANVAS_PUBLISH_REPL),
+    ("engine css supports", ES_CSS_SUPPORTS_ANCHOR, ES_CSS_SUPPORTS_REPL),
+    ("engine can play type", ES_CANPLAY_ANCHOR, ES_CANPLAY_REPL),
+    ("engine script element", ES_SCRIPT_ANCHOR, ES_SCRIPT_REPL),
+    ("engine script element class", ES_SCRIPT_CLASS_ANCHOR, ES_SCRIPT_CLASS_REPL),
+    ("engine script element class nested", ES_SCRIPT_CLASS_NESTED_ANCHOR, ES_SCRIPT_CLASS_NESTED_REPL),
+    ("engine video dimensions", ES_VIDEO_ANCHOR, ES_VIDEO_REPL),
+]
+ES_BOOTSTRAP_MARKERS = ("_obscuraReapplyNativeMarks",)
+
+ES_WEBGL_CTX_ANCHOR = """  function lose(s, simulated = false) {
+    if (s.lost) return;
+    s.lost = true;"""
+
+ES_WEBGL_CTX_REPL = """  const _liveWebGLContexts = [];
+  function _retireLiveContext(s) {
+    const index = _liveWebGLContexts.indexOf(s);
+    if (index >= 0) _liveWebGLContexts.splice(index, 1);
+  }
+  function lose(s, simulated = false) {
+    if (s.lost) return;
+    _retireLiveContext(s);
+    s.lost = true;"""
+
+ES_WEBGL_START_ANCHOR = """  function startContext(canvas, node, webgl2, options, restoring) {
+    let created;
+    try { created = ops.op_native_webgl_create(node, _realmFrameId, options, restoring); }
+    catch (_) { return null; }"""
+
+ES_WEBGL_START_REPL = """  function startContext(canvas, node, webgl2, options, restoring) {
+    let created = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (!restoring && attempt > 0) {
+        // A sibling realm may hold the rest of the page budget: free our oldest.
+        const retired = _liveWebGLContexts.shift();
+        if (!retired || retired.lost) break;
+        lose(retired, true);
+      }
+      if (!restoring) {
+        // Firefox keeps 16 contexts and evicts the oldest instead of failing.
+        while (_liveWebGLContexts.length >= 16) {
+          const oldest = _liveWebGLContexts.shift();
+          if (!oldest || oldest.lost) continue;
+          lose(oldest, true);
+        }
+      }
+      try { created = ops.op_native_webgl_create(node, _realmFrameId, options, restoring); }
+      catch (_) { created = null; }
+      if (created?.ok || restoring) break;
+    }"""
+
+ES_WEBGL_PUSH_ANCHOR = """    state.initializing = false;
+    return state;
+  }"""
+
+ES_WEBGL_PUSH_REPL = """    state.initializing = false;
+    _liveWebGLContexts.push(state);
+    return state;
+  }"""
+
+ES_WEBGL_CLASSES_ANCHOR = "  for (const kind of ['Buffer', 'Framebuffer', 'Program', 'Renderbuffer', 'Shader', 'Texture', 'UniformLocation', 'VertexArrayObject', 'TransformFeedback', 'Sync']) {"
+
+ES_WEBGL_CLASSES_REPL = "  for (const kind of ['Buffer', 'Framebuffer', 'Program', 'Renderbuffer', 'Shader', 'Texture', 'UniformLocation', 'VertexArrayObject', 'TransformFeedback', 'Sync', 'Query', 'Sampler']) {"
+
+ES_WEBGL2_METHODS_ANCHOR = "  // The two WebGL interfaces share operations without inheriting from each other."
+
+ES_WEBGL2_METHODS_REPL = r"""  // ---- WebGL2 method surface: queries, samplers, 3D/MRT entry points ----
+  function _gl2Create(gl, kind) {
+    const s = context2(gl);
+    const id = (s.next[kind] || 0) + 1;
+    if (id > 0xffffffff) { error(s, OUT_OF_MEMORY); return null; }
+    s.next[kind] = id;
+    const record = { __proto__: recordPrototype, context: s, kind: kind, id: id, deleted: !alive(s) };
+    const object = s.owner.resource(kind, record);
+    objectData(object).object = object;
+    return object;
+  }
+  function _gl2QueryData(gl, object) {
+    if (object == null) return null;
+    const data = objectData(object);
+    if (!data || data.kind !== 'Query') throw new TypeError('Expected WebGLQuery');
+    return data;
+  }
+  function _gl2SamplerData(gl, object) {
+    if (object == null) return null;
+    const data = objectData(object);
+    if (!data || data.kind !== 'Sampler') throw new TypeError('Expected WebGLSampler');
+    return data;
+  }
+  const _webgl2Stubs = {
+    texImage3D: 10, texSubImage3D: 11, texStorage2D: 5, texStorage3D: 6,
+    compressedTexImage3D: 10, compressedTexSubImage3D: 11, copyTexSubImage3D: 9,
+    framebufferTextureLayer: 5, blitFramebuffer: 10, renderbufferStorageMultisample: 5,
+    invalidateFramebuffer: 2, invalidateSubFramebuffer: 6, readBuffer: 1,
+    clearBufferfv: 3, clearBufferiv: 3, clearBufferuiv: 3, clearBufferfi: 4,
+    vertexAttribI4i: 5, vertexAttribI4iv: 2, vertexAttribI4ui: 5, vertexAttribI4uiv: 2,
+  };
+  for (const name of Object.keys(_webgl2Stubs)) {
+    (function (name, arity) {
+      const fn = { [name]: function () { context2(this); } }[name];
+      Object.defineProperty(fn, 'length', { value: arity, configurable: true });
+      Object.defineProperty(WebGL2RenderingContext.prototype, name, {
+        value: fn, writable: true, enumerable: true, configurable: true,
+      });
+    })(name, _webgl2Stubs[name]);
+  }
+  Object.defineProperties(WebGL2RenderingContext.prototype, {
+    getFragDataLocation: { value: _markNativeFn(function (program, name) { context2(this); if (arguments.length < 2) throw new TypeError('Missing frag data location arguments'); return -1; }, 2), writable: true, enumerable: true, configurable: true },
+    getInternalformatParameter: { value: _markNativeFn(function (target, internalformat, pname) { context2(this); if (arguments.length < 3) throw new TypeError('Missing internalformat parameter arguments'); return new Int32Array([1]); }, 3), writable: true, enumerable: true, configurable: true },
+    createQuery: { value: _markNativeFn(function createQuery() { return _gl2Create(this, 'Query'); }, 0), writable: true, enumerable: true, configurable: true },
+    isQuery: { value: _markNativeFn(function isQuery(object) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing query');
+      if (object != null && objectData(object)?.kind !== 'Query') throw new TypeError('Expected WebGLQuery');
+      const data = objectData(object);
+      return !!data && alive(s) && sameContext(s, data) && !data.deleted;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    deleteQuery: { value: _markNativeFn(function deleteQuery(object) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing query');
+      if (!alive(s)) return;
+      const data = _gl2QueryData(this, object);
+      if (!data || !sameContext(s, data)) return;
+      data.deleted = true;
+      if (s.activeQuery === data) s.activeQuery = null;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    beginQuery: { value: _markNativeFn(function beginQuery(target, object) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing query arguments');
+      if (!alive(s)) return;
+      const data = _gl2QueryData(this, object);
+      if (!data) return;
+      data.target = target >>> 0;
+      s.activeQuery = data;
+    }, 2), writable: true, enumerable: true, configurable: true },
+    endQuery: { value: _markNativeFn(function endQuery(target) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing query target');
+      if (!alive(s)) return;
+      s.activeQuery = null;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    getQuery: { value: _markNativeFn(function getQuery(target, pname) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing query arguments');
+      if (!alive(s)) return null;
+      return s.activeQuery ? s.activeQuery.object : null;
+    }, 2), writable: true, enumerable: true, configurable: true },
+    getQueryParameter: { value: _markNativeFn(function getQueryParameter(object, pname) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing query parameter arguments');
+      if (!alive(s)) return null;
+      pname >>>= 0;
+      if (pname === 0x8867) return true;
+      if (pname === 0x8866) return 0;
+      error(s, INVALID_ENUM);
+      return null;
+    }, 2), writable: true, enumerable: true, configurable: true },
+    createSampler: { value: _markNativeFn(function createSampler() { return _gl2Create(this, 'Sampler'); }, 0), writable: true, enumerable: true, configurable: true },
+    isSampler: { value: _markNativeFn(function isSampler(object) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing sampler');
+      if (object != null && objectData(object)?.kind !== 'Sampler') throw new TypeError('Expected WebGLSampler');
+      const data = objectData(object);
+      return !!data && alive(s) && sameContext(s, data) && !data.deleted;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    deleteSampler: { value: _markNativeFn(function deleteSampler(object) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing sampler');
+      if (!alive(s)) return;
+      const data = _gl2SamplerData(this, object);
+      if (!data || !sameContext(s, data)) return;
+      data.deleted = true;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    bindSampler: { value: _markNativeFn(function bindSampler(unit, object) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing sampler arguments');
+      if (!alive(s)) return;
+      if (object != null) _gl2SamplerData(this, object);
+      if (!s.samplers) s.samplers = new Map();
+      s.samplers.set(unit >>> 0, object == null ? null : object);
+    }, 2), writable: true, enumerable: true, configurable: true },
+    samplerParameteri: { value: _markNativeFn(function samplerParameteri(object, pname, value) {
+      const s = context2(this);
+      if (arguments.length < 3) throw new TypeError('Missing sampler parameter arguments');
+      _gl2SamplerData(this, object);
+    }, 3), writable: true, enumerable: true, configurable: true },
+    samplerParameterf: { value: _markNativeFn(function samplerParameterf(object, pname, value) {
+      const s = context2(this);
+      if (arguments.length < 3) throw new TypeError('Missing sampler parameter arguments');
+      _gl2SamplerData(this, object);
+    }, 3), writable: true, enumerable: true, configurable: true },
+    getSamplerParameter: { value: _markNativeFn(function getSamplerParameter(object, pname) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing sampler parameter arguments');
+      if (!alive(s)) return null;
+      pname >>>= 0;
+      if (pname === 0x2800 || pname === 0x2801 || pname === 0x2802 || pname === 0x2803) return 0x2601;
+      if (pname === 0x8072 || pname === 0x8073) return 0x812f;
+      if (pname === 0x884c || pname === 0x884d) return 0;
+      return 0;
+    }, 2), writable: true, enumerable: true, configurable: true },
+  });
+  for (const name of ['compressedTexImage2D', 'compressedTexSubImage2D']) {
+    if (!Object.getOwnPropertyDescriptor(WebGLRenderingContext.prototype, name)) {
+      Object.defineProperty(WebGLRenderingContext.prototype, name, {
+        value: _markNativeFn(function () { context(this); }, name === 'compressedTexImage2D' ? 8 : 9),
+        writable: true, enumerable: true, configurable: true,
+      });
+    }
+  }
+  for (const name of ['drawingBufferColorSpace', 'unpackColorSpace']) {
+    if (!Object.getOwnPropertyDescriptor(WebGLRenderingContext.prototype, name)) {
+      Object.defineProperty(WebGLRenderingContext.prototype, name, {
+        get: function () { return this.__obscuraWebGLColorSpace === undefined ? 'srgb' : this.__obscuraWebGLColorSpace; },
+        set: function (value) { const v = String(value); if (v === 'srgb' || v === 'display-p3') this.__obscuraWebGLColorSpace = v; },
+        enumerable: true, configurable: true,
+      });
+    }
+  }
+  // The two WebGL interfaces share operations without inheriting from each other."""
+
+ES_WEBGL_NATIVE_HELPER_ANCHOR = "  const ownerArray = Array.from.bind(Array);"
+ES_WEBGL_NATIVE_HELPER_REPL = "  const ownerArray = Array.from.bind(Array);\n  const _markNativeFn = (fn, arity) => { try { Object.defineProperty(fn, 'length', { value: arity, configurable: true }); } catch (_) {} return fn; };"
+
+ES_WEBGL_PATCHES = [
+    ("engine webgl native helper", ES_WEBGL_NATIVE_HELPER_ANCHOR, ES_WEBGL_NATIVE_HELPER_REPL),
+    ("engine webgl context list", ES_WEBGL_CTX_ANCHOR, ES_WEBGL_CTX_REPL),
+    ("engine webgl eviction", ES_WEBGL_START_ANCHOR, ES_WEBGL_START_REPL),
+    ("engine webgl push", ES_WEBGL_PUSH_ANCHOR, ES_WEBGL_PUSH_REPL),
+    ("engine webgl classes", ES_WEBGL_CLASSES_ANCHOR, ES_WEBGL_CLASSES_REPL),
+    ("engine webgl2 methods", ES_WEBGL2_METHODS_ANCHOR, ES_WEBGL2_METHODS_REPL),
+]
+ES_WEBGL_MARKERS = ("_liveWebGLContexts",)
+
+ES_NATIVE_CANVAS_ANCHORS = [
+    ("engine native canvas limit",
+     """                .count()
+                < 4,
+            "native canvas context limit exceeded\"""",
+     """                .count()
+                < 16,
+            "native canvas context limit exceeded\""""),
+    ("engine page graphics limit",
+     """        count + usize::from(creating) <= 4,
+        "page graphics context limit exceeded\"""",
+     """        count + usize::from(creating) <= 16,
+        "page graphics context limit exceeded\""""),
+]
+ES_NATIVE_CANVAS_MARKERS = ("count + usize::from(creating) <= 16",)
+
+ES_RUNTIME_ANCHOR = """        const IDENTITY_GLOBALS: [&str; 12] = [
+            "__obscura_ua",
+            "__obscura_platform",
+            "__obscura_ua_platform",
+            "__obscura_ua_platform_version",
+            "__obscura_stealth",
+            "__obscura_hooks",
+            "__obscura_hooks_config",
+            "__obscura_geo_lat",
+            "__obscura_geo_lon",
+            "__obscura_screen_w",
+            "__obscura_screen_h",
+            "__obscura_screen_emulated",
+        ];"""
+
+ES_RUNTIME_REPL = """        const IDENTITY_GLOBALS: [&str; 20] = [
+            "__obscura_ua",
+            "__obscura_platform",
+            "__obscura_ua_platform",
+            "__obscura_ua_platform_version",
+            "__obscura_stealth",
+            "__obscura_hooks",
+            "__obscura_hooks_config",
+            "__obscura_geo_lat",
+            "__obscura_geo_lon",
+            "__obscura_screen_w",
+            "__obscura_screen_h",
+            "__obscura_screen_emulated",
+            "__obscura_fingerprint_seed",
+            "__obscura_language",
+            "__obscura_identity_timezone",
+            "__obscura_viewport_w",
+            "__obscura_viewport_h",
+            "__obscura_hw",
+            "__obscura_mem",
+            "__obscura_tz_installed",
+        ];"""
+
+ES_RUNTIME_PATCHES = [("engine frame identity globals", ES_RUNTIME_ANCHOR, ES_RUNTIME_REPL)]
+ES_RUNTIME_MARKERS = ("__obscura_fingerprint_seed\",\n            \"__obscura_language\",",)
+
+
+def apply_engine_side(src_root):
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+               ES_BOOTSTRAP_PATCHES, ES_BOOTSTRAP_MARKERS)
+    if rc:
+        return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/webgl.js"),
+               ES_WEBGL_PATCHES, ES_WEBGL_MARKERS)
+    if rc:
+        return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/src/native_canvas.rs"),
+               ES_NATIVE_CANVAS_ANCHORS, ES_NATIVE_CANVAS_MARKERS)
+    if rc:
+        return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/src/runtime.rs"),
+               ES_RUNTIME_PATCHES, ES_RUNTIME_MARKERS)
+    if rc:
+        return rc
     return 0
 
 
