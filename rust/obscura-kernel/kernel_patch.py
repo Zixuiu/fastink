@@ -8957,8 +8957,45 @@ def _patch_once(path, name, anchor, replacement):
     return True
 
 
+def install_device_profile_crate(src_root):
+    """Copy the device-profile crate from the FastInk repo next to Obscura's
+    obscura-js crate and register it in the workspace. Idempotent."""
+    import shutil
+    src = Path(__file__).resolve().parent.parent / "device-profile"
+    if not src.is_dir():
+        print(f"device-profile crate not found at {src}; skipping install")
+        return 0
+    dst = Path(src_root) / "crates" / "device-profile"
+    for rel in ("Cargo.toml", "README.md", "src", "data", "tools", "tests"):
+        source = src / rel
+        if source.is_dir():
+            shutil.copytree(source, dst / rel, dirs_exist_ok=True)
+        elif source.is_file():
+            dst.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dst / rel)
+    workspace = Path(src_root) / "Cargo.toml"
+    with open(workspace, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    member = '    "crates/device-profile",\n'
+    if "crates/device-profile" not in text:
+        anchor = '    "crates/obscura-dom",\n'
+        if anchor in text:
+            text = text.replace(anchor, anchor + member, 1)
+        else:
+            print("warning: workspace members anchor missing; device-profile not added")
+        dep = 'device-profile = { path = "crates/device-profile" }\n'
+        dep_anchor = 'obscura-dom = { path = "crates/obscura-dom" }\n'
+        if dep not in text and dep_anchor in text:
+            text = text.replace(dep_anchor, dep_anchor + dep, 1)
+        with open(workspace, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    print("installed device-profile crate")
+    return 0
+
+
 def apply_device_profile(src_root):
     _install_device_profile_module(src_root)
+    install_device_profile_crate(src_root)
     # ops.rs: the binding-entry op
     ops = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
     with open(ops, "r", encoding="utf-8") as fh:
