@@ -55,7 +55,7 @@ python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
 | 字体表 | 身份字体表是按种子从 12–16 个名字里抽的子集，结果缓存在 `_obscuraFontsCache`（同种子只算一次）；实际字体文件在 worker 里默认按 `font` 资源拦截（`blocked_fonts`） | 保持「按需生成 + 按种子缓存」，不要把整张系统字体表加载进 JS 或每次 `fonts.check` 重算 | 现状 OK（约百字节级，不是大头） |
 | Worker 进程（Python + Playwright node 驱动） | FastInk 走 `browser_worker.py` 时固定带一个 Python worker + node 驱动，这部分不在 `run_baseline` 的引擎数字里，但是线上服务固定开销 | 复用：一个 tier 只拉一个 worker（已是）；两档 profile 都在同一个引擎里，不额外起第二个浏览器进程；后续可考虑直连 CDP 去掉 node 驱动 | 已做（单引擎）；直连 CDP 留作后续 |
 | Context 池（`FixturePool`） | 每个并发槽保留一个热 context + 一个热 page（每个 page 4 次后重建），上限 = `min(contexts, context_limit)`，1.25 核机器是 1；空闲 120 s 整浏览器回收 | 低内存部署用 `--worker-slots 1`；保持「一槽一 context」不预热多余 context；`--idle-seconds` 调小让空闲更快回收 | 现状 OK；可配 `--worker-slots` / `--idle-seconds` |
-| Worker 预热 | 服务启动会异步预热一个 worker；历史对照臂（Camoufox）在 8793 旧二进制上进程树 163 MiB、峰值 432 MiB、`backend_peak_rss_mb` 1168 MiB | 低内存部署加 `--no-prewarm`，把 `--workers` 压到 1（每槽位 80 MiB），并用 `--backend-memory-mib` / `--restart-contexts` / `--restart-seconds` 回收 | 建议（配置层面） |
+| Worker 预热 | 服务启动会异步预热一个 worker；历史对照臂（Camoufox）在 8793 旧二进制上进程树 163 MiB、峰值 432 MiB、`backend_peak_rss_mb` 1168 MiB | 低内存部署加 `--no-prewarm`，把 `--workers` 压到 1（每槽位 110 MiB），并用 `--backend-memory-mib` / `--restart-contexts` / `--restart-seconds` 回收 | 建议（配置层面） |
 | WebGL / 新功能 | 新增能力在页面内分配对象，峰值跟页面内容走 | 每次加功能先跑一遍 `memory_gate.py`，再合并 | 流程 |
 
 小结：功能补齐没有破坏水位（两条门线余量 > 50 MiB / 25 MiB）；把 V8 堆上限从 1024 降到 256 MiB 是当前

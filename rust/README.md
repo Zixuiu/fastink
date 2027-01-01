@@ -60,7 +60,7 @@ cargo build --locked --release
 
 ## 并发与去重
 
-- worker 槽位：`--workers=N`（每槽位预留 80 MiB），默认 4；启动时按 cgroup v2 内存上限（没有 cgroup 时看 `/proc/meminfo` 的 `MemTotal`）自动算出可承受的槽位数，`session::slot_limit` 是纯函数并有单元测试。
+- worker 槽位：`--workers=N`（每槽位预留 110 MiB，按峰值门线算），默认 4；一个槽位对应一个引擎进程（单 V8 isolate），槽位之间不共享进程，所以单实例峰值得以压在 110 MiB 以内；启动时按 cgroup v2 内存上限（没有 cgroup 时看 `/proc/meminfo` 的 `MemTotal`）自动算出可承受的槽位数，`session::slot_limit` 是纯函数并有单元测试。
 - L0 读取路径的 single-flight 是**去重**：同一个缓存 key 的并发未命中只让一个请求进入渲染，其余等它写回缓存再读，它不是并发上限，也不是并发控制；真正的并发上限是 worker 槽位。
 
 ## 缓存与请求路径

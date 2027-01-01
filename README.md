@@ -58,7 +58,7 @@ single-flight 是**去重**不是并发：同一缓存 key 的并发请求只渲
 
 ## 并发槽位
 
-- `--workers=N` 每个槽位预留 80 MiB，默认 4。
+- `--workers=N` 每个槽位预留 110 MiB（按峰值门线算），默认 4；一个槽位是一个独立引擎进程（单 V8 isolate）。
 - 槽位数启动时按 cgroup v2 内存上限（没有 cgroup 时看 `/proc/meminfo` 的 `MemTotal`）自动算成可承受的值，`session::slot_limit` 是纯函数并有单元测试。
 - 真正并行要跨 URL：同一 URL 的并发会在 L0 去重上排队，调大槽位也没用。
 
