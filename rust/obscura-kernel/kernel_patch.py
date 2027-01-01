@@ -4851,6 +4851,12 @@ def main():
         rc = apply_tier3(str(root))
         if rc:
             return rc
+        rc = apply_js_engine(str(root))
+        if rc:
+            return rc
+        rc = apply_js_engine_net(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4872,6 +4878,12 @@ def main():
         if rc:
             return rc
         rc = apply_tier3(str(root))
+        if rc:
+            return rc
+        rc = apply_js_engine(str(root))
+        if rc:
+            return rc
+        rc = apply_js_engine_net(str(root))
         if rc:
             return rc
     else:
@@ -6463,6 +6475,643 @@ def apply_webgl2(src_root):
         print(f"patched {name} in {path}")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
+    return 0
+
+
+# ---- Firefox (Gecko) JS-engine surface -------------------------------------
+# creepjs identifies the JS engine from the RangeError text of (-1).toFixed(-1)
+# and the source text of [].constructor (V8: 51 + 29 = 80 => Blink; Gecko:
+# 25 + 33 = 58 => Firefox). Everything under it is checked against Firefox 159:
+# the SpiderMonkey `fn@url:line:col` stack shape, Error.fileName / lineNumber /
+# columnNumber, window.wrappedJSObject, the Navigator.prototype and
+# CanvasRenderingContext2D.prototype own-property lists, Firefox's media-feature
+# truth table for matchMedia, MediaSource/SourceBuffer, RTCPeerConnection
+# .getStats and the absence of performance.memory / navigator.gpu.
+
+JS_ENGINE_MARKERS = ("_geckoNativeStr",)
+
+JS_ENGINE_BOOTSTRAP_PATCHES = [
+    (
+        "native toString accessor shape",
+        """      const text = (native > 0 ? 'function get ' + _accessorNames[native - 1]
+                               : 'function set ' + _accessorNames[-native - 1])
+                 + '() { [native code] }';""",
+        """      const text = 'function ' + _accessorNames[(native > 0 ? native : -native) - 1]
+                 + '() {\\n    [native code]\\n}';""",
+    ),
+    (
+        "native toString method shape",
+        """      return `function ${this.name || ''}() { [native code] }`;""",
+        """      return `function ${this.name || ''}() {\\n    [native code]\\n}`;""",
+    ),
+    (
+        "engine builtins through the Gecko helper",
+        """    return _origToString.call(this);""",
+        """    return _geckoNativeStr(_origToString.call(this));""",
+    ),
+    (
+        "attribution frames parse the Gecko stack shape",
+        """  for (const line of raw.split('\\n').slice(1)) {
+    const m = /^\\s*at\\s+(?:(.*?)\\s+\\()?(.*?):(\\d+):(\\d+)\\)?\\s*$/.exec(line);
+    if (!m) continue;
+    let url = m[2] || '';
+    if (!url || url.startsWith('obscura://')) continue;
+    if (url.startsWith('<') || url.startsWith('eval at')) {
+      if (!fallbackUrl) continue;
+      url = fallbackUrl;
+    }
+    frames.push({
+      functionName: m[1] || '',
+      url,
+      lineNumber: Math.max(0, (+m[3] || 1) - 1),
+      columnNumber: Math.max(0, (+m[4] || 1) - 1),
+    });
+    if (frames.length >= 32) break;
+  }""",
+        """  for (const line of raw.split('\\n')) {
+    if (!line) continue;
+    let functionName = '', url = '', lineNumber = 1, columnNumber = 1;
+    const m = /^\\s*at\\s+(?:(.*?)\\s+\\()?(.*?):(\\d+):(\\d+)\\)?\\s*$/.exec(line);
+    if (m) {
+      functionName = m[1] || '';
+      url = m[2] || '';
+      lineNumber = +m[3] || 1;
+      columnNumber = +m[4] || 1;
+    } else {
+      const gecko = /^(.*?)@(.*):(\\d+):(\\d+)$/.exec(line);
+      if (!gecko) continue;
+      functionName = gecko[1];
+      url = gecko[2];
+      lineNumber = +gecko[3] || 1;
+      columnNumber = +gecko[4] || 1;
+    }
+    if (!url || url.startsWith('obscura://')) continue;
+    if (url.startsWith('<') || url.startsWith('eval at')) {
+      if (!fallbackUrl) continue;
+      url = fallbackUrl;
+    }
+    frames.push({
+      functionName,
+      url,
+      lineNumber: Math.max(0, lineNumber - 1),
+      columnNumber: Math.max(0, columnNumber - 1),
+    });
+    if (frames.length >= 32) break;
+  }""",
+    ),
+    (
+        "identity accessors on Navigator.prototype",
+        """  Object.setPrototypeOf(globalThis.navigator, _navProto);
+})();""",
+        """  for (const _navKey of Object.getOwnPropertyNames(_navProto)) {
+    const _navDesc = Object.getOwnPropertyDescriptor(_navProto, _navKey);
+    if (_navDesc && !Object.getOwnPropertyDescriptor(Navigator.prototype, _navKey)) {
+      try { Object.defineProperty(Navigator.prototype, _navKey, _navDesc); } catch (e) {}
+    }
+  }
+  Object.setPrototypeOf(globalThis.navigator, Navigator.prototype);
+})();""",
+    ),
+    (
+        "device-* media dimensions",
+        """  const dimension = _evaluateMediaDimension(feature);
+  if (dimension !== null) return dimension;""",
+        """  const dimension = _evaluateMediaDimension(feature);
+  if (dimension !== null) return dimension;
+
+  const deviceDimension = _evaluateMediaDeviceDimension(feature);
+  if (deviceDimension !== null) return deviceDimension;""",
+    ),
+    (
+        "Firefox media-feature table",
+        """  if (feature === 'color') return true;
+  match = feature.match(/^color\\s*:\\s*(\\d+)$/);
+  if (match) return Number(match[1]) === 8;
+  return false;
+}""",
+        """  if (feature === 'color') return true;
+  match = feature.match(/^color\\s*:\\s*(\\d+)$/);
+  if (match) return Number(match[1]) === 8;
+  // Firefox 159 media features, measured through the same matchMedia probe:
+  // 32-bit colour, no monochrome, a fine pointer, no HDR, sRGB, fast updates
+  // and scrollable overflow. Features Firefox does not implement stay false.
+  match = feature.match(/^color-gamut\\s*:\\s*([a-z0-9-]+)$/);
+  if (match) return match[1] === 'srgb';
+  match = feature.match(/^color-index\\s*:\\s*(\\d+)$/);
+  if (match) return Number(match[1]) === 0;
+  match = feature.match(/^monochrome\\s*:\\s*(\\d+)$/);
+  if (match) return Number(match[1]) === 0;
+  match = feature.match(/^grid\\s*:\\s*(\\d+)$/);
+  if (match) return Number(match[1]) === 0;
+  match = feature.match(/^scan\\s*:\\s*(progressive|interlace)$/);
+  if (match) return false;
+  match = feature.match(/^update\\s*:\\s*([a-z-]+)$/);
+  if (match) return match[1] === 'fast';
+  match = feature.match(/^overflow-block\\s*:\\s*([a-z-]+)$/);
+  if (match) return match[1] === 'scroll';
+  match = feature.match(/^overflow-inline\\s*:\\s*([a-z-]+)$/);
+  if (match) return match[1] === 'scroll';
+  match = feature.match(/^display-mode\\s*:\\s*([a-z-]+)$/);
+  if (match) return match[1] === 'browser';
+  match = feature.match(/^prefers-contrast\\s*:\\s*([a-z-]+)$/);
+  if (match) return match[1] === 'no-preference';
+  match = feature.match(/^dynamic-range\\s*:\\s*([a-z-]+)$/);
+  if (match) return match[1] === 'standard';
+  match = feature.match(/^video-dynamic-range\\s*:\\s*([a-z-]+)$/);
+  if (match) return match[1] === 'standard';
+  match = feature.match(/^forced-colors\\s*:\\s*([a-z-]+)$/);
+  if (match) return match[1] === 'none';
+  match = feature.match(/^scripting\\s*:\\s*([a-z-]+)$/);
+  if (match) return match[1] === 'enabled';
+  if (/^(inverted-colors|device-posture|screen-spanning|environment-blending|prefers-reduced-transparency|prefers-reduced-data|light-level)\\b/.test(feature))
+    return false;
+  if (feature === 'update' || feature === 'overflow-block') return true;
+  return false;
+}""",
+    ),
+]
+
+JS_ENGINE_BLOCK = r"""
+/* ---- CAPY-276: Gecko JS-engine surface ----------------------------------
+ * creepjs decides the JS engine from two tells: the RangeError text of
+ * (-1).toFixed(-1) and the source text of [].constructor. V8's 51-char
+ * "toFixed() digits argument must be between 0 and 100" plus its one-line
+ * `function Array() { [native code] }` add up to 80 (Blink); SpiderMonkey's
+ * "precision -1 out of range" plus the three-line native source add up to 58
+ * (Gecko). The block below also gives Error the SpiderMonkey stack shape and
+ * the Navigator / CanvasRenderingContext2D prototype members Firefox has.
+ */
+function _geckoNativeStr(src) {
+  if (typeof src !== 'string' || src.indexOf('[native code]') === -1) return src;
+  const match = /^function\s*(?:get\s+|set\s+)?([^\s(]*)\(\)\s*\{\s*\[native code\]\s*\}$/.exec(src);
+  return match ? 'function ' + match[1] + '() {\n    [native code]\n}' : src;
+}
+
+(function () {
+  const G = globalThis;
+
+  /* ---- performance.memory and navigator.gpu are not Firefox surface ---- */
+  try { if ('memory' in G.performance) delete G.performance.memory; } catch (e) {}
+  try {
+    delete G.navigator.gpu;
+    delete G.Navigator.prototype.gpu;
+  } catch (e) {}
+
+  /* ---- Error stacks in SpiderMonkey shape: `fn@url:line:col` ---- */
+  try { Error.stackTraceLimit = 50; } catch (e) {}
+  Error.prepareStackTrace = function (error, frames) {
+    const lines = [];
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i];
+      let file = frame.getFileName() || '';
+      try {
+        if (frame.isEval && frame.isEval()) {
+          const origin = frame.getEvalOrigin && frame.getEvalOrigin();
+          if (origin) file = String(origin);
+        }
+      } catch (e) {}
+      lines.push((frame.getFunctionName() || '') + '@' + file + ':' +
+        frame.getLineNumber() + ':' + frame.getColumnNumber());
+    }
+    if (error && typeof error === 'object' && frames.length) {
+      const top = frames[0];
+      try {
+        Object.defineProperty(error, 'fileName', { value: String(top.getFileName() || ''), writable: true, enumerable: false, configurable: true });
+        Object.defineProperty(error, 'lineNumber', { value: top.getLineNumber() || 0, writable: true, enumerable: false, configurable: true });
+        Object.defineProperty(error, 'columnNumber', { value: top.getColumnNumber() || 0, writable: true, enumerable: false, configurable: true });
+      } catch (e) {}
+    }
+    return lines.length ? lines.join('\n') + '\n' : '';
+  };
+
+  function _geckoFirstFrame(err) {
+    let text = '';
+    try { text = String(err.stack || ''); } catch (e) { return null; }
+    const end = text.indexOf('\n');
+    const first = end === -1 ? text : text.slice(0, end);
+    const at = first.indexOf('@');
+    if (at === -1) return null;
+    const match = /^(.*):(\d+):(\d+)$/.exec(first.slice(at + 1));
+    if (!match) return null;
+    return { fileName: match[1], lineNumber: +match[2], columnNumber: +match[3] };
+  }
+  const _errorFrameGetters = {
+    fileName() { const f = _geckoFirstFrame(this); return f ? f.fileName : ''; },
+    lineNumber() { const f = _geckoFirstFrame(this); return f ? f.lineNumber : 0; },
+    columnNumber() { const f = _geckoFirstFrame(this); return f ? f.columnNumber : 0; },
+  };
+  for (const key of ['fileName', 'lineNumber', 'columnNumber']) {
+    try {
+      Object.defineProperty(Error.prototype, key, {
+        get: _markNative(_errorFrameGetters[key]), set: undefined, enumerable: false, configurable: true,
+      });
+    } catch (e) {}
+  }
+  // Its Accessor mirror: window.wrappedJSObject is the window itself.
+  try {
+    const windowProto = Object.getPrototypeOf(G);
+    const wrapped = _markNative({ wrappedJSObject() { return G; } }.wrappedJSObject);
+    Object.defineProperty(windowProto, 'wrappedJSObject', { get: wrapped, set: undefined, enumerable: false, configurable: true });
+  } catch (e) {}
+
+  /* ---- Number/String range errors use SpiderMonkey wording ---- */
+  (function () {
+    const intArg = (value) => {
+      let num = Number(value);
+      if (num !== num) return 0;
+      if (!Number.isFinite(num)) return num;
+      return num < 0 ? Math.ceil(num) : Math.floor(num);
+    };
+    const toStringArg = Number.prototype.toString;
+    const toFixed = _markNative({ toFixed(digits) {
+      if (arguments.length === 0) return Number.prototype._obscuraToFixed.call(this);
+      const d = intArg(digits);
+      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
+      return Number.prototype._obscuraToFixed.call(this, d);
+    } }.toFixed);
+    const toPrecision = _markNative({ toPrecision(precision) {
+      if (arguments.length === 0 || precision === undefined) return Number.prototype._obscuraToPrecision.call(this);
+      const p = intArg(precision);
+      if (!(p >= 1 && p <= 100)) throw new RangeError('precision ' + p + ' out of range');
+      return Number.prototype._obscuraToPrecision.call(this, p);
+    } }.toPrecision);
+    const toExponential = _markNative({ toExponential(digits) {
+      if (arguments.length === 0 || digits === undefined) return Number.prototype._obscuraToExponential.call(this);
+      const d = intArg(digits);
+      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
+      return Number.prototype._obscuraToExponential.call(this, d);
+    } }.toExponential);
+    const numToString = _markNative({ toString(radix) {
+      if (arguments.length !== 0 && radix !== undefined) {
+        const r = Number(radix);
+        if (r !== r || !Number.isFinite(r) || r < 2 || r > 36) {
+          throw new RangeError('radix must be an integer at least 2 and no greater than 36');
+        }
+      }
+      return toStringArg.apply(this, arguments);
+    } }.toString);
+    Object.defineProperties(Number.prototype, {
+      _obscuraToFixed: { value: Number.prototype.toFixed, configurable: true, writable: true },
+      _obscuraToPrecision: { value: Number.prototype.toPrecision, configurable: true, writable: true },
+      _obscuraToExponential: { value: Number.prototype.toExponential, configurable: true, writable: true },
+    });
+    Number.prototype.toFixed = toFixed;
+    Number.prototype.toPrecision = toPrecision;
+    Number.prototype.toExponential = toExponential;
+    Number.prototype.toString = numToString;
+
+    const stringRepeat = String.prototype.repeat;
+    String.prototype.repeat = _markNative({ repeat(count) {
+      if (count !== undefined) {
+        const n = Number(count);
+        if (n < 0) throw new RangeError('repeat count must be non-negative');
+      }
+      return stringRepeat.apply(this, arguments);
+    } }.repeat);
+  })();
+
+  /* ---- Navigator.prototype: Firefox own members, accessor descriptors ---- */
+  const _navUserActivation = { isActive: false, hasBeenActive: false };
+  const _navMediaCapabilities = {
+    decodingInfo(configuration) {
+      const type = String((configuration && configuration.type) || '');
+      const supported = /^(file|media-source|webrtc)$/.test(type);
+      return Promise.resolve({ supported, smooth: supported, powerEfficient: supported,
+        keySystemAccess: null, configuration });
+    },
+    encodingInfo(configuration) {
+      return Promise.resolve({ supported: true, smooth: true, powerEfficient: true, configuration });
+    },
+  };
+  const _navMediaSession = {
+    metadata: null, playbackState: 'none',
+    setActionHandler() {}, setPositionState() {}, setCameraActive() {}, setMicrophoneActive() {},
+  };
+  (function () {
+    const nav = G.navigator;
+    const proto = G.Navigator.prototype;
+    // Identity accessors added earlier live on a thin prototype hop; Firefox
+    // puts them straight on Navigator.prototype.
+    const thin = Object.getPrototypeOf(nav);
+    if (thin && thin !== proto) {
+      for (const key of Object.getOwnPropertyNames(thin)) {
+        const desc = Object.getOwnPropertyDescriptor(thin, key);
+        if (desc && !Object.getOwnPropertyDescriptor(proto, key)) {
+          try { Object.defineProperty(proto, key, desc); } catch (e) {}
+        }
+      }
+      delete thin.share;
+      delete thin.canShare;
+      for (const key of ['share', 'canShare']) {
+        const desc = Object.getOwnPropertyDescriptor(nav, key);
+        if (desc && !Object.getOwnPropertyDescriptor(proto, key)) {
+          try { Object.defineProperty(proto, key, desc); } catch (e) {}
+        }
+      }
+      Object.setPrototypeOf(nav, proto);
+    }
+    // Own data properties on the navigator instance become prototype
+    // accessors, so Object.keys(navigator) is empty like Firefox's.
+    for (const key of Object.getOwnPropertyNames(nav)) {
+      const desc = Object.getOwnPropertyDescriptor(nav, key);
+      if (!desc || key === 'constructor') continue;
+      try {
+        if (desc.get || desc.set) {
+          Object.defineProperty(proto, key, { get: desc.get, set: desc.set, enumerable: true, configurable: true });
+        } else {
+          let current = desc.value;
+          const getter = _markNative({ [key]() { return current; } }[key]);
+          const setter = desc.writable === false ? undefined
+            : _markNative({ [key](value) { current = value; } }[key]);
+          Object.defineProperty(proto, key, { get: getter, set: setter, enumerable: true, configurable: true });
+        }
+        delete nav[key];
+      } catch (e) {}
+    }
+    const defineGetter = (key, factory) => {
+      if (Object.getOwnPropertyDescriptor(proto, key)) return;
+      try {
+        Object.defineProperty(proto, key, {
+          get: _markNative(factory()[key]), set: undefined, enumerable: true, configurable: true,
+        });
+      } catch (e) {}
+    };
+    const defineMethod = (key, fn) => {
+      if (Object.getOwnPropertyDescriptor(proto, key)) return;
+      try {
+        Object.defineProperty(proto, key, {
+          value: _markNative({ [key]: fn }[key]), writable: true, enumerable: true, configurable: true,
+        });
+      } catch (e) {}
+    };
+    const firefox = () => _obscuraIsFirefox();
+    const platformName = () => globalThis.__obscura_platform || 'Win32';
+    const oscpuValue = () => platformName() === 'MacIntel' ? 'Intel Mac OS X 10.15'
+      : platformName().startsWith('Linux') ? 'Linux x86_64'
+      : /Android/i.test(platformName()) ? 'Linux aarch64'
+      : 'Windows NT 10.0; Win64; x64';
+    defineGetter('oscpu', () => ({ oscpu() { return oscpuValue(); } }));
+    defineGetter('buildID', () => ({ buildID() { return '20181001000000'; } }));
+    defineGetter('vendorSub', () => ({ vendorSub() { return ''; } }));
+    defineGetter('product', () => ({ product() { return 'Gecko'; } }));
+    defineGetter('pdfViewerEnabled', () => ({ pdfViewerEnabled() { return true; } }));
+    defineGetter('doNotTrack', () => ({ doNotTrack() { return null; } }));
+    defineGetter('maxTouchPoints', () => ({ maxTouchPoints() { return _touchPoints; } }));
+    defineGetter('cookieEnabled', () => ({ cookieEnabled() { return true; } }));
+    defineGetter('onLine', () => ({ onLine() { return true; } }));
+    defineGetter('globalPrivacyControl', () => ({ globalPrivacyControl() { return false; } }));
+    defineGetter('userActivation', () => ({ userActivation() { return _navUserActivation; } }));
+    defineGetter('mediaCapabilities', () => ({ mediaCapabilities() { return _navMediaCapabilities; } }));
+    defineGetter('mediaSession', () => ({ mediaSession() { return _navMediaSession; } }));
+    defineMethod('getAutoplayPolicy', function () { return 'allowed'; });
+    defineMethod('taintEnabled', function () { return false; });
+    defineMethod('requestMediaKeySystemAccess', function () {
+      return Promise.reject(new DOMException('Key system is not supported', 'NotSupportedError'));
+    });
+  })();
+
+  /* ---- CanvasRenderingContext2D.prototype: Firefox member list ---- */
+  (function () {
+    let ctxClass;
+    try { ctxClass = _canvas2DClass ??= _createCanvas2DClass(); } catch (e) { return; }
+    if (G.CanvasRenderingContext2D !== ctxClass) G.CanvasRenderingContext2D = ctxClass;
+    const proto = ctxClass.prototype;
+    const methods = ['getContextAttributes', 'drawImage', 'beginPath', 'fill', 'stroke', 'clip', 'isPointInPath',
+      'isPointInStroke', 'createLinearGradient', 'createRadialGradient', 'createConicGradient', 'createPattern',
+      'createImageData', 'getImageData', 'putImageData', 'setLineDash', 'getLineDash', 'closePath', 'moveTo', 'lineTo',
+      'quadraticCurveTo', 'bezierCurveTo', 'arcTo', 'rect', 'roundRect', 'arc', 'ellipse', 'clearRect', 'fillRect',
+      'strokeRect', 'save', 'restore', 'reset', 'isContextLost', 'fillText', 'strokeText', 'measureText', 'scale',
+      'rotate', 'translate', 'transform', 'getTransform', 'setTransform', 'resetTransform', 'drawFocusIfNeeded'];
+    for (const name of methods) {
+      if (Object.getOwnPropertyDescriptor(proto, name)) continue;
+      try {
+        Object.defineProperty(proto, name, {
+          value: _markNative({ [name]() {} }[name]), writable: true, enumerable: true, configurable: true,
+        });
+      } catch (e) {}
+    }
+    const accessors = ['canvas', 'globalAlpha', 'globalCompositeOperation', 'strokeStyle', 'fillStyle', 'filter',
+      'imageSmoothingEnabled', 'lineWidth', 'lineCap', 'lineJoin', 'miterLimit', 'lineDashOffset', 'shadowOffsetX',
+      'shadowOffsetY', 'shadowBlur', 'shadowColor', 'lang', 'font', 'textAlign', 'textBaseline', 'direction',
+      'letterSpacing', 'fontKerning', 'fontStretch', 'fontVariantCaps', 'textRendering', 'wordSpacing'];
+    for (const name of accessors) {
+      if (Object.getOwnPropertyDescriptor(proto, name)) continue;
+      try {
+        const store = '_obscura_' + name;
+        const getter = _markNative({ [name]() { return this[store]; } }[name]);
+        const setter = _markNative({ [name](value) {
+          Object.defineProperty(this, store, { value, writable: true, enumerable: false, configurable: true });
+        } }[name]);
+        Object.defineProperty(proto, name, { get: getter, set: setter, enumerable: true, configurable: true });
+      } catch (e) {}
+    }
+  })();
+
+  /* ---- MediaSource / SourceBuffer (Firefox ships them) ---- */
+  if (typeof G.MediaSource === 'undefined') {
+    const emptyTimeRanges = () => ({
+      length: 0, start() { throw new DOMException('Index out of range', 'IndexSizeError'); },
+      end() { throw new DOMException('Index out of range', 'IndexSizeError'); },
+    });
+    class SourceBuffer extends EventTarget {
+      constructor(token) { super(); if (token !== _mediaSourceToken) throw new TypeError('Illegal constructor'); }
+      get updating() { return false; }
+      get buffered() { return emptyTimeRanges(); }
+      get mode() { return 'segments'; }
+      set mode(value) {}
+      get timestampOffset() { return 0; }
+      set timestampOffset(value) {}
+      get appendWindowStart() { return 0; }
+      set appendWindowStart(value) {}
+      get appendWindowEnd() { return Infinity; }
+      set appendWindowEnd(value) {}
+      get audioTracks() { return { length: 0 }; }
+      get videoTracks() { return { length: 0 }; }
+      get textTracks() { return { length: 0 }; }
+      abort() {}
+      appendBuffer(data) { setTimeout(() => this.dispatchEvent(new Event('updateend')), 0); }
+      changeType(type) {}
+      remove(start, end) { setTimeout(() => this.dispatchEvent(new Event('updateend')), 0); }
+    }
+    Object.defineProperty(SourceBuffer.prototype, Symbol.toStringTag, { value: 'SourceBuffer', configurable: true });
+    class MediaSource extends EventTarget {
+      constructor() {
+        super();
+        this._duration = NaN;
+        this._readyState = 'closed';
+        this._sourceBuffers = [];
+        this._activeSourceBuffers = [];
+        _mediaSources.add(this);
+        setTimeout(() => { if (this._readyState === 'closed') { this._readyState = 'open'; this.dispatchEvent(new Event('sourceopen')); } }, 0);
+      }
+      static isTypeSupported(type) { return _mediaSourceTypes.has(String(type).split(';')[0].trim().toLowerCase()); }
+      get sourceBuffers() { return _mediaSourceList(this._sourceBuffers); }
+      get activeSourceBuffers() { return _mediaSourceList(this._activeSourceBuffers); }
+      get readyState() { return this._readyState; }
+      get duration() { return this._duration; }
+      set duration(value) { this._duration = +value; }
+      get onsourceopen() { return this._onsourceopen || null; }
+      set onsourceopen(fn) { this._onsourceopen = fn; }
+      get onsourceended() { return this._onsourceended || null; }
+      set onsourceended(fn) { this._onsourceended = fn; }
+      get onsourceclose() { return this._onsourceclose || null; }
+      set onsourceclose(fn) { this._onsourceclose = fn; }
+      addSourceBuffer(type) {
+        if (this._readyState !== 'open') throw new DOMException('MediaSource is not in open state', 'InvalidStateError');
+        if (!MediaSource.isTypeSupported(type)) throw new DOMException('Cannot add source buffer: unsupported type', 'NotSupportedError');
+        const buffer = new SourceBuffer(_mediaSourceToken);
+        this._sourceBuffers.push(buffer);
+        this._activeSourceBuffers.push(buffer);
+        return buffer;
+      }
+      removeSourceBuffer(buffer) {
+        this._sourceBuffers = this._sourceBuffers.filter((b) => b !== buffer);
+        this._activeSourceBuffers = this._activeSourceBuffers.filter((b) => b !== buffer);
+      }
+      endOfStream() {
+        if (this._readyState !== 'open') throw new DOMException('MediaSource is not in open state', 'InvalidStateError');
+        this._readyState = 'ended';
+        this.dispatchEvent(new Event('sourceended'));
+      }
+      setLiveSeekableRange() {}
+      clearLiveSeekableRange() {}
+    }
+    const _mediaSourceToken = {};
+    const _mediaSources = new WeakSet();
+    const _mediaSourceList = (list) => {
+      const out = Object.create(null);
+      out.length = list.length;
+      for (let i = 0; i < list.length; i++) out[i] = list[i];
+      out[Symbol.iterator] = Array.prototype[Symbol.iterator];
+      return out;
+    };
+    const _mediaSourceTypes = new Set([
+      'video/mp4', 'audio/mp4', 'video/webm', 'audio/webm', 'audio/mpeg', 'audio/ogg', 'video/ogg',
+      'video/mp4;codecs=avc1.42e01e', 'video/mp4;codecs=avc1.4d401e', 'video/mp4;codecs=avc1.640028',
+      'audio/mp4;codecs=mp4a.40.2', 'video/webm;codecs=vp9,vp9', 'video/webm;codecs=vp8,vp8',
+      'video/webm;codecs=av1,av1', 'video/webm;codecs=av01.0.04m.08',
+      'audio/webm;codecs=vorbis', 'audio/webm;codecs=opus', 'video/mp4;codecs=av01.0.04m.08',
+      'video/mp4;codecs=vp09.00.10.08', 'video/mp4;codecs=hvc1.1.6.L93.B0', 'audio/mpeg',
+    ]);
+    Object.defineProperty(MediaSource.prototype, Symbol.toStringTag, { value: 'MediaSource', configurable: true });
+    Object.defineProperty(SourceBuffer.prototype, Symbol.toStringTag, { value: 'SourceBuffer', configurable: true });
+    G.MediaSource = MediaSource;
+    G.SourceBuffer = SourceBuffer;
+    G.ManagedMediaSource = undefined;
+  }
+})();
+"""
+
+JS_ENGINE_APPEND_PATCH = (
+    "Firefox JS-engine surface",
+    """    HTMLImageElement.prototype._rejectImageDecodes,
+  ]);
+}
+
+})();
+""",
+    """    HTMLImageElement.prototype._rejectImageDecodes,
+  ]);
+}
+__JS_ENGINE_BLOCK__
+})();
+""",
+)
+
+
+def apply_js_engine(src_root):
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if all(marker in src for marker in JS_ENGINE_MARKERS):
+        print(f"already patched: {path}")
+        return 0
+    for name, anchor, repl in JS_ENGINE_BOOTSTRAP_PATCHES:
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched {name} in {path}")
+    name, anchor, repl = JS_ENGINE_APPEND_PATCH
+    appended = repl.replace("__JS_ENGINE_BLOCK__", JS_ENGINE_BLOCK.strip("\n"))
+    if appended not in src:
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, appended)
+        print(f"patched {name} in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    return 0
+
+
+
+# ---- Same-site Sec-Fetch-Site and subresource priority ---------------------
+# 1. request_fetch_site() only ever returned same-origin or cross-site; a
+#    subresource on a sibling host (tls.browserleaks.com from browserleaks.com)
+#    is same-site, which is what Firefox sends. Reuse the public-suffix-aware
+#    cookie same-site check.
+# 2. Firefox sends `priority: u=4` for empty-destination (fetch/XHR) scripts on
+#    HTTP/2 as well; the header was only attached on cleartext HTTP/1.1.
+
+JS_ENGINE_NET_PATCHES = [
+    (
+        "crates/obscura-net/src/client.rs",
+        "Sec-Fetch-Site same-site classification",
+        """    if !redirect_tainted && initiator.origin() == target.origin() {
+        "same-origin"
+    } else {
+        // A public-suffix-aware `same-site` classification will be added with
+        // the page resource scheduler. Until then, cross-site is the safe
+        // conservative value; it never overstates ambient trust.
+        "cross-site"
+    }""",
+        """    if !redirect_tainted && initiator.origin() == target.origin() {
+        "same-origin"
+    } else if initiator.scheme() == target.scheme() && same_site(initiator, target) {
+        "same-site"
+    } else {
+        "cross-site"
+    }""",
+    ),
+    (
+        "crates/obscura-net/src/wreq_client.rs",
+        "subresource priority on HTTP/2",
+        """        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and
+        // `priority: u=4` (the lowest urgency for an "empty" destination) on
+        // HTTP/1.1.
+        if url.scheme() == "http" && !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
+            req = req.header("priority", "u=4");
+        }""",
+        """        // Scripted fetch()/XHR: Firefox sends `priority: u=4` (the lowest
+        // urgency for an "empty" destination), on HTTP/2 as well as HTTP/1.1.
+        if !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
+            req = req.header("priority", "u=4");
+        }""",
+    ),
+]
+
+
+def apply_js_engine_net(src_root):
+    for relative, name, anchor, repl in JS_ENGINE_NET_PATCHES:
+        path = os.path.join(src_root, relative)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if repl in src:
+            print(f"already patched: {path}")
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched {name} in {path}")
     return 0
 
 
