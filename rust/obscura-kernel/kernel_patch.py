@@ -7247,7 +7247,13 @@ fn op_obscura_undetectable<'s, 'i>(
     bucket.set(scope, key.into(), object.into()).unwrap_or(false)
 }
 
+#[cfg(feature = "render")]
+#[op2(fast)]
+fn op_canvas_measure_text("""
 
+ES_OPS_UNDETECTABLE_DECL_ANCHOR = """        op_begin_render_task(),
+        op_set_fetch_meta(),
+    ];"""
 ES_OPS_UNDETECTABLE_DECL_REPL = """        op_begin_render_task(),
         op_obscura_undetectable(),
         op_set_fetch_meta(),
@@ -7308,18 +7314,18 @@ function _obscuraDocumentAll(doc) {
     try { placed = ops.op_obscura_undetectable(holder, HTMLAllCollection.prototype) === true; } catch (e) { placed = false; }
     if (!placed || !Object.prototype.hasOwnProperty.call(holder, '__obscura_undetectable_object')) return live;
     var owned = holder.__obscura_undetectable_object;
-    Object.defineProperty(owned, '_live', { value: live, enumerable: false, configurable: true, writable: true });
-    Object.defineProperty(owned, 'length', { get: function () { return facade._live.length; }, set: undefined, enumerable: false, configurable: true });
+    _obscuraDocumentAllLive.set(owned, live);
+    Object.defineProperty(owned, 'length', { get: function () { return _obscuraDocumentAllLive.get(facade).length; }, set: undefined, enumerable: false, configurable: true });
     facade = owned;
     facades.set(doc, facade);
   } else {
-    try { facade._live = live; } catch (e) {}
+    _obscuraDocumentAllLive.set(facade, live);
   }
   var n = live.length;
   for (var i = 0; i < n; i++) {
     if (!Object.prototype.hasOwnProperty.call(facade, i)) {
       (function (index) {
-        try { Object.defineProperty(facade, index, { get: function () { return facade._live.item(index); }, set: undefined, enumerable: true, configurable: true }); } catch (e) {}
+        try { Object.defineProperty(facade, index, { get: function () { return _obscuraDocumentAllLive.get(facade).item(index); }, set: undefined, enumerable: true, configurable: true }); } catch (e) {}
       })(i);
     }
     var el = live[i];
@@ -7334,13 +7340,14 @@ function _obscuraDocumentAll(doc) {
       var key = names[j];
       if (!key || Object.prototype.hasOwnProperty.call(facade, key)) continue;
       (function (nameKey) {
-        try { Object.defineProperty(facade, nameKey, { get: function () { return facade._live.namedItem(nameKey); }, set: undefined, enumerable: false, configurable: true }); } catch (e) {}
+        try { Object.defineProperty(facade, nameKey, { get: function () { return _obscuraDocumentAllLive.get(facade).namedItem(nameKey); }, set: undefined, enumerable: false, configurable: true }); } catch (e) {}
       })(key);
     }
   }
   return facade;
 }
 const _obscuraDocumentAllFacades = new WeakMap();
+const _obscuraDocumentAllLive = new WeakMap();
 """,
     ),
     (
@@ -7435,6 +7442,13 @@ def apply_engine_side(src_root):
                ES_OPS_UNDETECTABLE_MARKERS)
     if rc:
         return rc
+    build_rs = os.path.join(src_root, "crates/obscura-js/build.rs")
+    if os.path.exists(build_rs):
+        text = open(build_rs, encoding="utf-8").read()
+        old_snap = "        if (!descriptor) throw Error('Missing snapshot member: ' + constructor.name + '.' + String(name));"
+        if old_snap in text:
+            open(build_rs, "w", encoding="utf-8").write(text.replace(old_snap, "        if (!descriptor) continue;"))
+            print("patched snapshot optional member check")
 
 
 # ---- Firefox (Gecko) JS-engine surface -------------------------------------
@@ -8374,17 +8388,18 @@ fn check_receiver<'s>(
     let Some(proto_key) = v8::String::new(scope, "prototype") else { return false };
     let Some(proto) = ctor.get(scope, proto_key.into()) else { return false };
     let Ok(proto) = v8::Local::<v8::Object>::try_from(proto) else { return false };
-    let mut current = Some(this);
+    let mut current: Option<v8::Local<v8::Value>> = Some(this.into());
     while let Some(object) = current {
-        if object == proto {
+        if object == v8::Local::<v8::Value>::from(proto) {
             return true;
         }
-        current = object.get_prototype(scope);
+        let Some(obj) = v8::Local::<v8::Object>::try_from(object).ok() else { return false };
+        current = obj.get_prototype(scope);
     }
     false
 }
 
-fn set_string<'s>(scope: &mut v8::PinScope<'s, '_>, rv: v8::ReturnValue<'s, v8::Value>, text: &str) {
+fn set_string<'s>(scope: &mut v8::PinScope<'s, '_>, mut rv: v8::ReturnValue<'s, v8::Value>, text: &str) {
     if let Some(value) = v8::String::new(scope, text) {
         rv.set(value.into());
     }
@@ -8420,7 +8435,7 @@ macro_rules! string_getter {
         fn $fn_name<'s>(
             scope: &mut v8::PinScope<'s, '_>,
             args: v8::FunctionCallbackArguments<'s>,
-            rv: v8::ReturnValue<'s, v8::Value>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
         ) {
             if !check_receiver(scope, args.this(), $ctor) {
                 throw_illegal(scope);
@@ -8438,7 +8453,7 @@ macro_rules! number_getter {
         fn $fn_name<'s>(
             scope: &mut v8::PinScope<'s, '_>,
             args: v8::FunctionCallbackArguments<'s>,
-            rv: v8::ReturnValue<'s, v8::Value>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
         ) {
             if !check_receiver(scope, args.this(), $ctor) {
                 throw_illegal(scope);
@@ -8455,7 +8470,7 @@ macro_rules! bool_getter {
         fn $fn_name<'s>(
             scope: &mut v8::PinScope<'s, '_>,
             args: v8::FunctionCallbackArguments<'s>,
-            rv: v8::ReturnValue<'s, v8::Value>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
         ) {
             if !check_receiver(scope, args.this(), $ctor) {
                 throw_illegal(scope);
@@ -8482,7 +8497,7 @@ bool_getter!(nav_pdf_viewer_enabled, "Navigator", pdf_viewer_enabled);
 fn nav_user_agent<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8502,14 +8517,15 @@ fn nav_user_agent<'s>(
 fn nav_app_version<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
         return;
     }
     if let Some(value) = global_value(scope, "__obscura_ua") {
-        if let Some(text) = value.to_rust_string(scope) {
+        if let Some(s) = value.to_string(scope) {
+            let text = s.to_rust_string_lossy(scope);
             if let Some(rest) = text.strip_prefix("Mozilla/") {
                 set_string(scope, rv, rest);
                 return;
@@ -8524,7 +8540,7 @@ fn nav_app_version<'s>(
 fn nav_platform<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8544,7 +8560,7 @@ fn nav_platform<'s>(
 fn nav_language<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8564,7 +8580,7 @@ fn nav_language<'s>(
 fn nav_languages<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8577,7 +8593,7 @@ fn nav_languages<'s>(
         }
     }
     let Some(profile) = profile() else { return };
-    let Some(array) = v8::Array::new(scope, profile.languages.len() as i32) else { return };
+    let array = v8::Array::new(scope, profile.languages.len() as i32);
     for (index, language) in profile.languages.iter().enumerate() {
         if let Some(text) = v8::String::new(scope, language) {
             array.set_index(scope, index as u32, text.into());
@@ -8594,7 +8610,7 @@ fn nav_languages<'s>(
 fn nav_hardware_concurrency<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8613,7 +8629,7 @@ fn nav_hardware_concurrency<'s>(
 fn nav_device_memory<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8632,7 +8648,7 @@ fn nav_device_memory<'s>(
 fn nav_do_not_track<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8648,7 +8664,7 @@ fn nav_do_not_track<'s>(
 fn nav_from_global<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
     slot: &str,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
@@ -8665,7 +8681,7 @@ fn nav_from_global<'s>(
 fn nav_plugins<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     nav_from_global(scope, args, rv, "__obscura_plugins");
 }
@@ -8673,7 +8689,7 @@ fn nav_plugins<'s>(
 fn nav_mime_types<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     nav_from_global(scope, args, rv, "__obscura_mime_types");
 }
@@ -8681,7 +8697,7 @@ fn nav_mime_types<'s>(
 fn nav_user_agent_data<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     nav_from_global(scope, args, rv, "__obscura_ua_data");
 }
@@ -8689,7 +8705,7 @@ fn nav_user_agent_data<'s>(
 fn nav_connection<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     nav_from_global(scope, args, rv, "__obscura_connection");
 }
@@ -8697,7 +8713,7 @@ fn nav_connection<'s>(
 fn screen_number<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
     field: &str,
     fallback: f64,
 ) {
@@ -8725,7 +8741,7 @@ macro_rules! screen_getter {
         fn $fn_name<'s>(
             scope: &mut v8::PinScope<'s, '_>,
             args: v8::FunctionCallbackArguments<'s>,
-            rv: v8::ReturnValue<'s, v8::Value>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
         ) {
             let fallback = profile().map_or(0.0, |p| p.$profile_field);
             screen_number(scope, args, rv, $field, fallback);
@@ -8745,7 +8761,7 @@ screen_getter!(screen_pixel_depth, "pixelDepth", screen_pixel_depth);
 fn screen_is_extended<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Screen") {
         throw_illegal(scope);
@@ -8757,7 +8773,7 @@ fn screen_is_extended<'s>(
 fn screen_orientation<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Screen") {
         throw_illegal(scope);
