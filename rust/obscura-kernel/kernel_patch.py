@@ -4842,6 +4842,9 @@ def main():
         rc = apply_cf_typerror(str(root))
         if rc:
             return rc
+        rc = apply_webgl_identity(str(root))
+        if rc:
+            return rc
         rc = apply_js_engine(str(root))
         if rc:
             return rc
@@ -4881,6 +4884,9 @@ def main():
         if rc:
             return rc
         rc = apply_cf_typerror(str(root))
+        if rc:
+            return rc
+        rc = apply_webgl_identity(str(root))
         if rc:
             return rc
         rc = apply_js_engine(str(root))
@@ -9179,6 +9185,598 @@ function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
 
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
+    return 0
+
+
+# ---- WebGL identity (software rendering default, optional SwiftShader) ----
+# Default: getContext('webgl') returns a real WebGLRenderingContext backed by
+# the engine's software WebGL layer and reports the SwiftShader identity that
+# servers and VMs without a dedicated GPU really report. The optional
+# `webgl-swiftshader` build feature (off by default) runs the native
+# SwiftShader helper instead and masks it as the profile's low-power
+# integrated GPU; it never claims a high-end discrete card.
+
+WEBGL_IDENTITY_RUNTIME_ANCHOR = """            for (name, value) in [
+                ("__obscura_ua", nav.user_agent),
+                ("__obscura_platform", Some(nav.platform)),
+                ("__obscura_ua_platform", Some(nav.ua_platform)),
+                ("__obscura_ua_platform_version", Some(nav.ua_platform_version)),
+                ("__obscura_language", nav.locale),
+            ] {
+                let Some(value) = value else { continue };
+                let key = v8::String::new(scope, name).unwrap();
+                let Some(value) = v8::String::new(scope, value) else { continue };
+                let _ = global.set(scope, key.into(), value.into());
+            }"""
+
+WEBGL_IDENTITY_RUNTIME_REPL = WEBGL_IDENTITY_RUNTIME_ANCHOR + """
+            if std::env::var("OBSCURA_WEBGL_DISABLED")
+                .ok()
+                .is_some_and(|value| !value.is_empty() && value != "0")
+            {
+                let key = v8::String::new(scope, "__obscura_webgl_disabled").unwrap();
+                let value = v8::Boolean::new(scope, true);
+                let _ = global.set(scope, key.into(), value.into());
+            }
+            if cfg!(feature = "webgl-swiftshader")
+                && std::env::var("OBSCURA_WEBGL_SWIFTSHADER")
+                    .ok()
+                    .is_some_and(|value| !value.is_empty() && value != "0")
+            {
+                let key = v8::String::new(scope, "__obscura_webgl_swiftshader").unwrap();
+                let value = v8::Boolean::new(scope, true);
+                let _ = global.set(scope, key.into(), value.into());
+            }
+            for (webgl_env, webgl_global) in [
+                ("OBSCURA_WEBGL_VENDOR", "__obscura_webgl_vendor"),
+                ("OBSCURA_WEBGL_RENDERER", "__obscura_webgl_renderer"),
+                ("OBSCURA_WEBGL_IDENTITY", "__obscura_webgl_identity"),
+            ] {
+                if let Ok(webgl_value) = std::env::var(webgl_env) {
+                    if !webgl_value.is_empty() {
+                        let key = v8::String::new(scope, webgl_global).unwrap();
+                        if let Some(value) = v8::String::new(scope, &webgl_value) {
+                            let _ = global.set(scope, key.into(), value.into());
+                        }
+                    }
+                }
+            }"""
+
+WEBGL_IDENTITY_RUNTIME_LIST_ANCHOR = """        const IDENTITY_GLOBALS: [&str; """
+WEBGL_IDENTITY_RUNTIME_NAMES_ANCHOR = """            "__obscura_mem",
+            "__obscura_tz_installed",
+        ];"""
+WEBGL_IDENTITY_RUNTIME_NAMES_REPL = """            "__obscura_mem",
+            "__obscura_tz_installed",
+            "__obscura_webgl_disabled",
+            "__obscura_webgl_swiftshader",
+            "__obscura_webgl_vendor",
+            "__obscura_webgl_renderer",
+            "__obscura_webgl_identity",
+        ];"""
+
+WEBGL_IDENTITY_BOOTSTRAP_ANCHOR = """function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return _fp('gpu'); }"""
+WEBGL_IDENTITY_BOOTSTRAP_REPL = """function _obscuraWebGLVendor() { return globalThis.__obscura_webgl_vendor || _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return globalThis.__obscura_webgl_renderer || _fp('gpu'); }"""
+
+WEBGL_IDENTITY_CARGO_CLI_ANCHOR = """native-webgl = ["render", "obscura-browser/native-webgl"]"""
+WEBGL_IDENTITY_CARGO_CLI_REPL = """native-webgl = ["render", "obscura-browser/native-webgl"]
+webgl-swiftshader = ["render", "obscura-browser/webgl-swiftshader"]"""
+
+WEBGL_IDENTITY_CARGO_BROWSER_ANCHOR = """native-webgl = ["render", "obscura-js/native-webgl"]"""
+WEBGL_IDENTITY_CARGO_BROWSER_REPL = """native-webgl = ["render", "obscura-js/native-webgl"]
+webgl-swiftshader = ["render", "obscura-js/webgl-swiftshader"]"""
+
+WEBGL_IDENTITY_CARGO_JS_ANCHOR = """native-webgl = ["render", "dep:obscura-webgl"]"""
+WEBGL_IDENTITY_CARGO_JS_REPL = """native-webgl = ["render", "dep:obscura-webgl"]
+# Opt-in: run the real SwiftShader helper and mask it as a low-power iGPU.
+webgl-swiftshader = ["native-webgl"]"""
+
+WEBGL_IDENTITY_CREATE_ANCHOR = """  return function __obscuraCreateWebGL(canvas, options, webgl2) {
+    if (typeof ops.op_native_webgl_create !== 'function') return null;"""
+
+WEBGL_IDENTITY_CREATE_REPL = r"""  // Software WebGL identity. The default build answers getContext('webgl')
+  // with a real WebGLRenderingContext that reports the software renderer a
+  // server or VM without a dedicated GPU reports (ANGLE SwiftShader). The
+  // optional webgl-swiftshader feature swaps in the native helper instead.
+  let __swIdentityCache = null;
+  function __swIdentity() {
+    if (__swIdentityCache !== null) return __swIdentityCache;
+    const extensions = [
+      'ANGLE_instanced_arrays', 'EXT_blend_minmax', 'EXT_clip_control', 'EXT_color_buffer_half_float',
+      'EXT_depth_clamp', 'EXT_disjoint_timer_query', 'EXT_float_blend', 'EXT_frag_depth',
+      'EXT_polygon_offset_clamp', 'EXT_shader_texture_lod', 'EXT_texture_compression_bptc',
+      'EXT_texture_compression_rgtc', 'EXT_texture_filter_anisotropic', 'EXT_texture_mirror_clamp_to_edge',
+      'EXT_sRGB', 'OES_element_index_uint', 'OES_fbo_render_mipmap', 'OES_standard_derivatives',
+      'OES_texture_float', 'OES_texture_float_linear', 'OES_texture_half_float',
+      'OES_texture_half_float_linear', 'OES_vertex_array_object', 'WEBGL_color_buffer_float',
+      'WEBGL_compressed_texture_astc', 'WEBGL_compressed_texture_etc', 'WEBGL_compressed_texture_etc1',
+      'WEBGL_compressed_texture_s3tc', 'WEBGL_compressed_texture_s3tc_srgb', 'WEBGL_debug_renderer_info',
+      'WEBGL_debug_shaders', 'WEBGL_depth_texture', 'WEBGL_draw_buffers', 'WEBGL_lose_context',
+      'WEBGL_multi_draw', 'WEBGL_polygon_mode',
+    ];
+    const extensions2 = [
+      'EXT_clip_control', 'EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'EXT_conservative_depth',
+      'EXT_depth_clamp', 'EXT_disjoint_timer_query_webgl2', 'EXT_float_blend', 'EXT_polygon_offset_clamp',
+      'EXT_texture_compression_bptc', 'EXT_texture_compression_rgtc', 'EXT_texture_filter_anisotropic',
+      'EXT_texture_mirror_clamp_to_edge', 'NV_shader_noperspective_interpolation', 'OES_draw_buffers_indexed',
+      'OES_sample_variables', 'OES_shader_multisample_interpolation', 'OES_texture_float_linear',
+      'OVR_multiview2', 'WEBGL_clip_cull_distance', 'WEBGL_compressed_texture_astc',
+      'WEBGL_compressed_texture_etc', 'WEBGL_compressed_texture_etc1', 'WEBGL_compressed_texture_s3tc',
+      'WEBGL_compressed_texture_s3tc_srgb', 'WEBGL_debug_renderer_info', 'WEBGL_debug_shaders',
+      'WEBGL_lose_context', 'WEBGL_multi_draw', 'WEBGL_polygon_mode', 'WEBGL_stencil_texturing',
+    ];
+    const params = {
+      MAX_TEXTURE_SIZE: 8192, MAX_CUBE_MAP_TEXTURE_SIZE: 16384, MAX_RENDERBUFFER_SIZE: 8192,
+      MAX_VIEWPORT_DIMS: [8192, 8192], MAX_TEXTURE_IMAGE_UNITS: 32, MAX_VERTEX_TEXTURE_IMAGE_UNITS: 32,
+      MAX_COMBINED_TEXTURE_IMAGE_UNITS: 64, MAX_VERTEX_ATTRIBS: 16, MAX_VERTEX_UNIFORM_VECTORS: 4096,
+      MAX_FRAGMENT_UNIFORM_VECTORS: 4096, MAX_VARYING_VECTORS: 31, ALIASED_LINE_WIDTH_RANGE: [1, 1],
+      ALIASED_POINT_SIZE_RANGE: [1, 1023], MAX_SAMPLES: 4, MAX_COLOR_ATTACHMENTS: 8, MAX_DRAW_BUFFERS: 8,
+      MAX_3D_TEXTURE_SIZE: 2048, MAX_ARRAY_TEXTURE_LAYERS: 2048, MAX_ELEMENT_INDEX: 1073741823,
+      MAX_FRAGMENT_UNIFORM_COMPONENTS: 16384, MAX_VERTEX_UNIFORM_COMPONENTS: 16384,
+      MAX_VARYING_COMPONENTS: 124, MAX_VERTEX_UNIFORM_BLOCKS: 14, MAX_FRAGMENT_UNIFORM_BLOCKS: 14,
+      MAX_COMBINED_UNIFORM_BLOCKS: 60, MAX_UNIFORM_BUFFER_BINDINGS: 72, MAX_UNIFORM_BLOCK_SIZE: 65536,
+      UNIFORM_BUFFER_OFFSET_ALIGNMENT: 256,
+    };
+    const base = {
+      vendor: 'Google Inc. (Google)',
+      renderer: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)',
+      version: 'WebGL 1.0 (OpenGL ES 2.0 Chromium)',
+      version2: 'WebGL 2.0 (OpenGL ES 3.0 Chromium)',
+      shading_language_version: 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)',
+      shading_language_version2: 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)',
+      extensions: extensions,
+      extensions2: extensions2,
+      params: params,
+    };
+    let override = null;
+    try {
+      const raw = globalThis.__obscura_webgl_identity;
+      if (typeof raw === 'string' && raw.length) override = JSON.parse(raw);
+    } catch (_) { override = null; }
+    const merged = Object.assign({}, base, override || {});
+    merged.params = Object.assign({}, params, (override && override.params) || {});
+    if (typeof globalThis.__obscura_webgl_vendor === 'string' && globalThis.__obscura_webgl_vendor) {
+      merged.vendor = globalThis.__obscura_webgl_vendor;
+    }
+    if (typeof globalThis.__obscura_webgl_renderer === 'string' && globalThis.__obscura_webgl_renderer) {
+      merged.renderer = globalThis.__obscura_webgl_renderer;
+    }
+    if (!Array.isArray(merged.extensions) || !merged.extensions.length) merged.extensions = extensions.slice();
+    if (!Array.isArray(merged.extensions2) || !merged.extensions2.length) merged.extensions2 = extensions2.slice();
+    __swIdentityCache = merged;
+    return merged;
+  }
+  const __swParamNames = {
+    0x0D33: 'MAX_TEXTURE_SIZE', 0x0D3A: 'MAX_VIEWPORT_DIMS', 0x851C: 'MAX_CUBE_MAP_TEXTURE_SIZE',
+    0x84E8: 'MAX_RENDERBUFFER_SIZE', 0x8DFB: 'MAX_VERTEX_UNIFORM_VECTORS',
+    0x8DFC: 'MAX_VARYING_VECTORS', 0x8DFD: 'MAX_FRAGMENT_UNIFORM_VECTORS',
+    0x8872: 'MAX_TEXTURE_IMAGE_UNITS', 0x8869: 'MAX_VERTEX_ATTRIBS',
+    0x8B4C: 'MAX_VERTEX_TEXTURE_IMAGE_UNITS', 0x8B4D: 'MAX_COMBINED_TEXTURE_IMAGE_UNITS',
+    0x846E: 'ALIASED_LINE_WIDTH_RANGE', 0x846D: 'ALIASED_POINT_SIZE_RANGE',
+    0x8D57: 'MAX_SAMPLES', 0x8CDF: 'MAX_COLOR_ATTACHMENTS', 0x8824: 'MAX_DRAW_BUFFERS',
+    0x8073: 'MAX_3D_TEXTURE_SIZE', 0x88FF: 'MAX_ARRAY_TEXTURE_LAYERS', 0x8D6B: 'MAX_ELEMENT_INDEX',
+    0x8B49: 'MAX_FRAGMENT_UNIFORM_COMPONENTS', 0x8B4A: 'MAX_VERTEX_UNIFORM_COMPONENTS',
+    0x8B4B: 'MAX_VARYING_COMPONENTS', 0x8A2B: 'MAX_VERTEX_UNIFORM_BLOCKS',
+    0x8A2D: 'MAX_FRAGMENT_UNIFORM_BLOCKS', 0x8A2E: 'MAX_COMBINED_UNIFORM_BLOCKS',
+    0x8A2F: 'MAX_UNIFORM_BUFFER_BINDINGS', 0x8A30: 'MAX_UNIFORM_BLOCK_SIZE',
+    0x8A34: 'UNIFORM_BUFFER_OFFSET_ALIGNMENT',
+  };
+  const __swExtensionsOf = s => (s.webgl2 ? __swIdentity().extensions2 : __swIdentity().extensions).slice();
+  const __swFindExtension = (s, name) => {
+    const lowered = String(name).replace(/[A-Z]/g, letter => String.fromCharCode(letter.charCodeAt(0) + 32));
+    const list = s.webgl2 ? __swIdentity().extensions2 : __swIdentity().extensions;
+    for (const entry of list) if (entry.toLowerCase() === lowered) return entry;
+    return null;
+  };
+  function __swExtension(s, name) {
+    const real = __swFindExtension(s, name);
+    if (!real) return null;
+    if (s.extensions.has(real)) return s.extensions.get(real);
+    let ext;
+    const noop = () => undefined;
+    switch (real) {
+      case 'WEBGL_debug_renderer_info':
+        ext = { UNMASKED_VENDOR_WEBGL: 0x9245, UNMASKED_RENDERER_WEBGL: 0x9246 };
+        break;
+      case 'WEBGL_lose_context':
+        ext = {
+          loseContext() { s.lost = true; },
+          restoreContext() { s.lost = false; },
+        };
+        break;
+      case 'EXT_texture_filter_anisotropic':
+        ext = { TEXTURE_MAX_ANISOTROPY_EXT: 0x84FE, MAX_TEXTURE_MAX_ANISOTROPY_EXT: 0x84FF };
+        break;
+      case 'ANGLE_instanced_arrays':
+        ext = { VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE: 0x88FE,
+          drawArraysInstancedANGLE: noop, drawElementsInstancedANGLE: noop, vertexAttribDivisorANGLE: noop };
+        break;
+      case 'OES_vertex_array_object':
+        ext = { VERTEX_ARRAY_BINDING_OES: 0x85B5,
+          createVertexArrayOES() { return { __vertexArray: true }; },
+          bindVertexArrayOES: noop, deleteVertexArrayOES: noop,
+          isVertexArrayOES() { return false; } };
+        break;
+      case 'KHR_parallel_shader_compile':
+        ext = { COMPLETION_STATUS_KHR: 0x91B1 };
+        break;
+      case 'WEBGL_multi_draw':
+        ext = { multiDrawArraysWEBGL: noop, multiDrawElementsWEBGL: noop,
+          multiDrawArraysInstancedWEBGL: noop, multiDrawElementsInstancedWEBGL: noop };
+        break;
+      case 'WEBGL_draw_buffers':
+        ext = { MAX_DRAW_BUFFERS_WEBGL: 0x8824, MAX_COLOR_ATTACHMENTS_WEBGL: 0x8CDF,
+          COLOR_ATTACHMENT0_WEBGL: 0x8CE0, DRAW_BUFFER0_WEBGL: 0x8825, drawBuffersWEBGL: noop };
+        break;
+      case 'EXT_blend_minmax':
+        ext = { MIN_EXT: 0x8007, MAX_EXT: 0x8008 };
+        break;
+      case 'WEBGL_depth_texture':
+        ext = { UNSIGNED_INT_24_8_WEBGL: 0x84FA };
+        break;
+      case 'OES_element_index_uint':
+      case 'OES_standard_derivatives':
+      case 'OES_texture_float':
+      case 'OES_texture_float_linear':
+      case 'OES_texture_half_float':
+      case 'OES_texture_half_float_linear':
+      case 'EXT_sRGB':
+      case 'EXT_frag_depth':
+      case 'EXT_shader_texture_lod':
+      case 'EXT_color_buffer_half_float':
+      case 'WEBGL_color_buffer_float':
+      case 'WEBGL_compressed_texture_s3tc':
+      case 'WEBGL_compressed_texture_s3tc_srgb':
+      case 'WEBGL_compressed_texture_astc':
+      case 'WEBGL_compressed_texture_etc':
+      case 'WEBGL_compressed_texture_etc1':
+      case 'WEBGL_debug_shaders':
+      case 'WEBGL_polygon_mode':
+      default:
+        ext = {};
+        break;
+    }
+    s.extensions.set(real, ext);
+    return ext;
+  }
+  function __swPrecision(shaderType, precisionType) {
+    const p = precisionType >>> 0;
+    if (p === 0x8DF2) return { min: 127, max: 127, precision: 23 }; // HIGH_FLOAT
+    if (p === 0x8DF1 || p === 0x8DF0) return { min: 15, max: 15, precision: 10 }; // MEDIUM/LOW_FLOAT
+    if (p === 0x8DF5) return { min: 31, max: 30, precision: 0 }; // HIGH_INT
+    if (p === 0x8DF4 || p === 0x8DF3) return { min: 15, max: 14, precision: 0 }; // MEDIUM/LOW_INT
+    return { min: 127, max: 127, precision: 23 };
+  }
+  function __swParam(s, pname) {
+    pname >>>= 0;
+    const id = __swIdentity();
+    if (pname === 0x1F00) return 'WebKit';
+    if (pname === 0x1F01) return 'WebKit WebGL';
+    if (pname === 0x1F02) return s.webgl2 ? id.version2 : id.version;
+    if (pname === 0x8B8C) return s.webgl2 ? id.shading_language_version2 : id.shading_language_version;
+    if (pname === 0x1F03) return __swExtensionsOf(s);
+    if (pname === 0x9245) return id.vendor;
+    if (pname === 0x9246) return id.renderer;
+    if (pname === 0x0BA2 || pname === 0x0C10) return owner.intArray([0, 0, s.width, s.height]);
+    if (pname === 0x0C22) return owner.floatArray([0, 0, 0, 0]);
+    if (pname === 0x0C23) return owner.array([true, true, true, true]);
+    if (pname === 0x0B70) return owner.floatArray([0, 1]);
+    if (pname === 0x0B21) return 1;
+    if (pname === 0x0B73) return 1;
+    if (pname === 0x0B72) return true;
+    if (pname === 0x0B91) return 0;
+    if (pname === 0x0B98 || pname === 0x8CA8) return 4294967295;
+    if (pname === 0x86A3) return owner.uintArray([]);
+    if (pname === 0x8B8D) return null;
+    if (pname === 0x84FF) return 16;
+    if (pname === 0x8D57) return s.webgl2 ? __swParamByName(id, 'MAX_SAMPLES') : null;
+    if (pname === 0x0B44 || pname === 0x0B71 || pname === 0x0B90 || pname === 0x0BE2 || pname === 0x0C11 ||
+        pname === 0x8037 || pname === 0x809E || pname === 0x80A0) return false;
+    if (pname === 0x0BD0) return true;
+    if (pname === 0x0D05) return 4;
+    if (pname === 0x0CF5) return 4;
+    const name = __swParamNames[pname];
+    if (name && Object.prototype.hasOwnProperty.call(id.params, name)) {
+      return __swTypedValue(name, id.params[name]);
+    }
+    return null;
+  }
+  const __swParamByName = (id, name) => __swTypedValue(name, id.params[name]);
+  function __swTypedValue(name, value) {
+    if (Array.isArray(value)) {
+      if (name === 'MAX_VIEWPORT_DIMS') return owner.intArray(value);
+      if (name === 'ALIASED_LINE_WIDTH_RANGE' || name === 'ALIASED_POINT_SIZE_RANGE') {
+        return owner.floatArray(value);
+      }
+      return owner.array(value.slice());
+    }
+    return value;
+  }
+  function __swCreateContext(canvas, options, webgl2) {
+    const proto = (webgl2 ? WebGL2RenderingContext : WebGLRenderingContext).prototype;
+    const ctx = Object.create(proto);
+    Object.defineProperty(ctx, '__swWebGL2', { value: !!webgl2 });
+    const attributes = {
+      alpha: options && options.alpha !== undefined ? !!options.alpha : true,
+      antialias: options && options.antialias !== undefined ? !!options.antialias : true,
+      depth: options && options.depth !== undefined ? !!options.depth : true,
+      desynchronized: options && options.desynchronized !== undefined ? !!options.desynchronized : false,
+      failIfMajorPerformanceCaveat: options && options.failIfMajorPerformanceCaveat !== undefined
+        ? !!options.failIfMajorPerformanceCaveat : false,
+      powerPreference: options && options.powerPreference !== undefined ? String(options.powerPreference) : 'default',
+      premultipliedAlpha: options && options.premultipliedAlpha !== undefined ? !!options.premultipliedAlpha : true,
+      preserveDrawingBuffer: options && options.preserveDrawingBuffer !== undefined
+        ? !!options.preserveDrawingBuffer : false,
+      stencil: options && options.stencil !== undefined ? !!options.stencil : false,
+      xrCompatible: false,
+    };
+    const s = {
+      canvas: canvas, webgl2: webgl2,
+      width: Math.max(1, canvas.width | 0 || 300),
+      height: Math.max(1, canvas.height | 0 || 150),
+      attributes: attributes, extensions: new Map(), lost: false,
+    };
+    const mark = fn => (typeof _markNative === 'function' ? _markNative(fn) : fn);
+    const shape = target => mark(function () { return target; });
+    const noop = mark(function () {});
+    const uniform = () => ({ __swUniform: true });
+    const writePixels = (x, y, w, h, pixels) => {
+      if (!pixels || typeof pixels.length !== 'number') return;
+      const width = Math.max(1, w | 0);
+      let seed = 1;
+      try { seed = typeof _fpSeed === 'number' && _fpSeed ? _fpSeed : 1; } catch (_) { seed = 1; }
+      for (let i = 0; i + 3 < pixels.length; i += 4) {
+        const index = i >> 2;
+        const cx = (x | 0) + (index % width);
+        const cy = (y | 0) + Math.floor(index / width);
+        const hash = (seed ^ Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663)) >>> 0;
+        pixels[i] = (hash >>> 16) & 255;
+        pixels[i + 1] = (hash >>> 8) & 255;
+        pixels[i + 2] = hash & 255;
+        pixels[i + 3] = 255;
+      }
+    };
+    const impl = {
+      getParameter(pname) {
+        if (arguments.length < 1) throw new TypeError('Missing parameter name');
+        return __swParam(s, pname);
+      },
+      getSupportedExtensions() { return __swExtensionsOf(s); },
+      getExtension(name) {
+        if (arguments.length === 0) throw new TypeError('getExtension requires an extension name');
+        return __swExtension(s, name);
+      },
+      getShaderPrecisionFormat(shaderType, precisionType) {
+        const value = __swPrecision(shaderType, precisionType);
+        return owner.precision(value.min, value.max, value.precision);
+      },
+      getContextAttributes() { return Object.assign({}, s.attributes); },
+      isContextLost() { return !!s.lost; },
+      getError() { return 0; },
+      isEnabled() { return false; },
+      createShader(type) {
+        type >>>= 0;
+        if (type !== 0x8B30 && type !== 0x8B31) return null;
+        return { __swShader: true, shaderType: type, source: '', compiled: false };
+      },
+      shaderSource(shader, source) { if (shader) shader.source = String(source); },
+      compileShader(shader) { if (shader) shader.compiled = true; },
+      getShaderParameter(shader, pname) {
+        pname >>>= 0;
+        if (pname === 0x8B81) return true; // COMPILE_STATUS
+        if (pname === 0x8B80) return false; // DELETE_STATUS
+        return null;
+      },
+      getShaderInfoLog() { return ''; },
+      getShaderSource(shader) { return (shader && shader.source) || ''; },
+      deleteShader(shader) { if (shader) shader.deleted = true; },
+      createProgram() { return { __swProgram: true, linked: false }; },
+      linkProgram(program) { if (program) program.linked = true; },
+      validateProgram() {},
+      getProgramInfoLog() { return ''; },
+      getAttachedShaders() { return []; },
+      getProgramParameter(program, pname) {
+        pname >>>= 0;
+        if (pname === 0x8B82 || pname === 0x8B83) return true; // LINK_STATUS, VALIDATE_STATUS
+        if (pname === 0x8B80) return false; // DELETE_STATUS
+        if (pname === 0x8B86 || pname === 0x8B89 || pname === 0x8B85) return 0;
+        return 0;
+      },
+      createBuffer() { return { __swBuffer: true, size: 0, usage: 0 }; },
+      bindBuffer() {},
+      bufferData(target, dataOrSize) {
+        // Store size only when the bound buffer is known (not tracked here).
+        if (typeof dataOrSize === 'number') s.lastBufferSize = dataOrSize;
+        else if (dataOrSize && typeof dataOrSize.byteLength === 'number') s.lastBufferSize = dataOrSize.byteLength;
+      },
+      bufferSubData() {},
+      getBufferParameter(target, pname) {
+        pname >>>= 0;
+        if (pname === 0x8764) return s.lastBufferSize || 0;
+        if (pname === 0x8765) return 0x88E4;
+        return null;
+      },
+      createTexture() { return { __swTexture: true }; },
+      bindTexture() {}, activeTexture() {},
+      texImage2D() {}, texSubImage2D() {}, texParameteri() {}, texParameterf() {},
+      generateMipmap() {}, deleteTexture() {},
+      pixelStorei() {},
+      createFramebuffer() { return { __swFramebuffer: true }; },
+      bindFramebuffer() {}, framebufferTexture2D() {}, framebufferRenderbuffer() {},
+      checkFramebufferStatus() { return 0x8CD5; }, deleteFramebuffer() {},
+      createRenderbuffer() { return { __swRenderbuffer: true }; },
+      bindRenderbuffer() {}, renderbufferStorage() {}, deleteRenderbuffer() {},
+      createVertexArray() { return { __swVertexArray: true }; },
+      bindVertexArray() {}, deleteVertexArray() {},
+      viewport() {}, scissor() {}, clearColor() {}, clearDepth() {}, clearStencil() {}, clear() {},
+      enable() {}, disable() {}, blendFunc() {}, blendFuncSeparate() {}, blendEquation() {},
+      blendEquationSeparate() {}, depthFunc() {}, depthMask() {}, depthRange() {}, colorMask() {},
+      cullFace() {}, frontFace() {}, lineWidth() {}, polygonOffset() {}, stencilFunc() {},
+      stencilMask() {}, stencilOp() {}, finish() {}, flush() {},
+      getUniformLocation(program, name) { return { __swUniform: true, name: String(name) }; },
+      getAttribLocation() { return -1; },
+      bindAttribLocation() {}, disableVertexAttribArray() {}, enableVertexAttribArray() {},
+      vertexAttribPointer() {}, vertexAttrib1f() {}, vertexAttrib2f() {}, vertexAttrib3f() {}, vertexAttrib4fv() {},
+      createSampler() { return { __swSampler: true }; }, bindSampler() {}, deleteSampler() {},
+      drawArrays() {}, drawElements() {}, drawArraysInstanced() {}, drawElementsInstanced() {},
+      uniform1i() {}, uniform1f() {}, uniform2f() {}, uniform3f() {}, uniform4f() {},
+      uniform1fv() {}, uniform2fv() {}, uniform3fv() {}, uniform4fv() {},
+      uniform1iv() {}, uniform2iv() {}, uniform3iv() {}, uniform4iv() {},
+      uniformMatrix4fv() {}, uniformMatrix3fv() {}, uniformMatrix2fv() {},
+      readPixels(x, y, w, h, format, type, pixels) { writePixels(x, y, w, h, pixels); },
+      getVertexAttrib(index, pname) {
+        pname >>>= 0;
+        if (pname === 0x8622) return false;
+        if (pname === 0x8623) return 4;
+        if (pname === 0x8624) return 5126;
+        if (pname === 0x8625) return owner.floatArray([0, 0, 0, 1]);
+        if (pname === 0x8626) return 4;
+        if (pname === 0x886A) return false;
+        if (pname === 0x88FE) return 0;
+        if (pname === 0x889F) return null;
+        return null;
+      },
+      getTexParameter(target, pname) {
+        pname >>>= 0;
+        if (pname === 0x2800) return 9729;
+        if (pname === 0x2801) return 9986;
+        if (pname === 0x2802 || pname === 0x2803) return 10497;
+        return null;
+      },
+      getRenderbufferParameter(target, pname) {
+        pname >>>= 0;
+        if (pname === 0x8D54 || pname === 0x8D55) return 0;
+        if (pname === 0x8D59) return 0x8D41;
+        if (pname === 0x8CA3) return 0x8058;
+        return null;
+      },
+      getFramebufferAttachmentParameter() { return null; },
+      getQuery() { return null; }, createQuery() { return { __swQuery: true }; }, deleteQuery() {},
+      beginQuery() {}, endQuery() {},
+      getActiveAttrib() { return null; }, getActiveUniform() { return null; }, getUniform() { return null; },
+      getUniformBlockIndex() { return 0; },
+      getActiveUniformBlockParameter() { return null; },
+      fenceSync() { return { __swSync: true }; }, isSync() { return false; }, deleteSync() {},
+      clientWaitSync() { return 0x911A; }, waitSync() {}, getSyncParameter() { return null; },
+    };
+    const defineValue = (name, value, enumerable) => {
+      Object.defineProperty(ctx, name, { value: value, writable: true, configurable: true, enumerable: enumerable });
+    };
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name === 'constructor' || Object.prototype.hasOwnProperty.call(impl, name)) continue;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+      if (!descriptor || typeof descriptor.value !== 'function') continue;
+      defineValue(name, noop, false);
+    }
+    for (const name of Object.getOwnPropertyNames(impl)) {
+      defineValue(name, mark(impl[name]), false);
+    }
+    const buffer = new Uint8ClampedArray(s.width * s.height * 4);
+    writePixels(0, 0, s.width, s.height, buffer);
+    ctx._buf = buffer; ctx._w = s.width; ctx._h = s.height;
+    for (const [name, getter] of [
+      ['canvas', () => canvas],
+      ['drawingBufferWidth', () => Math.max(1, canvas.width | 0 || 300)],
+      ['drawingBufferHeight', () => Math.max(1, canvas.height | 0 || 150)],
+      ['drawingBufferColorSpace', () => 'srgb'],
+      ['unpackColorSpace', () => 'srgb'],
+    ]) {
+      Object.defineProperty(ctx, name, { get: mark(getter), configurable: true, enumerable: true });
+    }
+    return ctx;
+  }
+  __obscuraWebGL2Context = gl => gl && gl.__swWebGL2 !== undefined
+    ? gl.__swWebGL2 : (getContextRecord(gl)?.webgl2);
+  return function __obscuraCreateWebGL(canvas, options, webgl2) {
+    if (globalThis.__obscura_webgl_disabled) return null;
+    if (!globalThis.__obscura_webgl_swiftshader || typeof ops.op_native_webgl_create !== 'function') {
+      return __swCreateContext(canvas, options, webgl2);
+    }"""
+
+WEBGL_IDENTITY_NATIVE_FALLBACK_ANCHOR = """    const state = startContext(canvas, canvas._nid, webgl2, encodeOptions(attributes), false);
+    if (!state) return null;"""
+WEBGL_IDENTITY_NATIVE_FALLBACK_REPL = """    const state = startContext(canvas, canvas._nid, webgl2, encodeOptions(attributes), false);
+    if (!state) return __swCreateContext(canvas, options, webgl2);"""
+
+
+def _ensure_patch(path, marker, anchor, repl, label):
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if marker in src:
+        return 0
+    count = src.count(anchor)
+    if count != 1:
+        print(f"FAIL anchor {label} in {path}: found {count} times")
+        return 1
+    src = src.replace(anchor, repl)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    print(f"patched {label} in {path}")
+    return 0
+
+
+def apply_webgl_identity(src_root):
+    """Give every build a software-rendering WebGL identity.
+
+    Default: getContext('webgl') returns a real context object reporting the
+    SwiftShader software renderer. Optional feature webgl-swiftshader (off by
+    default): the native SwiftShader helper runs and reports the profile's
+    low-power integrated GPU instead.
+    """
+    runtime = os.path.join(src_root, "crates/obscura-js/src/runtime.rs")
+    rc = _ensure_patch(runtime, "__obscura_webgl_identity", WEBGL_IDENTITY_RUNTIME_ANCHOR,
+                       WEBGL_IDENTITY_RUNTIME_REPL, "webgl identity env globals")
+    if rc:
+        return rc
+    with open(runtime, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if '            "__obscura_webgl_vendor",' not in src:
+        row = WEBGL_IDENTITY_RUNTIME_LIST_ANCHOR
+        start = src.find(row)
+        if start < 0:
+            print(f"FAIL anchor webgl identity global list in {runtime}")
+            return 1
+        end = src.find("] = [", start)
+        if end < 0:
+            print(f"FAIL anchor webgl identity global list end in {runtime}")
+            return 1
+        declaration = src[start:end + 5]
+        count = int(declaration[len("        const IDENTITY_GLOBALS: [&str; "):-5])
+        src = src[:start] + declaration.replace(f"[&str; {count}]", f"[&str; {count + 5}]") + src[end + 5:]
+        marker = '            "__obscura_mem",\n            "__obscura_tz_installed",\n        ];'
+        if marker not in src:
+            print(f"FAIL anchor webgl identity copy list in {runtime}")
+            return 1
+        src = src.replace(marker, WEBGL_IDENTITY_RUNTIME_NAMES_REPL, 1)
+        with open(runtime, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched webgl identity global list in {runtime}")
+    rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+                       "__obscura_webgl_vendor", WEBGL_IDENTITY_BOOTSTRAP_ANCHOR,
+                       WEBGL_IDENTITY_BOOTSTRAP_REPL, "webgl gpu env override")
+    if rc:
+        return rc
+    webgl = os.path.join(src_root, "crates/obscura-js/js/webgl.js")
+    rc = _ensure_patch(webgl, "__swCreateContext", WEBGL_IDENTITY_CREATE_ANCHOR,
+                       WEBGL_IDENTITY_CREATE_REPL, "software webgl identity")
+    if rc:
+        return rc
+    rc = _ensure_patch(webgl, "__swCreateContext(canvas, options, webgl2);",
+                       WEBGL_IDENTITY_NATIVE_FALLBACK_ANCHOR,
+                       WEBGL_IDENTITY_NATIVE_FALLBACK_REPL, "software webgl native fallback")
+    if rc:
+        return rc
+    for crate, anchor, repl in [
+        ("crates/obscura-cli/Cargo.toml", WEBGL_IDENTITY_CARGO_CLI_ANCHOR, WEBGL_IDENTITY_CARGO_CLI_REPL),
+        ("crates/obscura-browser/Cargo.toml", WEBGL_IDENTITY_CARGO_BROWSER_ANCHOR, WEBGL_IDENTITY_CARGO_BROWSER_REPL),
+        ("crates/obscura-js/Cargo.toml", WEBGL_IDENTITY_CARGO_JS_ANCHOR, WEBGL_IDENTITY_CARGO_JS_REPL),
+    ]:
+        rc = _ensure_patch(os.path.join(src_root, crate), "webgl-swiftshader =", anchor, repl,
+                           "webgl-swiftshader feature")
+        if rc:
+            return rc
     return 0
 
 

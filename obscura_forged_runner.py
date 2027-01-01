@@ -72,6 +72,12 @@ class ObscuraServer:
             env["TZ"] = identity["timezone"]
             env["OBSCURA_TIMEZONE"] = identity["timezone"]
             env["OBSCURA_FINGERPRINT_SEED"] = str(identity["canvas_noise_seed"])
+            webgl = identity.get("webgl") or {}
+            if webgl:
+                env["OBSCURA_WEBGL_IDENTITY"] = json.dumps(webgl, separators=(",", ":"))
+                if webgl.get("mode") == "swiftshader":
+                    env["OBSCURA_WEBGL_SWIFTSHADER"] = "1"
+                    env.setdefault("OBSCURA_WEBGL_ENABLE", "1")
         return env
 
     @classmethod

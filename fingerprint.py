@@ -83,6 +83,7 @@ def native_profile(identity):
             "dpr": screen["dpr"],
         },
         "fingerprintSeed": identity["canvas_noise_seed"],
+        "webgl": identity["webgl"],
     }
 
 
@@ -437,6 +438,8 @@ INIT_SCRIPT = r"""
   var GL_EXT_2 = ['EXT_color_buffer_float', 'EXT_conservative_depth', 'EXT_render_snorm', 'OVR_multiview2',
     'WEBGL_clip_cull_distance', 'WEBGL_provoking_vertex'];
   function glSupported(meta) {
+    var fromProfile = I.webgl && (meta && meta.is2 ? I.webgl.extensions2 : I.webgl.extensions);
+    if (fromProfile && fromProfile.length) return fromProfile.slice();
     var out = GL_EXT_BASE.slice();
     if (meta && meta.is2) {
       for (var i = 0; i < GL_EXT_2.length; i++) if (out.indexOf(GL_EXT_2[i]) === -1) out.push(GL_EXT_2[i]);
@@ -491,7 +494,37 @@ INIT_SCRIPT = r"""
     }
     return {};
   }
+  var GL_PARAM_NAMES = {
+    0x0D33: 'MAX_TEXTURE_SIZE', 0x0D3A: 'MAX_VIEWPORT_DIMS', 0x851C: 'MAX_CUBE_MAP_TEXTURE_SIZE',
+    0x84E8: 'MAX_RENDERBUFFER_SIZE', 0x8DFB: 'MAX_VERTEX_UNIFORM_VECTORS',
+    0x8DFC: 'MAX_VARYING_VECTORS', 0x8DFD: 'MAX_FRAGMENT_UNIFORM_VECTORS',
+    0x8872: 'MAX_TEXTURE_IMAGE_UNITS', 0x8869: 'MAX_VERTEX_ATTRIBS',
+    0x8B4C: 'MAX_VERTEX_TEXTURE_IMAGE_UNITS', 0x8B4D: 'MAX_COMBINED_TEXTURE_IMAGE_UNITS',
+    0x846E: 'ALIASED_LINE_WIDTH_RANGE', 0x846D: 'ALIASED_POINT_SIZE_RANGE',
+    0x8D57: 'MAX_SAMPLES', 0x8CDF: 'MAX_COLOR_ATTACHMENTS', 0x8824: 'MAX_DRAW_BUFFERS',
+    0x8073: 'MAX_3D_TEXTURE_SIZE', 0x88FF: 'MAX_ARRAY_TEXTURE_LAYERS', 0x8D6B: 'MAX_ELEMENT_INDEX',
+    0x8B49: 'MAX_FRAGMENT_UNIFORM_COMPONENTS', 0x8B4A: 'MAX_VERTEX_UNIFORM_COMPONENTS',
+    0x8B4B: 'MAX_VARYING_COMPONENTS', 0x8A2B: 'MAX_VERTEX_UNIFORM_BLOCKS',
+    0x8A2D: 'MAX_FRAGMENT_UNIFORM_BLOCKS', 0x8A2E: 'MAX_COMBINED_UNIFORM_BLOCKS',
+    0x8A2F: 'MAX_UNIFORM_BUFFER_BINDINGS', 0x8A30: 'MAX_UNIFORM_BLOCK_SIZE',
+    0x8A34: 'UNIFORM_BUFFER_OFFSET_ALIGNMENT'
+  };
+  function glProfileParam(pname) {
+    var params = I.webgl && I.webgl.params;
+    if (!params) return undefined;
+    var name = GL_PARAM_NAMES[pname >>> 0];
+    if (!name || !Object.prototype.hasOwnProperty.call(params, name)) return undefined;
+    var value = params[name];
+    if (Object.prototype.toString.call(value) === '[object Array]') {
+      if (name === 'MAX_VIEWPORT_DIMS') return new Int32Array(value);
+      if (name === 'ALIASED_LINE_WIDTH_RANGE' || name === 'ALIASED_POINT_SIZE_RANGE') return new Float32Array(value);
+      return value.slice();
+    }
+    return value;
+  }
   function glParameter(meta, pname) {
+    var fromProfile = glProfileParam(pname);
+    if (fromProfile !== undefined) return fromProfile;
     switch (pname >>> 0) {
       case 0x1F00: return 'WebKit';
       case 0x1F01: return 'WebKit WebGL';

@@ -192,6 +192,65 @@ class ProfileValidationTests(unittest.TestCase):
         self.assert_rejected(profile, "missing keys")
 
 
+class WebGLIdentityTests(unittest.TestCase):
+    def test_default_profile_claims_software_rendering(self):
+        for seed in range(30):
+            profile = device_profile.generate_profile(seed=seed)
+            webgl = profile["webgl"]
+            self.assertEqual(webgl["mode"], "software")
+            self.assertEqual(webgl["vendor"], "Google Inc. (Google)")
+            self.assertIn("SwiftShader", webgl["renderer"])
+            self.assertEqual(webgl["version"], "WebGL 1.0 (OpenGL ES 2.0 Chromium)")
+            self.assertEqual(webgl["version2"], "WebGL 2.0 (OpenGL ES 3.0 Chromium)")
+            self.assertEqual(webgl["extensions"], device_profile.WEBGL_EXTENSIONS)
+            self.assertEqual(webgl["extensions2"], device_profile.WEBGL2_EXTENSIONS)
+            self.assertEqual(webgl["params"]["MAX_TEXTURE_SIZE"], 8192)
+            self.assertEqual(webgl["params"]["MAX_VIEWPORT_DIMS"], [8192, 8192])
+            identity = device_profile.profile_to_identity(profile)
+            self.assertEqual(identity["webgl"]["renderer"], webgl["renderer"])
+            device_profile.validate_identity(identity, profile=profile)
+
+    def test_swiftshader_mode_masks_software_as_low_power_igpu(self):
+        for os_name in ("windows", "macos", "linux"):
+            for seed in range(10):
+                profile = device_profile.generate_profile(seed=seed, os_name=os_name, webgl="swiftshader")
+                webgl = profile["webgl"]
+                self.assertEqual(webgl["mode"], "swiftshader")
+                self.assertEqual(webgl["vendor"], profile["webgl_vendor"])
+                self.assertEqual(webgl["renderer"], profile["webgl_renderer"])
+                gpu = (profile["webgl_vendor"], profile["webgl_renderer"])
+                low_power = [row[:2] for row in device_profile.SWIFTSHADER_GPUS[os_name]]
+                self.assertIn(gpu, low_power)
+                self.assertNotIn("RTX", webgl["renderer"])
+
+    def test_wrong_gpu_or_mode_is_rejected(self):
+        profile = device_profile.generate_profile(seed=5, os_name="windows")
+        tampered = copy.deepcopy(profile)
+        tampered["webgl"]["renderer"] = "ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+        with self.assertRaises(ValueError):
+            device_profile.validate_profile(tampered)
+
+        tampered = copy.deepcopy(profile)
+        tampered["webgl"]["mode"] = "swiftshader"
+        with self.assertRaises(ValueError):
+            device_profile.validate_profile(tampered)
+
+        tampered = copy.deepcopy(profile)
+        tampered["webgl"]["params"]["MAX_TEXTURE_SIZE"] = 16384
+        with self.assertRaises(ValueError):
+            device_profile.validate_profile(tampered)
+
+        profile = device_profile.generate_profile(seed=5, os_name="windows", webgl="swiftshader")
+        tampered = copy.deepcopy(profile)
+        tampered["webgl_vendor"] = "Google Inc. (NVIDIA)"
+        tampered["webgl_renderer"] = "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+        tampered["webgl"]["vendor"] = tampered["webgl_vendor"]
+        tampered["webgl"]["renderer"] = tampered["webgl_renderer"]
+        with self.assertRaises(ValueError) as caught:
+            device_profile.validate_profile(tampered)
+        self.assertIn("low-power integrated GPU", str(caught.exception))
+
+
 class ProfileIdentityTests(unittest.TestCase):
     def test_identity_derived_from_profile_validates(self):
         for seed in range(50):
@@ -199,7 +258,7 @@ class ProfileIdentityTests(unittest.TestCase):
             identity = device_profile.profile_to_identity(profile)
             device_profile.validate_identity(identity, profile=profile)
             self.assertEqual(identity["user_agent"], profile["ua"])
-            self.assertEqual(identity["webgl"]["renderer"], profile["webgl_renderer"])
+            self.assertEqual(identity["webgl"], profile["webgl"])
             self.assertEqual(identity["fonts"], profile["fonts"])
             self.assertEqual(identity["canvas_noise_seed"], profile["canvas_noise_seed"])
             self.assertEqual(identity["audio_noise_seed"], profile["audio_noise_seed"])

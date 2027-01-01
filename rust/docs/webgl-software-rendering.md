@@ -1,5 +1,70 @@
 # Obscura WebGL：SwiftShader 软件渲染与伪装层补齐
 
+## §1.5 WebGL 身份（单二进制单引擎 · 最终版）
+
+**默认身份：软件渲染 / 无独立 GPU。** 服务器、虚拟机本来就是这样一大类设备。
+
+- 默认构建（`render,stealth,native-webgl`，未加 `webgl-swiftshader`）里 `getContext('webgl')` / `getContext('webgl2')` 一定返回真对象（`[object WebGLRenderingContext]` / `[object WebGL2RenderingContext]`），不起 helper 子进程；`WEBGL_debug_renderer_info` 正常暴露：
+  - `UNMASKED_VENDOR_WEBGL` = `Google Inc. (Google)`
+  - `UNMASKED_RENDERER_WEBGL` = `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`
+  - `VENDOR` / `RENDERER` 仍是 Chrome 的 `WebKit` / `WebKit WebGL`；`VERSION` / `SHADING_LANGUAGE_VERSION` 是 Chrome 的 `WebGL 1.0 (OpenGL ES 2.0 Chromium)` 与 `WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)`。
+- 参数表与软件渲染档一致（Chrome 156 + SwiftShader 实测，Linux）：
+
+  | 参数 | 值 |
+  | --- | --- |
+  | `MAX_TEXTURE_SIZE` | 8192 |
+  | `MAX_CUBE_MAP_TEXTURE_SIZE` | 16384 |
+  | `MAX_RENDERBUFFER_SIZE` | 8192 |
+  | `MAX_VIEWPORT_DIMS` | `[8192, 8192]` |
+  | `MAX_TEXTURE_IMAGE_UNITS` / `MAX_VERTEX_TEXTURE_IMAGE_UNITS` | 32 / 32 |
+  | `MAX_COMBINED_TEXTURE_IMAGE_UNITS` | 64 |
+  | `MAX_VERTEX_ATTRIBS` | 16 |
+  | `MAX_VERTEX_UNIFORM_VECTORS` / `MAX_FRAGMENT_UNIFORM_VECTORS` | 4096 / 4096 |
+  | `MAX_VARYING_VECTORS` | 31 |
+  | `ALIASED_POINT_SIZE_RANGE` / `ALIASED_LINE_WIDTH_RANGE` | `[1, 1023]` / `[1, 1]` |
+  | WebGL2：`MAX_SAMPLES` / `MAX_COLOR_ATTACHMENTS` / `MAX_3D_TEXTURE_SIZE` | 4 / 8 / 2048 |
+
+  扩展列表也是实测的 Chrome 156 列表（WebGL1 36 个、WebGL2 30 个，顺序一致），
+  存在 `device_profile.py` 的 `WEBGL_EXTENSIONS` / `WEBGL2_EXTENSIONS` 与 `WEBGL_SOFTWARE_PARAMS`。
+
+复现（Chromium 156）：
+
+```sh
+chromium --headless=new --no-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader \
+  --virtual-time-budget=3000 --dump-dom file:///path/to/swprobe.html
+```
+
+**可选 feature `webgl-swiftshader`（默认关）**：`cargo build --features ...,webgl-swiftshader`
+才会真跑 SwiftShader helper（`OBSCURA_WEBGL_ENABLE=1` + `OBSCURA_WEBGL_SWIFTSHADER=1`），
+此时 `UNMASKED_*` 写 profile 里给的低端集显身份（`SWIFTSHADER_GPUS`，如 `Google Inc. (Intel)` /
+`ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)`），
+**不会**声称高端独显；
+profile 的 `webgl.mode=swiftshader` 会被 `validate_profile` 拒绝除低端集显以外的 GPU。
+
+**profile 的 `webgl` 字段**（`device_profile.py`）：
+
+```json
+"webgl": {
+  "mode": "software",
+  "vendor": "Google Inc. (Google)",
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+  "version2": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+  "shading_language_version": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)",
+  "shading_language_version2": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)",
+  "extensions": ["..."],
+  "extensions2": ["..."],
+  "params": {"MAX_TEXTURE_SIZE": 8192, "...": "..."}
+}
+```
+
+`profile_to_identity()` 的 `webgl` 直接用这份字段；`obscura_forged_runner` 通过
+`OBSCURA_WEBGL_IDENTITY` 把整块 JSON 传给引擎，引擎的 `webgl.js` 读不到时退回内置的同款
+SwiftShader 默认值。
+
+探针与实测数字：`python3 rust/obscura-kernel/webgl_identity_probe.py <obscura 二进制>`，
+默认跑一遍（after）和一遍 `OBSCURA_WEBGL_DISABLED=1`（before）。
+
 评估并落地 Obscura 的 WebGL 两条路线：真实软件渲染（ANGLE + SwiftShader）和伪装层的更完整假上下文。
 
 ## 现状（改之前）
