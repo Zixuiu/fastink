@@ -23,6 +23,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "layout-diff" / "fixtures"
@@ -292,6 +293,7 @@ async def launch_obscura(args):
         "--storage-dir",
         str(Path(tmp.name) / "storage"),
         "--quiet",
+        "--allow-file-access",
     ]
     if args.obscura_stealth:
         cmd.append("--stealth")
@@ -326,10 +328,16 @@ async def collect_page(browser, url, viewport, wait_ms, timeout_ms):
         except Exception as exc:  # navigation errors surface per page
             return {"error": str(exc)}
         await page.wait_for_timeout(wait_ms)
-        await page.add_style_tag(
-            content="*,*::before,*::after{animation:none!important;transition:none!important;"
-            "caret-color:transparent!important}"
-        )
+        try:
+            await page.add_style_tag(
+                content="*,*::before,*::after{animation:none!important;transition:none!important;"
+                "caret-color:transparent!important}",
+                timeout=3000,
+            )
+        except Exception:
+            # Some engines tear down the execution context on injection; the
+            # fixtures below are already animation-free, so carry on.
+            pass
         try:
             data = await page.evaluate(COLLECT_JS, STYLE_PROPS)
         except Exception as exc:
@@ -479,8 +487,13 @@ async def run(args):
             for url in urls:
                 name = label_for(url)
                 print(f"[layout-diff] {name}", flush=True)
+                _t0 = time.monotonic()
                 snap_a = await collect_page(browser_a, url, viewport, args.wait_ms, args.timeout_ms)
+                _t1 = time.monotonic()
                 snap_b = await collect_page(browser_b, url, viewport, args.wait_ms, args.timeout_ms)
+                _t2 = time.monotonic()
+                if args.timing:
+                    print(f"[timing] {name} A={_t1 - _t0:.1f}s B={_t2 - _t1:.1f}s", flush=True)
                 if "error" in snap_a or "error" in snap_b:
                     pages_out.append(
                         {
@@ -561,6 +574,7 @@ def main():
     parser.add_argument("--wait-ms", type=int, default=300, help="settle wait after load")
     parser.add_argument("--timeout-ms", type=int, default=30000)
     parser.add_argument("--out", default="layout-diff-out", help="output directory")
+    parser.add_argument("--timing", action="store_true", help="print per-backend page timings")
     args = parser.parse_args()
     if not args.obscura_cdp and not args.obscura_bin:
         parser.error("one of --obscura-cdp or --obscura-bin is required")
