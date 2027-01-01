@@ -4866,6 +4866,9 @@ def main():
         rc = apply_engine_side_e2(str(root))
         if rc:
             return rc
+        rc = apply_engine_side_e3(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4902,6 +4905,9 @@ def main():
         if rc:
             return rc
         rc = apply_engine_side_e2(str(root))
+        if rc:
+            return rc
+        rc = apply_engine_side_e3(str(root))
         if rc:
             return rc
     else:
@@ -8424,6 +8430,146 @@ ENGINE_E_PATCHES_2 = [
 
 def apply_engine_side_e2(src_root):
     for relative, name, anchor, repl in ENGINE_E_PATCHES_2:
+        path = os.path.join(src_root, relative)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if repl in src:
+            print(f"already patched: {name}")
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl, 1)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched {name} in {path}")
+    return 0
+
+
+
+# ---- CAPY-282 E (part 3): WebRTC srflx via a STUN binding request -----------
+
+WEBRTC_STUN_OP = '''/// STUN binding request for an RTCPeerConnection's iceServer: returns the
+/// XOR-MAPPED-ADDRESS as "ip:port", or an empty string when the server does
+/// not answer. Blocking (<= 700 ms) because the JS candidate list is built
+/// synchronously while gathering.
+#[op2]
+#[string]
+fn op_webrtc_stun(#[string] host: &str, port: u32) -> String {
+    use std::net::{ToSocketAddrs, UdpSocket};
+    use std::time::Duration;
+    let Ok(mut addrs) = (host, port as u16).to_socket_addrs() else { return String::new(); };
+    let Some(addr) = addrs.next() else { return String::new(); };
+    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else { return String::new(); };
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(700)));
+    let mut request = [0u8; 20];
+    request[0] = 0x00;
+    request[1] = 0x01;
+    request[4] = 0x21;
+    request[5] = 0x12;
+    request[6] = 0xA4;
+    request[7] = 0x42;
+    for (i, slot) in request[8..20].iter_mut().enumerate() {
+        *slot = (i as u8).wrapping_mul(37).wrapping_add(11) ^ (std::process::id() as u8);
+    }
+    if socket.send_to(&request, addr).is_err() {
+        return String::new();
+    }
+    let mut buf = [0u8; 256];
+    let Ok(n) = socket.recv(&mut buf) else { return String::new(); };
+    if n < 20 || buf[0] != 0x01 || buf[1] != 0x01 {
+        return String::new();
+    }
+    let mut offset = 20usize;
+    while offset + 4 <= n {
+        let kind = u16::from_be_bytes([buf[offset], buf[offset + 1]]);
+        let len = u16::from_be_bytes([buf[offset + 2], buf[offset + 3]]) as usize;
+        let value_start = offset + 4;
+        if value_start + len > n {
+            break;
+        }
+        if (kind == 0x0020 || kind == 0x0001) && len >= 8 && buf[value_start + 1] == 0x01 {
+            let mut port_bytes = [buf[value_start + 2], buf[value_start + 3]];
+            let mut ip = [buf[value_start + 4], buf[value_start + 5], buf[value_start + 6], buf[value_start + 7]];
+            if kind == 0x0020 {
+                port_bytes[0] ^= 0x21;
+                port_bytes[1] ^= 0x12;
+                ip[0] ^= 0x21;
+                ip[1] ^= 0x12;
+                ip[2] ^= 0xA4;
+                ip[3] ^= 0x42;
+            }
+            let port = u16::from_be_bytes(port_bytes);
+            return format!("{}.{}.{}.{}:{}", ip[0], ip[1], ip[2], ip[3], port);
+        }
+        offset = value_start + len + ((4 - (len % 4)) % 4);
+    }
+    String::new()
+}
+
+'''
+
+WEBRTC_STUN_JS = '''        var bodies = info.candidates.slice();
+        // A STUN iceServer gives Firefox a server-reflexive candidate with the
+        // host's public address next to the mDNS host candidates.
+        if (Array.isArray(this._config && this._config.iceServers)
+            && typeof __obscuraCore.ops.op_webrtc_stun === 'function') {
+          outer: for (var _si = 0; _si < this._config.iceServers.length; _si++) {
+            var _urls = this._config.iceServers[_si] && this._config.iceServers[_si].urls;
+            if (typeof _urls === 'string') _urls = [_urls];
+            for (var _ui = 0; _urls && _ui < _urls.length; _ui++) {
+              var _m = /^stuns?:\\/*([^:\\/]+):(\\d+)/i.exec(String(_urls[_ui]));
+              if (!_m) continue;
+              var _mapped = '';
+              try { _mapped = __obscuraCore.ops.op_webrtc_stun(_m[1], parseInt(_m[2], 10)); } catch (e) {}
+              var _sep = _mapped.lastIndexOf(':');
+              if (_mapped && _sep > 0) {
+                bodies.push('2 1 UDP 1677721599 ' + _mapped.slice(0, _sep) + ' ' + _mapped.slice(_sep + 1) +
+                  ' typ srflx raddr ' + info.uuid + '.local rport ' + _mapped.slice(_sep + 1));
+              }
+              break outer;
+            }
+          }
+        }
+'''
+
+ENGINE_E_PATCHES_3 = [
+    (
+        "crates/obscura-js/src/ops.rs",
+        "webrtc stun op",
+        '''#[cfg(feature = "render")]
+#[op2]
+#[string]
+fn op_svg_shape_bounds(state: &OpState, nid: u32, frame_id: u32) -> String {''',
+        WEBRTC_STUN_OP + '''#[cfg(feature = "render")]
+#[op2]
+#[string]
+fn op_svg_shape_bounds(state: &OpState, nid: u32, frame_id: u32) -> String {''',
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "webrtc stun op decl",
+        '''    const BASE: &[OpDecl] = &[
+        op_dom(),
+''',
+        '''    const BASE: &[OpDecl] = &[
+        op_dom(),
+        op_webrtc_stun(),
+''',
+    ),
+    (
+        "crates/obscura-js/js/bootstrap.js",
+        "webrtc srflx candidate",
+        '''        var bodies = info.candidates.slice();
+''',
+        WEBRTC_STUN_JS,
+    ),
+]
+
+
+def apply_engine_side_e3(src_root):
+    for relative, name, anchor, repl in ENGINE_E_PATCHES_3:
         path = os.path.join(src_root, relative)
         with open(path, "r", encoding="utf-8") as fh:
             src = fh.read()
