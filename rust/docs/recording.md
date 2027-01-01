@@ -4,7 +4,7 @@
 
 在 `rust/` 中运行 `cargo run --locked --release -- record`。该命令逐个对比 Rust 和原 Python 渲染路径。普通样本比较状态码、快照和引用。拒绝访问、挑战页和限流样本校验 422。差异报告包含字段名称和输出摘要，出现差异时退出码为 1。
 
-更新内置静态样本时，在仓库根目录用 `python3 mvp.py --capture` 重新生成 Chromium 基线。Camoufox 基线使用 `python3 mvp.py --engine camoufox --camoufox-executable /path/to/camoufox --capture`。同时更新 `rust/fixtures.json`，重新构建后验证两种引擎。
+更新内置静态样本时，在仓库根目录用 `python3 mvp.py --capture` 重新生成基线，同时更新 `rust/fixtures.json`，重新构建后用 `fastink-engine` 复验。
 
 ## 授权页面
 
@@ -20,8 +20,8 @@
 ```
 
 ```sh
-./target/release/camoufox-replay --targets /path/to/targets.json record --target release-notes
-./target/release/camoufox-replay --targets /path/to/targets.json
+./target/release/fastink-engine --targets /path/to/targets.json record --target release-notes
+./target/release/fastink-engine --targets /path/to/targets.json
 ```
 
 服务接收 `GET /render/release-notes`。调用者通过配置名选择页面，URL 和转换函数由服务配置指定。HTTP 和浏览器均停在重定向响应，浏览器的资源访问限于同源。页面应可通过标准 GET 获取。

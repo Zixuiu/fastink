@@ -1,5 +1,7 @@
 # 指纹 / 性能指标基线（可复跑）
 
+> **口径说明**：本文是历史记录，写于单二进制单引擎合入之前。文中的「Camoufox」/「Obscura」是当时并排跑的对照臂（用来量差距和抄算法与分布数据），不是现在的交付物。现在的 fastink 只有一个可执行文件 `fastink-engine`、一个引擎；`policy=economy|stealth` 是同一引擎的两档 profile 难度（`economy` 普通消费者设备 / `stealth` 企业无 GPU、软件渲染的高匿名设备），不是两个后端。
+
 用公开的浏览器指纹检测项目给 FastInk 的两个引擎（Obscura、Camoufox）打一把尺子，
 后面「轻量化」「伪装」两个板块改完都用这里同一套脚本复测。
 

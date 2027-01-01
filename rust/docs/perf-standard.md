@@ -4,7 +4,7 @@
 
 旧版「串行 / 并发 4 / 并发 8」的同一 URL p50/p95 表已删除：同一 URL 的并发请求会在 缓存的 single-flight 上排队，量到的是排队时长，不是并发能力。**single-flight 是去重，不是并发**——同一个缓存 key 的并发请求只渲染一次，其余等待后拿同一份结果；真正的并发要跨 URL 测。
 
-**不测自动换层，因为没有换层**：`policy=economy` 固定 Obscura，`policy=stealth` 固定 Camoufox，一个请求只走一个后端，失败带 `challenge_detected` 如实返回。
+**不测自动换层，因为没有换层**：只有一个引擎（单二进制 `fastink-engine`），`policy` 只是 profile 难度档（`economy` 普通消费者设备 / `stealth` 企业无 GPU 软件渲染设备），一个请求只走这一个引擎，失败带 `challenge_detected` 如实返回。
 
 **绝不许把排队 p50 写成并发 p50**：并发档位必须用互不相同的 URL，并注明并发数 N。
 
@@ -25,7 +25,7 @@
 | 并发档位 | N = 4、N = 8，各 16 个请求，每次请求用不同 URL |
 | 检测站组 | 5 站 × 10 个 profile，产物存 `benchmark/` |
 | 反爬站组 | 5 站（4 个反爬 + 1 个对照），每站 20 次，给 95% Wilson 区间 |
-| 内存 | `smem -P obscura-forged`、`smem -P camoufox`，报每实例 PSS |
+| 内存 | `smem -P fastink-engine`，报每实例 PSS（10 页 95 分位，验收线 60–110 MB） |
 
 ## 复现命令
 

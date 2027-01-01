@@ -1,0 +1,47 @@
+# 参与贡献 FastInk
+
+FastInk 是一个 **单二进制、单引擎** 的反检测渲染服务。下面几条是硬约束，不满足的 PR 不合并，也不讨论折中方案。
+
+## 硬性拒收条款
+
+1. **Camoufox 只贡献算法和分布数据，不贡献二进制。**
+   Camoufox / Camoucat 的伪装思路、prefs 与补丁算法、OS / GPU / 分辨率 / locale / 字体分布表，可以学、可以对齐、可以把数据搬过来；但仓库里不放 Camoufox / Camoucat 的可执行文件，也不在运行时把它拉起来。
+2. **任何 PR 里出现 `Command::new("camoufox")` 一律直接拒。**
+   等价的写法同样拒：`Command::new("camoucat")`、拉起被改过的 Firefox 二进制、`exec` 一个外部浏览器来"兜底"。这不是风格问题，是项目定位问题。
+3. **单二进制单引擎。** 交付物只有一个可执行文件 `fastink-engine`，只有一个引擎。不许加"引擎没搞定就换别的浏览器顶上"的路径。
+4. **`policy` 不是引擎开关。** `economy` / `stealth` 是同一引擎的两档 profile 难度（见 README），不是两套后端；不要在文档或代码里把它写成"换引擎"。
+
+## 验收线（改动的硬门槛，详见 README「验收线」）
+
+- 单二进制：`ldd` 里不依赖 `libmozjs`、`libxul` 或任何 Camoufox 的 `.so`；`ps` 里看不到 `camoufox` / `firefox` 进程。
+- 内存：10 页打底，PSS 95 分位落在 **60–110 MB**。
+  - 不追 30 MB：那只能靠没有真实 JS / DOM / 布局的"假浏览器"换来，检测站一眼看穿，不是我们要的东西。
+  - 也不退 200 MB 以上：那是 Firefox 量级，就不是这个项目了。
+- 检测站：CreepJS lie < 5 且 layout 0 红；FingerprintJS 10 个 seed 全不同、同 seed 10 次一致。
+- 反爬站：普通站 ≥ 95%，Cloudflare Turnstile demo ≥ 60%，Kasada / DataDome 允许 0% **并且如实写「不过」**。
+- 速度：静态页 p50 < 150 ms，JS 页 p50 < 400 ms（warm）。
+
+## 能力定位：能到哪、哪还过不去
+
+- **BrowserOxide 已经证明这条路能走通**：从零写的 Rust 引擎（不背 Gecko、不背任何现成浏览器二进制）能过 **118/126** 项检测。所以"不拉真实浏览器就过不了检测"不成立。
+- **Kasada 是这条路的共同开放缺口**：BrowserOxide 也过不去，我们也过不去。文档和 benchmark 里必须如实写「不过」、写 0%，不许写成"接近通过"、不许把那一行从表里删掉、不许换算成别的口径美化。
+- 补缺口的方式是补引擎本身（TLS/JA4/Client Hints 对齐、布局、V8 行为、WebGL 软件渲染等），而不是拿真实浏览器兜底。
+
+## 版本表要一起动
+
+Chrome 大版本要跟 **UA / TLS / Client Hints** 三张表同步：
+
+- UA 字符串（含版本号与平台段）
+- `Sec-CH-UA`、`Sec-CH-UA-Mobile`、`Sec-CH-UA-Platform`、`Sec-CH-UA-Platform-Version`、`Sec-CH-UA-Full-Version-List` 全套
+- TLS：ClientHello 里的 cipher 列表与 extension 顺序（JA3 / JA4）、ALPN
+- HTTP/2：SETTINGS 与帧优先级的顺序
+- 引擎内部的分布表（device profile 的各平台/大版本配比）与文档里写的版本号
+
+只动其中一张就是一眼假：UA 说 141、TLS 说 131，检测站直接记一条 lie。升版本的 PR 必须同时改完上面几项，并在描述里贴旧表 → 新表的 diff。
+
+## 开发约定
+
+- 数据必须有复现命令和实测记录；没有跑过的数字不写、不猜、不"参考量级"。
+- 文档里不许写"换层""兜底换个引擎顶上"这类说法，也不许写历史分层代号（l3 / l4 / L1.5）；现在只有 `policy` 一档 profile 难度。
+- 编译只在临时机上跑：4 核小机一律 `-j4`，一台机同一时间只跑一个编译；永久机不编译。
+- 改完立刻推到分支，临时机 12 小时会清空。

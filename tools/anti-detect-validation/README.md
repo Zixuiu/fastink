@@ -1,11 +1,13 @@
 # 反检测效果独立验证（通过率对照）
 
+> **口径说明**：本文是历史记录，写于单二进制单引擎合入之前。文中的「Camoufox」/「Obscura」是当时并排跑的对照臂（用来量差距和抄算法与分布数据），不是现在的交付物。现在的 fastink 只有一个可执行文件 `fastink-engine`、一个引擎；`policy=economy|stealth` 是同一引擎的两档 profile 难度（`economy` 普通消费者设备 / `stealth` 企业无 GPU、软件渲染的高匿名设备），不是两个后端。
+
 同一批公开检测页 / Turnstile 页面，分别用三条路径各跑 N 轮，比较「能不能过」与「过了什么分」。
 
 | 路径 | 实现 | 说明 |
 | --- | --- | --- |
 | Obscura 路径 | `browser_runtime.launch("fast", executable=…)`，身份来自 `fingerprint.py` | FastInk Obscura：`policy=economy` 的后端，Obscura `--stealth` 内核伪装 + 每 context 的 `fingerprint` 身份（与 `camoufox-replay --policy economy --obscura-stealth --spoof camoufox` 的 Obscura worker 同一条路径） |
-| Camoufox 路径 | `browser_runtime.launch("stealth", executable=…)` | FastInk Camoufox：`policy=stealth` 的后端，Camoufox（camoucat 二进制）+ `AsyncNewBrowser(headless=True, geoip=False, exclude_addons=[UBO])`，身份由 `device_profile.py` 注入 |
+| Camoufox 路径 | `browser_runtime.launch("stealth", executable=…)` | 历史口径：当时 `policy=stealth` 挂在 Camoufox（camoucat 二进制）上；现在 `policy=stealth` 是同一引擎的 profile 难度档。当时配置为+ `AsyncNewBrowser(headless=True, geoip=False, exclude_addons=[UBO])`，身份由 `device_profile.py` 注入 |
 | Camoufox 单独 | `camoufox.async_api.AsyncNewBrowser(driver, headless=True, geoip=True)` + `browser.new_context()` | Camoufox 单独跑（默认配置） |
 
 脚本：
