@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::l1_http::Validators;
@@ -17,16 +18,33 @@ pub struct Key {
     pub accept: String,
     pub accept_language: String,
     pub egress_ip: String,
+    pub policy: String,
 }
 
 impl Key {
-    pub fn new(url: impl Into<String>, accept: Option<&str>, accept_language: Option<&str>) -> Self {
+    pub fn new(
+        url: impl Into<String>,
+        accept: Option<&str>,
+        accept_language: Option<&str>,
+        policy: impl Into<String>,
+    ) -> Self {
         Self {
             url: url.into(),
             accept: accept.unwrap_or("*/*").to_owned(),
             accept_language: accept_language.unwrap_or("").to_owned(),
             egress_ip: egress_ip(),
+            policy: policy.into(),
         }
+    }
+
+    /// The cache key digest: hash(url + key request headers + policy + egress IP).
+    /// A `stealth` result can never be served to an `economy` request.
+    pub fn digest(&self) -> String {
+        let material = format!(
+            "{}\n{}\n{}\n{}\n{}",
+            self.url, self.accept, self.accept_language, self.egress_ip, self.policy
+        );
+        format!("{:x}", Sha256::digest(material.as_bytes()))
     }
 }
 
@@ -297,6 +315,7 @@ mod tests {
             accept: "*/*".into(),
             accept_language: String::new(),
             egress_ip: "127.0.0.1".into(),
+            policy: "economy".into(),
         }
     }
 
@@ -396,5 +415,19 @@ mod tests {
         let report = cache.report().await;
         assert_eq!(report["entries"], 0);
         assert_eq!(report["approx_bytes"], 0);
+    }
+
+    #[test]
+    fn cache_key_digest_includes_policy_and_headers() {
+        let economy = Key::new("http://example.test/page", Some("text/html"), Some("en-US"), "economy");
+        let stealth = Key::new("http://example.test/page", Some("text/html"), Some("en-US"), "stealth");
+        assert_ne!(economy.digest(), stealth.digest());
+        let other_accept = Key::new("http://example.test/page", Some("application/json"), Some("en-US"), "economy");
+        assert_ne!(economy.digest(), other_accept.digest());
+        assert_eq!(
+            economy.digest(),
+            Key::new("http://example.test/page", Some("text/html"), Some("en-US"), "economy").digest()
+        );
+        assert_eq!(economy.digest().len(), 64);
     }
 }

@@ -29,7 +29,7 @@ pub fn memory_limit_bytes() -> Option<u64> {
 }
 
 #[cfg(unix)]
-pub use cgroup::{configure_memory_cap, validate_cgroup_v2, Group};
+pub use cgroup::{configure_memory_cap, Group};
 #[cfg(windows)]
 pub use job::Group;
 

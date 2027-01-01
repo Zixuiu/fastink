@@ -132,6 +132,8 @@ pub struct Config {
     pub chromium_executable: Option<PathBuf>,
     pub identity: Option<crate::session::Identity>,
     pub proxy: Option<String>,
+    /// Backend mode string the worker must run in: "fast" or "stealth".
+    pub worker_mode: String,
 }
 
 pub struct Browser {
@@ -350,6 +352,7 @@ impl Browser {
         if let Some(spoof) = &config.spoof {
             command.arg("--spoof").arg(spoof);
         }
+        command.arg("--mode").arg(&config.worker_mode);
         if config.reference && !rust_worker {
             command.arg("--reference");
         }
@@ -385,8 +388,9 @@ impl Browser {
         let (input, pending) = mpsc::channel(config.contexts);
         let stats = Arc::clone(&self.stats);
         let worker_pid = Arc::clone(&self.worker_pid);
+        let worker_mode = config.worker_mode.clone();
         let task = tokio::spawn(async move {
-            run_worker(child, pending, stats, group).await;
+            run_worker(child, pending, stats, group, worker_mode).await;
             *worker_pid.lock().unwrap() = None;
         });
         Ok(Worker { input, task })
@@ -442,6 +446,7 @@ async fn run_worker(
     mut pending: mpsc::Receiver<Job>,
     stats: Arc<StdMutex<BrowserStats>>,
     group: Option<Group>,
+    worker_mode: String,
 ) {
     let mut input = child.stdin.take().expect("piped browser worker stdin");
     let mut output =
@@ -457,7 +462,13 @@ async fn run_worker(
                     continue;
                 }
                 next_id += 1;
-                let line = json!({"id": next_id, "target": job.target}).to_string() + "\n";
+                let line = json!({
+                    "id": next_id,
+                    "mode": worker_mode,
+                    "target": job.target,
+                })
+                .to_string()
+                    + "\n";
                 if input.write_all(line.as_bytes()).await.is_err() {
                     break;
                 }

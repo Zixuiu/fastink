@@ -40,6 +40,9 @@ pub fn challenges_session(status: StatusCode) -> bool {
     )
 }
 
+/// The caller-facing signal that the chosen policy keeps getting challenged.
+pub const BLOCKED_CHALLENGE: &str = "BLOCKED_CHALLENGE";
+
 /// A render reply that should burn the session and be reported as an error.
 pub fn burns_session(status: StatusCode, body: &Value) -> bool {
     if status == StatusCode::OK {
@@ -48,7 +51,18 @@ pub fn burns_session(status: StatusCode, body: &Value) -> bool {
             .and_then(Value::as_bool)
             .unwrap_or(false);
     }
+    if status == StatusCode::CONFLICT
+        && body.get("error").and_then(Value::as_str) == Some(BLOCKED_CHALLENGE)
+    {
+        return true;
+    }
     challenges_session(status)
+}
+
+/// True when the worker already answered with the blocked-challenge signal.
+pub fn is_blocked_challenge(status: StatusCode, body: &Value) -> bool {
+    status == StatusCode::CONFLICT
+        && body.get("error").and_then(Value::as_str) == Some(BLOCKED_CHALLENGE)
 }
 
 #[cfg(test)]
@@ -69,6 +83,14 @@ mod tests {
         assert!(burns_session(StatusCode::FORBIDDEN, &json!({})));
         assert!(burns_session(StatusCode::UNPROCESSABLE_ENTITY, &json!({})));
         assert!(burns_session(StatusCode::TOO_MANY_REQUESTS, &json!({})));
+        assert!(burns_session(
+            StatusCode::CONFLICT,
+            &json!({"error": "BLOCKED_CHALLENGE"})
+        ));
+        assert!(is_blocked_challenge(
+            StatusCode::CONFLICT,
+            &json!({"error": "BLOCKED_CHALLENGE"})
+        ));
         assert!(burns_session(StatusCode::OK, &json!({"challenge": true})));
         assert!(!burns_session(StatusCode::OK, &json!({"snapshot": "ok"})));
         assert!(!burns_session(

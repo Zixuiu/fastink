@@ -3,15 +3,15 @@ mod unix {
     use std::collections::HashSet;
     use std::fs;
 
-    pub fn process_tree_rss(l4_worker: Option<u32>) -> (u64, u64) {
+    pub fn process_tree_rss(backend_worker: Option<u32>) -> (u64, u64) {
         let mut pending = vec![(std::process::id(), false)];
         let mut seen = HashSet::new();
         let mut kib = [0_u64; 2];
-        while let Some((pid, parent_in_l4)) = pending.pop() {
+        while let Some((pid, parent_in_backend)) = pending.pop() {
             if !seen.insert(pid) {
                 continue;
             }
-            let in_l4 = parent_in_l4 || l4_worker == Some(pid);
+            let in_backend = parent_in_backend || backend_worker == Some(pid);
             if let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) {
                 if let Some(value) = status.lines().find_map(|line| line.strip_prefix("VmRSS:")) {
                     if let Some(amount) = value
@@ -19,7 +19,7 @@ mod unix {
                         .next()
                         .and_then(|n| n.parse::<u64>().ok())
                     {
-                        kib[usize::from(in_l4)] += amount;
+                        kib[usize::from(in_backend)] += amount;
                     }
                 }
             }
@@ -32,7 +32,7 @@ mod unix {
                             children
                                 .split_whitespace()
                                 .filter_map(|id| id.parse::<u32>().ok())
-                                .map(|child| (child, in_l4)),
+                                .map(|child| (child, in_backend)),
                         );
                     }
                 }
@@ -58,19 +58,19 @@ mod windows {
         OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
     };
 
-    pub fn process_tree_rss(l4_worker: Option<u32>) -> (u64, u64) {
+    pub fn process_tree_rss(backend_worker: Option<u32>) -> (u64, u64) {
         let children = process_children();
         let mut pending = vec![(std::process::id(), false)];
         let mut seen = HashSet::new();
         let mut bytes = [0_u64; 2];
-        while let Some((pid, parent_in_l4)) = pending.pop() {
+        while let Some((pid, parent_in_backend)) = pending.pop() {
             if !seen.insert(pid) {
                 continue;
             }
-            let in_l4 = parent_in_l4 || l4_worker == Some(pid);
-            bytes[usize::from(in_l4)] += working_set(pid);
+            let in_backend = parent_in_backend || backend_worker == Some(pid);
+            bytes[usize::from(in_backend)] += working_set(pid);
             if let Some(kids) = children.get(&pid) {
-                pending.extend(kids.iter().map(|&child| (child, in_l4)));
+                pending.extend(kids.iter().map(|&child| (child, in_backend)));
             }
         }
         (bytes[0], bytes[1])

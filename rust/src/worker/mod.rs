@@ -43,11 +43,14 @@ pub struct WorkerConfig {
     pub chromium_executable: Option<PathBuf>,
     pub obscura_stealth: bool,
     pub spoof: Option<String>,
+    pub mode: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Request {
     id: u64,
+    #[serde(default)]
+    mode: Option<String>,
     target: TargetSpec,
 }
 
@@ -85,6 +88,7 @@ pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>>
         chromium_executable: config.chromium_executable,
         obscura_stealth: config.obscura_stealth,
         spoof: config.spoof,
+        mode: config.mode,
     })?;
     let (sender, mut receiver) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
@@ -128,6 +132,22 @@ pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>>
         let runtime = Arc::clone(&runtime);
         let sender = sender.clone();
         tasks.spawn(async move {
+            let expected = runtime.settings.mode.clone();
+            if let (Some(expected), Some(requested)) = (&expected, &request.mode) {
+                if expected != requested {
+                    let reply = json!({
+                        "id": request.id,
+                        "status": 400,
+                        "body": {
+                            "error": format!(
+                                "Worker runs mode {expected}, request asked for {requested}"
+                            )
+                        }
+                    });
+                    let _ = sender.send(reply.to_string());
+                    return;
+                }
+            }
             let reply = handle(runtime, request).await;
             let _ = sender.send(reply.to_string());
         });

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use crate::browser::Reply;
-use crate::dispatch::{after_fetch, burns_session, HttpStep};
+use crate::dispatch::{after_fetch, burns_session, is_blocked_challenge, HttpStep, BLOCKED_CHALLENGE};
 use crate::extract::{valid_output, StaticExtractor};
 use crate::fixtures::Fixtures;
 use crate::l0_cache::{Cache, Entry, Flight, Key as CacheKey};
@@ -19,7 +19,7 @@ use crate::l1_http::{
     digest, fetch, fetch_with, main_digest, Client, FetchError, RequestOptions, Validators,
 };
 use crate::l2_cfsolve::{Outcome, Solver};
-use crate::session::{Backend, Mode, Session, SessionManager};
+use crate::session::{Backend, Policy, Session, SessionManager};
 use crate::stats::{Event, Stats};
 use crate::targets::{Target, Targets};
 
@@ -72,14 +72,14 @@ pub struct Settings {
     pub thin_bytes: usize,
 }
 
-fn cache_key(url: &str, headers: Option<&HeaderMap>) -> CacheKey {
+fn cache_key(url: &str, headers: Option<&HeaderMap>, policy: Policy) -> CacheKey {
     let accept = headers
         .and_then(|map| map.get(header::ACCEPT))
         .and_then(|value| value.to_str().ok());
     let accept_language = headers
         .and_then(|map| map.get(header::ACCEPT_LANGUAGE))
         .and_then(|value| value.to_str().ok());
-    CacheKey::new(url, accept, accept_language)
+    CacheKey::new(url, accept, accept_language, policy.as_str())
 }
 
 fn bypass_cache(headers: Option<&HeaderMap>) -> bool {
@@ -141,8 +141,8 @@ impl Service {
         }
     }
 
-    pub fn mode(&self) -> Mode {
-        self.sessions.mode()
+    pub fn policy(&self) -> Policy {
+        self.sessions.policy()
     }
 
     pub fn backend(&self) -> Backend {
@@ -208,33 +208,46 @@ impl Service {
         })
     }
 
-    fn stamp(&self, body: &mut Value, session: &Session) {
+    /// Attach the four contract fields, keeping values the renderer already
+    /// reported (for example a worker-side BLOCKED_CHALLENGE reply).
+    fn stamp(&self, body: &mut Value, session: &Session, challenge_detected: bool) {
         if let Some(fields) = body.as_object_mut() {
-            fields.insert(
-                "backend_used".to_owned(),
-                json!(session.backend.as_str()),
-            );
-            fields.insert("session_id".to_owned(), json!(session.id));
-            fields.insert(
-                "identity_fingerprint_hash".to_owned(),
-                json!(session.fingerprint_hash),
-            );
+            fields
+                .entry("backend_used".to_owned())
+                .or_insert_with(|| json!(session.backend.as_str()));
+            fields
+                .entry("session_id".to_owned())
+                .or_insert_with(|| json!(session.id));
+            fields
+                .entry("identity_hash".to_owned())
+                .or_insert_with(|| json!(session.identity_hash));
+            fields
+                .entry("challenge_detected".to_owned())
+                .or_insert_with(|| json!(challenge_detected));
         }
     }
 
-    fn log_render(&self, kind: &str, resource: &str, session: &Session, status: StatusCode) {
+    fn log_render(
+        &self,
+        kind: &str,
+        resource: &str,
+        session: &Session,
+        status: StatusCode,
+        challenge_detected: bool,
+    ) {
         println!(
-            "render kind={kind} resource={resource} mode={} backend_used={} session_id={} identity_fingerprint_hash={} status={}",
-            self.mode().as_str(),
+            "render kind={kind} resource={resource} policy={} backend_used={} session_id={} identity_hash={} challenge_detected={} status={}",
+            self.policy().as_str(),
             session.backend.as_str(),
             session.id,
-            session.fingerprint_hash,
+            session.identity_hash,
+            challenge_detected,
             status.as_u16(),
         );
     }
 
     async fn render_target(&self, target: &Target, headers: Option<&HeaderMap>) -> Reply {
-        let key = cache_key(target.url.as_str(), headers);
+        let key = cache_key(target.url.as_str(), headers, self.policy());
         let refresh = bypass_cache(headers);
         if !refresh {
             if let Some(output) = self.cache.fresh(&key).await {
@@ -451,16 +464,28 @@ impl Service {
             self.stats.count(Event::L2);
         }
         let mut result = session.engine.render_target(target, token).await;
-        if burns_session(result.0, &result.1) {
-            self.sessions.burn(&session).await;
+        let challenge_detected = burns_session(result.0, &result.1);
+        let worker_blocked = is_blocked_challenge(result.0, &result.1);
+        if challenge_detected {
+            let streak = self.sessions.burn(&session).await;
+            if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                result = blocked_challenge();
+            }
         } else if result.0 == StatusCode::OK {
+            self.sessions.note_success();
             self.stats.count(Event::BrowserHit);
             if let Some(fields) = result.1.as_object_mut() {
                 fields.remove("main_sha256");
             }
         }
-        self.stamp(&mut result.1, &session);
-        self.log_render("target", target.url.as_str(), &session, result.0);
+        self.stamp(&mut result.1, &session, challenge_detected);
+        self.log_render(
+            "target",
+            target.url.as_str(),
+            &session,
+            result.0,
+            challenge_detected,
+        );
         result
     }
 
@@ -470,7 +495,7 @@ impl Service {
 
     async fn resolve(&self, fixture: &str, headers: Option<&HeaderMap>) -> Reply {
         let url = format!("{}/{}", self.origin, fixture);
-        let key = cache_key(&url, headers);
+        let key = cache_key(&url, headers, self.policy());
         let refresh = bypass_cache(headers);
         if !refresh {
             if let Some(output) = self.cache.fresh(&key).await {
@@ -526,13 +551,25 @@ impl Service {
         self.stats.count_backend(session.backend);
         session.count_render();
         let mut result = session.engine.render(fixture).await;
-        if burns_session(result.0, &result.1) {
-            self.sessions.burn(&session).await;
+        let challenge_detected = burns_session(result.0, &result.1);
+        let worker_blocked = is_blocked_challenge(result.0, &result.1);
+        if challenge_detected {
+            let streak = self.sessions.burn(&session).await;
+            if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                result = blocked_challenge();
+            }
         } else if result.0 == StatusCode::OK {
+            self.sessions.note_success();
             self.stats.count(Event::BrowserHit);
         }
-        self.stamp(&mut result.1, &session);
-        self.log_render("fixture", fixture, &session, result.0);
+        self.stamp(&mut result.1, &session, challenge_detected);
+        self.log_render(
+            "fixture",
+            fixture,
+            &session,
+            result.0,
+            challenge_detected,
+        );
         if result.0 == StatusCode::OK {
             self.cache
                 .insert(key, Entry::new(result.1.clone(), Validators::default()))
@@ -587,6 +624,17 @@ enum HttpResult {
     Error(Reply),
 }
 
+/// Consecutive burned renders before the service stops retrying and tells the
+/// caller to pick another policy itself. The service never switches backends.
+const BLOCKED_CHALLENGE_STREAK: u64 = 3;
+
+fn blocked_challenge() -> Reply {
+    (
+        StatusCode::CONFLICT,
+        json!({"error": BLOCKED_CHALLENGE}),
+    )
+}
+
 fn fetch_error(error: FetchError) -> Reply {
     let name = match error {
         FetchError::Transport => "URLError",
@@ -602,15 +650,15 @@ fn query_param(query: &str, name: &str) -> Option<String> {
     })
 }
 
-fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> Response {
-    if let Some(requested) = query_param(query, "mode") {
-        if requested != service.mode().as_str() {
+async fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> Response {
+    if let Some(requested) = query_param(query, "policy") {
+        if requested != service.policy().as_str() {
             return (
                 StatusCode::BAD_REQUEST,
                 [(header::CACHE_CONTROL, "no-store")],
                 Json(json!({
-                    "error": "mode is fixed for this process and session",
-                    "mode": service.mode().as_str(),
+                    "error": "policy is fixed for this process and session",
+                    "policy": service.policy().as_str(),
                 })),
             )
                 .into_response();
@@ -710,7 +758,7 @@ pub async fn serve(
             )
                 .into_response()
         }
-        "/render" => render_request(&service, uri.query().unwrap_or_default(), &headers),
+        "/render" => render_request(&service, uri.query().unwrap_or_default(), &headers).await,
         _ => (
             StatusCode::NOT_FOUND,
             [(header::CACHE_CONTROL, "no-store")],
@@ -761,10 +809,9 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::browser::{BoxFuture, BrowserStats};
+    use crate::browser::{BoxFuture, BrowserStats, Engine};
     use crate::l1_http::CONTENT_TYPE;
     use crate::l2_cfsolve::Clearance;
-    use crate::session::Backend;
 
     const APPROVED_HTML: &str = "<html><main><h1>Approved</h1></main></html>";
 
@@ -892,13 +939,13 @@ mod tests {
     fn shared_service(
         origin: &str,
         engine: &Arc<MockEngine>,
-        mode: Mode,
+        policy: Policy,
         ttl: Duration,
         l2: Option<&Arc<MockSolver>>,
     ) -> Service {
         let engine = Arc::clone(engine);
         let sessions = SessionManager::new(
-            mode,
+            policy,
             ttl,
             Vec::new(),
             Box::new(move |_seed| {
@@ -1009,7 +1056,7 @@ mod tests {
     #[tokio::test]
     async fn warmup_prepares_the_session_backend() {
         let engine = MockEngine::new(None, None);
-        let service = shared_service("http://127.0.0.1:1", &engine, Mode::Fast, Duration::from_secs(2400), None);
+        let service = shared_service("http://127.0.0.1:1", &engine, Policy::Economy, Duration::from_secs(2400), None);
         service.warmup().await;
         assert_eq!(*engine.warmups.lock().unwrap(), 1);
     }
@@ -1018,7 +1065,7 @@ mod tests {
     async fn denied_http_returns_422_without_renderer() {
         let origin = spawn(Router::new().route("/denied", get(denied_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Mode::Fast, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/denied")), None),
@@ -1034,7 +1081,7 @@ mod tests {
     async fn challenge_without_solver_is_denied() {
         let origin = spawn(Router::new().route("/challenge", get(challenge_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Mode::Fast, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/challenge")), None),
@@ -1049,7 +1096,7 @@ mod tests {
     async fn approved_http_response_short_circuits_renderer() {
         let origin = spawn(Router::new().route("/approved", get(approved_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Mode::Fast, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
         let mut target = target(&format!("{origin}/approved"));
         target.approved = Some(approved_sample());
         let reply = service
@@ -1065,7 +1112,7 @@ mod tests {
     async fn dynamic_fixture_result_is_cached() {
         let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Mode::Fast, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
         let first = service.render_with("dynamic", None).await;
         let second = service.render_with("dynamic", None).await;
         assert_eq!(first.0, StatusCode::OK);
@@ -1083,7 +1130,7 @@ mod tests {
         let engine = MockEngine::new(None, None);
         engine.reply(StatusCode::OK, json!({"snapshot": "one", "refs": {}}));
         engine.reply(StatusCode::OK, json!({"snapshot": "two", "refs": {}}));
-        let service = shared_service(&origin, &engine, Mode::Fast, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
         let first = service.render_with("dynamic", None).await;
         assert_eq!(first.1["snapshot"], "one");
         let mut headers = HeaderMap::new();
@@ -1100,7 +1147,7 @@ mod tests {
     async fn target_ttl_zero_disables_caching() {
         let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Mode::Fast, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
         let mut target = target(&format!("{origin}/dynamic"));
         target.ttl_seconds = Some(0);
         assert_eq!(
@@ -1125,7 +1172,7 @@ mod tests {
     async fn invalidate_endpoint_drops_cached_entries() {
         let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = Arc::new(shared_service(&origin, &engine, Mode::Fast, Duration::from_secs(2400), None));
+        let service = Arc::new(shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None));
         let api = spawn(Router::new().fallback(serve).with_state(Arc::clone(&service))).await;
         assert_eq!(service.render_with("dynamic", None).await.0, StatusCode::OK);
         assert_eq!(engine.calls().len(), 1);
@@ -1155,7 +1202,7 @@ mod tests {
         let origin = spawn(Router::new().route("/page", get(html_page))).await;
         let engine = MockEngine::new(None, None);
         engine.reply(StatusCode::BAD_GATEWAY, json!({"error": "RuntimeError"}));
-        let service = shared_service(&origin, &engine, Mode::Fast, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/page")), None),
@@ -1171,10 +1218,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stealth_mode_reports_camoufox_backend() {
+    async fn stealth_policy_reports_camoufox_backend() {
         let origin = spawn(Router::new().route("/page", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Mode::Stealth, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/page")), None),
@@ -1184,7 +1231,7 @@ mod tests {
         assert_eq!(reply.0, StatusCode::OK);
         assert_eq!(reply.1["backend_used"], "camoufox");
         assert!(reply.1["session_id"].as_str().is_some());
-        assert_eq!(reply.1["identity_fingerprint_hash"].as_str().unwrap().len(), 64);
+        assert_eq!(reply.1["identity_hash"].as_str().unwrap().len(), 64);
         assert!(reply.1.get("main_sha256").is_none());
     }
 
@@ -1192,10 +1239,9 @@ mod tests {
     async fn ten_requests_share_session_and_identity() {
         let origin = spawn(Router::new().route("/page", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Mode::Stealth, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
         let mut ids = Vec::new();
         let mut hashes = Vec::new();
-        let mut uas = Vec::new();
         for _ in 0..10 {
             let mut headers = HeaderMap::new();
             headers.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
@@ -1207,11 +1253,10 @@ mod tests {
                 .await;
             assert_eq!(reply.0, StatusCode::OK);
             ids.push(reply.1["session_id"].as_str().unwrap().to_owned());
-            hashes.push(reply.1["identity_fingerprint_hash"].as_str().unwrap().to_owned());
+            hashes.push(reply.1["identity_hash"].as_str().unwrap().to_owned());
         }
         assert!(ids.windows(2).all(|pair| pair[0] == pair[1]));
         assert!(hashes.windows(2).all(|pair| pair[0] == pair[1]));
-        let _ = uas;
         assert_eq!(engine.calls().len(), 10);
     }
 
@@ -1225,17 +1270,19 @@ mod tests {
             json!({"error": "The page denied access"}),
         );
         engine.reply(StatusCode::OK, json!({"snapshot": "rebuilt", "refs": {}}));
-        let service = shared_service(&origin, &engine, Mode::Stealth, Duration::from_secs(2400), None);
+        let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
+        let mut bypass = HeaderMap::new();
+        bypass.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
         let first = service
             .tracked(
-                service.render_target(&target(&format!("{origin}/page")), None),
+                service.render_target(&target(&format!("{origin}/page")), Some(&bypass)),
                 5,
             )
             .await;
         let first_session = first.1["session_id"].as_str().unwrap().to_owned();
         let second = service
             .tracked(
-                service.render_target(&target(&format!("{origin}/page")), None),
+                service.render_target(&target(&format!("{origin}/page")), Some(&bypass)),
                 5,
             )
             .await;
@@ -1245,7 +1292,7 @@ mod tests {
         assert_eq!(second_session, first_session);
         let third = service
             .tracked(
-                service.render_target(&target(&format!("{origin}/page")), None),
+                service.render_target(&target(&format!("{origin}/page")), Some(&bypass)),
                 5,
             )
             .await;
@@ -1253,21 +1300,21 @@ mod tests {
         assert_ne!(third.1["session_id"].as_str().unwrap(), first_session);
         assert_eq!(third.1["backend_used"], "camoufox");
         assert_ne!(
-            third.1["identity_fingerprint_hash"].as_str().unwrap(),
-            first.1["identity_fingerprint_hash"].as_str().unwrap()
+            third.1["identity_hash"].as_str().unwrap(),
+            first.1["identity_hash"].as_str().unwrap()
         );
     }
 
     #[tokio::test]
     async fn solver_token_is_passed_to_the_single_backend() {
-        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let origin = spawn(Router::new().route("/page", get(challenge_page))).await;
         let engine = MockEngine::new(None, None);
         let solver = MockSolver::new();
         solver.queue(Outcome::Token("turnstile-token".into()));
         let service = shared_service(
             &origin,
             &engine,
-            Mode::Fast,
+            Policy::Economy,
             Duration::from_secs(2400),
             Some(&solver),
         );
@@ -1278,7 +1325,9 @@ mod tests {
             )
             .await;
         assert_eq!(reply.0, StatusCode::OK);
-        assert_eq!(engine.calls().len(), 1);
+        let calls = engine.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1.as_deref(), Some("turnstile-token"));
         let stats = report(&service, Some(&solver)).await;
         assert_eq!(stats["l2_cfsolve"], 1);
         assert_eq!(stats["l2"]["attempts"], 1);
@@ -1296,7 +1345,7 @@ mod tests {
         let service = shared_service(
             &origin,
             &engine,
-            Mode::Fast,
+            Policy::Economy,
             Duration::from_secs(2400),
             Some(&solver),
         );
@@ -1324,7 +1373,7 @@ mod tests {
         let service = shared_service(
             &origin,
             &engine,
-            Mode::Fast,
+            Policy::Economy,
             Duration::from_secs(2400),
             Some(&solver),
         );
@@ -1349,7 +1398,7 @@ mod tests {
         let service = Arc::new(shared_service(
             &origin,
             &engine,
-            Mode::Fast,
+            Policy::Economy,
             Duration::from_secs(2400),
             None,
         ));
@@ -1357,7 +1406,7 @@ mod tests {
         let client = reqwest::Client::new();
         let url = reqwest::Url::parse_with_params(
             &format!("{api}/render"),
-            &[("url", format!("{origin}/page")), ("mode", "fast".into())],
+            &[("url", format!("{origin}/page")), ("policy", "economy".into())],
         )
         .unwrap();
         let response = client.get(url).send().await.unwrap();
@@ -1368,7 +1417,7 @@ mod tests {
 
         let url = reqwest::Url::parse_with_params(
             &format!("{api}/render"),
-            &[("url", format!("{origin}/page")), ("mode", "stealth".into())],
+            &[("url", format!("{origin}/page")), ("policy", "stealth".into())],
         )
         .unwrap();
         let response = client.get(url).send().await.unwrap();
@@ -1382,28 +1431,116 @@ mod tests {
         let service = shared_service(
             &origin,
             &engine,
-            Mode::Stealth,
+            Policy::Stealth,
             Duration::from_millis(40),
             None,
         );
+        let mut bypass = HeaderMap::new();
+        bypass.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
         let first = service
             .tracked(
-                service.render_target(&target(&format!("{origin}/page")), None),
+                service.render_target(&target(&format!("{origin}/page")), Some(&bypass)),
                 5,
             )
             .await;
         tokio::time::sleep(Duration::from_millis(60)).await;
         let second = service
             .tracked(
-                service.render_target(&target(&format!("{origin}/page")), None),
+                service.render_target(&target(&format!("{origin}/page")), Some(&bypass)),
                 5,
             )
             .await;
         assert_ne!(first.1["session_id"], second.1["session_id"]);
         assert_ne!(
-            first.1["identity_fingerprint_hash"],
-            second.1["identity_fingerprint_hash"]
+            first.1["identity_hash"],
+            second.1["identity_hash"]
         );
         assert_eq!(first.1["backend_used"], second.1["backend_used"]);
+    }
+
+    #[tokio::test]
+    async fn three_consecutive_challenges_return_blocked_challenge() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let engine = MockEngine::new(None, None);
+        for _ in 0..3 {
+            engine.reply(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"error": "The page denied access"}),
+            );
+        }
+        engine.reply(StatusCode::OK, json!({"snapshot": "clean", "refs": {}}));
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Stealth,
+            Duration::from_secs(2400),
+            None,
+        );
+        for _ in 0..2 {
+            let reply = service
+                .tracked(
+                    service.render_target(&target(&format!("{origin}/page")), None),
+                    5,
+                )
+                .await;
+            assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(reply.1["challenge_detected"], true);
+            assert_eq!(reply.1["backend_used"], "camoufox");
+        }
+        let blocked = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/page")), None),
+                5,
+            )
+            .await;
+        assert_eq!(blocked.0, StatusCode::CONFLICT);
+        assert_eq!(blocked.1["error"], "BLOCKED_CHALLENGE");
+        assert_eq!(blocked.1["challenge_detected"], true);
+        assert_eq!(blocked.1["backend_used"], "camoufox");
+        assert_eq!(service.sessions.consecutive_burns(), 3);
+        let clean = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/page")), None),
+                5,
+            )
+            .await;
+        assert_eq!(clean.0, StatusCode::OK);
+        assert_eq!(clean.1["challenge_detected"], false);
+        assert_eq!(service.sessions.consecutive_burns(), 0);
+    }
+
+    #[tokio::test]
+    async fn worker_blocked_challenge_is_passed_through() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let engine = MockEngine::new(None, None);
+        engine.reply(
+            StatusCode::CONFLICT,
+            json!({
+                "error": "BLOCKED_CHALLENGE",
+                "backend_used": "camoufox",
+                "session_id": "worker-session",
+                "identity_hash": "worker-hash",
+                "challenge_detected": true,
+            }),
+        );
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Stealth,
+            Duration::from_secs(2400),
+            None,
+        );
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/page")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::CONFLICT);
+        assert_eq!(reply.1["error"], "BLOCKED_CHALLENGE");
+        assert_eq!(reply.1["session_id"], "worker-session");
+        assert_eq!(reply.1["identity_hash"], "worker-hash");
+        assert_eq!(reply.1["challenge_detected"], true);
+        assert_eq!(reply.1["backend_used"], "camoufox");
     }
 }

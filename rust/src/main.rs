@@ -28,7 +28,7 @@ use tokio::signal::unix::{signal, SignalKind};
 
 use browser::{Browser, Config, Engine, WorkerKind};
 use service::Service;
-use session::{Backend, Mode, SessionManager};
+use session::{Backend, Policy, SessionManager};
 
 const CHROMIUM_BASELINE: &str = include_str!("../../baseline.chromium.json");
 const CAMOUFOX_BASELINE: &str = include_str!("../../baseline.camoufox.json");
@@ -73,6 +73,9 @@ struct WorkerArgs {
     chromium_executable: Option<PathBuf>,
     #[arg(long, default_value_t = 0)]
     worker_idle_seconds: u64,
+    /// Backend mode this worker runs in: fast or stealth.
+    #[arg(long)]
+    mode: Option<String>,
 }
 
 #[derive(Parser)]
@@ -80,10 +83,10 @@ struct WorkerArgs {
 struct Args {
     #[arg(long, default_value_t = 8792)]
     port: u16,
-    /// Process-wide backend: fast = Obscura, stealth = Camoufox. Fixed for the
-    /// whole process; requests cannot change it.
-    #[arg(long, value_enum, default_value = "fast", global = true)]
-    mode: Mode,
+    /// Process-wide policy: economy = Obscura-Forged, stealth = Camoufox. Fixed
+    /// for the whole process; requests cannot change it.
+    #[arg(long, value_enum, default_value = "economy", global = true)]
+    policy: Policy,
     #[arg(long, global = true)]
     obscura_executable: Option<PathBuf>,
     #[arg(long, global = true)]
@@ -102,8 +105,8 @@ struct Args {
     /// Inject the session identity into the page (spoof script).
     #[arg(long, value_enum, default_value = "none", global = true)]
     spoof: Spoof,
-    /// L0 result cache TTL in seconds; 0 disables the L0 cache.
-    #[arg(long, default_value_t = 30)]
+    /// L0 result cache TTL in seconds (default 5 minutes); 0 disables the L0 cache.
+    #[arg(long, default_value_t = 300)]
     cache_ttl_seconds: u64,
     /// L0 result cache memory budget in MiB (oldest entries evicted past it).
     #[arg(long, default_value_t = 16)]
@@ -115,11 +118,14 @@ struct Args {
     /// Main RSS recycle threshold and, when delegated, the main memory ceiling.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     rss_mib: Option<u64>,
-    /// Concurrent worker slots. Defaults to 4 and is capped by the cgroup v2
-    /// (or system) memory limit: 40 MiB per Obscura slot, 220 MiB per
-    /// Camoufox slot.
-    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), global = true)]
-    worker_slots: Option<u64>,
+    /// Concurrent Obscura worker slots; each reserves 80 MiB. Capped at
+    /// startup by the cgroup v2 (or system) memory limit.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), default_value_t = 4, global = true)]
+    obscura_workers: u64,
+    /// Concurrent Camoufox worker slots; each reserves 220 MiB. Capped at
+    /// startup by the cgroup v2 (or system) memory limit.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), default_value_t = 4, global = true)]
+    camoufox_workers: u64,
     /// Restart the backend browser after this many closed contexts (0 disables).
     #[arg(long, default_value_t = 50, global = true)]
     restart_contexts: usize,
@@ -184,10 +190,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             chromium_executable: worker_args.chromium_executable.clone(),
             obscura_stealth: args.obscura_stealth,
             spoof: (args.spoof == Spoof::Camoufox).then(|| "camoufox".to_string()),
+            mode: worker_args.mode.clone(),
         })
         .await;
     }
-    let backend = args.mode.backend();
+    let backend = args.policy.backend();
     let rss_mib = args
         .rss_mib
         .unwrap_or(if cfg!(windows) { 512 } else { 256 });
@@ -290,16 +297,29 @@ async fn main() -> Result<(), Box<dyn Error>> {
             bytes: args.backend_memory_mib * 1024 * 1024,
         })
     };
-    let slots = session::slot_limit(
-        backend,
-        args.worker_slots.map(|value| value as usize),
-        platform::memory_limit_bytes(),
+    let memory_bytes = platform::memory_limit_bytes();
+    let obscura_slots = session::slot_limit(
+        Backend::Obscura,
+        Some(args.obscura_workers as usize),
+        memory_bytes,
     );
+    let camoufox_slots = session::slot_limit(
+        Backend::Camoufox,
+        Some(args.camoufox_workers as usize),
+        memory_bytes,
+    );
+    let slots = match backend {
+        Backend::Obscura => obscura_slots,
+        Backend::Camoufox => camoufox_slots,
+    };
     println!(
-        "mode={} backend={} worker_slots={} session_ttl_seconds={}",
-        args.mode.as_str(),
+        "policy={} backend={} worker_slots={} obscura_workers={} camoufox_workers={} memory_limit_mib={} session_ttl_seconds={}",
+        args.policy.as_str(),
         backend.as_str(),
         slots,
+        obscura_slots,
+        camoufox_slots,
+        memory_bytes.map_or(0, |bytes| bytes / (1024 * 1024)),
         args.session_ttl_seconds
     );
     let base_config = Config {
@@ -337,10 +357,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .transpose()?,
         identity: None,
         proxy: None,
+        worker_mode: args.policy.worker_mode().to_owned(),
     };
     let launches = base_config.clone();
     let sessions = SessionManager::new(
-        args.mode,
+        args.policy,
         Duration::from_secs(args.session_ttl_seconds),
         args.proxy_url.clone(),
         Box::new(move |seed| {

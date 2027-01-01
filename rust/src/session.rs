@@ -1,12 +1,12 @@
 //! Session lifecycle for the single-session renderer.
 //!
 //! A session is one identity fingerprint, one proxy, one cookie jar and one
-//! backend instance (Obscura for `mode=fast`, Camoufox for `mode=stealth`).
+//! backend instance (Obscura for `policy=economy`, Camoufox for `policy=stealth`).
 //! The backend is fixed when the process starts and never changes for the
 //! lifetime of a session: there is no upgrade and no downgrade between
 //! backends. Sessions expire after `session_ttl` (default 40 minutes) or when
 //! the origin answers with a challenge / 403 / captcha, and are then rebuilt
-//! as a whole: new fingerprint, new proxy, new browser context.
+//! as a whole: new identity, new proxy, new browser context.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,25 +21,33 @@ use crate::browser::{BrowserStats, Engine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Mode {
-    /// Fixed Obscura backend.
-    Fast,
+pub enum Policy {
+    /// Fixed Obscura-Forged backend.
+    Economy,
     /// Fixed Camoufox backend.
     Stealth,
 }
 
-impl Mode {
+impl Policy {
     pub fn backend(self) -> Backend {
         match self {
-            Mode::Fast => Backend::Obscura,
-            Mode::Stealth => Backend::Camoufox,
+            Policy::Economy => Backend::Obscura,
+            Policy::Stealth => Backend::Camoufox,
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Mode::Fast => "fast",
-            Mode::Stealth => "stealth",
+            Policy::Economy => "economy",
+            Policy::Stealth => "stealth",
+        }
+    }
+
+    /// The backend mode string the browser worker expects.
+    pub fn worker_mode(self) -> &'static str {
+        match self {
+            Policy::Economy => "fast",
+            Policy::Stealth => "stealth",
         }
     }
 }
@@ -64,7 +72,7 @@ impl Backend {
     pub fn slot_bytes(self) -> u64 {
         match self {
             Backend::Camoufox => 220 * 1024 * 1024,
-            Backend::Obscura => 40 * 1024 * 1024,
+            Backend::Obscura => 80 * 1024 * 1024,
         }
     }
 }
@@ -291,7 +299,7 @@ impl Identity {
     }
 
     /// Stable digest over the browser-visible identity of this session.
-    pub fn fingerprint_hash(&self, backend: Backend) -> String {
+    pub fn identity_hash(&self, backend: Backend) -> String {
         let serialized = serde_json::to_vec(&json!({
             "backend": backend.as_str(),
             "identity": self,
@@ -331,7 +339,7 @@ pub struct Session {
     pub identity: Identity,
     pub proxy: Option<String>,
     pub engine: Arc<dyn Engine>,
-    pub fingerprint_hash: String,
+    pub identity_hash: String,
     created: Instant,
     expires: Instant,
     burned: AtomicBool,
@@ -349,14 +357,14 @@ impl Session {
         ttl: Duration,
     ) -> Self {
         let now = Instant::now();
-        let fingerprint_hash = identity.fingerprint_hash(backend);
+        let identity_hash = identity.identity_hash(backend);
         Self {
             id,
             backend,
             identity,
             proxy,
             engine,
-            fingerprint_hash,
+            identity_hash,
             created: now,
             expires: now + ttl,
             burned: AtomicBool::new(false),
@@ -407,7 +415,7 @@ impl Session {
         json!({
             "id": self.id,
             "backend": self.backend.as_str(),
-            "identity_fingerprint_hash": self.fingerprint_hash,
+            "identity_hash": self.identity_hash,
             "proxy": self.proxy.is_some(),
             "cookies": self.cookies.lock().unwrap().len(),
             "age_seconds": self.age_seconds(),
@@ -429,48 +437,49 @@ pub struct SessionSeed {
 pub type Launcher = Box<dyn Fn(&SessionSeed) -> Result<Arc<dyn Engine>, String> + Send + Sync>;
 
 pub struct SessionManager {
-    mode: Mode,
+    policy: Policy,
     ttl: Duration,
     proxies: Vec<String>,
     launch: Launcher,
     current: tokio::sync::Mutex<Option<Arc<Session>>>,
     serial: AtomicU64,
     rebuilds: AtomicU64,
+    consecutive_burns: AtomicU64,
 }
 
 impl SessionManager {
-    pub fn new(mode: Mode, ttl: Duration, proxies: Vec<String>, launch: Launcher) -> Self {
+    pub fn new(policy: Policy, ttl: Duration, proxies: Vec<String>, launch: Launcher) -> Self {
         Self {
-            mode,
+            policy,
             ttl,
             proxies,
             launch,
             current: tokio::sync::Mutex::new(None),
             serial: AtomicU64::new(0),
             rebuilds: AtomicU64::new(0),
+            consecutive_burns: AtomicU64::new(0),
         }
     }
 
-    pub fn mode(&self) -> Mode {
-        self.mode
+    pub fn policy(&self) -> Policy {
+        self.policy
     }
 
     pub fn backend(&self) -> Backend {
-        self.mode.backend()
+        self.policy.backend()
     }
 
-    fn fresh_seed(&self) -> u64 {
+    fn fresh_seed(&self, serial: u64) -> u64 {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|value| value.as_nanos() as u64)
             .unwrap_or(0);
-        let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         nanos ^ serial.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((std::process::id() as u64) << 32)
     }
 
     fn create(&self) -> Result<Arc<Session>, String> {
-        let seed = self.fresh_seed();
-        let serial = self.serial.load(Ordering::Relaxed);
+        let serial = self.serial.fetch_add(1, Ordering::Relaxed);
+        let seed = self.fresh_seed(serial);
         let proxy = (!self.proxies.is_empty())
             .then(|| self.proxies[(serial as usize) % self.proxies.len()].clone());
         let identity = Identity::generate(seed);
@@ -519,8 +528,9 @@ impl SessionManager {
     }
 
     /// Mark a session burned and drop it; the next request starts afresh.
-    /// The backend stays exactly the same.
-    pub async fn burn(&self, session: &Arc<Session>) {
+    /// The backend stays exactly the same. Returns the number of consecutive
+    /// burned renders since the last successful one.
+    pub async fn burn(&self, session: &Arc<Session>) -> u64 {
         session.burn();
         let mut guard = self.current.lock().await;
         if guard
@@ -531,6 +541,16 @@ impl SessionManager {
                 self.retire(old);
             }
         }
+        self.consecutive_burns.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// A clean render resets the consecutive burn streak.
+    pub fn note_success(&self) {
+        self.consecutive_burns.store(0, Ordering::SeqCst);
+    }
+
+    pub fn consecutive_burns(&self) -> u64 {
+        self.consecutive_burns.load(Ordering::SeqCst)
     }
 
     pub fn worker_pid(&self) -> Option<u32> {
@@ -559,10 +579,11 @@ impl SessionManager {
     pub async fn report(&self) -> Value {
         let current = self.current.lock().await;
         json!({
-            "mode": self.mode.as_str(),
+            "policy": self.policy.as_str(),
             "backend": self.backend().as_str(),
             "ttl_seconds": self.ttl.as_secs(),
             "rebuilds": self.rebuilds(),
+            "consecutive_burns": self.consecutive_burns(),
             "proxies": self.proxies.len(),
             "current": current.as_ref().map(|session| session.report()),
         })
@@ -604,9 +625,9 @@ mod tests {
         }
     }
 
-    fn manager(mode: Mode, ttl: Duration) -> SessionManager {
+    fn manager(policy: Policy, ttl: Duration) -> SessionManager {
         SessionManager::new(
-            mode,
+            policy,
             ttl,
             vec!["http://127.0.0.1:8080".into()],
             Box::new(|_| Ok(Arc::new(StubEngine) as Arc<dyn Engine>)),
@@ -618,8 +639,8 @@ mod tests {
         let first = Identity::generate(42);
         let second = Identity::generate(42);
         let other = Identity::generate(43);
-        assert_eq!(first.fingerprint_hash(Backend::Obscura), second.fingerprint_hash(Backend::Obscura));
-        assert_ne!(first.fingerprint_hash(Backend::Obscura), other.fingerprint_hash(Backend::Obscura));
+        assert_eq!(first.identity_hash(Backend::Obscura), second.identity_hash(Backend::Obscura));
+        assert_ne!(first.identity_hash(Backend::Obscura), other.identity_hash(Backend::Obscura));
         assert_eq!(first.timezone, second.timezone);
         assert_eq!(first.webgl_renderer, second.webgl_renderer);
         assert_eq!(first.canvas_seed, second.canvas_seed);
@@ -627,9 +648,9 @@ mod tests {
     }
 
     #[test]
-    fn backend_is_fixed_by_mode() {
-        assert_eq!(Mode::Fast.backend(), Backend::Obscura);
-        assert_eq!(Mode::Stealth.backend(), Backend::Camoufox);
+    fn backend_is_fixed_by_policy() {
+        assert_eq!(Policy::Economy.backend(), Backend::Obscura);
+        assert_eq!(Policy::Stealth.backend(), Backend::Camoufox);
     }
 
     #[test]
@@ -638,21 +659,21 @@ mod tests {
         assert_eq!(slot_limit(Backend::Camoufox, Some(8), None), 8);
         // 1 GiB / 220 MiB fits four Camoufox instances.
         assert_eq!(slot_limit(Backend::Camoufox, Some(8), Some(1024 * 1024 * 1024)), 4);
-        // 600 MiB leaves room for two Camoufox instances and fifteen Obscura ones.
+        // 600 MiB leaves room for two Camoufox instances and seven Obscura ones.
         assert_eq!(slot_limit(Backend::Camoufox, None, Some(600 * 1024 * 1024)), 2);
-        assert_eq!(slot_limit(Backend::Obscura, Some(32), Some(600 * 1024 * 1024)), 15);
+        assert_eq!(slot_limit(Backend::Obscura, Some(32), Some(600 * 1024 * 1024)), 7);
         // Never zero slots.
         assert_eq!(slot_limit(Backend::Camoufox, Some(4), Some(1024)), 1);
     }
 
     #[tokio::test]
     async fn ten_renders_share_one_identity() {
-        let manager = manager(Mode::Fast, Duration::from_secs(2400));
+        let manager = manager(Policy::Economy, Duration::from_secs(2400));
         let mut seen = Vec::new();
         for _ in 0..10 {
             let session = manager.acquire().await.unwrap();
             session.count_render();
-            seen.push((session.id.clone(), session.fingerprint_hash.clone()));
+            seen.push((session.id.clone(), session.identity_hash.clone()));
         }
         assert!(seen.windows(2).all(|pair| pair[0] == pair[1]));
         assert_eq!(seen[0].0, seen[9].0);
@@ -660,15 +681,15 @@ mod tests {
 
     #[tokio::test]
     async fn expiry_rebuilds_the_whole_session() {
-        let manager = manager(Mode::Stealth, Duration::from_millis(40));
+        let manager = manager(Policy::Stealth, Duration::from_millis(40));
         let first = manager.acquire().await.unwrap();
         let first_id = first.id.clone();
-        let first_hash = first.fingerprint_hash.clone();
+        let first_hash = first.identity_hash.clone();
         assert_eq!(first.backend, Backend::Camoufox);
         tokio::time::sleep(Duration::from_millis(60)).await;
         let second = manager.acquire().await.unwrap();
         assert_ne!(second.id, first_id);
-        assert_ne!(second.fingerprint_hash, first_hash);
+        assert_ne!(second.identity_hash, first_hash);
         assert_eq!(second.backend, Backend::Camoufox);
         assert_ne!(second.identity.seed, first.identity.seed);
         assert_eq!(manager.rebuilds(), 1);
@@ -676,26 +697,26 @@ mod tests {
         for _ in 0..10 {
             let again = manager.acquire().await.unwrap();
             assert_eq!(again.id, second.id);
-            assert_eq!(again.fingerprint_hash, second.fingerprint_hash);
+            assert_eq!(again.identity_hash, second.identity_hash);
         }
     }
 
     #[tokio::test]
     async fn burn_rebuilds_without_switching_backend() {
-        let manager = manager(Mode::Stealth, Duration::from_secs(2400));
+        let manager = manager(Policy::Stealth, Duration::from_secs(2400));
         let first = manager.acquire().await.unwrap();
         manager.burn(&first).await;
         assert!(first.is_burned());
         let second = manager.acquire().await.unwrap();
         assert_ne!(second.id, first.id);
         assert_eq!(second.backend, first.backend);
-        assert_ne!(second.fingerprint_hash, first.fingerprint_hash);
+        assert_ne!(second.identity_hash, first.identity_hash);
     }
 
     #[tokio::test]
     async fn proxies_rotate_per_session() {
         let manager = SessionManager::new(
-            Mode::Fast,
+            Policy::Economy,
             Duration::from_millis(30),
             vec!["http://a".into(), "http://b".into()],
             Box::new(|_| Ok(Arc::new(StubEngine) as Arc<dyn Engine>)),

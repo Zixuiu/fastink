@@ -33,6 +33,7 @@ pub struct Settings {
     pub chromium_executable: Option<PathBuf>,
     pub obscura_stealth: bool,
     pub spoof: Option<String>,
+    pub mode: Option<String>,
 }
 
 pub struct Instance {
