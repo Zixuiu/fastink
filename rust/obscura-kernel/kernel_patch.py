@@ -6498,6 +6498,7 @@ ES_FRAME_VIEWPORT_REPL = """    child.innerWidth = 300;
     child.innerHeight = 150;
     child.__obscura_viewport_w = 300;
     child.__obscura_viewport_h = 150;
+    try { child.devicePixelRatio = globalThis.devicePixelRatio; } catch (e) {}
     try { child.__obscura_recompute_media_queries(); } catch (e) {}
   }, element._nid, srcdoc);"""
 
@@ -6507,11 +6508,7 @@ const _nativeFnAdd = _nativeFns.add.bind(_nativeFns);"""
 
 ES_NATIVE_REG_REPL = """const _nativeFns = new WeakSet();
 const _nativeFnHas = _nativeFns.has.bind(_nativeFns);
-const _nativeFnAdd = _nativeFns.add.bind(_nativeFns);
-// Re-marked in every frame realm: the WeakSet/WeakMap marks are per realm and
-// a snapshot-restored context arrives with them empty, which made every
-// patched accessor print its source in an iframe.
-const _nativeRegistry = [];"""
+const _nativeFnAdd = _nativeFns.add.bind(_nativeFns);"""
 
 ES_MARK_ANCHOR = """function _markNative(fn) { if (typeof fn === 'function') _nativeFnAdd(fn); return fn; }
 // Mark a function with an exact native-code toString (used for accessors).
@@ -6524,30 +6521,52 @@ function _markNativeAs(fn, str) {
 function _markNativeGetter(fn, key) { _nativeStrSet(fn, _accessorNames.push(key)); }
 function _markNativeSetter(fn, key) { _nativeStrSet(fn, -_accessorNames.push(key)); }"""
 
-ES_MARK_REPL = """function _markNative(fn) { if (typeof fn === 'function') { if (!_nativeFnHas(fn)) { _nativeFnAdd(fn); _nativeRegistry.push(fn, 0); } } return fn; }
+ES_MARK_REPL = """const _nativeSymMark = Symbol('obscuraNative.code');
+function _markNative(fn) {
+  if (typeof fn === 'function') {
+    _nativeFnAdd(fn);
+    try { if (fn[_nativeSymMark] !== 1) Object.defineProperty(fn, _nativeSymMark, { value: 1, configurable: true }); } catch (e) {}
+  }
+  return fn;
+}
 // Mark a function with an exact native-code toString (used for accessors).
 function _markNativeAs(fn, str) {
-  if (typeof fn === 'function') { _nativeStrSet(fn, str); _nativeRegistry.push(fn, str); }
+  if (typeof fn === 'function') {
+    _nativeStrSet(fn, str);
+    try { Object.defineProperty(fn, _nativeSymMark, { value: String(str), configurable: true }); } catch (e) {}
+  }
   return fn;
 }
 // The last registration for a function decides what it prints, whichever of
 // the two forms it takes.
-function _markNativeGetter(fn, key) { const i = _accessorNames.push(key); _nativeStrSet(fn, i); _nativeRegistry.push(fn, i); }
-function _markNativeSetter(fn, key) { const i = -_accessorNames.push(key); _nativeStrSet(fn, i); _nativeRegistry.push(fn, i); }
-function _obscuraReapplyNativeMarks() {
-  for (let i = 0; i < _nativeRegistry.length; i += 2) {
-    const fn = _nativeRegistry[i], entry = _nativeRegistry[i + 1];
-    if (typeof fn !== 'function') continue;
-    if (entry === 0) _nativeFnAdd(fn);
-    else _nativeStrSet(fn, entry);
-  }
-}"""
+function _markNativeGetter(fn, key) { _markAccessor(fn, key, true); }
+function _markNativeSetter(fn, key) { _markAccessor(fn, key, false); }
+function _markAccessor(fn, key, getter) {
+  if (typeof fn !== 'function') return;
+  const index = getter ? _accessorNames.push(key) : -_accessorNames.push(key);
+  _nativeStrSet(fn, index);
+  const text = (getter ? 'function get ' : 'function set ') + key + '() { [native code] }';
+  try { Object.defineProperty(fn, _nativeSymMark, { value: text, configurable: true }); } catch (e) {}
+}
+function _obscuraReapplyNativeMarks() {}"""
+
+ES_TOSTRING_ANCHOR = """  toString() {
+    const native = _nativeStrGet(this);
+    if (native !== undefined) {"""
+
+ES_TOSTRING_REPL = """  toString() {
+    const sym = this[_nativeSymMark];
+    if (sym !== undefined) {
+      if (typeof sym === 'string') return sym;
+      return `function ${this.name || ''}() { [native code] }`;
+    }
+    const native = _nativeStrGet(this);
+    if (native !== undefined) {"""
 
 ES_INIT_ANCHOR = """globalThis.__obscura_init = (function(skipFrames, onWrittenLoad) {
   if (typeof __obscura_install_hooks === 'function') __obscura_install_hooks();"""
 
 ES_INIT_REPL = """globalThis.__obscura_init = (function(skipFrames, onWrittenLoad) {
-  try { _obscuraReapplyNativeMarks(); } catch (e) {}
   try { if (typeof _createCanvas2DClass === 'function' && !_canvas2DClass) _canvas2DClass = _createCanvas2DClass(); } catch (e) {}
   if (typeof __obscura_install_hooks === 'function') __obscura_install_hooks();"""
 
@@ -6573,10 +6592,16 @@ ES_NODE_NID_REPL = "  constructor(nid) { Object.defineProperty(this, '_nid', { v
 ES_ELEMENT_NID_ANCHOR = 'Object.defineProperty(this, "_nid", {value:id, writable:true, configurable:true, enumerable:true});'
 ES_ELEMENT_NID_REPL = 'Object.defineProperty(this, "_nid", {value:id, writable:true, configurable:true, enumerable:false});'
 
-ES_FILTER_ANCHOR = """  function _filter(t, names) {
-    if (!_isGlobal(t)) { return names; }"""
+ES_FILTER_ANCHOR = """  function _isGlobal(t) { return t === globalThis; }
+  function _filter(t, names) {
+    if (!_isGlobal(t)) { return names; }
+    var set = _set();"""
 
-ES_FILTER_REPL = """  function _isEngineTarget(t) {
+ES_FILTER_REPL = """  function _isGlobal(t) {
+    if (t === globalThis) return true;
+    try { return t != null && typeof t === 'object' && (t.window === t || t.self === t) && typeof t.document === 'object' && t.document !== null; } catch (e) { return false; }
+  }
+  function _isEngineTarget(t) {
     try { return t instanceof Node || t instanceof Event; } catch (e) { return false; }
   }
   function _filter(t, names) {
@@ -6591,7 +6616,8 @@ ES_FILTER_REPL = """  function _isEngineTarget(t) {
         return kept;
       }
       return names;
-    }"""
+    }
+    var set = _set();"""
 
 ES_EVENT_CTOR_ANCHOR = """globalThis.Event = class Event {
   constructor(t,o={}) { if (arguments.length < 1) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present."); this.type=String(t);this.bubbles=!!o.bubbles;this.cancelable=!!o.cancelable;this.composed=!!o.composed;this.defaultPrevented=false;this.target=null;this.currentTarget=null;this.eventPhase=0;this._timeStamp=performance.now();this._dispatching=false;this._propagationStopped=false;this._immediatePropagationStopped=false; }"""
@@ -6796,6 +6822,18 @@ ES_CANPLAY_REPL = """function _obscuraCanPlayType(type) {
   return '';
 }"""
 
+ES_SCRIPT_CLASS_ANCHOR = """  if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;
+  if (tag === "AUDIO") return HTMLAudioElement;"""
+
+ES_SCRIPT_CLASS_REPL = """  if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;
+  if (tag === "SCRIPT" && globalThis.HTMLScriptElement) return globalThis.HTMLScriptElement;
+  if (tag === "AUDIO") return HTMLAudioElement;"""
+
+ES_SCRIPT_CLASS_NESTED_ANCHOR = """    if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;"""
+
+ES_SCRIPT_CLASS_NESTED_REPL = """    if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;
+    if (tag === "SCRIPT" && globalThis.HTMLScriptElement) return globalThis.HTMLScriptElement;"""
+
 ES_SCRIPT_ANCHOR = "globalThis.HTMLScriptElement = Element;"
 ES_SCRIPT_REPL = """globalThis.HTMLScriptElement = class HTMLScriptElement extends Element {
   get async() { return this.hasAttribute('async'); }
@@ -6838,6 +6876,7 @@ ES_BOOTSTRAP_PATCHES = [
     ("engine frame viewport", ES_FRAME_VIEWPORT_ANCHOR, ES_FRAME_VIEWPORT_REPL),
     ("engine native registry", ES_NATIVE_REG_ANCHOR, ES_NATIVE_REG_REPL),
     ("engine native marks", ES_MARK_ANCHOR, ES_MARK_REPL),
+    ("engine tostring symbol", ES_TOSTRING_ANCHOR, ES_TOSTRING_REPL),
     ("engine init hooks", ES_INIT_ANCHOR, ES_INIT_REPL),
     ("engine hide list", ES_HIDE_LIST_ANCHOR, ES_HIDE_LIST_REPL),
     ("engine to hide loop", ES_TOHIDE_ANCHOR, ES_TOHIDE_REPL),
@@ -6853,6 +6892,8 @@ ES_BOOTSTRAP_PATCHES = [
     ("engine css supports", ES_CSS_SUPPORTS_ANCHOR, ES_CSS_SUPPORTS_REPL),
     ("engine can play type", ES_CANPLAY_ANCHOR, ES_CANPLAY_REPL),
     ("engine script element", ES_SCRIPT_ANCHOR, ES_SCRIPT_REPL),
+    ("engine script element class", ES_SCRIPT_CLASS_ANCHOR, ES_SCRIPT_CLASS_REPL),
+    ("engine script element class nested", ES_SCRIPT_CLASS_NESTED_ANCHOR, ES_SCRIPT_CLASS_NESTED_REPL),
     ("engine video dimensions", ES_VIDEO_ANCHOR, ES_VIDEO_REPL),
 ]
 ES_BOOTSTRAP_MARKERS = ("_obscuraReapplyNativeMarks",)
