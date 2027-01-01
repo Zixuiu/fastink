@@ -1,4 +1,4 @@
-"""Run the Obscura CDP engine for the fast session backend.
+"""Run the Obscura CDP engine for the economy policy (backend obscura_forged).
 
 This module only starts the Obscura binary, connects Playwright to its CDP
 endpoint and opens contexts. It never selects another engine: if Obscura
@@ -57,8 +57,25 @@ class ObscuraServer:
         self.process = process
         self.directory = directory
 
+    @staticmethod
+    def environment(identity=None):
+        """Process environment carrying the session DeviceProfile into the engine.
+
+        The engine reads ``FASTINK_DEVICE_PROFILE`` once and installs the
+        navigator / screen accessors, locale and timezone natively, so the
+        identity is fixed per process instead of being re-derived per page.
+        """
+        env = dict(os.environ)
+        if identity is not None:
+            profile = fingerprint.native_profile(identity)
+            env["FASTINK_DEVICE_PROFILE"] = json.dumps(profile, separators=(",", ":"))
+            env["TZ"] = identity["timezone"]
+            env["OBSCURA_TIMEZONE"] = identity["timezone"]
+            env["OBSCURA_FINGERPRINT_SEED"] = str(identity["canvas_noise_seed"])
+        return env
+
     @classmethod
-    async def launch(cls, executable, *, stealth=True, connections=1):
+    async def launch(cls, executable, *, stealth=True, connections=1, identity=None):
         directory = TemporaryDirectory(prefix="fastink-obscura-")
         ready = Path(directory.name, "ready.json")
         arguments = [
@@ -77,6 +94,7 @@ class ObscuraServer:
                 *arguments,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
+                env=cls.environment(identity),
             )
         except BaseException:
             directory.cleanup()
@@ -112,8 +130,10 @@ class ObscuraServer:
                 self.directory.cleanup()
 
 
-class ObscuraRunner:
+class ObscuraForgedRunner:
     """One Obscura process plus the Playwright connections attached to it."""
+
+    backend = "obscura_forged"
 
     def __init__(self, driver, server, browsers, *, identity=None, proxy=None):
         self.driver = driver
@@ -125,8 +145,10 @@ class ObscuraRunner:
 
     @classmethod
     async def launch(cls, driver, executable, *, stealth=True, connections=1, identity=None, proxy=None):
+        if identity is None:
+            identity = fingerprint.generate_identity()
         server, endpoint = await ObscuraServer.launch(
-            executable, stealth=stealth, connections=connections
+            executable, stealth=stealth, connections=connections, identity=identity
         )
         browsers = []
         try:

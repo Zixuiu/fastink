@@ -101,8 +101,8 @@
       fonts: fonts,
       voices: POOLS.voices[os],
       media_devices: POOLS.media_devices[os],
-      canvas_seed: Math.floor(rnd() * 2147483647),
-      audio_seed: Math.floor(rnd() * 2147483647)
+      canvas_noise_seed: Math.floor(rnd() * 2147483647),
+      audio_noise_seed: Math.floor(rnd() * 2147483647)
     };
   }
   var I = buildIdentity();
@@ -124,8 +124,8 @@
     if (O.languages) I.languages = O.languages.slice();
     if (O.webgl_vendor) I.webgl.vendor = O.webgl_vendor;
     if (O.webgl_renderer) I.webgl.renderer = O.webgl_renderer;
-    if (typeof O.canvas_seed === 'number') I.canvas_seed = O.canvas_seed;
-    if (typeof O.audio_seed === 'number') I.audio_seed = O.audio_seed;
+    if (typeof O.canvas_seed === 'number') I.canvas_noise_seed = O.canvas_seed;
+    if (typeof O.audio_seed === 'number') I.audio_noise_seed = O.audio_seed;
     if (O.screen_width) { I.screen.width = O.screen_width; I.screen.avail_width = O.screen_width; }
     if (O.screen_height) { I.screen.height = O.screen_height; I.screen.avail_height = O.screen_height; }
     if (O.dpr) I.screen.dpr = O.dpr;
@@ -133,6 +133,11 @@
     if (O.device_memory) I.device_memory = O.device_memory;
   }
   var g = globalThis;
+  try {
+    g.__obscura_canvas_noise_seed = I.canvas_noise_seed;
+    g.__obscura_audio_noise_seed = I.audio_noise_seed;
+    g.__obscura_identity_fonts = I.fonts.slice();
+  } catch (e) {}
   var nativeNames = new WeakMap();
   var originalToString = Function.prototype.toString;
   var mark = function (fn, name) {
@@ -376,7 +381,7 @@
     origGetImageData = C2DProto.getImageData;
     var noisyGetImageData = mark(function getImageData(x, y, w, h) {
       var image = origGetImageData.apply(this, arguments);
-      try { perturbPixels(image.data, image.width, image.height, I.canvas_seed); } catch (e) {}
+      try { perturbPixels(image.data, image.width, image.height, I.canvas_noise_seed); } catch (e) {}
       return image;
     }, 'getImageData');
     try { Object.defineProperty(C2DProto, 'getImageData', { value: noisyGetImageData, configurable: true, writable: true }); } catch (e) {}
@@ -392,7 +397,7 @@
           var ctx = copy.getContext('2d');
           ctx.drawImage(this, 0, 0);
           var image = origGetImageData.call(ctx, 0, 0, copy.width, copy.height);
-          perturbPixels(image.data, image.width, image.height, I.canvas_seed);
+          perturbPixels(image.data, image.width, image.height, I.canvas_noise_seed);
           ctx.putImageData(image, 0, 0);
           return origToDataURL.call(copy, type, quality);
         }
@@ -655,7 +660,7 @@
       uniformMatrix4fv: function () {},
       readPixels: function (x, y, w, h, format, type, pixels) {
         if (!pixels || !pixels.length) return;
-        var seed = (I.canvas_seed || 1) ^ 0x5F356495;
+        var seed = (I.canvas_noise_seed || 1) ^ 0x5F356495;
         var width = Math.max(1, w | 0);
         for (var i = 0; i + 3 < pixels.length; i += 4) {
           var px = i >> 2;
@@ -826,7 +831,7 @@
           var channel = buffer.getChannelData(0);
           var count = Math.min(channel.length, 4096);
           for (var i = 0; i < count; i++) {
-            channel[i] = channel[i] + (hashUnit(I.audio_seed, i, 0, 0) - 0.5) * 2e-5;
+            channel[i] = channel[i] + (hashUnit(I.audio_noise_seed, i, 0, 0) - 0.5) * 2e-5;
           }
         } catch (e) {}
         return buffer;

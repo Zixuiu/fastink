@@ -1,25 +1,32 @@
-"""One renderer session: fingerprint + proxy + cookie jar + bounded TTL.
+"""One renderer session: device profile + identity + proxy + cookie jar + bounded TTL.
 
-The renderer keeps a single session per backend (``fast`` = Obscura,
-``stealth`` = Camoufox). A session lives 30-45 minutes, then it is rebuilt as
-a whole: a new identity, the next proxy and an empty cookie jar. A response
-that is a challenge, a 403 or a captcha page marks the session burned, which
-triggers the same full rebuild without switching backends.
+A session belongs to exactly one policy: ``economy`` runs the
+``obscura_forged`` backend and ``stealth`` runs the ``camoufox`` backend. A
+session lives 40 minutes by default, then it is rebuilt as a whole: a new
+device profile and identity, the next proxy and an empty cookie jar, with the
+same backend. A challenge, a 403 or a captcha burns the session and triggers
+the same full rebuild. After three consecutive burned sessions the manager
+refuses to serve and raises BlockedChallenge (BLOCKED_CHALLENGE) so the caller
+can pick another policy; the engine itself never switches backends.
 """
 
-from contextlib import suppress
 from dataclasses import dataclass, field
+from hashlib import sha256
+import json
 import os
 import random
 import time
 from urllib.parse import unquote, urlsplit
+import uuid
 
+import device_profile
 import fingerprint
 
 
-MODE_BACKENDS = {"fast": "obscura", "stealth": "camoufox"}
-SESSION_TTL_MIN = 30 * 60
-SESSION_TTL_MAX = 45 * 60
+POLICY_BACKENDS = {"economy": "obscura_forged", "stealth": "camoufox"}
+SESSION_TTL_SECONDS = 40 * 60
+MAX_CONSECUTIVE_BURNS = 3
+BLOCKED_CHALLENGE = "BLOCKED_CHALLENGE"
 
 BURN_STATUSES = frozenset({403})
 CHALLENGE_MARKERS = (
@@ -37,6 +44,12 @@ CHALLENGE_MARKERS = (
     b"h-captcha",
     b"captcha",
 )
+
+
+class BlockedChallenge(RuntimeError):
+    """Three consecutive burned sessions: the caller must switch policy."""
+
+    code = BLOCKED_CHALLENGE
 
 
 def is_challenge(headers=None, body=b""):
@@ -86,6 +99,21 @@ def proxies_from_env():
     return entries or [None]
 
 
+def identity_hash(identity):
+    """Stable digest of one complete device identity."""
+    canonical = json.dumps(identity, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    return sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def warmup_urls(url):
+    """Homepage and about page of the target site, used to warm a new session."""
+    parts = urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return []
+    origin = f"{parts.scheme}://{parts.netloc}"
+    return [f"{origin}/", f"{origin}/about"]
+
+
 class ProxyRotator:
     """Rotate through the configured proxies, one per session build."""
 
@@ -103,23 +131,34 @@ class ProxyRotator:
 
 @dataclass
 class Session:
-    mode: str
+    policy: str
     backend: str
+    session_id: str
     identity: dict
+    identity_hash: str
     proxy: dict | None
     created_at: float
     expires_at: float
     ttl: float
     generation: int
+    profile: dict | None = None
     rebuild_reason: str = "initial"
     cookies: list = field(default_factory=list)
     burned: str | None = None
+    warmed: bool = False
 
     def expired(self, now=None):
         return (time.time() if now is None else now) >= self.expires_at
 
     def usable(self, now=None):
         return self.burned is None and not self.expired(now)
+
+    @property
+    def needs_warmup(self):
+        return not self.warmed
+
+    def mark_warmed(self):
+        self.warmed = True
 
     def burn(self, reason):
         if self.burned is None:
@@ -138,13 +177,28 @@ class Session:
             f"{cookie['name']}={cookie['value']}" for cookie in self.cookies if "name" in cookie
         )
 
+    def result_fields(self, *, challenge_detected=False, extra=None):
+        """The response fields every render must carry."""
+        payload = {
+            "backend_used": self.backend,
+            "session_id": self.session_id,
+            "identity_hash": self.identity_hash,
+            "challenge_detected": bool(challenge_detected),
+        }
+        if extra:
+            payload.update(extra)
+        return payload
+
     def snapshot(self):
         return {
-            "mode": self.mode,
+            "policy": self.policy,
             "backend": self.backend,
+            "session_id": self.session_id,
+            "identity_hash": self.identity_hash,
             "generation": self.generation,
             "rebuild_reason": self.rebuild_reason,
             "burned": self.burned,
+            "warmed": self.warmed,
             "ttl_seconds": round(self.ttl, 1),
             "expires_at": self.expires_at,
             "proxy": bool(self.proxy),
@@ -153,54 +207,68 @@ class Session:
             "chrome_major": self.identity.get("chrome_major"),
             "timezone": self.identity.get("timezone"),
             "locale": self.identity.get("locale"),
+            "hardware_concurrency": self.identity.get("hardware_concurrency"),
+            "device_memory": self.identity.get("device_memory"),
+            "screen": self.identity.get("screen"),
+            "webgl_renderer": self.identity.get("webgl", {}).get("renderer"),
         }
 
 
 class SessionManager:
-    """Hold the single active session and rebuild it when it expires or burns."""
+    """Hold the single active session for one policy and rebuild it on burn or expiry."""
 
     def __init__(
         self,
-        mode="fast",
+        policy="economy",
         *,
-        ttl=(SESSION_TTL_MIN, SESSION_TTL_MAX),
+        ttl=SESSION_TTL_SECONDS,
         proxies=None,
         os_name=None,
+        profile=None,
         clock=time.time,
         random_source=None,
     ):
-        if mode not in MODE_BACKENDS:
-            raise ValueError(f"Unknown render mode {mode!r}; expected one of {sorted(MODE_BACKENDS)}")
-        self.mode = mode
-        self.backend = MODE_BACKENDS[mode]
+        if policy not in POLICY_BACKENDS:
+            raise ValueError(f"Unknown policy {policy!r}; expected one of {sorted(POLICY_BACKENDS)}")
+        self.policy = policy
+        self.backend = POLICY_BACKENDS[policy]
         self.ttl = ttl
         self.os_name = os_name
+        self.profile = dict(device_profile.validate_profile(profile)) if profile is not None else None
         self.clock = clock
         self.random = random_source or random.Random()
         self.proxies = ProxyRotator(proxies)
         self.session = None
         self.generation = 0
         self.rebuilds = 0
+        self.consecutive_burns = 0
 
     def _ttl(self):
-        low, high = self.ttl
-        if high <= low:
-            return float(low)
-        return self.random.uniform(low, high)
+        if isinstance(self.ttl, (tuple, list)):
+            low, high = self.ttl
+            if high <= low:
+                return float(low)
+            return self.random.uniform(low, high)
+        return float(self.ttl)
 
     def build(self, reason="initial"):
         self.generation += 1
         now = self.clock()
         ttl = self._ttl()
+        profile = self.profile if self.profile is not None else device_profile.generate_profile(os_name=self.os_name)
+        identity = fingerprint.generate_identity(profile=profile)
         self.session = Session(
-            mode=self.mode,
+            policy=self.policy,
             backend=self.backend,
-            identity=fingerprint.generate_identity(os_name=self.os_name),
+            session_id=uuid.uuid4().hex[:16],
+            identity=identity,
+            identity_hash=identity_hash(identity),
             proxy=self.proxies.next(),
             created_at=now,
             expires_at=now + ttl,
             ttl=ttl,
             generation=self.generation,
+            profile=profile,
             rebuild_reason=reason,
         )
         if reason != "initial":
@@ -208,6 +276,10 @@ class SessionManager:
         return self.session
 
     def current(self):
+        if self.consecutive_burns >= MAX_CONSECUTIVE_BURNS:
+            raise BlockedChallenge(
+                f"{BLOCKED_CHALLENGE}: {self.backend} burned {self.consecutive_burns} sessions in a row"
+            )
         session = self.session
         if session is None:
             return self.build("initial")
@@ -218,24 +290,54 @@ class SessionManager:
         return session
 
     def observe(self, status=None, headers=None, body=b""):
-        """Feed a response back; the next ``current()`` rebuilds if it burned."""
+        """Feed a response back; a burn counts toward the block and rebuilds.
+
+        Returns the burn reason, or None for a clean response (which resets the
+        consecutive-burn counter).
+        """
         session = self.session
         if session is None:
             return None
-        return session.observe(status, headers, body)
+        reason = session.observe(status, headers, body)
+        if reason is None:
+            self.consecutive_burns = 0
+            return None
+        if session.burned == reason:
+            self.consecutive_burns += 1
+        return reason
 
     def burn(self, reason):
         session = self.session
         if session is None:
             return False
-        return session.burn(reason)
+        burned = session.burn(reason)
+        if burned:
+            self.consecutive_burns += 1
+        return burned
+
+    @property
+    def blocked(self):
+        return self.consecutive_burns >= MAX_CONSECUTIVE_BURNS
+
+    def mark_warmed(self):
+        session = self.session
+        if session is not None:
+            session.mark_warmed()
+            return True
+        return False
+
+    def needs_warmup(self):
+        session = self.session
+        return session is not None and session.needs_warmup
 
     def stats(self):
         session = self.session
         return {
-            "mode": self.mode,
+            "policy": self.policy,
             "backend": self.backend,
             "generation": self.generation,
             "rebuilds": self.rebuilds,
+            "consecutive_burns": self.consecutive_burns,
+            "blocked": self.blocked,
             "session": session.snapshot() if session is not None else None,
         }

@@ -34,7 +34,7 @@
 要点：
 
 - 绝对值比 2026-12-31 基线高（这台宿主 load ~100、只有 1.5 核，同一批跑下来抖动也大），但形状一致：并发 4 的 p50 ÷ 串行 p50 = 753.7 / 178.4 ≈ 4.2，与质疑引用的 98.3 / 23.6 ≈ 4.2 完全重合，是线性排队。
-- 吞吐不随 `worker_slots` 变化（3–5 rps 打平）：同一 URL 的并发请求不是并行渲染，而是在 缓存的 single-flight 上排队——`service.rs` 的 `resolve()` 里 `flight.acquire(key)` 包住了整段浏览器渲染，同 key 只有一个领跑者，其余等待后重查缓存（`l0_cache.rs` `Flight`）。这是有意设计（相同 URL 不重复打上游、不重复渲染），所以 `bench_render.py` 的并发档位量到的是排队时长，不是并发能力。
+- 吞吐不随 `worker_slots` 变化（3–5 rps 打平）：同一 URL 的并发请求不是并行渲染，而是在 缓存的 single-flight 上排队——`service.rs` 的 `resolve()` 里 `flight.acquire(key)` 包住了整段浏览器渲染，同 key 只有一个领跑者，其余等待后重查缓存（`l0_cache.rs` `Flight`）。这是有意设计（相同 URL 不重复打上游、不重复渲染）：**single-flight 是去重，不是并发**，所以旧 `bench_render.py` 的并发档位量到的是排队时长，不是并发能力；新版基准改为三组数，见 [benchmark.md](benchmark.md)。
 - 结论：② 的衰减是「单 URL 串行排队 + CPU 打满」的必然结果。要在并发下变快，先分清是单 URL 还是多 URL。跨 URL 并发见第 2 节。
 
 ## 2. 本轮修复：Rust worker 的 Obscura 槽位锁 + 跨 URL 并发实测
