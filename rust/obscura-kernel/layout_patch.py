@@ -515,11 +515,11 @@ def patch_style(root: Path):
         ("option ua", S_OPTION_OLD, S_OPTION_NEW),
         ("vertical align keyword", S_VERTICAL_OLD, S_VERTICAL_NEW),
         ("option hidden list", S_OPTION_LIST_OLD, S_OPTION_LIST_NEW),
-        ("select ua", S_SELECT_UA_OLD, S_SELECT_UA_NEW),
         ("list item flag", S_LI_OLD, S_LI_NEW),
         ("th alignment", S_TH_OLD, S_TH_NEW),
         ("image overflow", S_IMG_OLD, S_IMG_NEW),
         ("select overflow", S_SELECT_OLD, S_SELECT_NEW),
+        ("select ua", S_SELECT_UA_OLD, S_SELECT_UA_NEW),
         ("textarea overflow", S_TEXTAREA_OLD, S_TEXTAREA_NEW),
     ])
 
@@ -545,7 +545,7 @@ def patch_lib(root: Path):
 
 I_BR_OLD = """                c.text_len = c.text_len.saturating_add(1);
                 if let Some(clear) = style.and_then(|s| s.clear) {"""
-I_BR_NEW = """                // Chromium reports a zero-width fragment for the break marker
+I_BR_NEW = """                // __OBSCURA_LAYOUT_PARITY__ Chromium reports a zero-width fragment for the break marker
                 // at the end of the preceding line; register an empty owner box
                 // so the shaped-fragment pass can place it.
                 let zero_edge = InlineEdge {
