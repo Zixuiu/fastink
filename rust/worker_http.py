@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import signal
 import subprocess
 import sys
 import threading
@@ -62,6 +63,7 @@ class Worker:
         self.proc = subprocess.Popen(
             cmd, cwd=str(REPO), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=open(f"/tmp/shim-worker-{self.policy}-{self.index}.log", "ab"), env=env,
+            start_new_session=True,
         )
         self.alive.set()
         threading.Thread(target=self._read, daemon=True).start()
@@ -109,7 +111,10 @@ class Worker:
 
     def stop(self):
         if self.proc is not None and self.proc.poll() is None:
-            self.proc.terminate()
+            try:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+            except Exception:
+                self.proc.terminate()
             try:
                 self.proc.wait(timeout=10)
             except Exception:
