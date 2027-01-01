@@ -123,4 +123,39 @@ vendor 的 Chrome 132+ profile 本身就是 Chrome 143–146 的 ClientHello / S
 - 非 Chrome UA（例如有调用方自己把 UA 覆盖成 Firefox）时不会再发 `sec-ch-ua*`，但
   TLS 仍是 Chrome 指纹 —— 引擎只应该用来声称 Chrome，这条只是防御性行为。
 - wreq 内置 Chrome profile 最高到 148；profile.ua 一旦超出 132–148 区间会回落到
-  Chrome145 的 TLS 预设（目前 `CHROME_VERSIONS` 只有 143–146）。
+  Chrome145 的 TLS 预设（`CHROME_VERSIONS` 覆盖 143–147）。
+
+## 回归测试（字节级锁定，CAPY-328）
+
+真 Chrome 每次握手都会随机化一部分字节，所以「对齐」的硬口径是：把这些随机部分
+掩掉后逐字节相同，JA4 字符串完全相等。真 Chrome 145 / 146 / 147 的 ClientHello
+除随机部分外逐字段一致（JA4 都是 `t13d1516h2_8daaf6152771_d8a2da3f94cd`）。
+
+- **fixtures**：`fixtures/tls/chrome-{145,146,147}.bin` 是 Chrome for Testing
+  （145.0.7632.117 / 146.0.7680.165 / 147.0.7727.117）的原始 ClientHello 记录，
+  每个带 `.json` 元数据（版本、JA4、sha256、cipher / extension 列表）。
+  抓包脚本 `tools/tls_fixtures/capture_chrome_clienthello.py`（Playwright 起
+  Chrome for Testing → 本地 TCP 监听，抓第一条 TLS 记录），重生成用
+  `tools/tls_fixtures/regenerate.sh`，细节见 `fixtures/tls/README.md`。
+- **逐字节 diff**：`tools/tls_fixture_diff.py`。用 `obscura-net` 的
+  `clienthello_dump` 示例（`crates/obscura-net/examples/clienthello_dump.rs`，
+  由 `kernel_patch.py` 安装）起一次真实握手，本地监听抓到 ClientHello 后与
+  fixture 逐字节比。**只掩掉 Chrome 每次连接本来就随机的字节**：
+  `ClientHello.random`、session id、所有 GREASE 值、`key_share` 公钥、
+  ECH GREASE（0xfe0d）载荷（长度也随机）、以及 TLS extension 顺序；其余全部
+  逐字节比：cipher 顺序、compression、supported_groups 顺序、signature
+  algorithms、ALPN、supported_versions、key_share 组顺序、extension 集合与每个
+  extension 的载荷、extension 个数。JA4 必须完全相等。
+- **一次生成**：`profile_gen.chrome_wire_identity(profile)` 一个函数给出 UA、
+  Client Hints（低熵/高熵）、TLS JA4 目标与 HTTP/2 profile；Rust 侧
+  `ChromeWireIdentity::from_user_agent` 同样一次性产出 wreq emulation profile、
+  sec-ch-ua / -mobile / -platform 与 JA4，`build_client` 只吃它给的 profile，
+  `with_user_agent` 只存它算的 hints，不再各读各的。
+- **验收矩阵**：`tools/tls_acceptance.py`，10 个 profile seed × Chrome
+  145/146/147（`profile_gen.reclaim_chrome_major` 重生成 UA + Client Hints），
+  每个组合都做「JA4 相等 + 逐字节相等 + UA 解析与 Sec-CH-UA* 自洽」。
+- **HTTP/2 wire**：`tools/http2_wire_probe.py` 用本地 TLS+HTTP/2 监听抓
+  SETTINGS 帧序、WINDOW_UPDATE、伪头顺序与 sec-ch-ua* 头，验收
+  `1:65536;2:0;4:6291456;6:262144 | 15663105 | m,a,s,p` 与头顺序。
+- Chrome 147 已加入 `CHROME_VERSIONS`（`profile_gen.py`、
+  `rust/device-profile/src/lib.rs`、`rust/src/session.rs`）。
