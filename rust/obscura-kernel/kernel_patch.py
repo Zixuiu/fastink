@@ -4860,6 +4860,12 @@ def main():
         rc = apply_js_engine_net(str(root))
         if rc:
             return rc
+        rc = apply_engine_side_e(str(root))
+        if rc:
+            return rc
+        rc = apply_engine_side_e2(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4890,6 +4896,12 @@ def main():
         if rc:
             return rc
         rc = apply_js_engine_net(str(root))
+        if rc:
+            return rc
+        rc = apply_engine_side_e(str(root))
+        if rc:
+            return rc
+        rc = apply_engine_side_e2(str(root))
         if rc:
             return rc
     else:
@@ -7939,6 +7951,495 @@ def apply_js_engine_net(src_root):
             fh.write(src)
         print(f"patched {name} in {path}")
     return 0
+
+
+# ---- CAPY-282 E: CSS @media / SVG getBBox / font metrics / prototype chain /
+# Sec-Fetch-Site in fetch/XHR / WebRTC srflx -------------------------------
+
+CSS_MEDIA_TABLE = r'''
+/* ---- CSS @media evaluates the same Firefox media-feature table as
+ * matchMedia(). Any feature the evaluator did not know used to fall through
+ * as true, so (dynamic-range: high), (grid: 1) or (display-mode:
+ * window-controls-overlay) matched in CSS while matchMedia said false. ---- */
+fn media_feature_applies(feature: &str, viewport: (f32, f32), media_type: CssMediaType) -> bool {
+    if feature.contains("width") || feature.contains("height") || feature.contains("aspect-ratio") {
+        return true;
+    }
+    let (touch, scale) = match media_type {
+        CssMediaType::DeviceScreen { touch, scale_bits, .. } => (touch, f32::from_bits(scale_bits)),
+        _ => (false, 1.0),
+    };
+    let (name, value) = match feature.split_once(':') {
+        Some((name, value)) => (name.trim(), value.trim()),
+        None => (feature.trim(), ""),
+    };
+    let name = name.strip_prefix("any-").unwrap_or(name);
+    match name {
+        "orientation" => match value {
+            "portrait" => viewport.1 >= viewport.0,
+            "landscape" => viewport.0 > viewport.1,
+            _ => false,
+        },
+        "prefers-color-scheme" => {
+            value == if media_type.dark_color_scheme() { "dark" } else { "light" }
+        }
+        "prefers-reduced-motion" => {
+            value == if media_type.reduced_motion() { "reduce" } else { "no-preference" }
+        }
+        "prefers-contrast" => value == "no-preference",
+        "forced-colors" => value == "none",
+        "pointer" => value == if touch { "coarse" } else { "fine" },
+        "hover" => value == if touch { "none" } else { "hover" },
+        "resolution" | "min-resolution" | "max-resolution" => {
+            let Some(dppx) = value.strip_suffix("dppx").or_else(|| value.strip_suffix('x'))
+                .and_then(|v| v.parse::<f32>().ok())
+                .or_else(|| value.strip_suffix("dpi")?.parse::<f32>().ok().map(|v| v / 96.0))
+                .or_else(|| value.strip_suffix("dpcm")?.parse::<f32>().ok().map(|v| v * 2.54 / 96.0))
+            else { return false; };
+            match name {
+                "min-resolution" => scale >= dppx,
+                "max-resolution" => scale <= dppx,
+                _ => (scale - dppx).abs() < 0.001,
+            }
+        }
+        "color" => value.is_empty() || value == "8",
+        "color-gamut" => value == "srgb",
+        "color-index" => value == "0",
+        "monochrome" => value == "0",
+        "grid" => value == "0",
+        "scan" => false,
+        "update" => value.is_empty() || value == "fast",
+        "overflow-block" | "overflow-inline" => value.is_empty() || value == "scroll",
+        "display-mode" => value == "browser",
+        "dynamic-range" | "video-dynamic-range" => value == "standard",
+        "scripting" => value == "enabled",
+        "inverted-colors" | "device-posture" | "screen-spanning" | "environment-blending"
+        | "prefers-reduced-transparency" | "prefers-reduced-data" | "light-level" => false,
+        _ => false,
+    }
+}
+
+fn media_aspect_ratio(s: &str, prop: &str) -> Option<f32> {
+    let at = s.find(prop)?;
+    if prop == "aspect-ratio:" && at > 0 && s.as_bytes()[at - 1] == b'-' {
+        return None;
+    }
+    let rest = &s[at + prop.len()..];
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '/' || c == ' '))
+        .unwrap_or(rest.len());
+    let (width, height) = rest[..end].trim().split_once('/')?;
+    let width: f32 = width.trim().parse().ok()?;
+    let height: f32 = height.trim().parse().ok()?;
+    if height == 0.0 {
+        return None;
+    }
+    Some(width / height)
+}
+
+'''
+
+CSS_MEDIA_DIMENSIONS = '''    let compact = compact.strip_prefix("only").unwrap_or(&compact);
+    // device-width / device-height answer from the emulated screen; the layout
+    // viewport is the only dimension this evaluator has, so both use it.
+    let compact = compact.replace("device-width", "width").replace("device-height", "height");
+    let compact = compact.as_str();
+'''
+
+CSS_MEDIA_PASS = '''    // Every other media feature goes through the Firefox table. An unknown
+    // feature invalidates the query (CSS "not all"), exactly like matchMedia.
+    for feature in compact.split('(').skip(1) {
+        let feature = feature.split(')').next().unwrap_or(feature);
+        if !media_feature_applies(feature, viewport, media_type) {
+            return false;
+        }
+    }
+
+'''
+
+CSS_MEDIA_EXACT_WIDTH = '''    if compact.find("width:").is_some_and(|at| at == 0 || compact.as_bytes()[at - 1] != b'-') {
+        if let Some(px) = extract_length(&compact, "width:", viewport, LengthAxis::Width) {
+            if (viewport_w - px).abs() > 0.01 {
+                return false;
+            }
+        }
+    }
+'''
+
+CSS_MEDIA_EXACT_HEIGHT = '''    if compact.find("height:").is_some_and(|at| at == 0 || compact.as_bytes()[at - 1] != b'-') {
+        if let Some(px) = extract_length(&compact, "height:", viewport, LengthAxis::Height) {
+            if (viewport_h - px).abs() > 0.01 {
+                return false;
+            }
+        }
+    }
+    let actual_ratio = if viewport_h > 0.0 { viewport_w / viewport_h } else { 0.0 };
+    if let Some(ratio) = media_aspect_ratio(&compact, "max-aspect-ratio:") {
+        if actual_ratio > ratio + 1e-4 {
+            return false;
+        }
+    }
+    if let Some(ratio) = media_aspect_ratio(&compact, "min-aspect-ratio:") {
+        if actual_ratio < ratio - 1e-4 {
+            return false;
+        }
+    }
+    if let Some(ratio) = media_aspect_ratio(&compact, "aspect-ratio:") {
+        if (actual_ratio - ratio).abs() > 1e-3 {
+            return false;
+        }
+    }
+'''
+
+ENGINE_E_CSS_PATCHES = [
+    (
+        "css media feature table",
+        '''fn single_media_query_applies_for_viewport(
+    query: &str,
+    viewport: (f32, f32),
+    media_type: CssMediaType,
+) -> bool {''',
+        CSS_MEDIA_TABLE + '''fn single_media_query_applies_for_viewport(
+    query: &str,
+    viewport: (f32, f32),
+    media_type: CssMediaType,
+) -> bool {''',
+    ),
+    (
+        "css media device dimensions",
+        '''    let compact = compact.strip_prefix("only").unwrap_or(&compact);
+''',
+        CSS_MEDIA_DIMENSIONS,
+    ),
+    (
+        "css media feature pass",
+        '''    // Reduced-motion / high-contrast / inverted: default (no preference).
+''',
+        CSS_MEDIA_PASS + '''    // Reduced-motion / high-contrast / inverted: default (no preference).
+''',
+    ),
+    (
+        "css media exact width",
+        '''    if let Some(px) = extract_length_before(&compact, ">width", viewport, LengthAxis::Width) {
+        if viewport_w >= px {
+            return false;
+        }
+    }
+''',
+        '''    if let Some(px) = extract_length_before(&compact, ">width", viewport, LengthAxis::Width) {
+        if viewport_w >= px {
+            return false;
+        }
+    }
+''' + CSS_MEDIA_EXACT_WIDTH,
+    ),
+    (
+        "css media exact height",
+        '''    if let Some(px) = extract_length_before(&compact, ">height", viewport, LengthAxis::Height) {
+        if viewport_h >= px {
+            return false;
+        }
+    }
+''',
+        '''    if let Some(px) = extract_length_before(&compact, ">height", viewport, LengthAxis::Height) {
+        if viewport_h >= px {
+            return false;
+        }
+    }
+''' + CSS_MEDIA_EXACT_HEIGHT,
+    ),
+]
+
+
+def apply_engine_side_e(src_root):
+    path = os.path.join(src_root, "crates/obscura-render/src/css.rs")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    for name, anchor, repl in ENGINE_E_CSS_PATCHES:
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl, 1)
+        print(f"patched {name} in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    return 0
+
+
+
+# ---- CAPY-282 E (part 2): SVG text getBBox, fetch() sec-fetch-site, HTTP/1.1
+# Connection over TLS, realm prototype chain, font family aliases -----------
+
+SVG_TEXT_BOUNDS = '''    /// Bounding box of SVG text in the nearest viewport's user units. Measured
+    /// with the same bundled face the inline layout uses, so getBBox() answers
+    /// real values instead of an all-zero DOMRect.
+    fn svg_text_bounds(&self, tree: &DomTree, id: NodeId) -> Option<crate::Rect> {
+        let text = tree.text_content(id);
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let style = self.layout.styles.get(&id);
+        let font_size = style.and_then(|s| s.font_size).unwrap_or(16.0);
+        let family = style.and_then(|s| s.font_family.as_deref());
+        let bold = style
+            .and_then(|s| s.font_weight.as_deref())
+            .and_then(|weight| weight.parse::<f32>().ok())
+            .is_some_and(|weight| weight >= 600.0);
+        let width = measure_text(trimmed, font_size, bold, family);
+        let node = tree.get_node(id)?;
+        let read = |name: &str| -> f32 {
+            node.get_attribute(name)
+                .and_then(|value| value.trim().parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
+        let x = read("x");
+        let y = read("y");
+        Some(crate::Rect {
+            x,
+            y: y - font_size * 0.8,
+            width,
+            height: font_size * 1.2,
+        })
+    }
+
+'''
+
+SVG_TEXT_HOOK = '''        let tag = node.as_element()?.local.as_ref();
+        if matches!(tag, "text" | "tspan" | "textPath" | "tref") {
+            return self.svg_text_bounds(tree, id);
+        }
+'''
+
+FETCH_SITE_ANCHOR = '''        if !req_headers.contains_key("sec-fetch-site") {
+            req_headers.insert(
+                "sec-fetch-site".to_string(),
+                if same_origin { "same-origin" } else { "cross-site" }.to_string(),
+            );
+        }
+'''
+
+FETCH_SITE_REPL = '''        if !req_headers.contains_key("sec-fetch-site") {
+            let fetch_site = if same_origin {
+                "same-origin"
+            } else if document_url
+                .as_ref()
+                .is_some_and(|document| same_site(document, &parsed_current))
+            {
+                "same-site"
+            } else {
+                "cross-site"
+            };
+            req_headers.insert("sec-fetch-site".to_string(), fetch_site.to_string());
+        }
+'''
+
+CONNECTION_ANCHOR = '''    if url.scheme() == "http" {
+        let authority = match url.port() {
+            Some(port) => format!("{}:{}", url.host_str().unwrap_or(""), port),
+            None => url.host_str().unwrap_or("").to_string(),
+        };
+        req.header("host", authority).header("connection", "keep-alive")
+    } else {
+        req.header("te", "trailers")
+    }
+'''
+
+CONNECTION_REPL = '''    if url.scheme() == "http" {
+        let authority = match url.port() {
+            Some(port) => format!("{}:{}", url.host_str().unwrap_or(""), port),
+            None => url.host_str().unwrap_or("").to_string(),
+        };
+        req.header("host", authority).header("connection", "keep-alive")
+    } else {
+        // An HTTPS origin that negotiates HTTP/1.1 still gets the keep-alive
+        // Connection Firefox sends. hyper strips it when the connection is h2.
+        req.header("connection", "keep-alive").header("te", "trailers")
+    }
+'''
+
+FONT_ALIAS_ANCHOR = '''        "arial" => push("liberation sans"),
+        "times new roman" => push("liberation serif"),
+        "courier new" => push("liberation mono"),
+'''
+
+FONT_ALIAS_REPL = '''        "arial" => push("liberation sans"),
+        "times new roman" => push("liberation serif"),
+        "courier new" => push("liberation mono"),
+        // Windows families resolve to their metric-compatible counterparts
+        // when those are installed (Carlito/Gelasio/Selawik/Caladea).
+        "calibri" => { push("carlito"); push("liberation sans"); }
+        "cambria" => { push("caladea"); push("liberation serif"); }
+        "georgia" => { push("gelasio"); push("liberation serif"); }
+        "segoe ui" => { push("selawik"); push("liberation sans"); }
+        "verdana" => { push("dejavu sans"); push("liberation sans"); }
+        "tahoma" => { push("dejavu sans"); push("liberation sans"); }
+        "trebuchet ms" => { push("dejavu sans"); push("liberation sans"); }
+        "comic sans ms" => { push("comic neue"); push("liberation sans"); }
+'''
+
+EVENTTARGET_CLASS = '''/* CAPY-282 E: EventTarget is a real EventTarget, not Node.prototype. */
+class EventTarget {
+  addEventListener(type, callback, options) {
+    _eventTargetAdd(this, type, callback, options);
+  }
+  removeEventListener(type, callback, options) {
+    _eventTargetRemove(this, type, callback, options);
+  }
+  dispatchEvent(event) {
+    return _eventTargetDispatch(this, event, true);
+  }
+}
+class Node extends EventTarget {
+  static ELEMENT_NODE = 1;
+'''
+
+NODE_EVENT_METHODS_ANCHOR = '''  isSameNode(other) { return !!other && this._nid === other._nid; }
+  addEventListener(type, callback, options) {
+    _eventTargetAdd(this, type, callback, options);
+  }
+  removeEventListener(type, callback, options) {
+    _eventTargetRemove(this, type, callback, options);
+  }
+  dispatchEvent(event) {
+    return _eventTargetDispatch(this, event, true);
+  }
+}
+'''
+
+NODE_EVENT_METHODS_REPL = '''  isSameNode(other) { return !!other && this._nid === other._nid; }
+}
+'''
+
+EVENTTARGET_GLOBAL_ANCHOR = '''globalThis.EventTarget = Node;
+'''
+
+EVENTTARGET_GLOBAL_REPL = '''globalThis.EventTarget = EventTarget;
+'''
+
+WINDOW_PROTO_BLOCK = r'''
+/* ---- CAPY-282 E: realm prototype chain -----------------------------------
+ * The global object was a plain object whose prototype was Object.prototype:
+ * Object.getPrototypeOf(window) !== Window.prototype (and the same inside an
+ * iframe). Point each realm's global at that realm's Window.prototype, which
+ * itself inherits EventTarget.prototype the way a browser's Window.prototype
+ * does (WindowProperties sits in between and exposes no extra members here).
+ */
+(function () {
+  const G = globalThis;
+  const W = G.Window;
+  if (typeof W !== 'function' || !W.prototype) return;
+  try {
+    const proto = W.prototype;
+    if (typeof EventTarget === 'function' && EventTarget.prototype !== Object.prototype
+        && Object.getPrototypeOf(proto) === Object.prototype) {
+      Object.setPrototypeOf(proto, EventTarget.prototype);
+    }
+    if (!Object.getOwnPropertyDescriptor(proto, Symbol.toStringTag)) {
+      Object.defineProperty(proto, Symbol.toStringTag, { value: 'Window', configurable: true });
+    }
+    const names = ['addEventListener', 'removeEventListener', 'dispatchEvent'];
+    for (const name of names) {
+      const own = Object.getOwnPropertyDescriptor(G, name);
+      if (typeof own?.value === 'function' && !Object.getOwnPropertyDescriptor(proto, name)) {
+        Object.defineProperty(proto, name, {
+          value: own.value, writable: true, enumerable: true, configurable: true,
+        });
+      }
+    }
+    if (Object.getPrototypeOf(G) !== proto) Object.setPrototypeOf(G, proto);
+  } catch (e) {}
+})();
+'''
+
+BOOTSTRAP_TAIL_ANCHOR = '''    G.MediaSource = MediaSource;
+    G.SourceBuffer = SourceBuffer;
+    G.ManagedMediaSource = undefined;
+  }
+})();
+})();
+'''
+
+ENGINE_E_PATCHES_2 = [
+    (
+        "crates/obscura-render/src/paint.rs",
+        "svg text getBBox",
+        '''    /// Measure shape geometry in the nearest SVG viewport's user units.
+    /// Only geometry attributes enter the parser, excluding stroke and transforms.
+    pub fn svg_shape_bounds(&self, tree: &DomTree, id: NodeId) -> Option<crate::Rect> {''',
+        SVG_TEXT_BOUNDS + '''    /// Measure shape geometry in the nearest SVG viewport's user units.
+    /// Only geometry attributes enter the parser, excluding stroke and transforms.
+    pub fn svg_shape_bounds(&self, tree: &DomTree, id: NodeId) -> Option<crate::Rect> {''',
+    ),
+    (
+        "crates/obscura-render/src/paint.rs",
+        "svg text getBBox hook",
+        '''        let tag = node.as_element()?.local.as_ref();
+        let attrs: &[&str] = match tag {''',
+        SVG_TEXT_HOOK + '''        let attrs: &[&str] = match tag {''',
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "fetch sec-fetch-site same-site",
+        FETCH_SITE_ANCHOR,
+        FETCH_SITE_REPL,
+    ),
+    (
+        "crates/obscura-net/src/wreq_client.rs",
+        "connection header on https http/1.1",
+        CONNECTION_ANCHOR,
+        CONNECTION_REPL,
+    ),
+    (
+        "crates/obscura-js/js/bootstrap.js",
+        "real EventTarget class",
+        '''class Node {
+  static ELEMENT_NODE = 1;
+''',
+        EVENTTARGET_CLASS,
+    ),
+    (
+        "crates/obscura-js/js/bootstrap.js",
+        "Node extends EventTarget",
+        NODE_EVENT_METHODS_ANCHOR,
+        NODE_EVENT_METHODS_REPL,
+    ),
+    (
+        "crates/obscura-js/js/bootstrap.js",
+        "EventTarget global",
+        EVENTTARGET_GLOBAL_ANCHOR,
+        EVENTTARGET_GLOBAL_REPL,
+    ),
+    (
+        "crates/obscura-js/js/bootstrap.js",
+        "window prototype chain",
+        BOOTSTRAP_TAIL_ANCHOR,
+        BOOTSTRAP_TAIL_ANCHOR + WINDOW_PROTO_BLOCK,
+    ),
+]
+
+
+def apply_engine_side_e2(src_root):
+    for relative, name, anchor, repl in ENGINE_E_PATCHES_2:
+        path = os.path.join(src_root, relative)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if repl in src:
+            print(f"already patched: {name}")
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl, 1)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched {name} in {path}")
+    return 0
+
 
 
 if __name__ == "__main__":
