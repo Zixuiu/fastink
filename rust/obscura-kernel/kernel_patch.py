@@ -5645,6 +5645,10 @@ IDENTITY_NEW_WEBGL_VERSION = """        if (pname === 0x1F00) return _obscuraWeb
         if (pname === 0x1F01) return _obscuraWebGLRendererParam();
         if (pname === 0x9245) return _obscuraWebGLVendor();
         if (pname === 0x9246) return _obscuraWebGLRenderer();
+        if (pname === 0x0D33) return 16384;
+        if (pname === 0x84E8) return 16384;
+        if (pname === 0x0D3A) return s.owner.intArray([32767, 32767]);
+        if (pname === 0x846D) return s.owner.floatArray([1, 1024]);
         if (pname === 0x1F02) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL 2.0' : 'WebGL 1.0') : (s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)');
         if (pname === 0x8B8C) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL GLSL ES 3.00' : 'WebGL GLSL ES 1.0') : (s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)');"""
 
@@ -5657,9 +5661,23 @@ IDENTITY_NEW_DEVICES = """function _obscuraDevices() {
   if (_obscuraIsFirefox()) return [{ deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' }];
   var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;"""
 
+IDENTITY_ANCHOR_DEV_SURFACE = """  _wMethod(MediaDevices.prototype, 'enumerateDevices', function enumerateDevices() {
+    return Promise.resolve([
+      { deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' },
+      { deviceId: 'comms', kind: 'audioinput', label: '', groupId: 'comms' },
+      { deviceId: 'default', kind: 'audiooutput', label: '', groupId: 'default' },
+      { deviceId: '', kind: 'videoinput', label: '', groupId: '' }
+    ].map(_makeMediaDevice));
+  });"""
+
+IDENTITY_NEW_DEV_SURFACE = """  _wMethod(MediaDevices.prototype, 'enumerateDevices', function enumerateDevices() {
+    return Promise.resolve(_obscuraDevices().map(_makeMediaDevice));
+  });"""
+
 IDENTITY_BOOTSTRAP_PATCHES = [
     ("identity helpers", IDENTITY_ANCHOR_FP_CACHE, IDENTITY_JS + "\n" + IDENTITY_ANCHOR_FP_CACHE),
     ("identity media devices", IDENTITY_ANCHOR_DEVICES, IDENTITY_NEW_DEVICES),
+    ("identity media devices surface", IDENTITY_ANCHOR_DEV_SURFACE, IDENTITY_NEW_DEV_SURFACE),
     ("identity screen pick", IDENTITY_ANCHOR_SCREEN_PICK, IDENTITY_NEW_SCREEN_PICK),
     ("identity apply screen", IDENTITY_ANCHOR_APPLY_SCREEN, IDENTITY_NEW_APPLY_SCREEN),
     ("identity page init", IDENTITY_ANCHOR_INIT, IDENTITY_NEW_INIT),
