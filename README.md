@@ -26,6 +26,7 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 
 - dynamic 的 L3 真实耗时串行 p50 23.6 ms（上一版 230.9 ms / -90%）；命中 L0 后 0.8 ms。并发档因为 `context_limit=1` 排队，数值随宿主负载波动较大。
 - 与上一轮（2026-12-31 02:55 UTC，`--worker rust` 未开 stealth/spoof，load 78–87）的串行 p50 24.3 ms 基本一致：开 `--obscura-stealth --spoof camoufox` 后耗时没有可见劣化。指纹对比见下文。
+- 并发档口径说明（2027-01-01 复核，见 [rust/docs/concurrency-claims-review.md](rust/docs/concurrency-claims-review.md)）：同一 URL 的并发请求受 L0 single-flight 串行化（设计如此），基准里的并发 p50 是排队时长（并发 4 p50 ≈ 4.2 × 串行 p50，与上表 98.3 / 23.6 一致），不代表引擎并行能力；跨 URL 并发见同文档第 2 节，并修复了 Rust worker 把 Obscura 活跃槽位写死成 1 的问题（修后 `--l3-contexts N` 真的并行，4 并发墙钟 5.72 s → 1.46 s）。
 
 ### Obscura 内核轻量化（2026-12-30 22:05 UTC，云电脑 x86_64，load ~364/160 核，CPU 时间口径）
 
@@ -43,7 +44,7 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 ### 同进程多 context 并行（2026-12-30 23:23 UTC，云电脑 x86_64，4 vCPU，L3=Obscura）
 
 - 单条 CDP 连接上的多个 context 不会并行：Obscura 每条 CDP 连接独占一个渲染线程与 V8 isolate。改为同一个 Obscura 进程内每个并发槽位开一条 CDP 连接（`--max-connections N`，仍是单个浏览器进程）后，`/render/dynamic` 并发 4 吞吐 1.18 → 2.08 rps（p50 2968.9 → 1549.1 ms），并发 8 吞吐 1.09 → 3.42 rps（p50 6247.8 → 1950.7 ms）；串行 p50 在宿主机波动范围内，avg RSS 218.9 → 241.1 MB、peak RSS 253.3 → 299.8 MB。
-- 机制、直接对比和复现命令见 [rust/docs/multi-context-concurrency.md](rust/docs/multi-context-concurrency.md)。
+- 机制、直接对比和复现命令见 [rust/docs/multi-context-concurrency.md](rust/docs/multi-context-concurrency.md)；2027-01-01 复核（CDP 直测 + Rust worker 槽位修复 + 跨 URL 并发）见 [rust/docs/concurrency-claims-review.md](rust/docs/concurrency-claims-review.md)。
 
 ### Windows 基线（2026-12-30 15:33 UTC，本机 x86_64，release 二进制，L3=Chromium，`--engine chromium --rss-mib 2048`）
 

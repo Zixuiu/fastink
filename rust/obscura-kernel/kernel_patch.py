@@ -4854,6 +4854,9 @@ def main():
         rc = apply_engine_side(str(root))
         if rc:
             return rc
+        rc = apply_cf_typerror(str(root))
+        if rc:
+            return rc
         rc = apply_js_engine(str(root))
         if rc:
             return rc
@@ -4896,6 +4899,9 @@ def main():
         if rc:
             return rc
         rc = apply_engine_side(str(root))
+        if rc:
+            return rc
+        rc = apply_cf_typerror(str(root))
         if rc:
             return rc
         rc = apply_js_engine(str(root))
@@ -7214,6 +7220,115 @@ ES_RUNTIME_REPL = """        const IDENTITY_GLOBALS: [&str; 20] = [
 
 ES_RUNTIME_PATCHES = [("engine frame identity globals", ES_RUNTIME_ANCHOR, ES_RUNTIME_REPL)]
 ES_RUNTIME_MARKERS = ("__obscura_fingerprint_seed\",\n            \"__obscura_language\",",)
+
+
+# ---- Turnstile TypeError leftovers: document.all + engine-side read probe ----
+# document.all is a Gecko/Blink legacy collection that Obscura never shipped;
+# the Cloudflare challenge reads it. The probe is diagnostic only and stays off
+# unless OBSCURA_DEBUG_UNDEF is set, so pages cannot see it.
+CF_TYPEERROR_BOOTSTRAP_MARKERS = ("globalThis.HTMLAllCollection = class",)
+
+CF_TYPEERROR_BOOTSTRAP_PATCHES = [
+    (
+        "document.all on the Document class",
+        """  get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
+  get children() { return _elementChildren(this); }""",
+        """  get all() {
+    if (this._allCollection) return this._allCollection;
+    const collection = HTMLAllCollection._from(this.querySelectorAll('*'));
+    if (!this._detached) this._allCollection = collection;
+    return collection;
+  }
+  get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
+  get children() { return _elementChildren(this); }""",
+    ),
+    (
+        "HTMLAllCollection class",
+        """Object.defineProperty(HTMLCollection.prototype, Symbol.toStringTag, {value: 'HTMLCollection', configurable: true});
+_markNative(HTMLCollection.prototype.item);
+_markNative(HTMLCollection.prototype.namedItem);""",
+        """Object.defineProperty(HTMLCollection.prototype, Symbol.toStringTag, {value: 'HTMLCollection', configurable: true});
+_markNative(HTMLCollection.prototype.item);
+_markNative(HTMLCollection.prototype.namedItem);
+// document.all: a legacy HTMLAllCollection over every element in the document.
+globalThis.HTMLAllCollection = class HTMLAllCollection extends HTMLCollection {
+  static _from(arr) {
+    const c = new HTMLAllCollection();
+    if (arr) for (let i = 0; i < arr.length; i++) { if (arr[i]) c[c.length] = arr[i]; }
+    return new Proxy(c, _htmlCollectionProxy);
+  }
+};
+Object.defineProperty(HTMLAllCollection.prototype, Symbol.toStringTag, {value: 'HTMLAllCollection', configurable: true});
+_markNative(HTMLAllCollection.prototype.item);
+_markNative(HTMLAllCollection.prototype.namedItem);""",
+    ),
+    (
+        "document.all on the inert XML document",
+        """      contentType: isXml ? (mimeType || "application/xml") : "text/html",
+      get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); },""",
+        """      contentType: isXml ? (mimeType || "application/xml") : "text/html",
+      get all() { return HTMLAllCollection._from(this.querySelectorAll('*')); },
+      get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); },""",
+    ),
+    (
+        "document.all on the iframe document",
+        """  get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
+  get head() { return _documentPart(this, 'head', 'document_head'); }
+  get body() { return _documentPart(this, 'body', 'document_body'); }
+  get title() { return this._title; }""",
+        """  get all() { return HTMLAllCollection._from(this.querySelectorAll('*')); }
+  get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
+  get head() { return _documentPart(this, 'head', 'document_head'); }
+  get body() { return _documentPart(this, 'body', 'document_body'); }
+  get title() { return this._title; }""",
+    ),
+    (
+        "install the undefined-read probe",
+        """  if (globalThis.__obscura_stealth) _obscuraInstallTimezone();""",
+        """  if (globalThis.__obscura_stealth) _obscuraInstallTimezone();
+  _obscuraInstallUndefProbe();""",
+    ),
+    (
+        "undefined-read probe definition",
+        """/* ===== WPT conformance shims: batch 2 ===== */""",
+        "function _obscuraInstallUndefProbe() {\n  if (!globalThis.__obscura_debug_undef) return;\n  if (globalThis.__obscura_undef_probe) return;\n  var log = [];\n  try {\n    Object.defineProperty(globalThis, '__obscura_undef_probe', { value: log, writable: true, configurable: true, enumerable: false });\n  } catch (e) { return; }\n  var seen = Object.create(null);\n  function note(kind, owner, name) {\n    var key = kind + ' ' + owner + '.' + name;\n    if (seen[key]) return;\n    seen[key] = 1;\n    var stack = '';\n    try { stack = String(new Error().stack || '').split('\\n').slice(1, 6).join(' <- '); } catch (e) {}\n    if (stack.length > 400) stack = stack.slice(0, 400);\n    log.push(key + ' || ' + stack);\n  }\n  var targets = [];\n  var builtinSkip = { Object: 1, Function: 1, Array: 1, String: 1, Number: 1, Boolean: 1, Symbol: 1, BigInt: 1, Date: 1, RegExp: 1, Error: 1, TypeError: 1, RangeError: 1, SyntaxError: 1, ReferenceError: 1, EvalError: 1, URIError: 1, AggregateError: 1, Map: 1, Set: 1, WeakMap: 1, WeakSet: 1, WeakRef: 1, FinalizationRegistry: 1, Promise: 1, ArrayBuffer: 1, SharedArrayBuffer: 1, DataView: 1, Int8Array: 1, Uint8Array: 1, Uint8ClampedArray: 1, Int16Array: 1, Uint16Array: 1, Int32Array: 1, Uint32Array: 1, Float32Array: 1, Float64Array: 1, BigInt64Array: 1, BigUint64Array: 1, Proxy: 1, Reflect: 1, JSON: 1, Math: 1, Atomics: 1, Intl: 1, WebAssembly: 1, AbortController: 1, AbortSignal: 1 };\n  try {\n    var gnames = Object.getOwnPropertyNames(globalThis);\n    for (var gi = 0; gi < gnames.length; gi++) {\n      var gname = gnames[gi];\n      if (gname === 'globalThis' || gname.charAt(0) === '_' || builtinSkip[gname] === 1) continue;\n      var gval;\n      try { gval = globalThis[gname]; } catch (e) { continue; }\n      if (gval && (typeof gval === 'function' || typeof gval === 'object') && gval.prototype && typeof gval.prototype === 'object') {\n        targets.push([gname, gval.prototype]);\n      }\n    }\n  } catch (e) {}\n  var instances = ['navigator', 'screen', 'performance', 'location', 'document', 'history', 'localStorage', 'sessionStorage', 'crypto', 'visualViewport', 'speechSynthesis'];\n  for (var ii = 0; ii < instances.length; ii++) {\n    try {\n      var inst = globalThis[instances[ii]];\n      if (inst && typeof inst === 'object') targets.push([instances[ii], inst]);\n    } catch (e) {}\n  }\n  var skips = { constructor: 1, toString: 1, valueOf: 1, toLocaleString: 1, hasOwnProperty: 1, isPrototypeOf: 1, propertyIsEnumerable: 1, __proto__: 1, __defineGetter__: 1, __defineSetter__: 1, __lookupGetter__: 1, __lookupSetter__: 1 };\n  var count = 0;\n  for (var i = 0; i < targets.length; i++) {\n    var ownerName = targets[i][0];\n    var proto = targets[i][1];\n    var props;\n    try { props = Object.getOwnPropertyNames(proto); } catch (e) { continue; }\n    for (var j = 0; j < props.length; j++) {\n      var prop = props[j];\n      if (skips[prop] === 1 || prop.charAt(0) === '_') continue;\n      var d;\n      try { d = Object.getOwnPropertyDescriptor(proto, prop); } catch (e) { continue; }\n      if (!d || !d.configurable) continue;\n      if (typeof d.get === 'function') {\n        (function (orig, ownerName, propName, desc, target) {\n          var wrapped = function () {\n            var value = orig.call(this);\n            if (value === undefined) note('get', ownerName, propName);\n            return value;\n          };\n          try {\n            if (typeof _markNativeGetter === 'function') _markNativeGetter(wrapped, propName);\n            else if (typeof _markNative === 'function') _markNative(wrapped);\n            Object.defineProperty(target, propName, { get: wrapped, set: desc.set, enumerable: desc.enumerable, configurable: true });\n            count++;\n          } catch (e) {}\n        })(d.get, ownerName, prop, d, proto);\n      } else if (typeof d.value === 'function' && d.writable) {\n        (function (orig, ownerName, propName, desc, target) {\n          var wrapped = function () {\n            var value = orig.apply(this, arguments);\n            if (value === undefined) note('call', ownerName, propName);\n            return value;\n          };\n          try {\n            Object.defineProperty(wrapped, 'name', { value: orig.name, configurable: true });\n            Object.defineProperty(wrapped, 'length', { value: orig.length, configurable: true });\n            if (typeof _markNative === 'function') _markNative(wrapped);\n            Object.defineProperty(target, propName, { value: wrapped, writable: desc.writable, enumerable: desc.enumerable, configurable: true });\n            count++;\n          } catch (e) {}\n        })(d.value, ownerName, prop, d, proto);\n      }\n    }\n  }\n  log.push('installed targets=' + targets.length + ' wrapped=' + count);\n}" + """
+
+/* ===== WPT conformance shims: batch 2 ===== */""",
+    ),
+]
+
+CF_TYPEERROR_RUNTIME_ANCHOR = """            if let Ok(hooks_config) = std::env::var("OBSCURA_JS_HOOKS") {
+                if !hooks_config.is_empty() {
+                    let key = v8::String::new(scope, "__obscura_hooks_config").unwrap();
+                    if let Some(value) = v8::String::new(scope, &hooks_config) {
+                        let _ = global.set(scope, key.into(), value.into());
+                    }
+                }
+            }"""
+
+CF_TYPEERROR_RUNTIME_REPL = CF_TYPEERROR_RUNTIME_ANCHOR + """
+            if std::env::var("OBSCURA_DEBUG_UNDEF")
+                .ok()
+                .is_some_and(|value| !value.is_empty() && value != "0")
+            {
+                let key = v8::String::new(scope, "__obscura_debug_undef").unwrap();
+                let value = v8::Boolean::new(scope, true);
+                let _ = global.set(scope, key.into(), value.into());
+            }"""
+
+
+def apply_cf_typerror(src_root):
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+               CF_TYPEERROR_BOOTSTRAP_PATCHES, CF_TYPEERROR_BOOTSTRAP_MARKERS)
+    if rc:
+        return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/src/runtime.rs"),
+               [("OBSCURA_DEBUG_UNDEF flag", CF_TYPEERROR_RUNTIME_ANCHOR, CF_TYPEERROR_RUNTIME_REPL)],
+               ("__obscura_debug_undef",))
+    if rc:
+        return rc
+    return 0
+
 
 
 def apply_engine_side(src_root):

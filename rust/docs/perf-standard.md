@@ -53,6 +53,7 @@ python3 -B bench_render.py --base-url http://127.0.0.1:8793 --json /tmp/bench.js
 
 - Windows 默认 `--rss-mib` 对 Chromium 是 512 MiB，采样中浏览器会反复回收重启（本轮实测 `browser.launches` 达 28，static p50 约 10 ms、dynamic p50 约 748 ms）；固定 `--rss-mib 2048` 后 `launches=1`，才是可对照的热命中基线。
 - Linux 容器里 L3 并发上限由 CPU 核数决定（1.25 核容器 `context_limit=1`），并发档 dynamic 会排队，p50 随客户端数线性上升；Windows 本机 `context_limit=4`。对照并发数字时要同时看 `/stats` 的 `browser.context_limit`。
+- 并发档打的是同一个 URL，服务端 L0 的 single-flight 会把同 key 的并发请求串起来（只有一个请求进浏览器，其余等待后重查缓存），所以 dynamic 并发档量到的是排队时长，p50 随客户端数线性上升是预期行为，不代表引擎并行能力。跨 URL 并发用 `bench_targets_concurrency.py` 量（见 [concurrency-claims-review.md](concurrency-claims-review.md)）。
 - `--worker rust` 的 L4 尝试值（Linux 曾测出 15946 ms，已回滚）不进入正式基线。正式基线只用默认 `--worker auto`。
 - L0 缓存默认 30 秒（`--cache-ttl-seconds`）；同一路由的重复请求（含 `/render/dynamic`）在 TTL 内直接命中缓存、不再访问上游或浏览器。只比较引擎渲染耗时（不复用缓存结果）时，启动服务加 `--cache-ttl-seconds 0` 关闭 L0。
 - 共享宿主机负载会显著放大 p95/p99；每次复跑都记录日期、宿主负载和 `/stats` 快照。
