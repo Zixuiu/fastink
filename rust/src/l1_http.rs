@@ -304,4 +304,34 @@ mod tests {
         assert!(!plain.captcha_challenge());
         assert!(!plain.blocked());
     }
+
+    #[test]
+    fn embedded_widget_page_is_not_blocked_but_challenge_pages_are() {
+        let widget = reply(
+            b"<html><head><script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script></head><body><div class=\"cf-turnstile\"></div></body></html>",
+        );
+        assert!(widget.captcha_challenge());
+        assert!(!widget.challenge_page());
+        assert!(!widget.blocked_page());
+
+        let cloudflare = reply(b"<html><head><title>Just a moment...</title></head></html>");
+        assert!(cloudflare.challenge_page());
+        assert!(cloudflare.blocked_page());
+
+        let datadome = reply(
+            b"<script src=\"https://ct.captcha-delivery.com/c.js\"></script>",
+        );
+        assert!(datadome.challenge_page());
+        assert!(datadome.blocked_page());
+
+        let denied = Reply {
+            status: StatusCode::FORBIDDEN,
+            validators: Validators::default(),
+            body: b"<h1>Access denied</h1>".to_vec(),
+            content_type: Some(HeaderValue::from_static(CONTENT_TYPE)),
+            challenge: false,
+        };
+        assert!(denied.blocked_page());
+        assert!(!denied.challenge_page());
+    }
 }
