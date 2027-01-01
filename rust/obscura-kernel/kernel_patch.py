@@ -3409,11 +3409,6 @@ HOOKS_JS_PATCHES = [
         "    if (failure) this.#reportError(scope, failure[0], failure[1], failure[2]);",
     ),
     (
-        "worker eval source record",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const _hookCtx",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { if (__obscura_hooks && __obscura_hooks.config && __obscura_hooks.config.eval) __obscura_hooks.recordEval('worker-eval', String(source)); } catch (_he) {}\n      const _hookCtx",
-    ),
-    (
         "worker bootstrap context",
         "      const failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);",
         "      const _hookCtx = typeof _obscuraHooksEnterWorker === 'function' ? _obscuraHooksEnterWorker(scope) : null;\n"
@@ -3421,6 +3416,11 @@ HOOKS_JS_PATCHES = [
         "      try {\n"
         "        failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);\n"
         "      } finally { if (typeof _obscuraHooksLeaveWorker === 'function') _obscuraHooksLeaveWorker(_hookCtx); }",
+    ),
+    (
+        "worker eval source record",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const _hookCtx",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { if (__obscura_hooks && __obscura_hooks.config && __obscura_hooks.config.eval) __obscura_hooks.recordEval('worker-eval', String(source)); } catch (_he) {}\n      const _hookCtx",
     ),
 ]
 
@@ -3604,6 +3604,97 @@ NET_PATCHES = {
         }
         for (k, v) in extra_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {""",
             ),
+            (
+                """#[cfg(feature = "stealth")]
+fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
+                """// Firefox 159 HTTP/1.1 wire order: Host first, then the request headers
+// in the order Firefox emits them. wreq's OrigHeaderMap also restores the
+// original Title-Case spelling (hyper lowercases header names otherwise).
+#[cfg(feature = "stealth")]
+fn firefox_orig_header_order() -> wreq::header::OrigHeaderMap {
+    let mut order = wreq::header::OrigHeaderMap::new();
+    for name in [
+        "Host",
+        "User-Agent",
+        "Accept",
+        "Accept-Language",
+        "Accept-Encoding",
+        "Connection",
+        "Referer",
+        "Origin",
+        "Cookie",
+        "Upgrade-Insecure-Requests",
+        "Sec-Fetch-Dest",
+        "Sec-Fetch-Mode",
+        "Sec-Fetch-Site",
+        "Sec-Fetch-User",
+        "Priority",
+        "Content-Type",
+        "Content-Length",
+        "te",
+    ] {
+        order.insert(name);
+    }
+    order
+}
+
+// Cleartext HTTP is HTTP/1.1 on the wire: Firefox sends a title-cased Host
+// first plus an explicit keep-alive Connection, and never `te`. HTTPS uses
+// HTTP/2, which forbids Connection/Host and carries `te: trailers`.
+#[cfg(feature = "stealth")]
+fn with_firefox_wire_headers(req: wreq::RequestBuilder, url: &Url) -> wreq::RequestBuilder {
+    let req = req.orig_headers(firefox_orig_header_order());
+    if url.scheme() == "http" {
+        let authority = match url.port() {
+            Some(port) => format!("{}:{}", url.host_str().unwrap_or(""), port),
+            None => url.host_str().unwrap_or("").to_string(),
+        };
+        req.header("host", authority).header("connection", "keep-alive")
+    } else {
+        req.header("te", "trailers")
+    }
+}
+
+#[cfg(feature = "stealth")]
+fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
+            ),
+            (
+                """            if request.mode == RequestMode::Navigate {
+                req = req
+                    .header("upgrade-insecure-requests", "1")
+                    .header("sec-fetch-user", "?1");
+            }""",
+                """            if request.mode == RequestMode::Navigate {
+                req = req
+                    .header("upgrade-insecure-requests", "1")
+                    .header("sec-fetch-user", "?1")
+                    .header("priority", "u=0, i");
+            }""",
+            ),
+            (
+                """            if let Some(bytes) = &body {
+                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
+                """            req = with_firefox_wire_headers(req, &current_url);
+            if let Some(bytes) = &body {
+                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
+            ),
+            (
+                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if !body.is_empty() {""",
+                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and
+        // `priority: u=4` (the lowest urgency for an "empty" destination) on
+        // HTTP/1.1.
+        if url.scheme() == "http" && !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
+            req = req.header("priority", "u=4");
+        }
+        req = with_firefox_wire_headers(req, url);
+        if !body.is_empty() {""",
+            ),
         ],
     },
     "crates/obscura-net/src/client.rs": {
@@ -3659,7 +3750,7 @@ NET_PATCHES = {
         ],
     },
     "vendor/wreq-util/src/emulate/profile/firefox/header.rs": {
-        "marker": "Firefox navigation header order",
+        "marker": "Firefox base request headers",
         "patches": [
             (
                 """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
@@ -3674,7 +3765,11 @@ NET_PATCHES = {
     headers
 }""",
                 """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
-    // Firefox navigation header order (compared against Firefox 159).
+    // Firefox base request headers (Firefox 159 wire values). Only the headers
+    // every Firefox request carries live here: navigation-only headers
+    // (upgrade-insecure-requests, sec-fetch-*), `connection`, `te` and
+    // `priority` differ per request type and are added by the caller, so
+    // scripted fetch/XHR no longer inherit the navigation template.
     let mut headers = HeaderMap::new();
     headers.insert(
         HeaderName::from_static("user-agent"),
@@ -3693,34 +3788,6 @@ NET_PATCHES = {
     headers.insert(
         HeaderName::from_static("accept-encoding"),
         HeaderValue::from_static("gzip, deflate, br, zstd"),
-    );
-    headers.insert(
-        HeaderName::from_static("upgrade-insecure-requests"),
-        HeaderValue::from_static("1"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-dest"),
-        HeaderValue::from_static("document"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-mode"),
-        HeaderValue::from_static("navigate"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-site"),
-        HeaderValue::from_static("none"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-user"),
-        HeaderValue::from_static("?1"),
-    );
-    headers.insert(
-        HeaderName::from_static("priority"),
-        HeaderValue::from_static("u=0, i"),
-    );
-    headers.insert(
-        HeaderName::from_static("te"),
-        HeaderValue::from_static("trailers"),
     );
     headers
 }""",
