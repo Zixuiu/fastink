@@ -1,0 +1,111 @@
+# Layout / DOM 对齐测试台（§2.8）
+
+工具：`tools/layout_diff.py`，内置 20 个确定性 fixture 页（`tools/layout-diff/fixtures/`）。
+它在 **真 Chromium** 和 **Obscura / FastInk 引擎** 两边打开同一批 URL，跑同一段采集脚本，
+逐元素比几何尺寸与常用 computed style，按「**>2px 才算失败**」判定，并输出 markdown 报告。
+
+这一版只做测试台，不改任何引擎代码；后面修 §2.8 的 layout 差异时，用它出「差异最大的前 20 个站点/元素」清单。
+
+## 采集什么
+
+对页面里每个元素（`document.body` 及全部后代，上限 4000 个），两边收集：
+
+| 类别 | 字段 |
+| --- | --- |
+| `getBoundingClientRect()` | `x`, `y`, `width`, `height` |
+| 盒子尺寸 | `offsetWidth`, `offsetHeight`, `clientWidth`, `clientHeight`, `scrollWidth`, `scrollHeight` |
+| `getComputedStyle` | display / position / float / clear / box-sizing / overflow / visibility / opacity / z-index、字体与行高、颜色与背景、四条边框宽度与颜色、margin / padding 四边、width / height / min / max、top / right / bottom / left、flex / grid 相关、transform 等 53 个属性（完整列表见 `tools/layout_diff.py` 的 `STYLE_PROPS`） |
+| 页面级 | viewport 宽高、`devicePixelRatio`、`documentElement` 的 scroll/client 宽高 |
+
+元素用结构路径做 key（例如 `body:0/div:0/main:1/p:2`），两边同 key 才逐属对比。
+加载完成后等 `--wait-ms`（默认 300ms）并注入禁用动画/过渡的样式，再开始采集。
+
+## 两个后端怎么接
+
+| 后端 | 参数 | 说明 |
+| --- | --- | --- |
+| Chromium（参照） | 不传 `--chromium-cdp` | 直接 `playwright.chromium.launch(headless=True)` 起自带 Chromium |
+| Chromium（复用外部） | `--chromium-cdp http://127.0.0.1:9333` | 连到已有的 Chromium CDP（例如带登录态的调试实例） |
+| Obscura（直连） | `--obscura-cdp http://127.0.0.1:9222` | 连到 `obscura serve --host 127.0.0.1 --port 9222 --stealth` 或 FastInk Rust worker 暴露的 CDP endpoint |
+| Obscura（自动起） | `--obscura-bin /opt/obscura/obscura`（可加 `--obscura-stealth`） | 脚本自己起 `obscura serve --host 127.0.0.1 --port 0 --ready-file ...`，从 ready 文件拿端口后连 CDP |
+
+关于本机 FastInk 8793：它对外是 HTTP 快照/提取接口（`/render/<fixture>` 返回 HTML/文本，`/render/static` 返回无障碍快照），
+**不是浏览器 CDP**，没法直接拿来做 `getBoundingClientRect` 对比。要做几何对齐，必须让两边都跑在真浏览器渲染上：
+
+- Obscura 侧用 `obscura serve` 的 CDP 端点（FastInk 的 Rust worker 也是走这条路径，参数见 `engine.rs` 的 `--remote-debugging-port`）；
+- 如果想用 FastInk 服务托管的 fixture HTML，给脚本传 `--fixture-base http://127.0.0.1:8793/render`，
+  内置的 20 个 fixture 名会拼成 `http://127.0.0.1:8793/render/<name>`（前提是 8793 上已注册同名 fixture）。
+
+参数关系：
+
+- `--obscura-cdp` 和 `--obscura-bin` 必须二选一（都没有会直接报错）。
+- 两个 `--*-cdp` 都支持 `http://host:port`（脚本自己去 `/json/version` 取 ws 地址）或直接 `ws://.../devtools/browser/<id>`。
+- 外部连入的浏览器不会被脚本关掉；`--obscura-bin` 子进程会在结束时被终止。
+
+## 输入
+
+- 不传 URL：跑内置 20 个 fixture（`file://` 直开）。
+- 传 URL 或本地文件：`python3 tools/layout_diff.py --obscura-cdp ... https://example.com/ path/to/page.html`。
+- 传 `--urls-file sites.txt`：一行一个 URL，`#` 开头是注释（格式同 `tools/render-parity/sites.txt`）。
+
+内置 fixture（覆盖 §2.8 要看的布局面）：
+01 块级流式、02 行内文本、03 flex 横排、04 flex 竖排、05 grid、06 table 自动列宽、
+07 absolute 定位、08 fixed/sticky、09 float/clear、10 overflow 滚动、
+11 transform、12 断行/省略号、13 表单控件、14 border/padding/box-sizing、15 图片与比例、
+16 列表标记、17 z-index 层叠、18 inline-block/vertical-align、19 line-height、20 vw/vh/百分比。
+
+## 怎么判失败
+
+- **像素项 > 2px 即失败**：上面所有像素字段和 px 值的 computed style（如 `font-size: 16px` vs `18px`）逐项取绝对差，只要任一元素任一属性差 >2px，该元素进失败清单，该页判 `FAIL`。
+- **元素缺失/多余也判 `FAIL`**：结构路径只在一边出现时没有可比像素，单独列在 `missing in A / missing in B` 里，列进对应页面报告（这属于结构性差异，不等同 2px 阈值，但同样不能算通过）。
+- **非像素样式差异（categorical）只做提示**：例如 `display: block` vs `flex`、颜色值不同、`transform` 字符串不同，计入 `categorical style diffs` 列但不单独触发 `FAIL`（按「>2px 才算」的口径；如果它真的导致盒子变化，像素项会同时报出来）。
+- 页面加载/采集报错（超时、evaluate 失败）单独标 `ERROR`，退出码非 0。
+- 退出码：全部通过 `0`，有页 FAIL/ERROR `1`，harness 缺依赖或参数错误 `2`。
+
+## 输出
+
+默认写到 `--out`（默认 `layout-diff-out/`）：
+
+- `layout-diff.md`：总表 + 详情。结构：
+  1. **Top 20 worst page/element pairs** —— 全站汇总后按最大像素误差排序的前 20 个「页面 × 元素」，后续只修 CreepJS 标红项时先看这张表；
+  2. **Per-page summary** —— 每页元素数、最大像素误差、超 2px 元素数、缺失数、categorical 数、PASS/FAIL；
+  3. **Per-property worst pixel error** —— 哪个属性全局最差（快速定位是字体度量还是 flex/grid 之类）；
+  4. **Failing elements** —— 每页失败元素的明细（哪个属性、两边值、差值）。
+- `layout-diff.json`：同样的数据，机器可读，字段 `config / pages / top`，`top` 就是前 20 条。
+
+## 跑法
+
+```sh
+# 依赖（云电脑/临时机都已装）
+python3 -c "import playwright" || pip install playwright && playwright install chromium
+
+# 1) 自动起 Obscura + 自带 Chromium（推荐，改完引擎后测）
+python3 tools/layout_diff.py --obscura-bin /opt/obscura/obscura --obscura-stealth --out /tmp/layout-out
+
+# 2) 两个后端都复用外部 CDP
+python3 tools/layout_diff.py \
+  --chromium-cdp http://127.0.0.1:9333 \
+  --obscura-cdp http://127.0.0.1:9222 \
+  --out /tmp/layout-out
+
+# 3) 只测某个站点或自己的 URL 列表
+python3 tools/layout_diff.py --obscura-cdp http://127.0.0.1:9222 \
+  --urls-file tools/render-parity/sites.txt --out /tmp/layout-out
+
+# 4) fixture 由 FastInk 服务托管
+python3 tools/layout_diff.py --obscura-cdp http://127.0.0.1:9222 \
+  --fixture-base http://127.0.0.1:8793/render --out /tmp/layout-out
+```
+
+其他参数：`--viewport 1280x800`（默认）、`--wait-ms 300`、`--timeout-ms 30000`。
+视口固定、DPR=1、`en-US`，两边共用同一 URL —— 这保证差异只来自引擎本身。
+
+## 已验证
+
+2027-01-01 在永久机 77bafd8cc1db 上做过自对拍（同一个 Playwright Chromium 151 同时当 A、B 两个后端，`--chromium-cdp` 与 `--obscura-cdp` 指向同一个临时 headless Chromium）：
+
+- 20 个内置 fixture 全部跑完，每页 4–15 个元素，**20/20 PASS、最大像素误差 0.0、缺失 0、categorical 0**，耗时约 48s。
+- 另用单元测试验证 `diff_page`：把某个元素右移 5px、宽度改 9px、padding 改 4px 时，`over 2px` 与 `top` 正确列出对应属性；多一个元素时 `missing_in_a` 正确报出并判 FAIL。
+
+未在永久机上跑「Chromium vs 真 Obscura」的完整对拍（永久机禁止编译、也不该起重型浏览器）；
+需要在临时机上用 `--obscura-bin` 或 `--obscura-cdp` 复跑一次，得到第一份真实差异清单。
