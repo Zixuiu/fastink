@@ -1,0 +1,59 @@
+{
+  "schema_version": "1",
+  "sites": [
+    {
+      "id": "creepjs",
+      "name": "CreepJS",
+      "url": "https://abrahamjuliot.github.io/creepjs/",
+      "red_item_rules": [
+        "lies 列表里的每一项都记一条 red item（id: creepjs.lie.<item>）",
+        "blocked 项记一条 red item（id: creepjs.blocked.<item>）",
+        "页面判为 lie 的项一律 severity=high"
+      ],
+      "metrics": ["lies", "blocked", "trust_score"],
+      "acceptance": "economy: lies < 5"
+    },
+    {
+      "id": "browserscan",
+      "name": "BrowserScan",
+      "url": "https://www.browserscan.net/",
+      "red_item_rules": [
+        "页面标为异常/伪造的检测项各记一条（id: browserscan.detection.<item>）",
+        "自动化、代理、时区、WebGL、Canvas 异常标 high，其余标 medium"
+      ],
+      "metrics": ["unique", "anomalies", "fingerprint_hash"],
+      "acceptance": "无 high 红项"
+    },
+    {
+      "id": "fingerprintjs",
+      "name": "FingerprintJS demo",
+      "url": "https://fingerprintjs.github.io/fingerprintjs/",
+      "red_item_rules": [
+        "拿不到哈希记一条 red item（id: fingerprintjs.hash.missing，severity=high）",
+        "正常出哈希时 red_items 为空，哈希写进 metrics.fingerprint_hash"
+      ],
+      "metrics": ["fingerprint_hash"],
+      "acceptance": "10 个 seed 的哈希两两不同，且同 seed 重复跑不变"
+    },
+    {
+      "id": "sannysoft",
+      "name": "bot.sannysoft",
+      "url": "https://bot.sannysoft.com/",
+      "red_item_rules": [
+        "结果表里非 ok 的行各记一条（id: sannysoft.table.<row>，severity 按 failed=high / warn=medium / info=low）"
+      ],
+      "metrics": ["failed_rows", "warn_rows"],
+      "acceptance": "无 high 红项"
+    },
+    {
+      "id": "amunique",
+      "name": "AmIUnique",
+      "url": "https://amiunique.org/",
+      "red_item_rules": [
+        "唯一性/可疑属性项各记一条（id: amunique.attribute.<item>）"
+      ],
+      "metrics": ["unique", "fingerprint_hash"],
+      "acceptance": "无 high 红项"
+    }
+  ]
+}

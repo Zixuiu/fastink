@@ -12,6 +12,7 @@
 | 稳态 RSS | 探针页算完后读取的进程树 RSS（`rss_after_probe_mb`），5 轮里的**最大值** | ≤ 100 MiB |
 
 - 只卡我们的引擎（`fastink-engine`，单引擎）。历史上拿 Camoufox（Camoucat 159）做过对照臂，峰值 1.5 GiB 级、不进门线。
+  本轮交付不再以 Camoufox 进程存在为前提，Camoufox 只贡献 profile 分布数据。
 - 历史基线放在 `tools/fingerprint-baseline/results/memory-baseline.json`（2026-12-30 种子修复版
   release-dist：裸跑 172.8 / 69.3 MiB，`--stealth` 169.2 / 71.5 MiB），每次跑完自动给差值。
 - 门线口径沿用 `rust/docs/fingerprint-baseline.md` 的 2026-12-30 判定（当时峰值 < 200 MiB / 稳态 < 80 MiB），
