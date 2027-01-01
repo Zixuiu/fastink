@@ -1,7 +1,6 @@
-//! Rust replacement for the Python browser worker (`browser_worker.py`).
-//!
-//! It speaks the same private stdio protocol: one JSON request per stdin line,
-//! JSON replies and periodic stats snapshots on stdout.
+//! The single browser worker: it launches fastink-engine (Obscura) over CDP
+//! and serves one JSON request per stdin line with JSON replies and periodic
+//! stats snapshots on stdout. No Camoufox, no Firefox, no Playwright.
 
 pub mod cdp;
 pub mod engine;
