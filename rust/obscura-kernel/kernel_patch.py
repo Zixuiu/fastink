@@ -5051,7 +5051,6 @@ V8_BEHAVIOR_SCREEN_ANCHOR = """class Screen {
   get height() { return globalThis.__obscura_screen_state.height; }
   get availWidth() { return globalThis.__obscura_screen_state.availWidth; }
   get availHeight() { return globalThis.__obscura_screen_state.availHeight; }
-  get orientation() { return globalThis.__obscura_screen_orientation; }
 }"""
 
 V8_BEHAVIOR_SCREEN_REPL = """class Screen {
