@@ -43,7 +43,7 @@ FastInk 现在是「Cache + 单一会话渲染器」：请求进 L0 缓存，命
 
 ### 3. 内存实测
 
-用 `smem -P obscura-forged` 与 `smem -P camoufox` 各取一次，报告每个实例的 PSS。
+用 `smem -P obscura-forged` 与 `smem -P camoufox` 各取一次，报告每个实例的 PSS；没装 smem 时脚本退回读 `/proc/<pid>/smaps_rollup` 的 `Pss`，并在输出里标明来源。
 
 ## 附加：缓存命中与延迟
 

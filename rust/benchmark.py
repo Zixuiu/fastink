@@ -534,6 +534,36 @@ def antibot_group(client, args, base_url):
     return out
 
 
+def smaps_pss_mb(pid):
+    try:
+        total = 0
+        with open(f"/proc/{pid}/smaps_rollup") as handle:
+            for line in handle:
+                if line.startswith("Pss:"):
+                    total = int(line.split()[1])
+                    break
+        return round(total / 1024.0, 1)
+    except Exception:
+        return None
+
+
+def pss_fallback(pattern):
+    """Per-instance PSS from /proc/<pid>/smaps_rollup when smem is missing."""
+    rows = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            cmdline = Path(f"/proc/{entry}/cmdline").read_bytes().replace(b"\0", b" ").decode(
+                "utf-8", "replace").strip()
+        except Exception:
+            continue
+        if pattern in cmdline:
+            pss = smaps_pss_mb(int(entry))
+            rows.append({"pid": entry, "command": cmdline[:160], "pss_mb": pss})
+    return {"source": "smaps_rollup", "instances": len(rows), "rows": rows}
+
+
 def memory_group():
     out = {}
     for pattern in ("obscura-forged", "camoufox"):
@@ -549,12 +579,14 @@ def memory_group():
                 rows.append({"pid": parts[0], "user": parts[1], "command": parts[2],
                              "rss": parts[3], "pss": parts[5]})
             out[pattern] = {
+                "source": "smem",
                 "raw": completed.stdout.strip(),
                 "instances": len(rows),
                 "rows": rows,
             }
         except FileNotFoundError:
-            out[pattern] = {"error": "smem not installed"}
+            out[pattern] = pss_fallback(pattern)
+            out[pattern]["note"] = "smem not installed; PSS read from /proc/<pid>/smaps_rollup"
         except Exception as error:  # noqa: BLE001
             out[pattern] = {"error": str(error)}
     return out
@@ -635,12 +667,17 @@ def markdown(report):
         for pattern, data in report["memory"].items():
             if "error" in data:
                 lines.append(f"- `smem -P {pattern}`：{data['error']}")
-            else:
-                lines.append(f"- `smem -P {pattern}`：{data['instances']} 个实例")
-                lines.append("")
-                lines.append("```")
+                continue
+            lines.append(f"- `smem -P {pattern}`：{data['instances']} 个实例"
+                         f"（{data.get('source', 'smem')}）")
+            lines.append("")
+            lines.append("```")
+            if data.get("source") == "smem":
                 lines.append(data["raw"])
-                lines.append("```")
+            else:
+                for row in data["rows"]:
+                    lines.append(f"{row['pid']} PSS={row['pss_mb']} MB {row['command']}")
+            lines.append("```")
         lines.append("")
     return "\n".join(lines)
 
@@ -694,16 +731,19 @@ def main():
                 args._wave_targets = [f"w{index}" for index in range(max_concurrency)]
         manager = None
         service_pid = None
+        needs_service = any(g in groups for g in ("cache", "latency", "detection", "antibot"))
         if args.base_url:
             base_url = args.base_url
+        elif not needs_service:
+            base_url = ""
         else:
             manager = spawned_service(args.binary, service_args, args.log_file)
             base_url, service_pid = manager.__enter__()
         try:
-            client = Client(base_url, args.api, args.policy_param, args.timeout)
+            client = Client(base_url, args.api, args.policy_param, args.timeout) if base_url else None
             report = {
                 "base_url": base_url,
-                "api": client.api,
+                "api": client.api if client else None,
                 "policy": args.policy,
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "rss_before": rss_now(base_url, service_pid),
@@ -718,7 +758,7 @@ def main():
                 report["antibot"] = antibot_group(client, args, base_url)
             if "memory" in groups:
                 report["memory"] = memory_group()
-            report["rss_after"] = rss_now(base_url, service_pid)
+            report["rss_after"] = rss_now(base_url, service_pid) if base_url else {}
             table = markdown(report)
             print(table)
             if args.out:
