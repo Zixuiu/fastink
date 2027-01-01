@@ -6492,6 +6492,43 @@ JS_ENGINE_MARKERS = ("_geckoNativeStr",)
 
 JS_ENGINE_BOOTSTRAP_PATCHES = [
     (
+        "navigator.language/languages on Navigator.prototype",
+        """      Object.defineProperty(globalThis.navigator, 'language', {
+        get: _markNative(function () { return _obscuraIdentityLocale().locale; }), configurable: true, enumerable: true
+      });
+      Object.defineProperty(globalThis.navigator, 'languages', {
+        get: _markNative(function () { return Object.freeze(_obscuraIdentityLanguages()); }), configurable: true, enumerable: true
+      });""",
+        """      Object.defineProperty(globalThis.Navigator.prototype, 'language', {
+        get: _markNative(function () { return _obscuraIdentityLocale().locale; }), configurable: true, enumerable: true
+      });
+      Object.defineProperty(globalThis.Navigator.prototype, 'languages', {
+        get: _markNative(function () { return Object.freeze(_obscuraIdentityLanguages()); }), configurable: true, enumerable: true
+      });""",
+    ),
+    (
+        "navigator.doNotTrack on Navigator.prototype",
+        """  try { Object.defineProperty(nav, 'doNotTrack', { value: 'unspecified', enumerable: true, configurable: true, writable: false }); } catch (e) {}""",
+        """  try { Object.defineProperty(proto, 'doNotTrack', { get: _markNative({ doNotTrack() { return null; } }.doNotTrack), set: undefined, enumerable: true, configurable: true }); } catch (e) {}""",
+    ),
+    (
+        "performance.memory is Blink-only",
+        """  var _totalHeap = 15000000 + Math.floor(_fpRand(620) * 85000000);
+  globalThis.performance.memory = {
+    jsHeapSizeLimit: 4294705152,
+    totalJSHeapSize: _totalHeap,
+    usedJSHeapSize: Math.floor(_totalHeap * (0.3 + _fpRand(621) * 0.5)),
+  };""",
+        """  if (!_obscuraIsFirefox()) {
+    var _totalHeap = 15000000 + Math.floor(_fpRand(620) * 85000000);
+    globalThis.performance.memory = {
+      jsHeapSizeLimit: 4294705152,
+      totalJSHeapSize: _totalHeap,
+      usedJSHeapSize: Math.floor(_totalHeap * (0.3 + _fpRand(621) * 0.5)),
+    };
+  }""",
+    ),
+    (
         "native toString accessor shape",
         """      const text = (native > 0 ? 'function get ' + _accessorNames[native - 1]
                                : 'function set ' + _accessorNames[-native - 1])
@@ -6641,6 +6678,45 @@ JS_ENGINE_BLOCK = r"""
  * (Gecko). The block below also gives Error the SpiderMonkey stack shape and
  * the Navigator / CanvasRenderingContext2D prototype members Firefox has.
  */
+/* device-width / device-height / device-aspect-ratio read the screen, not the
+ * viewport; Firefox answers them from the simulated screen. */
+function _mediaDeviceDimension(name) {
+  const screen = globalThis.screen;
+  if (name === 'device-width') return Number(screen && screen.width) || 1920;
+  return Number(screen && screen.height) || 1080;
+}
+function _evaluateMediaDeviceDimension(feature) {
+  let match = feature.match(/^(min|max)-(device-width|device-height)\s*:\s*(.+)$/);
+  if (match) {
+    const expected = _parseMediaPx(match[3]);
+    if (expected === null) return false;
+    const actual = _mediaDeviceDimension(match[2]);
+    return match[1] === 'min' ? actual >= expected : actual <= expected;
+  }
+  match = feature.match(/^(device-width|device-height)\s*:\s*(.+)$/);
+  if (match) {
+    const expected = _parseMediaPx(match[2]);
+    return expected !== null && _mediaDeviceDimension(match[1]) === expected;
+  }
+  match = feature.match(/^(device-width|device-height)\s*(<=|>=|=|<|>)\s*(.+)$/);
+  if (match) {
+    const expected = _parseMediaPx(match[3]);
+    return expected !== null && _compareMediaValues(_mediaDeviceDimension(match[1]), match[2], expected);
+  }
+  match = feature.match(/^(.+?)\s*(<=|>=|=|<|>)\s*(device-width|device-height)$/);
+  if (match) {
+    const expected = _parseMediaPx(match[1]);
+    return expected !== null && _compareMediaValues(expected, match[2], _mediaDeviceDimension(match[3]));
+  }
+  match = feature.match(/^device-aspect-ratio\s*:\s*(\d+)\s*\/\s*(\d+)$/);
+  if (match) {
+    const width = _mediaDeviceDimension('device-width');
+    const height = _mediaDeviceDimension('device-height');
+    return Math.abs(width / height - Number(match[1]) / Number(match[2])) < 0.01;
+  }
+  return null;
+}
+
 function _geckoNativeStr(src) {
   if (typeof src !== 'string' || src.indexOf('[native code]') === -1) return src;
   const match = /^function\s*(?:get\s+|set\s+)?([^\s(]*)\(\)\s*\{\s*\[native code\]\s*\}$/.exec(src);
@@ -6658,7 +6734,6 @@ function _geckoNativeStr(src) {
   } catch (e) {}
 
   /* ---- Error stacks in SpiderMonkey shape: `fn@url:line:col` ---- */
-  try { Error.stackTraceLimit = 50; } catch (e) {}
   Error.prepareStackTrace = function (error, frames) {
     const lines = [];
     for (let i = 0; i < frames.length; i++) {
@@ -6672,14 +6747,6 @@ function _geckoNativeStr(src) {
       } catch (e) {}
       lines.push((frame.getFunctionName() || '') + '@' + file + ':' +
         frame.getLineNumber() + ':' + frame.getColumnNumber());
-    }
-    if (error && typeof error === 'object' && frames.length) {
-      const top = frames[0];
-      try {
-        Object.defineProperty(error, 'fileName', { value: String(top.getFileName() || ''), writable: true, enumerable: false, configurable: true });
-        Object.defineProperty(error, 'lineNumber', { value: top.getLineNumber() || 0, writable: true, enumerable: false, configurable: true });
-        Object.defineProperty(error, 'columnNumber', { value: top.getColumnNumber() || 0, writable: true, enumerable: false, configurable: true });
-      } catch (e) {}
     }
     return lines.length ? lines.join('\n') + '\n' : '';
   };
@@ -6868,6 +6935,21 @@ function _geckoNativeStr(src) {
     defineMethod('requestMediaKeySystemAccess', function () {
       return Promise.reject(new DOMException('Key system is not supported', 'NotSupportedError'));
     });
+    if (firefox()) {
+      // Blink-only and secure-context-only Navigator members do not exist on
+      // Firefox's Navigator.prototype: measured on Firefox 159.
+      const blinkOnly = ['deviceMemory', 'userAgentData', 'connection', 'getBattery', 'keyboard', 'serial', 'requestMIDIAccess'];
+      for (const name of blinkOnly) {
+        try { delete proto[name]; } catch (e) {}
+        try { delete nav[name]; } catch (e) {}
+      }
+      if (!G.isSecureContext) {
+        for (const name of ['mediaDevices', 'clipboard', 'credentials', 'storage', 'serviceWorker', 'locks', 'wakeLock', 'share', 'canShare']) {
+          try { delete proto[name]; } catch (e) {}
+          try { delete nav[name]; } catch (e) {}
+        }
+      }
+    }
   })();
 
   /* ---- CanvasRenderingContext2D.prototype: Firefox member list ---- */
