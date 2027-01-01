@@ -1,0 +1,14 @@
+{
+ "chromium_flag": true,
+ "like_headless_pct": 6,
+ "headless_pct": 33,
+ "stealth_pct": 40,
+ "fp_id": "518714e278bc3d30",
+ "blocked_count": 27,
+ "text_len": 3721,
+ "ok": false,
+ "excerpt": "FP ID: 518714e278bc3d3043c970afe5f5127008ad726345db4ab430caf84744c53ef6\nFuzzy: 428ff0ffacd5c08d1b1269a38f453fff7f94bf0d10f6bd4e45c9000000000000\n5564.00 ms\nWebRTC894efc04\nhost connection:\ncandidate:0 1 UDP 2122252543 0ca076c4-b1ec-4d22-9d36-8cfcd2637e80.local 51498 typ host\nfoundation/ip:\ntype & base",
+ "elapsed_ms": 23575,
+ "arm": "l3",
+ "run": 4
+}

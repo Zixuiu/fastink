@@ -1,0 +1,62 @@
+[
+ {
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+  "platform": "Win32",
+  "tz": "Europe/Moscow",
+  "lang": "ru-RU",
+  "screen": [
+   1920,
+   1080,
+   1
+  ],
+  "cores": 8
+ },
+ {
+  "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+  "platform": "Linux x86_64",
+  "tz": "America/Toronto",
+  "lang": "en-CA",
+  "screen": [
+   1920,
+   1080,
+   1
+  ],
+  "cores": 4
+ },
+ {
+  "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+  "platform": "Linux x86_64",
+  "tz": "Europe/Berlin",
+  "lang": "de-DE",
+  "screen": [
+   1920,
+   1080,
+   1.25
+  ],
+  "cores": 16
+ },
+ {
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+  "platform": "Win32",
+  "tz": "Europe/Paris",
+  "lang": "fr-FR",
+  "screen": [
+   2560,
+   1440,
+   1.25
+  ],
+  "cores": 8
+ },
+ {
+  "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+  "platform": "Linux x86_64",
+  "tz": "Europe/Madrid",
+  "lang": "es-ES",
+  "screen": [
+   1920,
+   1080,
+   1.25
+  ],
+  "cores": 6
+ }
+]
