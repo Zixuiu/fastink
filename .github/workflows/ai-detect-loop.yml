@@ -48,6 +48,10 @@ jobs:
   detect:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -250,10 +254,12 @@ jobs:
           fi
 
       - name: 全绿时开 PR（人工审核合并，本 workflow 不自动合并）
+        id: pr
         if: steps.agg.outputs.red_total == '0' && steps.push.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DATE: ${{ steps.ctx.outputs.date }}
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
         run: |
           set -euo pipefail
           bash tools/ai-loop/open_green_pr.sh "${DATE}"
@@ -268,4 +274,5 @@ jobs:
             echo ""
             echo "结果目录：\`${RESULTS}\`，分支：\`${RESULT_BRANCH}\`。"
             echo "红项数：${{ steps.agg.outputs.red_total || '未知' }}。"
+            echo "开 PR：${{ steps.pr.outputs.result || '未执行' }}。"
           } >> "$GITHUB_STEP_SUMMARY"

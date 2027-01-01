@@ -107,7 +107,7 @@ struct Args {
     /// Main RSS recycle threshold and, when delegated, the main memory ceiling.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     rss_mib: Option<u64>,
-    /// Concurrent fastink-engine worker slots; each reserves 90 MiB. Capped
+    /// Concurrent fastink-engine worker slots; each reserves 110 MiB. Capped
     /// at startup by the cgroup v2 (or system) memory limit.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), default_value_t = 4, global = true)]
     obscura_workers: u64,

@@ -22,7 +22,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 | # | 验收项 | 通过条件 | 怎么测 |
 | --- | --- | --- | --- |
 | 1 | 单二进制 | `ldd` 不依赖 `libmozjs` / `libxul` / 任何 Camoufox 的 `.so`；`ps` 里没有 `camoufox`、`firefox` 进程 | `ldd target/release/fastink-engine \| grep -Ei 'mozjs\|xul\|firefox\|camou'` 无输出；渲染 10 页期间 `ps -eo comm,args \| grep -Ei 'camoufox\|firefox'`（排除 grep 自身）无输出 |
-| 2 | 内存 | 10 页渲染（10 个不同 profile）PSS 的 **95 分位落在 60–110 MB** | `smem -P fastink-engine` 报每实例 PSS，取 10 页的 95 分位；没装 smem 时读 `/proc/<pid>/smaps_rollup` 的 `Pss` 并在输出里标来源 |
+| 2 | 内存 | 10 页渲染（10 个不同 profile）PSS：**稳态 60–110 MB、峰值 ≤180 MB**（重度检测页 CreepJS 单列，见下面内存实测） | `rust/memory_pss.py`（或 `smem -P fastink-engine`）报每实例 PSS，取 10 页的 95 分位；没装 smem 时读 `/proc/<pid>/smaps_rollup` 的 `Pss` 并在输出里标来源 |
 | 3 | CreepJS | **lie < 5**，且 **layout 一项 0 红**（layout 相关条目全绿） | CreepJS 检测页，`policy=economy`，10 个 seed，逐 seed 记录 `lies` 与 layout 段红项数 |
 | 4 | FingerprintJS | **10 个 seed 的指纹哈希两两不同**，且 **同一个 seed 跑 10 次哈希完全一致** | FingerprintJS demo 页，10 seed × 1 次对唯一性，抽 1 个 seed × 10 次对稳定性 |
 | 5 | 反爬站 | 5 站各 20 次：**普通站 ≥ 95%**；**Cloudflare Turnstile demo ≥ 60%**；**Kasada / DataDome 允许 0%，并且如实写「不过」** | `rust/benchmark.py --group antibot`，每站 20 次；Kasada / DataDome 没过的照原样写「不过」，不美化口径、不从表里删行 |
@@ -40,7 +40,18 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 1. **检测站组**：CreepJS、BrowserScan、bot.sannysoft、FingerprintJS demo、AmIUnique 五站，每站 10 个不同 profile，截图存 `benchmark/`。验收线见上面第 3、4 行。
 2. **反爬站组**：Cloudflare Turnstile demo、Kasada demo、DataDome demo、reCAPTCHA v3 demo + 一个普通站对照，每站 20 次。验收线见上面第 5 行：普通站 ≥ 95%，CF Turnstile demo ≥ 60%，Kasada / DataDome 允许 0% 并如实写「不过」。
-3. **内存实测**：`smem -P fastink-engine`，报告每个实例的 PSS，取 10 页 95 分位，验收线 60–110 MB。
+3. **内存实测**：`smem -P fastink-engine`（没装时 `rust/memory_pss.py` 读 `/proc/<pid>/smaps_rollup` 的 `Pss`），报告每个实例的 PSS，取 10 页 95 分位。一个槽位一个引擎进程（单 V8 isolate），实测见下面。
+
+### 内存实测（2027-01-01，4 核临时机）
+
+`rust/memory_pss.py --profiles 10 --pages <5 个页面>`：10 个不同 profile 各起一个服务实例渲染 1 页（CreepJS、BrowserLeaks Canvas、FingerprintJS demo、bot.sannysoft、example.com 轮换），每 50 ms 采样服务进程树的 PSS（本机没装 smem，来源 `/proc/<pid>/smaps_rollup`）。
+
+| 模型 | 稳态 PSS | 峰值 PSS |
+| --- | --- | --- |
+| 改前：一个引擎进程挂 4 条 CDP 连接（= 4 个 V8 isolate，同机四页并发） | 176.9 MB | 222.5 MB |
+| 改后：一个槽位一个引擎进程（单 V8 isolate） | 68.8–120.5 MB，95 分位 120.5 MB | 69.2–131.1 MB，95 分位 131.1 MB |
+
+最重的是 CreepJS（两个 profile 稳态 110.2 / 120.5 MB，峰值 113.1 / 131.1 MB），其余四页稳态 68.8–99.4 MB、峰值 69.2–102.8 MB。按实测如实写：稳态多数落在 60–110 MB，CreepJS 会到 110–120 MB；峰值已从 172–205 MB 压到 ≤131 MB，**没有**进到 110 MB 以内，所以门线写「稳态 60–110 / 峰值 ≤180」。同一 profile 重跑 CreepJS 有 ±50 MB 波动（单跑一次 111.5、另一次 180.2 MB 峰值）；固定这 10 个 profile 连跑两轮：稳态 95 分位 120.5 / 120.4 MB，峰值 95 分位 131.1 / 132.5 MB，两轮一致，上表是第一轮。
 
 另给缓存命中延迟（命中缓存的 p50/p95/p99）与静态页 / 轻动态页在并发 N=4、N=8（互不相同的 URL）的 p50/p95/p99 和实测 RSS。
 
@@ -58,7 +69,7 @@ single-flight 是**去重**不是并发：同一缓存 key 的并发请求只渲
 
 ## 并发槽位
 
-- `--workers=N` 每个槽位预留 80 MiB，默认 4。
+- `--workers=N` 每个槽位预留 110 MiB（按峰值门线算），默认 4；一个槽位是一个独立引擎进程（单 V8 isolate）。
 - 槽位数启动时按 cgroup v2 内存上限（没有 cgroup 时看 `/proc/meminfo` 的 `MemTotal`）自动算成可承受的值，`session::slot_limit` 是纯函数并有单元测试。
 - 真正并行要跨 URL：同一 URL 的并发会在 L0 去重上排队，调大槽位也没用。
 

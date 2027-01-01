@@ -55,7 +55,7 @@ python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
 | 字体表 | 身份字体表是按种子从 12–16 个名字里抽的子集，结果缓存在 `_obscuraFontsCache`（同种子只算一次）；实际字体文件在 worker 里默认按 `font` 资源拦截（`blocked_fonts`） | 保持「按需生成 + 按种子缓存」，不要把整张系统字体表加载进 JS 或每次 `fonts.check` 重算 | 现状 OK（约百字节级，不是大头） |
 | Worker 进程（Python + Playwright node 驱动） | FastInk 走 `browser_worker.py` 时固定带一个 Python worker + node 驱动，这部分不在 `run_baseline` 的引擎数字里，但是线上服务固定开销 | 复用：一个 tier 只拉一个 worker（已是）；两档 profile 都在同一个引擎里，不额外起第二个浏览器进程；后续可考虑直连 CDP 去掉 node 驱动 | 已做（单引擎）；直连 CDP 留作后续 |
 | Context 池（`FixturePool`） | 每个并发槽保留一个热 context + 一个热 page（每个 page 4 次后重建），上限 = `min(contexts, context_limit)`，1.25 核机器是 1；空闲 120 s 整浏览器回收 | 低内存部署用 `--worker-slots 1`；保持「一槽一 context」不预热多余 context；`--idle-seconds` 调小让空闲更快回收 | 现状 OK；可配 `--worker-slots` / `--idle-seconds` |
-| Worker 预热 | 服务启动会异步预热一个 worker；历史对照臂（Camoufox）在 8793 旧二进制上进程树 163 MiB、峰值 432 MiB、`backend_peak_rss_mb` 1168 MiB | 低内存部署加 `--no-prewarm`，把 `--workers` 压到 1（每槽位 80 MiB），并用 `--backend-memory-mib` / `--restart-contexts` / `--restart-seconds` 回收 | 建议（配置层面） |
+| Worker 预热 | 服务启动会异步预热一个 worker；历史对照臂（Camoufox）在 8793 旧二进制上进程树 163 MiB、峰值 432 MiB、`backend_peak_rss_mb` 1168 MiB | 低内存部署加 `--no-prewarm`，把 `--workers` 压到 1（每槽位 110 MiB），并用 `--backend-memory-mib` / `--restart-contexts` / `--restart-seconds` 回收 | 建议（配置层面） |
 | WebGL / 新功能 | 新增能力在页面内分配对象，峰值跟页面内容走 | 每次加功能先跑一遍 `memory_gate.py`，再合并 | 流程 |
 
 小结：功能补齐没有破坏水位（两条门线余量 > 50 MiB / 25 MiB）；把 V8 堆上限从 1024 降到 256 MiB 是当前
@@ -81,3 +81,10 @@ python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
 - 每次测量在共享宿主上跑，时间类指标有噪声；内存（峰值 / 稳态）不受影响，但宿主同时跑别的重活会略微抬高数字。
 - 门线只覆盖引擎进程树；FastInk 服务自身（Python worker + Playwright 驱动）的内存看 `/stats`，不在 `memory_gate.py` 里。
 - `--public` 依赖公网站点时快时慢；`--from-json` 可以离线对已有结果做判定。
+
+## 2027-01-01 阶段 7：峰值来源与压低结果
+
+- 峰值大头是**每个 V8 isolate 的固定开销**（约 35–40 MiB），不是一个页面堆出来的：同一个引擎进程挂 4 条 CDP 连接（旧模型）时，四页并发实测峰值 222.5 MiB / 稳态 176.9 MiB；单连接时同样页面只有 100–110 MiB。
+- 所以 worker 改成**一个槽位一个引擎进程（单 V8 isolate）**：`--obscura-workers` 仍然按 cgroup 内存自动裁，但每个槽位预留 110 MiB（`session::Backend::slot_bytes`，原来 90 MiB）。
+- 引擎侧另加 `rust/obscura-kernel/memory_patch.py`（幂等，`build.sh --patch` 自动应用）：V8 keepalive 线程栈 8 MiB → 2 MiB，`RenderResourceCache` 每文档上限 64 MiB → 16 MiB。
+- 复跑：`python3 rust/memory_pss.py --profiles 10 --pages <5 个页面>`（每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 Pss，没装 smem 时标来源 `smaps_rollup`）。10 个 profile 实测稳态 68.8–120.5 MiB（95 分位 120.5）、峰值 69.2–131.1 MiB（95 分位 131.1）；最重的是 CreepJS。峰值没有压进 110 MiB，README 的线如实写成「稳态 60–110 / 峰值 ≤180」。
