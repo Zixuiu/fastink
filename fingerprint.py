@@ -1,11 +1,12 @@
-"""Generate one coherent desktop browser fingerprint per session.
+"""Derive one coherent browser identity from one device profile.
 
-Every field of an identity (OS, User-Agent, Client Hints, screen, window,
-timezone, locale, fonts, WebGL vendor/renderer, hardwareConcurrency,
-deviceMemory, speech voices, media devices, canvas/audio noise seeds) is drawn
-together from one profile with one RNG, so no attribute can contradict
-another. Runners apply the identity through Playwright context options and a
-document-start init script; this module never launches anything.
+Every field of an identity comes from a single device profile (see
+``device_profile.py``): OS, User-Agent, full Sec-CH-UA-* client hints,
+platform, screen, timezone, locale, fonts, WebGL vendor/renderer, client-hint
+headers, hardwareConcurrency, deviceMemory, speech voices, media devices and
+canvas/audio noise seeds. Runners apply the identity through Playwright
+context options and a document-start init script; this module never launches
+anything.
 
 The property set follows what Camoufox/Camoucat exposes through its
 fingerprint config (MIT licensed, github.com/daijro/camoufox); the generator
@@ -13,354 +14,38 @@ and the init script here are written from scratch for FastInk's engines.
 """
 
 import json
-import random
-import secrets
+
+import device_profile
 
 __all__ = ["generate_identity", "validate_identity", "context_options", "init_script"]
 
 
-CHROME_VERSIONS = (143, 144, 145, 146)
-
-OS_PROFILES = {
-    "windows": {
-        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36",
-        "platform": "Win32",
-        "ua_platform": "Windows",
-        "ua_platform_version": "15.0.0",
-        "weight": 70,
-    },
-    "macos": {
-        "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36",
-        "platform": "MacIntel",
-        "ua_platform": "macOS",
-        "ua_platform_version": "14.5.0",
-        "weight": 15,
-    },
-    "linux": {
-        "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36",
-        "platform": "Linux x86_64",
-        "ua_platform": "Linux",
-        "ua_platform_version": "6.6.0",
-        "weight": 15,
-    },
-}
-
-SCREENS = {
-    "windows": [
-        (1920, 1080, 1040, 1.0),
-        (1366, 768, 728, 1.0),
-        (1536, 864, 824, 1.25),
-        (1440, 900, 860, 1.0),
-        (1680, 1050, 1010, 1.0),
-        (2560, 1440, 1400, 1.25),
-        (1600, 900, 860, 1.0),
-        (1920, 1080, 1040, 1.25),
-        (1280, 720, 680, 1.0),
-        (2560, 1080, 1040, 1.0),
-        (3840, 2160, 2120, 1.5),
-    ],
-    "macos": [
-        (1440, 900, 875, 2.0),
-        (1728, 1117, 1092, 2.0),
-        (1512, 982, 957, 2.0),
-        (2560, 1440, 1415, 2.0),
-        (1920, 1080, 1055, 1.0),
-    ],
-    "linux": [
-        (1920, 1080, 1080, 1.0),
-        (1366, 768, 768, 1.0),
-        (2560, 1440, 1440, 1.0),
-        (1920, 1200, 1200, 1.0),
-        (1920, 1080, 1080, 1.25),
-    ],
-}
-
-HARDWARE_CONCURRENCY = (4, 6, 8, 8, 12, 16)
-DEVICE_MEMORY = (4, 8, 8)
-
-LOCALE_PROFILES = [
-    ("en-US", "America/New_York", ["en-US", "en"]),
-    ("en-US", "America/Chicago", ["en-US", "en"]),
-    ("en-US", "America/Los_Angeles", ["en-US", "en"]),
-    ("en-US", "America/Denver", ["en-US", "en"]),
-    ("en-GB", "Europe/London", ["en-GB", "en"]),
-    ("en-CA", "America/Toronto", ["en-CA", "en", "fr-CA"]),
-    ("en-AU", "Australia/Sydney", ["en-AU", "en"]),
-    ("en-IN", "Asia/Kolkata", ["en-IN", "en"]),
-    ("de-DE", "Europe/Berlin", ["de-DE", "de", "en"]),
-    ("fr-FR", "Europe/Paris", ["fr-FR", "fr", "en"]),
-    ("es-ES", "Europe/Madrid", ["es-ES", "es"]),
-    ("pt-BR", "America/Sao_Paulo", ["pt-BR", "pt"]),
-    ("ja-JP", "Asia/Tokyo", ["ja-JP", "ja"]),
-    ("zh-CN", "Asia/Shanghai", ["zh-CN", "zh"]),
-    ("ru-RU", "Europe/Moscow", ["ru-RU", "ru"]),
-]
-
-GPU_POOLS = {
-    "windows": [
-        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-        ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-        ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-        ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-        ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-        ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-        ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 5700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-    ],
-    "macos": [
-        ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)"),
-        ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)"),
-        ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)"),
-        ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)"),
-        ("Google Inc. (Intel Inc.)", "ANGLE (Intel Inc., ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics, Unspecified Version)"),
-    ],
-    "linux": [
-        ("Google Inc. (Intel)", "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)"),
-        ("Google Inc. (Intel)", "ANGLE (Intel, Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2), OpenGL 4.6)"),
-        ("Google Inc. (Intel)", "ANGLE (Intel, Mesa Intel(R) UHD Graphics 770 (RPL-S), OpenGL 4.6)"),
-        ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 6700 XT (navi22, LLVM 16.0.6, DRM 3.54, LLVM 16.0.6), OpenGL 4.6)"),
-        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 OpenGL 4.6)"),
-        ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 OpenGL 4.6)"),
-    ],
-}
-
-FONT_POOLS = {
-    "windows": [
-        "Arial", "Arial Black", "Bahnschrift", "Calibri", "Cambria", "Cambria Math",
-        "Candara", "Comic Sans MS", "Consolas", "Constantia", "Corbel", "Courier New",
-        "Ebrima", "Franklin Gothic Medium", "Gabriola", "Gadugi", "Georgia",
-        "Impact", "Ink Free", "Javanese Text", "Leelawadee UI", "Lucida Console",
-        "Lucida Sans Unicode", "Malgun Gothic", "Microsoft Himalaya", "Microsoft JhengHei",
-        "Microsoft YaHei", "Microsoft Yi Baiti", "MingLiU-ExtB", "Mongolian Baiti",
-        "MS Gothic", "MV Boli", "Myanmar Text", "Nirmala UI", "Palatino Linotype",
-        "Segoe Print", "Segoe Script", "Segoe UI", "SimSun", "Sitka", "Sylfaen",
-        "Symbol", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana", "Webdings",
-        "Wingdings", "Yu Gothic", "SimHei", "KaiTi", "FangSong",
-    ],
-    "macos": [
-        "American Typewriter", "Andale Mono", "Apple Braille", "Apple Color Emoji",
-        "Apple SD Gothic Neo", "Arial", "Arial Black", "Arial Hebrew", "Arial Unicode MS",
-        "Avenir", "Avenir Next", "Baskerville", "Chalkboard", "Cochin", "Comic Sans MS",
-        "Copperplate", "Courier", "Courier New", "Didot", "Futura", "Geneva", "Georgia",
-        "Helvetica", "Helvetica Neue", "Herculanum", "Hiragino Sans", "Impact",
-        "Lucida Grande", "Menlo", "Monaco", "Optima", "Palatino", "Papyrus", "SF Pro Text",
-        "Skia", "Snell Roundhand", "Tahoma", "Times", "Times New Roman", "Trebuchet MS",
-        "Verdana", "Zapfino", "PingFang SC", "Hiragino Sans GB",
-    ],
-    "linux": [
-        "Arial", "Cantarell", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif",
-        "FreeMono", "FreeSans", "FreeSerif", "Liberation Mono", "Liberation Sans",
-        "Liberation Serif", "Noto Color Emoji", "Noto Mono", "Noto Sans", "Noto Serif",
-        "Open Sans", "Roboto", "Ubuntu", "Ubuntu Condensed", "Ubuntu Mono",
-        "Times New Roman", "Courier New", "Verdana", "Georgia",
-    ],
-}
-
-VOICES = {
-    "windows": [
-        {"name": "Microsoft David - English (United States)", "lang": "en-US", "localService": True, "default": True, "voiceURI": "Microsoft David - English (United States)"},
-        {"name": "Microsoft Mark - English (United States)", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Microsoft Mark - English (United States)"},
-        {"name": "Microsoft Zira - English (United States)", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Microsoft Zira - English (United States)"},
-        {"name": "Microsoft David Desktop - English (United States)", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Microsoft David Desktop - English (United States)"},
-        {"name": "Microsoft Zira Desktop - English (United States)", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Microsoft Zira Desktop - English (United States)"},
-    ],
-    "macos": [
-        {"name": "Alex", "lang": "en-US", "localService": True, "default": True, "voiceURI": "Alex"},
-        {"name": "Samantha", "lang": "en-US", "localService": True, "default": False, "voiceURI": "Samantha"},
-        {"name": "Daniel", "lang": "en-GB", "localService": True, "default": False, "voiceURI": "Daniel"},
-        {"name": "Karen", "lang": "en-AU", "localService": True, "default": False, "voiceURI": "Karen"},
-    ],
-    "linux": [
-        {"name": "English (United States)", "lang": "en-US", "localService": True, "default": True, "voiceURI": "English (United States)"},
-        {"name": "English (United Kingdom)", "lang": "en-GB", "localService": True, "default": False, "voiceURI": "English (United Kingdom)"},
-    ],
-}
-
-MEDIA_DEVICES = {
-    "windows": [
-        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
-        {"deviceId": "communications", "kind": "audioinput", "label": "", "groupId": "communications"},
-        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
-        {"deviceId": "communications", "kind": "audiooutput", "label": "", "groupId": "communications"},
-        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
-    ],
-    "macos": [
-        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
-        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
-        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
-    ],
-    "linux": [
-        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
-        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
-        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
-    ],
-}
-
-GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"]
-GREASE_VERSIONS = ["8", "99", "24"]
-BRAND_PERMUTATIONS = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)]
-
-
-def _brands(major):
-    grease = {
-        "brand": "Not" + GREASE_CHARS[major % 11] + "A" + GREASE_CHARS[(major + 1) % 11] + "Brand",
-        "version": GREASE_VERSIONS[major % 3],
-    }
-    ordered = [
-        grease,
-        {"brand": "Chromium", "version": str(major)},
-        {"brand": "Google Chrome", "version": str(major)},
-    ]
-    order = BRAND_PERMUTATIONS[major % 6]
-    return [ordered[order[0]], ordered[order[1]], ordered[order[2]]]
-
-
-def _pick(rng, weighted):
-    total = sum(item[-1] for item in weighted)
-    roll = rng.random() * total
-    for *value, weight in weighted:
-        roll -= weight
-        if roll <= 0:
-            return value
-    return [v for *v, _ in weighted][-1]
-
-
-def generate_identity(seed=None, os_name=None):
-    """Build one coherent desktop browser identity."""
-    rng = random.Random(seed if seed is not None else secrets.randbits(64))
-    if os_name is None:
-        os_name = _pick(rng, [[name, profile["weight"]] for name, profile in OS_PROFILES.items()])[0]
-    profile = OS_PROFILES[os_name]
-    major = rng.choice(CHROME_VERSIONS)
-    user_agent = profile["ua"].format(version=major)
-    width, height, avail_height, dpr = rng.choice(SCREENS[os_name])
-    locale, timezone_id, languages = rng.choice(LOCALE_PROFILES)
-
-    taskbar_room = max(360, min(avail_height - 60, 1080))
-    inner_width = max(800, min(width - rng.choice([0, 100, 180, 240]), 1920))
-    inner_height = max(520, min(taskbar_room - 85, 1000))
-    outer_width = inner_width + rng.choice([0, 0, 16])
-    outer_height = inner_height + 85
-    screen_x = rng.choice([0, 0, 0, 40, 80])
-    screen_y = rng.choice([0, 0, 0, 20, 40])
-
-    webgl_vendor, webgl_renderer = rng.choice(GPU_POOLS[os_name])
-    fonts = sorted(rng.sample(FONT_POOLS[os_name], k=max(20, min(len(FONT_POOLS[os_name]), rng.randint(24, 32)))))
-
-    identity = {
-        "os": os_name,
-        "chrome_major": major,
-        "user_agent": user_agent,
-        "app_version": user_agent[len("Mozilla/"):],
-        "platform": profile["platform"],
-        "ua_platform": profile["ua_platform"],
-        "ua_platform_version": profile["ua_platform_version"],
-        "brands": _brands(major),
-        "full_version_list": [
-            {"brand": "Google Chrome", "version": "%d.0.%d.%d" % (major, rng.randint(60, 120), rng.randint(10, 200))},
-            {"brand": "Chromium", "version": "%d.0.%d.%d" % (major, rng.randint(60, 120), rng.randint(10, 200))},
-        ],
-        "hardware_concurrency": rng.choice(HARDWARE_CONCURRENCY),
-        "device_memory": rng.choice(DEVICE_MEMORY),
-        "max_touch_points": 0,
-        "locale": locale,
-        "timezone": timezone_id,
-        "languages": languages,
-        "screen": {
-            "width": width,
-            "height": height,
-            "avail_width": width,
-            "avail_height": avail_height,
-            "avail_left": 0,
-            "avail_top": 0,
-            "color_depth": 24,
-            "pixel_depth": 24,
-            "dpr": dpr,
-        },
-        "window": {
-            "inner_width": inner_width,
-            "inner_height": inner_height,
-            "outer_width": outer_width,
-            "outer_height": outer_height,
-            "screen_x": screen_x,
-            "screen_y": screen_y,
-        },
-        "webgl": {
-            "vendor": webgl_vendor,
-            "renderer": webgl_renderer,
-            "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
-            "shading_language_version": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.00 Chromium)",
-            "version2": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
-            "shading_language_version2": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.00 Chromium)",
-        },
-        "fonts": fonts,
-        "voices": VOICES[os_name],
-        "media_devices": MEDIA_DEVICES[os_name],
-        "canvas_seed": rng.getrandbits(31),
-        "audio_seed": rng.getrandbits(31),
-    }
-    return identity
-
-
-def validate_identity(identity):
-    """Raise ValueError if any field contradicts the identity's OS profile."""
-    problems = []
-    os_name = identity.get("os")
-    profile = OS_PROFILES.get(os_name)
+def generate_identity(seed=None, os_name=None, profile=None):
+    """Build one coherent desktop browser identity from one device profile."""
     if profile is None:
-        raise ValueError(f"unknown OS profile {os_name!r}")
-    major = identity.get("chrome_major")
-    if major not in CHROME_VERSIONS:
-        problems.append(f"chrome_major {major!r} outside {CHROME_VERSIONS}")
-    if identity.get("user_agent") != profile["ua"].format(version=major):
-        problems.append("user_agent does not match OS profile and Chrome version")
-    if identity.get("app_version") != identity.get("user_agent", "")[len("Mozilla/"):]:
-        problems.append("app_version does not derive from user_agent")
-    for field, key in (("platform", "platform"), ("ua_platform", "ua_platform"),
-                       ("ua_platform_version", "ua_platform_version")):
-        if identity.get(field) != profile[key]:
-            problems.append(f"{field} does not match OS profile")
-    if identity.get("brands") != _brands(major):
-        problems.append("client hint brands do not match Chrome version")
-    for entry in identity.get("full_version_list", []):
-        if not entry["version"].startswith(f"{major}."):
-            problems.append("full_version_list does not match Chrome version")
-    screen = identity.get("screen", {})
-    if (screen.get("width"), screen.get("height"), screen.get("avail_height"), screen.get("dpr")) not in SCREENS[os_name]:
-        problems.append("screen does not belong to the OS profile")
-    window = identity.get("window", {})
-    if not (0 < window.get("inner_width", 0) <= screen.get("width", 0)
-            and 0 < window.get("inner_height", 0) <= screen.get("height", 0)):
-        problems.append("window does not fit the screen")
-    locale_pair = (identity.get("locale"), identity.get("timezone"), identity.get("languages"))
-    if locale_pair not in LOCALE_PROFILES:
-        problems.append("locale/timezone/languages are not a known pair")
-    webgl = identity.get("webgl", {})
-    if (webgl.get("vendor"), webgl.get("renderer")) not in GPU_POOLS[os_name]:
-        problems.append("WebGL vendor/renderer does not belong to the OS profile")
-    fonts = identity.get("fonts", [])
-    if not fonts or not set(fonts) <= set(FONT_POOLS[os_name]):
-        problems.append("font list leaves the OS profile")
-    if identity.get("voices") != VOICES[os_name]:
-        problems.append("speech voices do not belong to the OS profile")
-    if identity.get("media_devices") != MEDIA_DEVICES[os_name]:
-        problems.append("media devices do not belong to the OS profile")
-    if identity.get("hardware_concurrency") not in HARDWARE_CONCURRENCY:
-        problems.append("hardware_concurrency outside pool")
-    if identity.get("device_memory") not in DEVICE_MEMORY:
-        problems.append("device_memory outside pool")
-    for seed_field in ("canvas_seed", "audio_seed"):
-        if not isinstance(identity.get(seed_field), int):
-            problems.append(f"missing {seed_field}")
-    if problems:
-        raise ValueError("incoherent identity: " + "; ".join(problems))
-    return identity
+        profile = device_profile.generate_profile(seed=seed, os_name=os_name)
+    else:
+        device_profile.validate_profile(profile)
+        if os_name is not None and profile["os"] != os_name:
+            raise ValueError(f"profile OS {profile['os']!r} does not match requested OS {os_name!r}")
+    return device_profile.profile_to_identity(profile)
+
+
+def validate_identity(identity, profile=None):
+    """Raise ValueError when the identity contradicts its device profile."""
+    return device_profile.validate_identity(identity, profile=profile)
 
 
 def context_options(identity):
     """Playwright context options carrying the parts the engine can apply natively."""
+    profile = identity["device_profile"]
+    headers = dict(profile["ua_client_hints"])
+    headers["accept-language"] = "%s,%s;q=0.9" % (
+        identity["locale"],
+        identity["languages"][1] if len(identity["languages"]) > 1 else "en",
+    )
+    if profile["do_not_track"] is not None:
+        headers["dnt"] = profile["do_not_track"]
     return {
         "user_agent": identity["user_agent"],
         "viewport": {
@@ -374,12 +59,7 @@ def context_options(identity):
         "device_scale_factor": identity["screen"]["dpr"],
         "locale": identity["locale"],
         "timezone_id": identity["timezone"],
-        "extra_http_headers": {
-            "accept-language": "%s,%s;q=0.9" % (
-                identity["locale"],
-                identity["languages"][1] if len(identity["languages"]) > 1 else "en",
-            ),
-        },
+        "extra_http_headers": headers,
     }
 
 

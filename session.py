@@ -14,6 +14,7 @@ import random
 import time
 from urllib.parse import unquote, urlsplit
 
+import device_profile
 import fingerprint
 
 
@@ -111,6 +112,7 @@ class Session:
     expires_at: float
     ttl: float
     generation: int
+    profile: dict | None = None
     rebuild_reason: str = "initial"
     cookies: list = field(default_factory=list)
     burned: str | None = None
@@ -153,6 +155,10 @@ class Session:
             "chrome_major": self.identity.get("chrome_major"),
             "timezone": self.identity.get("timezone"),
             "locale": self.identity.get("locale"),
+            "hardware_concurrency": self.identity.get("hardware_concurrency"),
+            "device_memory": self.identity.get("device_memory"),
+            "screen": self.identity.get("screen"),
+            "webgl_renderer": self.identity.get("webgl", {}).get("renderer"),
         }
 
 
@@ -166,6 +172,7 @@ class SessionManager:
         ttl=(SESSION_TTL_MIN, SESSION_TTL_MAX),
         proxies=None,
         os_name=None,
+        profile=None,
         clock=time.time,
         random_source=None,
     ):
@@ -175,6 +182,7 @@ class SessionManager:
         self.backend = MODE_BACKENDS[mode]
         self.ttl = ttl
         self.os_name = os_name
+        self.profile = dict(device_profile.validate_profile(profile)) if profile is not None else None
         self.clock = clock
         self.random = random_source or random.Random()
         self.proxies = ProxyRotator(proxies)
@@ -192,15 +200,17 @@ class SessionManager:
         self.generation += 1
         now = self.clock()
         ttl = self._ttl()
+        profile = self.profile if self.profile is not None else device_profile.generate_profile(os_name=self.os_name)
         self.session = Session(
             mode=self.mode,
             backend=self.backend,
-            identity=fingerprint.generate_identity(os_name=self.os_name),
+            identity=fingerprint.generate_identity(profile=profile),
             proxy=self.proxies.next(),
             created_at=now,
             expires_at=now + ttl,
             ttl=ttl,
             generation=self.generation,
+            profile=profile,
             rebuild_reason=reason,
         )
         if reason != "initial":

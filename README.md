@@ -95,7 +95,8 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 
 Python 侧拆成四块，不再有跨引擎回退：
 
-- `fingerprint.py`：从一个 OS profile 一次性抽出整套自洽身份（UA / Client Hints / 屏幕 / 时区 / 语言 / 字体 / WebGL / hardwareConcurrency / deviceMemory / 音频与 canvas 噪声种子），`validate_identity` 可校验不串档。
+- `device_profile.py`：设备 Profile 分布系统。按 BrowserForge / fpgen 的真实配比（哪个 OS 配哪些 GPU、哪些分辨率真实存在、locale 配哪些时区与语言、字体包按 OS 与 locale 排好序）生成一份完整 JSON（os、ua、完整 Sec-CH-UA-* client hints、platform、hardware_concurrency、device_memory、screen、timezone、locale、languages、有序 fonts、WebGL vendor/renderer/extensions、canvas/audio 噪声种子、do_not_track），禁止交叉拼档；`validate_profile` 校验一份 profile，`validate_identity` 校验由它推出的身份并拒绝串档。CLI：`python3 device_profile.py --profile random` 或 `--profile fixed=xxx.json`。
+- `fingerprint.py`：把一份 device profile 转成引擎身份（含 context options 里的 Sec-CH-UA-* 头与 document-start init 脚本），不再自带分布表。
 - `obscura_runner.py`：只负责启动 Obscura 二进制并连 CDP（`fast` 模式）。
 - `camoufox_runner.py`：只用会话身份启动 Camoufox（`stealth` 模式）。
 - `session.py`：把身份 + 代理 + cookie jar + TTL 绑成一个会话；TTL 30–45 分钟，到期或遇到 403/质询/验证码标记即整体重建（新身份、下一个代理、空 cookie），后端保持不变。
