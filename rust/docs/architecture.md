@@ -42,7 +42,7 @@ sequenceDiagram
 
 ## 并发模型
 
-worker 槽位由 `--workers=N` 配置（每槽预留 80 MiB），默认都是 4。启动时用 `session::slot_limit(backend, requested, memory_limit_bytes())` 按 cgroup v2 内存上限（无 cgroup 时用 `/proc/meminfo`）裁到能承受的槽位数；`memory_limit_bytes()` 读取进程 cgroup 的 `memory.max`。
+worker 槽位由 `--workers=N` 配置（每槽预留 110 MiB，即一个槽位一个引擎进程，进程里只有一个 V8 isolate），默认 4。启动时用 `session::slot_limit(backend, requested, memory_limit_bytes())` 按 cgroup v2 内存上限（无 cgroup 时用 `/proc/meminfo`）裁到能承受的槽位数；`memory_limit_bytes()` 读取进程 cgroup 的 `memory.max`。
 
 ## 接口
 

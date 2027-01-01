@@ -65,7 +65,7 @@ impl Backend {
     /// derived from the cgroup v2 (or system) memory limit.
     pub fn slot_bytes(self) -> u64 {
         match self {
-            Backend::Fastink => 90 * 1024 * 1024,
+            Backend::Fastink => 110 * 1024 * 1024,
         }
     }
 }
@@ -230,7 +230,7 @@ const LOCALES: [(&str, &str, &[&str]); 15] = [
     ("ru-RU", "Europe/Moscow", &["ru-RU", "ru"]),
 ];
 
-const CHROME_VERSIONS: [u32; 4] = [143, 144, 145, 146];
+const CHROME_VERSIONS: [u32; 5] = [143, 144, 145, 146, 147];
 const HARDWARE_CONCURRENCY: [u32; 6] = [4, 6, 8, 8, 12, 16];
 const DEVICE_MEMORY: [u32; 3] = [4, 8, 8];
 
@@ -340,6 +340,61 @@ impl Identity {
         }))
         .expect("identity serializes");
         format!("{:x}", Sha256::digest(serialized))
+    }
+
+    /// Device profile JSON the engine reads from `FASTINK_DEVICE_PROFILE`: the
+    /// same identity, shaped as the native navigator / screen / window / Intl
+    /// getters (see `kernel_patch.apply_device_profile`).
+    pub fn device_profile_json(&self) -> String {
+        let app_version = self
+            .user_agent
+            .strip_prefix("Mozilla/")
+            .unwrap_or(&self.user_agent)
+            .to_string();
+        let platform_id = match self.os.as_str() {
+            "macos" => "MacIntel",
+            "linux" => "Linux x86_64",
+            _ => "Win32",
+        };
+        let avail_height = self.screen_height.saturating_sub(40);
+        json!({
+            "userAgent": self.user_agent,
+            "appVersion": app_version,
+            "appName": "Netscape",
+            "appCodeName": "Mozilla",
+            "platform": platform_id,
+            "product": "Gecko",
+            "productSub": "20030107",
+            "vendor": "Google Inc.",
+            "vendorSub": "",
+            "language": self.locale,
+            "languages": self.languages,
+            "hardwareConcurrency": self.hardware_concurrency,
+            "deviceMemory": self.device_memory,
+            "maxTouchPoints": 0,
+            "webdriver": false,
+            "cookieEnabled": true,
+            "onLine": true,
+            "pdfViewerEnabled": true,
+            "doNotTrack": serde_json::Value::Null,
+            "uaPlatform": self.ua_platform,
+            "uaPlatformVersion": self.ua_platform_version,
+            "locale": self.locale,
+            "timezone": self.timezone,
+            "screen": {
+                "width": self.screen_width,
+                "height": self.screen_height,
+                "availWidth": self.screen_width,
+                "availHeight": avail_height,
+                "availLeft": 0,
+                "availTop": 0,
+                "colorDepth": 24,
+                "pixelDepth": 24,
+                "dpr": self.dpr,
+            },
+            "fingerprintSeed": self.seed as f64,
+        })
+        .to_string()
     }
 
     /// Identity values handed to the worker so the page reads them verbatim.
@@ -713,13 +768,14 @@ mod tests {
 
     #[test]
     fn slot_limit_caps_by_memory() {
-        // 90 MiB per instance.
+        // 110 MiB per instance: the README peak gate, so a slot never
+        // oversubscribes the cgroup budget.
         assert_eq!(slot_limit(None, None), 4);
         assert_eq!(slot_limit(Some(8), None), 8);
-        // 1 GiB / 90 MiB fits eleven instances.
+        // 1 GiB / 110 MiB fits nine instances.
         assert_eq!(slot_limit(Some(8), Some(1024 * 1024 * 1024)), 8);
-        assert_eq!(slot_limit(Some(32), Some(1024 * 1024 * 1024)), 11);
-        assert_eq!(slot_limit(Some(32), Some(600 * 1024 * 1024)), 6);
+        assert_eq!(slot_limit(Some(32), Some(1024 * 1024 * 1024)), 9);
+        assert_eq!(slot_limit(Some(32), Some(600 * 1024 * 1024)), 5);
         // Never zero slots.
         assert_eq!(slot_limit(Some(4), Some(1024)), 1);
     }

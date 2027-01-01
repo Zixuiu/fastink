@@ -12,6 +12,9 @@
 
 pub mod dataset;
 pub mod ffi;
+pub mod noise;
+#[cfg(feature = "v8-bindings")]
+pub mod native_bindings;
 
 use std::collections::BTreeMap;
 
@@ -20,7 +23,7 @@ use serde_json::Value;
 
 use dataset::dataset;
 
-pub const CHROME_VERSIONS: &[(u32, u32)] = &[(143, 12), (144, 22), (145, 34), (146, 32)];
+pub const CHROME_VERSIONS: &[(u32, u32)] = &[(143, 10), (144, 18), (145, 28), (146, 26), (147, 18)];
 
 const GREASE_CHARS: [&str; 11] = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
 const GREASE_VERSIONS: [&str; 3] = ["8", "99", "24"];

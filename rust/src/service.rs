@@ -208,13 +208,16 @@ impl Service {
         })
     }
 
-    /// Attach the four contract fields, keeping values the renderer already
+    /// Attach the contract fields, keeping values the renderer already
     /// reported (for example a worker-side BLOCKED_CHALLENGE reply).
     fn stamp(&self, body: &mut Value, session: &Session, challenge_detected: bool) {
         if let Some(fields) = body.as_object_mut() {
             fields
                 .entry("backend_used".to_owned())
                 .or_insert_with(|| json!(session.backend.as_str()));
+            fields
+                .entry("policy".to_owned())
+                .or_insert_with(|| json!(self.policy().as_str()));
             fields
                 .entry("session_id".to_owned())
                 .or_insert_with(|| json!(session.id));

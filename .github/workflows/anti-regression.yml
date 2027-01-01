@@ -1,0 +1,78 @@
+name: anti-regression
+
+# Door-slam gates for the single-binary / single-engine rule.
+# Any red check here means "do not merge": see rust/docs/anti-regression.md.
+#
+#   Guard 1  ps  - no camoufox / firefox process may be alive
+#   Guard 2  ldd - the built engine must not link mozjs / libxul / camoufox
+#   Guard 3  src - rust/src and rust/device-profile must not spawn camoufox, call execve, or use playwright
+#   Guard 4  pkg - no Cargo package or target name may contain camoufox (must be fastink-engine)
+#
+# All four live in scripts/anti-regression.sh so they can be rerun locally.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anti-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-guard:
+    name: source-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard 3 - rust sources must not spawn camoufox / execve / playwright
+        run: |
+          set -euo pipefail
+          bash scripts/anti-regression.sh source
+
+      - name: Guard 4 - Cargo package and target names must not contain camoufox
+        run: |
+          set -euo pipefail
+          bash scripts/anti-regression.sh package-name
+
+  binary-guard:
+    name: binary-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Build engine (release)
+        run: |
+          set -euo pipefail
+          cd rust
+          cargo build --release --locked
+
+      - name: Locate built engine binary
+        id: bin
+        run: |
+          set -euo pipefail
+          echo "binary=$(bash scripts/anti-regression.sh find-binary)" >> "$GITHUB_OUTPUT"
+
+      - name: Guard 2 - engine must not link mozjs / libxul / camoufox
+        run: |
+          set -euo pipefail
+          bash scripts/anti-regression.sh ldd "${{ steps.bin.outputs.binary }}"
+
+      - name: Guard 1 - no camoufox / firefox process on the runner
+        run: |
+          set -euo pipefail
+          bash scripts/anti-regression.sh ps

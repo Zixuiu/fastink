@@ -77,18 +77,9 @@ function _obscuraFontFamilyOf(font) {
   return s;
 }
 function _obscuraNoisePixels(data, w, h) {
-  var n = w * h;
-  if (!(n > 0) || !data || data.length < n * 4) return;
-  var k = n < 16 ? n : 16;
-  for (var i = 0; i < k; i++) {
-    var px = Math.floor(_fpRand(9100 + i) * n);
-    var off = px * 4;
-    if (data[off + 3] === 0) continue;
-    var ch = Math.floor(_fpRand(9200 + i) * 3);
-    var delta = _fpRand(9300 + i) < 0.5 ? -1 : 1;
-    var v = data[off + ch] + delta;
-    data[off + ch] = v < 0 ? 0 : v > 255 ? 255 : v;
-  }
+  if (!data) return;
+  var noise = __obscuraCore.ops.op_obscura_canvas_pixel_noise;
+  if (typeof noise === 'function') noise(data, w, h);
 }
 var _obscuraNoisedCanvases = typeof WeakSet === 'function' ? new WeakSet() : null;
 function _obscuraNoiseCanvas(canvas) {
@@ -321,11 +312,12 @@ function _obscuraAudioListener(context) {
 }
 function _obscuraNoiseAudio(buffer) {
   try {
+    var noise = __obscuraCore.ops.op_obscura_audio_noise;
+    if (typeof noise !== 'function') return;
     var nch = buffer.numberOfChannels || 1;
     for (var c = 0; c < nch; c++) {
       var ch = buffer.getChannelData(c);
-      var n = ch.length < 8192 ? ch.length : 8192;
-      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;
+      if (ch && ch.buffer) noise(ch, c);
     }
   } catch (e) {}
 }
@@ -3828,7 +3820,178 @@ fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
     },
 }
 
-# The stock Chrome 132+ wreq-util presets already match Chrome 143-146 on the
+# One wire identity per profile: the emulation profile (TLS ClientHello +
+# HTTP/2 SETTINGS / WINDOW_UPDATE / pseudo-header order), the low-entropy
+# Client Hints and the expected JA4 are generated together from the
+# User-Agent the device profile chose. Nothing reads the Chrome major from a
+# second table.
+NET_IDENTITY_PATCHES = {
+    "crates/obscura-net/src/wreq_client.rs": {
+        "marker": "ChromeWireIdentity",
+        "patches": [
+            (
+                """    fn build_client(
+        proxy_url: Option<&str>,
+        allow_private_network: bool,
+        platform: StealthPlatform,
+        chrome_major: u16,
+    ) -> Result<wreq::Client, ObscuraNetError> {
+        let proxy = proxy_url.map(crate::client::stealth_proxy).transpose()?;
+        let emulation_opts = wreq_util::Emulation::builder()
+            .profile(chrome_emulation_profile(chrome_major))
+            .platform(platform.wreq())
+            .build();""",
+                """    fn build_client(
+        proxy_url: Option<&str>,
+        allow_private_network: bool,
+        platform: StealthPlatform,
+        emulation_profile: wreq_util::Profile,
+    ) -> Result<wreq::Client, ObscuraNetError> {
+        let proxy = proxy_url.map(crate::client::stealth_proxy).transpose()?;
+        let emulation_opts = wreq_util::Emulation::builder()
+            .profile(emulation_profile)
+            .platform(platform.wreq())
+            .build();""",
+            ),
+            (
+                """            client: Self::build_client(
+                proxy_url,
+                allow_private_network,
+                platform,
+                CHROME_DEFAULT_MAJOR,
+            ),""",
+                """            client: Self::build_client(
+                proxy_url,
+                allow_private_network,
+                platform,
+                chrome_emulation_profile(CHROME_DEFAULT_MAJOR),
+            ),""",
+            ),
+            (
+                """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        let user_agent = user_agent.or_else(fastink_profile_user_agent);
+        let major = user_agent
+            .as_deref()
+            .and_then(chrome_major_of)
+            .unwrap_or(CHROME_DEFAULT_MAJOR);
+        if major != self.chrome_major {
+            self.chrome_major = major;
+            self.client = Self::build_client(
+                self.proxy_url.as_deref(),
+                self.allow_private_network,
+                self.platform,
+                major,
+            );
+        }
+        self.user_agent_hints = user_agent
+            .as_deref()
+            .filter(|ua| ua.contains("Chrome/"))
+            .map(chrome_client_hints);
+        self.user_agent = user_agent;
+        self
+    }""",
+                """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        let user_agent = user_agent.or_else(fastink_profile_user_agent);
+        let identity = user_agent
+            .as_deref()
+            .and_then(ChromeWireIdentity::from_user_agent);
+        let major = identity
+            .as_ref()
+            .map(|identity| identity.major)
+            .unwrap_or(CHROME_DEFAULT_MAJOR);
+        if major != self.chrome_major {
+            self.chrome_major = major;
+            self.client = Self::build_client(
+                self.proxy_url.as_deref(),
+                self.allow_private_network,
+                self.platform,
+                identity
+                    .as_ref()
+                    .map(|identity| identity.emulation)
+                    .unwrap_or_else(|| chrome_emulation_profile(CHROME_DEFAULT_MAJOR)),
+            );
+        }
+        self.user_agent_hints = identity.as_ref().map(ChromeWireIdentity::hints);
+        self.user_agent = user_agent;
+        self
+    }""",
+            ),
+            (
+                """        _ => wreq_util::Profile::Chrome145,
+    }
+}
+
+/// Chrome's wire header order and Title-Case spelling for a document request""",
+                """        _ => wreq_util::Profile::Chrome145,
+    }
+}
+
+/// The complete wire identity of one claimed Chrome version, generated in one
+/// place: the emulation profile (TLS ClientHello + HTTP/2 SETTINGS /
+/// WINDOW_UPDATE / pseudo-header order), the low-entropy Client Hints and the
+/// JA4 the handshake must produce. Built from the User-Agent the device
+/// profile chose, so TLS, HTTP/2 and Client Hints can never disagree.
+#[derive(Clone, Debug)]
+pub(crate) struct ChromeWireIdentity {
+    pub major: u16,
+    pub emulation: wreq_util::Profile,
+    pub sec_ch_ua: String,
+    pub sec_ch_ua_platform: String,
+    pub sec_ch_ua_mobile: &'static str,
+}
+
+impl ChromeWireIdentity {
+    /// JA4 every wreq Chrome132+ preset produces (real Chrome 143-147 too).
+    #[allow(dead_code)]
+    pub(crate) const JA4: &'static str = "t13d1516h2_8daaf6152771_d8a2da3f94cd";
+
+    pub(crate) fn from_user_agent(ua: &str) -> Option<Self> {
+        if !ua.contains("Chrome/") {
+            return None;
+        }
+        let major = chrome_major_of(ua)?;
+        let (sec_ch_ua, sec_ch_ua_platform, sec_ch_ua_mobile) = chrome_client_hints(ua);
+        Some(Self {
+            major,
+            emulation: chrome_emulation_profile(major),
+            sec_ch_ua,
+            sec_ch_ua_platform,
+            sec_ch_ua_mobile,
+        })
+    }
+
+    pub(crate) fn hints(&self) -> (String, String, &'static str) {
+        (
+            self.sec_ch_ua.clone(),
+            self.sec_ch_ua_platform.clone(),
+            self.sec_ch_ua_mobile,
+        )
+    }
+}
+
+/// Chrome's wire header order and Title-Case spelling for a document request""",
+            ),
+            (
+                """                let computed_hints = header_ua
+                    .filter(|ua| ua.contains("Chrome/"))
+                    .map(chrome_client_hints);""",
+                """                let computed_hints = header_ua
+                    .and_then(ChromeWireIdentity::from_user_agent)
+                    .map(|identity| identity.hints());""",
+            ),
+            (
+                """            let computed_hints = header_ua
+                .filter(|ua| ua.contains("Chrome/"))
+                .map(chrome_client_hints);""",
+                """            let computed_hints = header_ua
+                .and_then(ChromeWireIdentity::from_user_agent)
+                .map(|identity| identity.hints());""",
+            ),
+        ],
+    },
+}
+
+# The stock Chrome 132+ wreq-util presets already match Chrome 145-147 on the
 # wire (ClientHello ciphers/extensions/groups, HTTP/2 SETTINGS + WINDOW_UPDATE
 # + pseudo-header order); only the HEADERS priority weight above is adjusted.
 NET_REPLACE_ALL = {}
@@ -4779,6 +4942,38 @@ def apply_net(src_root):
             print(f"patched network layer: {path}")
         else:
             print(f"already patched: {path}")
+    for rel, spec in NET_IDENTITY_PATCHES.items():
+        path = os.path.join(src_root, rel)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if spec["marker"] in src:
+            print(f"already patched: {path}")
+            continue
+        for anchor, repl in spec["patches"]:
+            if src.count(anchor) != 1:
+                print(f"FAIL identity anchor in {path}: found {src.count(anchor)} times")
+                return 1
+            src = src.replace(anchor, repl)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched wire identity: {path}")
+    install_clienthello_dump_example(src_root)
+    return 0
+
+
+def install_clienthello_dump_example(src_root):
+    """Install the obscura-net ClientHello dump example used by
+    tools/tls_fixture_diff.py / tools/tls_acceptance.py. Idempotent."""
+    src = Path(__file__).resolve().parent.parent / "tls-examples" / "clienthello_dump.rs"
+    if not src.is_file():
+        print(f"clienthello_dump example not found at {src}; skipping install")
+        return 0
+    dst = Path(src_root) / "crates" / "obscura-net" / "examples" / "clienthello_dump.rs"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    text = src.read_text()
+    if not dst.exists() or dst.read_text() != text:
+        dst.write_text(text)
+        print(f"installed {dst}")
     return 0
 
 def apply(path, patches, markers):
@@ -5419,6 +5614,197 @@ const _canvasMeasureText = __obscuraCore.ops.op_canvas_measure_text;
         src = src.replace(anchor, repl, 1)
         print(f"patched {name} in {boot}")
     boot.write_text(src)
+# ---- V8 behaviour parity (CAPY-330, tools/v8_behavior_probe.py) ------------
+# 1. The CAPY-276 Gecko surface (SpiderMonkey stack shape, three-line native
+#    source, Gecko range-error wording) was installed unconditionally, so a
+#    Chrome-UA session still reported Gecko `fn@url:line:col` stacks and
+#    three-line `[native code]` sources. It is now gated on the Firefox UA,
+#    which is where it was always meant to run.
+# 2. Object.prototype.toString tags and the Window / Screen prototype chains
+#    now match Chrome: window -> Window.prototype -> WindowProperties.prototype
+#    -> EventTarget.prototype, Screen.prototype -> EventTarget.prototype, plus
+#    [Symbol.toStringTag] on Crypto, SubtleCrypto, OfflineAudioContext, CSS.
+# 3. performance.timeOrigin is the page's real epoch float and performance.now()
+#    reads a sub-millisecond clock from the engine (op high_res_now) instead of
+#    an integer millisecond counter.
+# 4. fetch / performance.now / Function.prototype.toString stringify as native.
+V8_BEHAVIOR_GUARD_ANCHOR = """(function () {
+  const G = globalThis;
+
+  /* Native function source in Gecko shape"""
+
+V8_BEHAVIOR_GUARD_REPL = """if (_obscuraIsFirefox()) (function () {
+  const G = globalThis;
+
+  /* Native function source in Gecko shape"""
+
+V8_BEHAVIOR_CALL_ANCHOR = """  _obscuraFamilySurface();
+  _obscuraGeckoSurface();"""
+
+V8_BEHAVIOR_CALL_REPL = """  _obscuraFamilySurface();
+  _obscuraGeckoSurface();
+  try { _obscuraV8Behavior(); } catch (obscuraV8Error) { try { console.error('obscura_v8_behavior_failed', obscuraV8Error && obscuraV8Error.stack); } catch (obscuraV8Log) {} }"""
+
+V8_BEHAVIOR_SCREEN_ANCHOR = """class Screen {
+  constructor() {}
+  get width() { return globalThis.__obscura_screen_state.width; }
+  get height() { return globalThis.__obscura_screen_state.height; }
+  get availWidth() { return globalThis.__obscura_screen_state.availWidth; }
+  get availHeight() { return globalThis.__obscura_screen_state.availHeight; }
+}"""
+
+V8_BEHAVIOR_SCREEN_REPL = """class Screen {
+  constructor() {}
+  get width() { return globalThis.__obscura_screen_state.width; }
+  get height() { return globalThis.__obscura_screen_state.height; }
+  get availWidth() { return globalThis.__obscura_screen_state.availWidth; }
+  get availHeight() { return globalThis.__obscura_screen_state.availHeight; }
+  get colorDepth() { return globalThis.__obscura_screen_state.colorDepth; }
+  get pixelDepth() { return globalThis.__obscura_screen_state.pixelDepth; }
+  get availLeft() { return globalThis.__obscura_screen_state.availLeft; }
+  get availTop() { return globalThis.__obscura_screen_state.availTop; }
+  get isExtended() { return false; }
+  get orientation() { return globalThis.__obscura_screen_orientation; }
+  get onchange() { return null; }
+}"""
+
+V8_BEHAVIOR_HOOK_ANCHOR = "function _obscuraGeckoSurface() {"
+
+V8_BEHAVIOR_HOOK_JS = r"""function _obscuraV8Behavior() {
+  const G = globalThis;
+  // ---- Chrome prototype chains and toString tags ------------------------
+  try {
+    const p1 = Object.getPrototypeOf(G.window);
+    if (p1) { try { delete p1.wrappedJSObject; } catch (e) {} }
+    const ET = G.EventTarget;
+    if (ET && typeof ET === 'function' && !G.__obscuraV8Chain) {
+      const LinkET = function EventTarget() { throw new TypeError('Illegal constructor'); };
+      Object.defineProperty(LinkET, 'name', { value: 'EventTarget', configurable: true });
+      Object.defineProperty(LinkET.prototype, Symbol.toStringTag, { value: 'EventTarget', configurable: true });
+      const WP = function WindowProperties() { throw new TypeError('Illegal constructor'); };
+      Object.defineProperty(WP, 'name', { value: 'WindowProperties', configurable: true });
+      Object.setPrototypeOf(WP.prototype, LinkET.prototype);
+      Object.defineProperty(WP.prototype, Symbol.toStringTag, { value: 'WindowProperties', configurable: true });
+      if (p1 && Object.getPrototypeOf(p1) !== WP.prototype) {
+        Object.setPrototypeOf(p1, WP.prototype);
+        Object.defineProperty(p1, Symbol.toStringTag, { value: 'Window', configurable: true });
+      }
+      if (G.Screen && G.Screen.prototype && Object.getPrototypeOf(G.Screen.prototype) !== LinkET.prototype) {
+        Object.setPrototypeOf(G.Screen.prototype, LinkET.prototype);
+      }
+      Object.defineProperty(G, '__obscuraV8Chain', { value: true, configurable: true });
+    }
+  } catch (e) {}
+  try {
+    const tags = [
+      [G.Crypto, 'Crypto'],
+      [G.SubtleCrypto, 'SubtleCrypto'],
+      [G.OfflineAudioContext, 'OfflineAudioContext'],
+      [G.AudioContext, 'AudioContext'],
+      [G.CSSStyleDeclaration, 'CSSStyleDeclaration'],
+      [G.Performance, 'Performance'],
+    ];
+    for (const [ctor, name] of tags) {
+      if (typeof ctor === 'function' && ctor.prototype && !Object.prototype.hasOwnProperty.call(ctor.prototype, Symbol.toStringTag))
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name, configurable: true });
+    }
+  } catch (e) {}
+  // ---- performance clock ------------------------------------------------
+  try {
+    const hr = function now() { const v = +_dom('high_res_now'); return v > 0 ? v : _performanceNow(); };
+    _markNative(hr);
+    let origin = +_dom('performance_time_origin');
+    if (!isFinite(origin) || origin < 1e12) {
+      const t0 = +_dom('high_res_now');
+      origin = Date.now() - (t0 > 0 ? t0 : 0);
+    }
+    if (!isFinite(origin) || origin < 1e12) origin = Date.now();
+    if (Number.isInteger(origin)) origin = origin - 0.0001;
+    Object.defineProperty(G.performance, 'now', { value: hr, writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(G.performance, 'timeOrigin', { configurable: true, value: origin, writable: false });
+  } catch (e) {}
+  // ---- native function sources ------------------------------------------
+  try {
+    for (const ctor of [G.Navigator, G.Screen, G.Performance, G.WorkerNavigator]) {
+      if (typeof ctor !== 'function' || !ctor.prototype) continue;
+      for (const key of Object.getOwnPropertyNames(ctor.prototype)) {
+        const d = Object.getOwnPropertyDescriptor(ctor.prototype, key);
+        if (!d) continue;
+        if (typeof d.get === 'function') _markNativeGetter(d.get, key);
+        if (typeof d.set === 'function') _markNativeSetter(d.set, key);
+      }
+    }
+  } catch (e) {}
+  try { _markNativeAs(G.fetch, 'function fetch() { [native code] }'); } catch (e) {}
+  try { _markNativeAs(G.alert, 'function alert() { [native code] }'); } catch (e) {}
+  try { _markNativeAs(Function.prototype.toString, 'function toString() { [native code] }'); } catch (e) {}
+}
+
+"""
+
+V8_BEHAVIOR_OPS_ANCHOR = "    pub fn record(&mut self, name: &str) {"
+
+V8_BEHAVIOR_OPS_REPL = """    pub fn elapsed_ms(&self) -> f64 {
+        self.origin.elapsed().as_secs_f64() * 1_000.0
+    }
+
+    pub fn record(&mut self, name: &str) {"""
+
+V8_BEHAVIOR_CMD_ANCHOR = '    if cmd == "performance_time_origin" {'
+
+V8_BEHAVIOR_CMD_REPL = """    if cmd == "high_res_now" {
+        return shared.borrow().navigation_timing.elapsed_ms().to_string();
+    }
+    if cmd == "performance_time_origin" {"""
+
+
+def apply_v8_behavior(src_root):
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if V8_BEHAVIOR_GUARD_REPL not in src:
+        if src.count(V8_BEHAVIOR_GUARD_ANCHOR) != 1:
+            print(f"FAIL v8 gecko guard anchor: {src.count(V8_BEHAVIOR_GUARD_ANCHOR)}")
+            return 1
+        src = src.replace(V8_BEHAVIOR_GUARD_ANCHOR, V8_BEHAVIOR_GUARD_REPL, 1)
+        print("patched v8 gecko surface guard in bootstrap.js")
+    if "function _obscuraV8Behavior()" not in src:
+        if src.count(V8_BEHAVIOR_HOOK_ANCHOR) != 1:
+            print(f"FAIL v8 behavior hook anchor: {src.count(V8_BEHAVIOR_HOOK_ANCHOR)}")
+            return 1
+        src = src.replace(V8_BEHAVIOR_HOOK_ANCHOR, V8_BEHAVIOR_HOOK_JS + V8_BEHAVIOR_HOOK_ANCHOR, 1)
+        print("patched v8 behavior hook in bootstrap.js")
+    if "get isExtended()" not in src:
+        if src.count(V8_BEHAVIOR_SCREEN_ANCHOR) != 1:
+            print(f"FAIL v8 screen placeholder anchor: {src.count(V8_BEHAVIOR_SCREEN_ANCHOR)}")
+            return 1
+        src = src.replace(V8_BEHAVIOR_SCREEN_ANCHOR, V8_BEHAVIOR_SCREEN_REPL, 1)
+        print("patched Screen orientation placeholder in bootstrap.js")
+    if "_obscuraV8Behavior();" not in src:
+        if src.count(V8_BEHAVIOR_CALL_ANCHOR) != 1:
+            print(f"FAIL v8 behavior call anchor: {src.count(V8_BEHAVIOR_CALL_ANCHOR)}")
+            return 1
+        src = src.replace(V8_BEHAVIOR_CALL_ANCHOR, V8_BEHAVIOR_CALL_REPL, 1)
+        print("patched v8 behavior call in bootstrap.js")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    ops = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
+    with open(ops, "r", encoding="utf-8") as fh:
+        code = fh.read()
+    if "fn elapsed_ms" not in code:
+        if code.count(V8_BEHAVIOR_OPS_ANCHOR) != 1:
+            print(f"FAIL v8 elapsed_ms anchor: {code.count(V8_BEHAVIOR_OPS_ANCHOR)}")
+            return 1
+        code = code.replace(V8_BEHAVIOR_OPS_ANCHOR, V8_BEHAVIOR_OPS_REPL, 1)
+        print("patched navigation_timing.elapsed_ms in ops.rs")
+    if 'cmd == "high_res_now"' not in code:
+        if code.count(V8_BEHAVIOR_CMD_ANCHOR) != 1:
+            print(f"FAIL v8 high_res_now anchor: {code.count(V8_BEHAVIOR_CMD_ANCHOR)}")
+            return 1
+        code = code.replace(V8_BEHAVIOR_CMD_ANCHOR, V8_BEHAVIOR_CMD_REPL, 1)
+        print("patched high_res_now op in ops.rs")
+    with open(ops, "w", encoding="utf-8") as fh:
+        fh.write(code)
     return 0
 
 
@@ -5453,6 +5839,9 @@ def main():
         rc = apply_cf_typerror(str(root))
         if rc:
             return rc
+        rc = apply_webgl_identity(str(root))
+        if rc:
+            return rc
         rc = apply_js_engine(str(root))
         if rc:
             return rc
@@ -5466,6 +5855,12 @@ def main():
         if rc:
             return rc
         rc = apply_skia_canvas(str(root))
+        if rc:
+            return rc
+        rc = apply_v8_behavior(str(root))
+        if rc:
+            return rc
+        rc = apply_residual(str(root))
         if rc:
             return rc
     elif len(sys.argv) > 1:
@@ -5497,6 +5892,9 @@ def main():
         rc = apply_cf_typerror(str(root))
         if rc:
             return rc
+        rc = apply_webgl_identity(str(root))
+        if rc:
+            return rc
         rc = apply_js_engine(str(root))
         if rc:
             return rc
@@ -5510,6 +5908,12 @@ def main():
         if rc:
             return rc
         rc = apply_skia_canvas(str(root))
+        if rc:
+            return rc
+        rc = apply_v8_behavior(str(root))
+        if rc:
+            return rc
+        rc = apply_residual(str(root))
         if rc:
             return rc
     else:
@@ -8407,62 +8811,6 @@ function _geckoNativeStr(src) {
     Object.defineProperty(windowProto, 'wrappedJSObject', { get: wrapped, set: undefined, enumerable: false, configurable: true });
   } catch (e) {}
 
-  /* ---- Number/String range errors use SpiderMonkey wording ---- */
-  (function () {
-    const intArg = (value) => {
-      let num = Number(value);
-      if (num !== num) return 0;
-      if (!Number.isFinite(num)) return num;
-      return num < 0 ? Math.ceil(num) : Math.floor(num);
-    };
-    const toStringArg = Number.prototype.toString;
-    const toFixed = _markNative({ toFixed(digits) {
-      if (arguments.length === 0) return Number.prototype._obscuraToFixed.call(this);
-      const d = intArg(digits);
-      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
-      return Number.prototype._obscuraToFixed.call(this, d);
-    } }.toFixed);
-    const toPrecision = _markNative({ toPrecision(precision) {
-      if (arguments.length === 0 || precision === undefined) return Number.prototype._obscuraToPrecision.call(this);
-      const p = intArg(precision);
-      if (!(p >= 1 && p <= 100)) throw new RangeError('precision ' + p + ' out of range');
-      return Number.prototype._obscuraToPrecision.call(this, p);
-    } }.toPrecision);
-    const toExponential = _markNative({ toExponential(digits) {
-      if (arguments.length === 0 || digits === undefined) return Number.prototype._obscuraToExponential.call(this);
-      const d = intArg(digits);
-      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
-      return Number.prototype._obscuraToExponential.call(this, d);
-    } }.toExponential);
-    const numToString = _markNative({ toString(radix) {
-      if (arguments.length !== 0 && radix !== undefined) {
-        const r = Number(radix);
-        if (r !== r || !Number.isFinite(r) || r < 2 || r > 36) {
-          throw new RangeError('radix must be an integer at least 2 and no greater than 36');
-        }
-      }
-      return toStringArg.apply(this, arguments);
-    } }.toString);
-    Object.defineProperties(Number.prototype, {
-      _obscuraToFixed: { value: Number.prototype.toFixed, configurable: true, writable: true },
-      _obscuraToPrecision: { value: Number.prototype.toPrecision, configurable: true, writable: true },
-      _obscuraToExponential: { value: Number.prototype.toExponential, configurable: true, writable: true },
-    });
-    Number.prototype.toFixed = toFixed;
-    Number.prototype.toPrecision = toPrecision;
-    Number.prototype.toExponential = toExponential;
-    Number.prototype.toString = numToString;
-
-    const stringRepeat = String.prototype.repeat;
-    String.prototype.repeat = _markNative({ repeat(count) {
-      if (count !== undefined) {
-        const n = Number(count);
-        if (n < 0) throw new RangeError('repeat count must be non-negative');
-      }
-      return stringRepeat.apply(this, arguments);
-    } }.repeat);
-  })();
-
   /* ---- Navigator.prototype: Firefox own members, accessor descriptors ---- */
   const _navUserActivation = { isActive: false, hasBeenActive: false };
   const _navMediaCapabilities = {
@@ -8694,6 +9042,69 @@ function _geckoNativeStr(src) {
     G.ManagedMediaSource = undefined;
   }
 })();
+
+/* ---- creepjs JS-engine tell: SpiderMonkey range-error wording ----
+ * creepjs derives its chromium verdict from the (-1).toFixed(-1) RangeError
+ * text plus the [].constructor source, so the wording has to come from the
+ * Gecko block even when the identity UA is Chrome (the Firefox path already
+ * installs it above; skip here to avoid re-wrapping _obscuraToFixed). */
+if (!_obscuraIsFirefox()) (function () {
+  /* ---- Number/String range errors use SpiderMonkey wording ---- */
+  (function () {
+    const intArg = (value) => {
+      let num = Number(value);
+      if (num !== num) return 0;
+      if (!Number.isFinite(num)) return num;
+      return num < 0 ? Math.ceil(num) : Math.floor(num);
+    };
+    const toStringArg = Number.prototype.toString;
+    const toFixed = _markNative({ toFixed(digits) {
+      if (arguments.length === 0) return Number.prototype._obscuraToFixed.call(this);
+      const d = intArg(digits);
+      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
+      return Number.prototype._obscuraToFixed.call(this, d);
+    } }.toFixed);
+    const toPrecision = _markNative({ toPrecision(precision) {
+      if (arguments.length === 0 || precision === undefined) return Number.prototype._obscuraToPrecision.call(this);
+      const p = intArg(precision);
+      if (!(p >= 1 && p <= 100)) throw new RangeError('precision ' + p + ' out of range');
+      return Number.prototype._obscuraToPrecision.call(this, p);
+    } }.toPrecision);
+    const toExponential = _markNative({ toExponential(digits) {
+      if (arguments.length === 0 || digits === undefined) return Number.prototype._obscuraToExponential.call(this);
+      const d = intArg(digits);
+      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
+      return Number.prototype._obscuraToExponential.call(this, d);
+    } }.toExponential);
+    const numToString = _markNative({ toString(radix) {
+      if (arguments.length !== 0 && radix !== undefined) {
+        const r = Number(radix);
+        if (r !== r || !Number.isFinite(r) || r < 2 || r > 36) {
+          throw new RangeError('radix must be an integer at least 2 and no greater than 36');
+        }
+      }
+      return toStringArg.apply(this, arguments);
+    } }.toString);
+    Object.defineProperties(Number.prototype, {
+      _obscuraToFixed: { value: Number.prototype.toFixed, configurable: true, writable: true },
+      _obscuraToPrecision: { value: Number.prototype.toPrecision, configurable: true, writable: true },
+      _obscuraToExponential: { value: Number.prototype.toExponential, configurable: true, writable: true },
+    });
+    Number.prototype.toFixed = toFixed;
+    Number.prototype.toPrecision = toPrecision;
+    Number.prototype.toExponential = toExponential;
+    Number.prototype.toString = numToString;
+
+    const stringRepeat = String.prototype.repeat;
+    String.prototype.repeat = _markNative({ repeat(count) {
+      if (count !== undefined) {
+        const n = Number(count);
+        if (n < 0) throw new RangeError('repeat count must be non-negative');
+      }
+      return stringRepeat.apply(this, arguments);
+    } }.repeat);
+  })();
+})();
 """
 
 JS_ENGINE_APPEND_PATCH = (
@@ -8784,38 +9195,12 @@ JS_ENGINE_NET_PATCHES = [
 # (`__obscura_canvas_noise_seed`, `__obscura_audio_noise_seed`,
 # `__obscura_identity_fonts`). Without them the kernel falls back to the
 # context fingerprint seed and the OS font pool.
-FORGED_NOISE_HELPERS = r"""function _obNoiseSeed(kind) {
-  var g = globalThis;
-  var key = kind === 'audio' ? '__obscura_audio_noise_seed' : '__obscura_canvas_noise_seed';
-  var value = g[key];
-  if (typeof value === 'number' && value === value) return value >>> 0;
-  return ((_fpSeed | 0) ^ (kind === 'audio' ? 0x51ED270B : 0x02F6E2B1)) >>> 0;
-}
-function _obNoiseUnit(seed, x, y, c) {
-  var h = (seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c | 0, 2246822519)) >>> 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
+FORGED_NOISE_HELPERS = r"""function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
   if (!globalThis.__obscura_stealth) return;
   var buf = ctx && ctx._buf;
   if (!buf) return;
-  var w = ctx._w, h = ctx._h;
-  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0));
-  x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1));
-  if (!(x0 < x1 && y0 < y1)) return;
-  var seed = _obNoiseSeed('canvas');
-  for (var y = y0; y < y1; y++) {
-    var row = y * w;
-    for (var x = x0; x < x1; x++) {
-      var i = (row + x) * 4 + 3;
-      var a = buf[i];
-      if (!a) continue;
-      var bit = _obNoiseUnit(seed, x, y, 1);
-      if (bit < 0.25) buf[i] = a - 1;
-      else if (bit > 0.75) buf[i] = a < 255 ? a + 1 : a;
-    }
-  }
+  var noise = __obscuraCore.ops.op_obscura_canvas_noise;
+  if (typeof noise === 'function') noise(buf, ctx._w, ctx._h, x0, y0, x1, y1);
 }
 function _obscuraNoisePath(ctx, path) {
   if (!globalThis.__obscura_stealth) return;
@@ -8884,7 +9269,7 @@ def apply_forged_noise(src_root):
     path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
     with open(path, "r", encoding="utf-8") as fh:
         src = fh.read()
-    if "_obNoiseSeed" not in src:
+    if "_obscuraNoiseAlphaRect" not in src:
         anchor = "function _obscuraFontFamilyOf(font) {"
         if src.count(anchor) != 1:
             print(f"FAIL anchor forged noise helpers in {path}: {src.count(anchor)}")
@@ -8908,30 +9293,6 @@ def apply_forged_noise(src_root):
   }
   if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
   var plat = globalThis.__obscura_ua_platform || 'Windows';""",
-        ),
-        (
-            "toDataURL noise seed",
-            """  var k = n < 16 ? n : 16;
-  for (var i = 0; i < k; i++) {
-    var px = Math.floor(_fpRand(9100 + i) * n);
-    var off = px * 4;
-    if (data[off + 3] === 0) continue;
-    var ch = Math.floor(_fpRand(9200 + i) * 3);
-    var delta = _fpRand(9300 + i) < 0.5 ? -1 : 1;""",
-            """  var k = n < 16 ? n : 16;
-  var canvasSeed = _obNoiseSeed('canvas');
-  for (var i = 0; i < k; i++) {
-    var px = Math.floor(_obNoiseUnit(canvasSeed, i, 9100, 0) * n);
-    var off = px * 4;
-    if (data[off + 3] === 0) continue;
-    var ch = Math.floor(_obNoiseUnit(canvasSeed, i, 9200, 0) * 3);
-    var delta = _obNoiseUnit(canvasSeed, i, 9300, 0) < 0.5 ? -1 : 1;""",
-        ),
-        (
-            "audio noise seed",
-            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;",
-            "      var audioSeed = _obNoiseSeed('audio');\n"
-            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_obNoiseUnit(audioSeed, i, c, 7) - 0.5) * 4e-5;",
         ),
         (
             "font restrict in measure",
@@ -9610,6 +9971,110 @@ fn screen_orientation<'s>(
     }
 }
 
+/// Chrome major version encoded in the profile's user agent.
+fn chrome_major(user_agent: &str) -> u32 {
+    if let Some(start) = user_agent.find("Chrome/") {
+        let digits: String = user_agent[start + 7..]
+            .chars()
+            .take_while(|character| character.is_ascii_digit())
+            .collect();
+        if let Ok(value) = digits.parse::<u32>() {
+            return value;
+        }
+    }
+    145
+}
+
+/// Chromium's GREASE brand ordering for `navigator.userAgentData.brands`, the
+/// same derivation `sec-ch-ua` uses.
+fn ua_brands(user_agent: &str) -> Vec<::device_profile::native_bindings::UaBrand> {
+    const GREASE_CHARS: [&str; 11] = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
+    const GREASE_VER: [&str; 3] = ["8", "99", "24"];
+    const PERMS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let seed = chrome_major(user_agent);
+    let grease = ::device_profile::native_bindings::UaBrand {
+        brand: format!(
+            "Not{}A{}Brand",
+            GREASE_CHARS[(seed as usize) % 11],
+            GREASE_CHARS[(seed as usize + 1) % 11]
+        ),
+        version: GREASE_VER[(seed as usize) % 3].to_string(),
+    };
+    let ordered = [
+        grease,
+        ::device_profile::native_bindings::UaBrand {
+            brand: "Chromium".to_string(),
+            version: seed.to_string(),
+        },
+        ::device_profile::native_bindings::UaBrand {
+            brand: "Google Chrome".to_string(),
+            version: seed.to_string(),
+        },
+    ];
+    let perm = PERMS[(seed as usize) % 6];
+    vec![
+        ordered[perm[0]].clone(),
+        ordered[perm[1]].clone(),
+        ordered[perm[2]].clone(),
+    ]
+}
+
+fn ua_data() -> ::device_profile::native_bindings::UaData {
+    let Some(profile) = profile() else {
+        return ::device_profile::native_bindings::UaData::default();
+    };
+    let brands = ua_brands(&profile.user_agent);
+    let major = chrome_major(&profile.user_agent);
+    let full_version_list = brands
+        .iter()
+        .map(|brand| ::device_profile::native_bindings::UaBrand {
+            brand: brand.brand.clone(),
+            version: format!("{}.0.0.0", brand.version),
+        })
+        .collect::<Vec<_>>();
+    let platform_version = if profile.ua_platform_version.is_empty() {
+        "15.0.0".to_string()
+    } else {
+        profile.ua_platform_version.clone()
+    };
+    ::device_profile::native_bindings::UaData {
+        brands,
+        full_version_list,
+        mobile: profile.ua_platform == "Android",
+        platform: profile.ua_platform.clone(),
+        platform_version,
+        architecture: "x86".to_string(),
+        bitness: "64".to_string(),
+        model: String::new(),
+        ua_full_version: format!("{major}.0.0.0"),
+        wow64: false,
+        form_factors: vec!["Desktop".to_string()],
+    }
+}
+
+fn fingerprint_seed() -> u32 {
+    if let Some(profile) = profile() {
+        if profile.seed != 0.0 {
+            return profile.seed as u32;
+        }
+    }
+    std::env::var("OBSCURA_FINGERPRINT_SEED")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .map(|seed| seed as u32)
+        .unwrap_or(0)
+}
+
+/// Seed of the canvas raster noise (alpha ±1 after painting).
+pub fn canvas_noise_seed() -> u32 {
+    fingerprint_seed() ^ 0x02F6_E2B1
+}
+
+/// Seed of the OfflineAudioContext render noise.
+pub fn audio_noise_seed() -> u32 {
+    fingerprint_seed() ^ 0x51ED_270B
+}
+
 /// Install the profile's accessors on the current realm's Navigator / Screen
 /// prototypes. Called from `__obscura_init`, so main and frame realms all get
 /// the same native bindings.
@@ -9618,6 +10083,30 @@ pub fn install(scope: &mut v8::PinScope<'_, '_>) {
         return;
     }
     let global = scope.get_current_context().global(scope);
+    if let Some(profile) = profile() {
+        // The rest of the bootstrap (fonts, canvas, feature gates) reads the
+        // same __obscura_* globals the getters used to read, so pin them to
+        // the profile: one identity everywhere.
+        for (name, value) in [
+            ("__obscura_ua", profile.user_agent.as_str()),
+            ("__obscura_platform", profile.platform.as_str()),
+            ("__obscura_ua_platform", profile.ua_platform.as_str()),
+            ("__obscura_ua_platform_version", profile.ua_platform_version.as_str()),
+            ("__obscura_language", profile.language.as_str()),
+        ] {
+            if let (Some(key), Some(text)) = (v8::String::new(scope, name), v8::String::new(scope, value)) {
+                global.set(scope, key.into(), text.into());
+            }
+        }
+        for (name, value) in [
+            ("__obscura_hw", profile.hardware_concurrency),
+            ("__obscura_mem", profile.device_memory),
+        ] {
+            if let Some(key) = v8::String::new(scope, name) {
+                global.set(scope, key.into(), v8::Number::new(scope, value).into());
+            }
+        }
+    }
     let Some(object_key) = v8::String::new(scope, "Object") else { return };
     let Some(object_ctor) = global.get(scope, object_key.into()) else { return };
     let Ok(object_ctor) = v8::Local::<v8::Object>::try_from(object_ctor) else { return };
@@ -9675,15 +10164,66 @@ pub fn install(scope: &mut v8::PinScope<'_, '_>) {
         define_getter(scope, define_property, screen_proto, "isExtended", screen_is_extended);
         define_getter(scope, define_property, screen_proto, "orientation", screen_orientation);
     }
+    ::device_profile::native_bindings::install(scope, &ua_data());
 }
 """
 
 DEVICE_PROFILE_OPS_OP = """#[op2(nofast)]
-fn op_install_device_profile(scope: &mut v8::PinScope) {
+fn op_install_device_profile(scope: &mut v8::PinScope, realm: v8::Local<v8::Object>) {
+    let Some(context) = realm.get_creation_context(scope) else { return };
+    let scope = &mut v8::ContextScope::new(scope, context);
     crate::device_profile::install(scope);
 }
 
+#[op2(fast)]
+fn op_obscura_canvas_noise(
+    #[buffer] pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+) -> bool {
+    ::device_profile::noise::alpha_rect_noise(
+        pixels,
+        width as usize,
+        height as usize,
+        x0,
+        y0,
+        x1,
+        y1,
+        crate::device_profile::canvas_noise_seed(),
+    )
+}
+
+#[op2(fast)]
+fn op_obscura_canvas_pixel_noise(#[buffer] pixels: &mut [u8], width: u32, height: u32) -> bool {
+    ::device_profile::noise::image_noise(
+        pixels,
+        width as usize,
+        height as usize,
+        crate::device_profile::canvas_noise_seed(),
+    )
+}
+
+#[op2(fast)]
+fn op_obscura_audio_noise(#[buffer] samples: &mut [u8], channel: u32) -> bool {
+    ::device_profile::noise::audio_channel_noise(
+        samples,
+        channel,
+        crate::device_profile::audio_noise_seed(),
+    )
+}
+
 """
+
+DEVICE_PROFILE_OPS = (
+    "op_install_device_profile",
+    "op_obscura_canvas_noise",
+    "op_obscura_canvas_pixel_noise",
+    "op_obscura_audio_noise",
+)
 
 
 def _install_device_profile_module(src_root):
@@ -9747,6 +10287,22 @@ def install_device_profile_crate(src_root):
             text = text.replace(dep_anchor, dep_anchor + dep, 1)
         with open(workspace, "w", encoding="utf-8") as fh:
             fh.write(text)
+    js_manifest = Path(src_root) / "crates" / "obscura-js" / "Cargo.toml"
+    with open(js_manifest, "r", encoding="utf-8") as fh:
+        js_text = fh.read()
+    if "device-profile" not in js_text:
+        dep_anchor = "obscura-dom = { workspace = true }\n"
+        if dep_anchor in js_text:
+            js_text = js_text.replace(
+                dep_anchor,
+                dep_anchor + 'device-profile = { workspace = true, features = ["v8-bindings"] }\n',
+                1,
+            )
+            with open(js_manifest, "w", encoding="utf-8") as fh:
+                fh.write(js_text)
+            print("patched obscura-js device-profile dependency in Cargo.toml")
+        else:
+            print("warning: obscura-js Cargo.toml anchor missing; device-profile not added")
     print("installed device-profile crate")
     return 0
 
@@ -9764,10 +10320,26 @@ def apply_device_profile(src_root):
             print("FAIL anchor device profile op in ops.rs")
             return 1
         text = text.replace(anchor, DEVICE_PROFILE_OPS_OP + anchor, 1)
-        text = text.replace("        op_register_document_realm(),", "        op_register_document_realm(),\n        op_install_device_profile(),", 1)
-        with open(ops, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        print("patched device profile op in ops.rs")
+    else:
+        missing = [name for name in DEVICE_PROFILE_OPS if f"fn {name}(" not in text]
+        if missing:
+            anchor = "#[op2(nofast)]\nfn op_register_document_realm("
+            if text.count(anchor) != 1:
+                print("FAIL anchor device profile noise ops in ops.rs")
+                return 1
+            noise_ops = DEVICE_PROFILE_OPS_OP.split("\n#[op2]\n", 1)[1]
+            text = text.replace(anchor, "#[op2]\n" + noise_ops + anchor, 1)
+    for name in DEVICE_PROFILE_OPS:
+        entry = f"        {name}(),"
+        if entry not in text:
+            text = text.replace(
+                "        op_register_document_realm(),",
+                f"        op_register_document_realm(),\n{entry}",
+                1,
+            )
+    with open(ops, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print("patched device profile ops in ops.rs")
 
     runtime = os.path.join(src_root, "crates/obscura-js/src/runtime.rs")
     if not _patch_once(
@@ -9781,6 +10353,42 @@ def apply_device_profile(src_root):
                     .unwrap_or_else(|| "en-US".to_string());
                 deno_core::v8::icu::set_default_locale(&locale);
             }''',
+    ):
+        return 1
+    if not _patch_once(
+        runtime,
+        "device profile timezone",
+        '''            if !ISOLATE_INITIALIZED.load(std::sync::atomic::Ordering::Relaxed) {
+                let locale = crate::device_profile::locale_and_timezone()
+                    .map(|(locale, _)| locale.to_string())
+                    .filter(|locale| !locale.is_empty())
+                    .unwrap_or_else(|| "en-US".to_string());
+                deno_core::v8::icu::set_default_locale(&locale);
+            }''',
+        '''            if !ISOLATE_INITIALIZED.load(std::sync::atomic::Ordering::Relaxed) {
+                let (locale, timezone) = crate::device_profile::locale_and_timezone()
+                    .map(|(locale, timezone)| (locale.to_string(), timezone.to_string()))
+                    .unwrap_or_else(|| ("en-US".to_string(), String::new()));
+                if !timezone.is_empty() && std::env::var_os("TZ").is_none() {
+                    // ICU resolves the host zone from TZ when the isolate is
+                    // created, so Intl.DateTimeFormat().resolvedOptions()
+                    // .timeZone reports the profile's zone natively.
+                    std::env::set_var("TZ", &timezone);
+                }
+                deno_core::v8::icu::set_default_locale(&locale);
+            }''',
+    ):
+        return 1
+    if not _patch_once(
+        runtime,
+        "device profile timezone redetect",
+        "            let isolate_handle = runtime.v8_isolate().thread_safe_handle();",
+        '''            runtime
+                .v8_isolate()
+                .date_time_configuration_change_notification(
+                    deno_core::v8::TimeZoneDetection::Redetect,
+                );
+            let isolate_handle = runtime.v8_isolate().thread_safe_handle();''',
     ):
         return 1
     if not _patch_once(
@@ -9960,6 +10568,7 @@ if (typeof EventTarget === 'function' && Object.getPrototypeOf(Screen.prototype)
 }
 globalThis.Screen = Screen;
 globalThis.__obscura_screen_state = { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 0, colorDepth: 24, pixelDepth: 24 };
+globalThis.__obscura_viewport = { innerWidth: 1920, innerHeight: 1000, outerWidth: 1920, outerHeight: 1080, devicePixelRatio: 1 };
 globalThis.__obscura_screen_orientation = new ScreenOrientation();
 globalThis.screen = new Screen();
 function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
@@ -9982,14 +10591,1427 @@ class Screen {
         print("patched Screen class snapshot placeholders in bootstrap.js")
 
     old_init = "  if (globalThis.__obscura_stealth) _obscuraInstallTimezone();"
-    new_init = """  try { __obscuraCore.ops.op_install_device_profile(); } catch (e) {}
+    new_init = """  try { __obscuraCore.ops.op_install_device_profile(globalThis); } catch (e) {}
   if (globalThis.__obscura_stealth && !globalThis.__obscura_native_profile) _obscuraInstallTimezone();"""
     if old_init in text:
         text = text.replace(old_init, new_init, 1)
         print("patched __obscura_init native bindings in bootstrap.js")
 
+    old_media_init = '  globalThis.__obscura_update_media_preferences("init");'
+    new_media_init = ('  try { __obscuraCore.ops.op_install_device_profile(globalThis); } catch (e) {}\n'
+                      + old_media_init)
+    if old_media_init in text and new_media_init not in text:
+        text = text.replace(old_media_init, new_media_init, 1)
+        print("patched device profile install before media preferences in bootstrap.js")
+
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
+    return 0
+
+
+# ---- WebGL identity (software rendering default, optional SwiftShader) ----
+# Default: getContext('webgl') returns a real WebGLRenderingContext backed by
+# the engine's software WebGL layer and reports the SwiftShader identity that
+# servers and VMs without a dedicated GPU really report. The optional
+# `webgl-swiftshader` build feature (off by default) runs the native
+# SwiftShader helper instead and masks it as the profile's low-power
+# integrated GPU; it never claims a high-end discrete card.
+
+WEBGL_IDENTITY_RUNTIME_ANCHOR = """            for (name, value) in [
+                ("__obscura_ua", nav.user_agent),
+                ("__obscura_platform", Some(nav.platform)),
+                ("__obscura_ua_platform", Some(nav.ua_platform)),
+                ("__obscura_ua_platform_version", Some(nav.ua_platform_version)),
+                ("__obscura_language", nav.locale),
+            ] {
+                let Some(value) = value else { continue };
+                let key = v8::String::new(scope, name).unwrap();
+                let Some(value) = v8::String::new(scope, value) else { continue };
+                let _ = global.set(scope, key.into(), value.into());
+            }"""
+
+WEBGL_IDENTITY_RUNTIME_REPL = WEBGL_IDENTITY_RUNTIME_ANCHOR + """
+            if std::env::var("OBSCURA_WEBGL_DISABLED")
+                .ok()
+                .is_some_and(|value| !value.is_empty() && value != "0")
+            {
+                let key = v8::String::new(scope, "__obscura_webgl_disabled").unwrap();
+                let value = v8::Boolean::new(scope, true);
+                let _ = global.set(scope, key.into(), value.into());
+            }
+            if cfg!(feature = "webgl-swiftshader")
+                && std::env::var("OBSCURA_WEBGL_SWIFTSHADER")
+                    .ok()
+                    .is_some_and(|value| !value.is_empty() && value != "0")
+            {
+                let key = v8::String::new(scope, "__obscura_webgl_swiftshader").unwrap();
+                let value = v8::Boolean::new(scope, true);
+                let _ = global.set(scope, key.into(), value.into());
+            }
+            for (webgl_env, webgl_global) in [
+                ("OBSCURA_WEBGL_VENDOR", "__obscura_webgl_vendor"),
+                ("OBSCURA_WEBGL_RENDERER", "__obscura_webgl_renderer"),
+                ("OBSCURA_WEBGL_IDENTITY", "__obscura_webgl_identity"),
+            ] {
+                if let Ok(webgl_value) = std::env::var(webgl_env) {
+                    if !webgl_value.is_empty() {
+                        let key = v8::String::new(scope, webgl_global).unwrap();
+                        if let Some(value) = v8::String::new(scope, &webgl_value) {
+                            let _ = global.set(scope, key.into(), value.into());
+                        }
+                    }
+                }
+            }"""
+
+WEBGL_IDENTITY_RUNTIME_LIST_ANCHOR = """        const IDENTITY_GLOBALS: [&str; """
+WEBGL_IDENTITY_RUNTIME_NAMES_ANCHOR = """            "__obscura_mem",
+            "__obscura_tz_installed",
+        ];"""
+WEBGL_IDENTITY_RUNTIME_NAMES_REPL = """            "__obscura_mem",
+            "__obscura_tz_installed",
+            "__obscura_webgl_disabled",
+            "__obscura_webgl_swiftshader",
+            "__obscura_webgl_vendor",
+            "__obscura_webgl_renderer",
+            "__obscura_webgl_identity",
+        ];"""
+
+WEBGL_IDENTITY_BOOTSTRAP_ANCHOR = """function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return _fp('gpu'); }"""
+WEBGL_IDENTITY_BOOTSTRAP_REPL = """function _obscuraWebGLVendor() { return globalThis.__obscura_webgl_vendor || _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return globalThis.__obscura_webgl_renderer || _fp('gpu'); }"""
+
+WEBGL_IDENTITY_CARGO_CLI_ANCHOR = """native-webgl = ["render", "obscura-browser/native-webgl"]"""
+WEBGL_IDENTITY_CARGO_CLI_REPL = """native-webgl = ["render", "obscura-browser/native-webgl"]
+webgl-swiftshader = ["render", "obscura-browser/webgl-swiftshader"]"""
+
+WEBGL_IDENTITY_CARGO_BROWSER_ANCHOR = """native-webgl = ["render", "obscura-js/native-webgl"]"""
+WEBGL_IDENTITY_CARGO_BROWSER_REPL = """native-webgl = ["render", "obscura-js/native-webgl"]
+webgl-swiftshader = ["render", "obscura-js/webgl-swiftshader"]"""
+
+WEBGL_IDENTITY_CARGO_JS_ANCHOR = """native-webgl = ["render", "dep:obscura-webgl"]"""
+WEBGL_IDENTITY_CARGO_JS_REPL = """native-webgl = ["render", "dep:obscura-webgl"]
+# Opt-in: run the real SwiftShader helper and mask it as a low-power iGPU.
+webgl-swiftshader = ["native-webgl"]"""
+
+WEBGL_IDENTITY_CREATE_ANCHOR = """  return function __obscuraCreateWebGL(canvas, options, webgl2) {
+    if (typeof ops.op_native_webgl_create !== 'function') return null;"""
+
+WEBGL_IDENTITY_CREATE_REPL = r"""  // Software WebGL identity. The default build answers getContext('webgl')
+  // with a real WebGLRenderingContext that reports the software renderer a
+  // server or VM without a dedicated GPU reports (ANGLE SwiftShader). The
+  // optional webgl-swiftshader feature swaps in the native helper instead.
+  let __swIdentityCache = null;
+  function __swIdentity() {
+    if (__swIdentityCache !== null) return __swIdentityCache;
+    const extensions = [
+      'ANGLE_instanced_arrays', 'EXT_blend_minmax', 'EXT_clip_control', 'EXT_color_buffer_half_float',
+      'EXT_depth_clamp', 'EXT_disjoint_timer_query', 'EXT_float_blend', 'EXT_frag_depth',
+      'EXT_polygon_offset_clamp', 'EXT_shader_texture_lod', 'EXT_texture_compression_bptc',
+      'EXT_texture_compression_rgtc', 'EXT_texture_filter_anisotropic', 'EXT_texture_mirror_clamp_to_edge',
+      'EXT_sRGB', 'OES_element_index_uint', 'OES_fbo_render_mipmap', 'OES_standard_derivatives',
+      'OES_texture_float', 'OES_texture_float_linear', 'OES_texture_half_float',
+      'OES_texture_half_float_linear', 'OES_vertex_array_object', 'WEBGL_color_buffer_float',
+      'WEBGL_compressed_texture_astc', 'WEBGL_compressed_texture_etc', 'WEBGL_compressed_texture_etc1',
+      'WEBGL_compressed_texture_s3tc', 'WEBGL_compressed_texture_s3tc_srgb', 'WEBGL_debug_renderer_info',
+      'WEBGL_debug_shaders', 'WEBGL_depth_texture', 'WEBGL_draw_buffers', 'WEBGL_lose_context',
+      'WEBGL_multi_draw', 'WEBGL_polygon_mode',
+    ];
+    const extensions2 = [
+      'EXT_clip_control', 'EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'EXT_conservative_depth',
+      'EXT_depth_clamp', 'EXT_disjoint_timer_query_webgl2', 'EXT_float_blend', 'EXT_polygon_offset_clamp',
+      'EXT_texture_compression_bptc', 'EXT_texture_compression_rgtc', 'EXT_texture_filter_anisotropic',
+      'EXT_texture_mirror_clamp_to_edge', 'NV_shader_noperspective_interpolation', 'OES_draw_buffers_indexed',
+      'OES_sample_variables', 'OES_shader_multisample_interpolation', 'OES_texture_float_linear',
+      'OVR_multiview2', 'WEBGL_clip_cull_distance', 'WEBGL_compressed_texture_astc',
+      'WEBGL_compressed_texture_etc', 'WEBGL_compressed_texture_etc1', 'WEBGL_compressed_texture_s3tc',
+      'WEBGL_compressed_texture_s3tc_srgb', 'WEBGL_debug_renderer_info', 'WEBGL_debug_shaders',
+      'WEBGL_lose_context', 'WEBGL_multi_draw', 'WEBGL_polygon_mode', 'WEBGL_stencil_texturing',
+    ];
+    const params = {
+      MAX_TEXTURE_SIZE: 8192, MAX_CUBE_MAP_TEXTURE_SIZE: 16384, MAX_RENDERBUFFER_SIZE: 8192,
+      MAX_VIEWPORT_DIMS: [8192, 8192], MAX_TEXTURE_IMAGE_UNITS: 32, MAX_VERTEX_TEXTURE_IMAGE_UNITS: 32,
+      MAX_COMBINED_TEXTURE_IMAGE_UNITS: 64, MAX_VERTEX_ATTRIBS: 16, MAX_VERTEX_UNIFORM_VECTORS: 4096,
+      MAX_FRAGMENT_UNIFORM_VECTORS: 4096, MAX_VARYING_VECTORS: 31, ALIASED_LINE_WIDTH_RANGE: [1, 1],
+      ALIASED_POINT_SIZE_RANGE: [1, 1023], MAX_SAMPLES: 4, MAX_COLOR_ATTACHMENTS: 8, MAX_DRAW_BUFFERS: 8,
+      MAX_3D_TEXTURE_SIZE: 2048, MAX_ARRAY_TEXTURE_LAYERS: 2048, MAX_ELEMENT_INDEX: 1073741823,
+      MAX_FRAGMENT_UNIFORM_COMPONENTS: 16384, MAX_VERTEX_UNIFORM_COMPONENTS: 16384,
+      MAX_VARYING_COMPONENTS: 124, MAX_VERTEX_UNIFORM_BLOCKS: 14, MAX_FRAGMENT_UNIFORM_BLOCKS: 14,
+      MAX_COMBINED_UNIFORM_BLOCKS: 60, MAX_UNIFORM_BUFFER_BINDINGS: 72, MAX_UNIFORM_BLOCK_SIZE: 65536,
+      UNIFORM_BUFFER_OFFSET_ALIGNMENT: 256,
+    };
+    const base = {
+      vendor: 'Google Inc. (Google)',
+      renderer: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)',
+      version: 'WebGL 1.0 (OpenGL ES 2.0 Chromium)',
+      version2: 'WebGL 2.0 (OpenGL ES 3.0 Chromium)',
+      shading_language_version: 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)',
+      shading_language_version2: 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)',
+      extensions: extensions,
+      extensions2: extensions2,
+      params: params,
+    };
+    let override = null;
+    try {
+      const raw = globalThis.__obscura_webgl_identity;
+      if (typeof raw === 'string' && raw.length) override = JSON.parse(raw);
+    } catch (_) { override = null; }
+    const merged = Object.assign({}, base, override || {});
+    merged.params = Object.assign({}, params, (override && override.params) || {});
+    if (typeof globalThis.__obscura_webgl_vendor === 'string' && globalThis.__obscura_webgl_vendor) {
+      merged.vendor = globalThis.__obscura_webgl_vendor;
+    }
+    if (typeof globalThis.__obscura_webgl_renderer === 'string' && globalThis.__obscura_webgl_renderer) {
+      merged.renderer = globalThis.__obscura_webgl_renderer;
+    }
+    if (!Array.isArray(merged.extensions) || !merged.extensions.length) merged.extensions = extensions.slice();
+    if (!Array.isArray(merged.extensions2) || !merged.extensions2.length) merged.extensions2 = extensions2.slice();
+    __swIdentityCache = merged;
+    return merged;
+  }
+  const __swParamNames = {
+    0x0D33: 'MAX_TEXTURE_SIZE', 0x0D3A: 'MAX_VIEWPORT_DIMS', 0x851C: 'MAX_CUBE_MAP_TEXTURE_SIZE',
+    0x84E8: 'MAX_RENDERBUFFER_SIZE', 0x8DFB: 'MAX_VERTEX_UNIFORM_VECTORS',
+    0x8DFC: 'MAX_VARYING_VECTORS', 0x8DFD: 'MAX_FRAGMENT_UNIFORM_VECTORS',
+    0x8872: 'MAX_TEXTURE_IMAGE_UNITS', 0x8869: 'MAX_VERTEX_ATTRIBS',
+    0x8B4C: 'MAX_VERTEX_TEXTURE_IMAGE_UNITS', 0x8B4D: 'MAX_COMBINED_TEXTURE_IMAGE_UNITS',
+    0x846E: 'ALIASED_LINE_WIDTH_RANGE', 0x846D: 'ALIASED_POINT_SIZE_RANGE',
+    0x8D57: 'MAX_SAMPLES', 0x8CDF: 'MAX_COLOR_ATTACHMENTS', 0x8824: 'MAX_DRAW_BUFFERS',
+    0x8073: 'MAX_3D_TEXTURE_SIZE', 0x88FF: 'MAX_ARRAY_TEXTURE_LAYERS', 0x8D6B: 'MAX_ELEMENT_INDEX',
+    0x8B49: 'MAX_FRAGMENT_UNIFORM_COMPONENTS', 0x8B4A: 'MAX_VERTEX_UNIFORM_COMPONENTS',
+    0x8B4B: 'MAX_VARYING_COMPONENTS', 0x8A2B: 'MAX_VERTEX_UNIFORM_BLOCKS',
+    0x8A2D: 'MAX_FRAGMENT_UNIFORM_BLOCKS', 0x8A2E: 'MAX_COMBINED_UNIFORM_BLOCKS',
+    0x8A2F: 'MAX_UNIFORM_BUFFER_BINDINGS', 0x8A30: 'MAX_UNIFORM_BLOCK_SIZE',
+    0x8A34: 'UNIFORM_BUFFER_OFFSET_ALIGNMENT',
+  };
+  const __swExtraParams = {
+    0x0B93: 4294967295, 0x8CA4: 4294967295, 0x8CA5: 4294967295, 0x0D50: 4,
+    0x9247: 0, 0x8A31: 245760, 0x8A33: 245760, 0x80E8: 2147483647, 0x80E9: 2147483647,
+    0x9125: 128, 0x8905: 7, 0x9111: 0, 0x84FD: 15, 0x8C8A: 128, 0x8C8B: 4,
+    0x8C80: 4, 0x9122: 128,
+  };
+  const __swExtensionsOf = s => (s.webgl2 ? __swIdentity().extensions2 : __swIdentity().extensions).slice();
+  const __swFindExtension = (s, name) => {
+    const lowered = String(name).replace(/[A-Z]/g, letter => String.fromCharCode(letter.charCodeAt(0) + 32));
+    const list = s.webgl2 ? __swIdentity().extensions2 : __swIdentity().extensions;
+    for (const entry of list) if (entry.toLowerCase() === lowered) return entry;
+    return null;
+  };
+  function __swExtension(s, name) {
+    const real = __swFindExtension(s, name);
+    if (!real) return null;
+    if (s.extensions.has(real)) return s.extensions.get(real);
+    let ext;
+    const noop = () => undefined;
+    switch (real) {
+      case 'WEBGL_debug_renderer_info':
+        ext = { UNMASKED_VENDOR_WEBGL: 0x9245, UNMASKED_RENDERER_WEBGL: 0x9246 };
+        break;
+      case 'WEBGL_lose_context':
+        ext = {
+          loseContext() { s.lost = true; },
+          restoreContext() { s.lost = false; },
+        };
+        break;
+      case 'EXT_texture_filter_anisotropic':
+        ext = { TEXTURE_MAX_ANISOTROPY_EXT: 0x84FE, MAX_TEXTURE_MAX_ANISOTROPY_EXT: 0x84FF };
+        break;
+      case 'ANGLE_instanced_arrays':
+        ext = { VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE: 0x88FE,
+          drawArraysInstancedANGLE: noop, drawElementsInstancedANGLE: noop, vertexAttribDivisorANGLE: noop };
+        break;
+      case 'OES_vertex_array_object':
+        ext = { VERTEX_ARRAY_BINDING_OES: 0x85B5,
+          createVertexArrayOES() { return { __vertexArray: true }; },
+          bindVertexArrayOES: noop, deleteVertexArrayOES: noop,
+          isVertexArrayOES() { return false; } };
+        break;
+      case 'KHR_parallel_shader_compile':
+        ext = { COMPLETION_STATUS_KHR: 0x91B1 };
+        break;
+      case 'WEBGL_multi_draw':
+        ext = { multiDrawArraysWEBGL: noop, multiDrawElementsWEBGL: noop,
+          multiDrawArraysInstancedWEBGL: noop, multiDrawElementsInstancedWEBGL: noop };
+        break;
+      case 'WEBGL_draw_buffers':
+        ext = { MAX_DRAW_BUFFERS_WEBGL: 0x8824, MAX_COLOR_ATTACHMENTS_WEBGL: 0x8CDF,
+          COLOR_ATTACHMENT0_WEBGL: 0x8CE0, DRAW_BUFFER0_WEBGL: 0x8825, drawBuffersWEBGL: noop };
+        break;
+      case 'EXT_blend_minmax':
+        ext = { MIN_EXT: 0x8007, MAX_EXT: 0x8008 };
+        break;
+      case 'WEBGL_depth_texture':
+        ext = { UNSIGNED_INT_24_8_WEBGL: 0x84FA };
+        break;
+      case 'OES_element_index_uint':
+      case 'OES_standard_derivatives':
+      case 'OES_texture_float':
+      case 'OES_texture_float_linear':
+      case 'OES_texture_half_float':
+      case 'OES_texture_half_float_linear':
+      case 'EXT_sRGB':
+      case 'EXT_frag_depth':
+      case 'EXT_shader_texture_lod':
+      case 'EXT_color_buffer_half_float':
+      case 'WEBGL_color_buffer_float':
+      case 'WEBGL_compressed_texture_s3tc':
+      case 'WEBGL_compressed_texture_s3tc_srgb':
+      case 'WEBGL_compressed_texture_astc':
+      case 'WEBGL_compressed_texture_etc':
+      case 'WEBGL_compressed_texture_etc1':
+      case 'WEBGL_debug_shaders':
+      case 'WEBGL_polygon_mode':
+      default:
+        ext = {};
+        break;
+    }
+    s.extensions.set(real, ext);
+    return ext;
+  }
+  function __swPrecision(shaderType, precisionType) {
+    const p = precisionType >>> 0;
+    if (p === 0x8DF2) return { min: 127, max: 127, precision: 23 }; // HIGH_FLOAT
+    if (p === 0x8DF1 || p === 0x8DF0) return { min: 15, max: 15, precision: 10 }; // MEDIUM/LOW_FLOAT
+    if (p === 0x8DF5) return { min: 31, max: 30, precision: 0 }; // HIGH_INT
+    if (p === 0x8DF4 || p === 0x8DF3) return { min: 15, max: 14, precision: 0 }; // MEDIUM/LOW_INT
+    return { min: 127, max: 127, precision: 23 };
+  }
+  function __swParam(s, pname) {
+    pname >>>= 0;
+    const id = __swIdentity();
+    if (pname === 0x1F00) return 'WebKit';
+    if (pname === 0x1F01) return 'WebKit WebGL';
+    if (pname === 0x1F02) return s.webgl2 ? id.version2 : id.version;
+    if (pname === 0x8B8C) return s.webgl2 ? id.shading_language_version2 : id.shading_language_version;
+    if (pname === 0x1F03) return __swExtensionsOf(s);
+    if (pname === 0x9245) return id.vendor;
+    if (pname === 0x9246) return id.renderer;
+    if (pname === 0x0BA2 || pname === 0x0C10) return owner.intArray([0, 0, s.width, s.height]);
+    if (pname === 0x0C22) return owner.floatArray([0, 0, 0, 0]);
+    if (pname === 0x0C23) return owner.array([true, true, true, true]);
+    if (pname === 0x0B70) return owner.floatArray([0, 1]);
+    if (pname === 0x0B21) return 1;
+    if (pname === 0x0B73) return 1;
+    if (pname === 0x0B72) return true;
+    if (pname === 0x0B91) return 0;
+    if (pname === 0x0B98 || pname === 0x8CA8) return 4294967295;
+    if (pname === 0x86A3) return owner.uintArray([]);
+    if (pname === 0x8B8D) return null;
+    if (pname === 0x84FF) return 16;
+    if (pname === 0x8D57) return s.webgl2 ? __swParamByName(id, 'MAX_SAMPLES') : null;
+    if (pname === 0x0B44 || pname === 0x0B71 || pname === 0x0B90 || pname === 0x0BE2 || pname === 0x0C11 ||
+        pname === 0x8037 || pname === 0x809E || pname === 0x80A0) return false;
+    if (pname === 0x0BD0) return true;
+    if (pname === 0x0D05) return 4;
+    if (pname === 0x0CF5) return 4;
+    if (pname === 0x9240 || pname === 0x9241) return false;
+    if (pname === 0x9243) return 0x9244;
+    if (pname === 0x8B9A) return 5121;
+    if (pname === 0x8B9B) return 6408;
+    if (Object.prototype.hasOwnProperty.call(__swExtraParams, pname)) return __swExtraParams[pname];
+    const name = __swParamNames[pname];
+    if (name && Object.prototype.hasOwnProperty.call(id.params, name)) {
+      return __swTypedValue(name, id.params[name]);
+    }
+    return null;
+  }
+  const __swParamByName = (id, name) => __swTypedValue(name, id.params[name]);
+  function __swTypedValue(name, value) {
+    if (Array.isArray(value)) {
+      if (name === 'MAX_VIEWPORT_DIMS') return owner.intArray(value);
+      if (name === 'ALIASED_LINE_WIDTH_RANGE' || name === 'ALIASED_POINT_SIZE_RANGE') {
+        return owner.floatArray(value);
+      }
+      return owner.array(value.slice());
+    }
+    return value;
+  }
+  function __swCreateContext(canvas, options, webgl2) {
+    const proto = (webgl2 ? WebGL2RenderingContext : WebGLRenderingContext).prototype;
+    const ctx = Object.create(proto);
+    Object.defineProperty(ctx, '__swWebGL2', { value: !!webgl2 });
+    const attributes = {
+      alpha: options && options.alpha !== undefined ? !!options.alpha : true,
+      antialias: options && options.antialias !== undefined ? !!options.antialias : true,
+      depth: options && options.depth !== undefined ? !!options.depth : true,
+      desynchronized: options && options.desynchronized !== undefined ? !!options.desynchronized : false,
+      failIfMajorPerformanceCaveat: options && options.failIfMajorPerformanceCaveat !== undefined
+        ? !!options.failIfMajorPerformanceCaveat : false,
+      powerPreference: options && options.powerPreference !== undefined ? String(options.powerPreference) : 'default',
+      premultipliedAlpha: options && options.premultipliedAlpha !== undefined ? !!options.premultipliedAlpha : true,
+      preserveDrawingBuffer: options && options.preserveDrawingBuffer !== undefined
+        ? !!options.preserveDrawingBuffer : false,
+      stencil: options && options.stencil !== undefined ? !!options.stencil : false,
+      xrCompatible: false,
+    };
+    const s = {
+      canvas: canvas, webgl2: webgl2,
+      width: Math.max(1, canvas.width | 0 || 300),
+      height: Math.max(1, canvas.height | 0 || 150),
+      attributes: attributes, extensions: new Map(), lost: false,
+    };
+    const mark = fn => (typeof _markNative === 'function' ? _markNative(fn) : fn);
+    const shape = target => mark(function () { return target; });
+    const noop = mark(function () {});
+    const uniform = () => ({ __swUniform: true });
+    const writePixels = (x, y, w, h, pixels) => {
+      if (!pixels || typeof pixels.length !== 'number') return;
+      const width = Math.max(1, w | 0);
+      let seed = 1;
+      try { seed = typeof _fpSeed === 'number' && _fpSeed ? _fpSeed : 1; } catch (_) { seed = 1; }
+      for (let i = 0; i + 3 < pixels.length; i += 4) {
+        const index = i >> 2;
+        const cx = (x | 0) + (index % width);
+        const cy = (y | 0) + Math.floor(index / width);
+        const hash = (seed ^ Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663)) >>> 0;
+        pixels[i] = (hash >>> 16) & 255;
+        pixels[i + 1] = (hash >>> 8) & 255;
+        pixels[i + 2] = hash & 255;
+        pixels[i + 3] = 255;
+      }
+    };
+    const impl = {
+      getParameter(pname) {
+        if (arguments.length < 1) throw new TypeError('Missing parameter name');
+        return __swParam(s, pname);
+      },
+      getSupportedExtensions() { return __swExtensionsOf(s); },
+      getExtension(name) {
+        if (arguments.length === 0) throw new TypeError('getExtension requires an extension name');
+        return __swExtension(s, name);
+      },
+      getShaderPrecisionFormat(shaderType, precisionType) {
+        const value = __swPrecision(shaderType, precisionType);
+        return owner.precision(value.min, value.max, value.precision);
+      },
+      getContextAttributes() { return Object.assign({}, s.attributes); },
+      isContextLost() { return !!s.lost; },
+      getError() { return 0; },
+      isEnabled() { return false; },
+      createShader(type) {
+        type >>>= 0;
+        if (type !== 0x8B30 && type !== 0x8B31) return null;
+        return { __swShader: true, shaderType: type, source: '', compiled: false };
+      },
+      shaderSource(shader, source) { if (shader) shader.source = String(source); },
+      compileShader(shader) { if (shader) shader.compiled = true; },
+      getShaderParameter(shader, pname) {
+        pname >>>= 0;
+        if (pname === 0x8B81) return true; // COMPILE_STATUS
+        if (pname === 0x8B80) return false; // DELETE_STATUS
+        return null;
+      },
+      getShaderInfoLog() { return ''; },
+      getShaderSource(shader) { return (shader && shader.source) || ''; },
+      deleteShader(shader) { if (shader) shader.deleted = true; },
+      createProgram() { return { __swProgram: true, linked: false }; },
+      linkProgram(program) { if (program) program.linked = true; },
+      validateProgram() {},
+      getProgramInfoLog() { return ''; },
+      getAttachedShaders() { return []; },
+      getProgramParameter(program, pname) {
+        pname >>>= 0;
+        if (pname === 0x8B82 || pname === 0x8B83) return true; // LINK_STATUS, VALIDATE_STATUS
+        if (pname === 0x8B80) return false; // DELETE_STATUS
+        if (pname === 0x8B86 || pname === 0x8B89 || pname === 0x8B85) return 0;
+        return 0;
+      },
+      createBuffer() { return { __swBuffer: true, size: 0, usage: 0 }; },
+      bindBuffer() {},
+      bufferData(target, dataOrSize) {
+        // Store size only when the bound buffer is known (not tracked here).
+        if (typeof dataOrSize === 'number') s.lastBufferSize = dataOrSize;
+        else if (dataOrSize && typeof dataOrSize.byteLength === 'number') s.lastBufferSize = dataOrSize.byteLength;
+      },
+      bufferSubData() {},
+      getBufferParameter(target, pname) {
+        pname >>>= 0;
+        if (pname === 0x8764) return s.lastBufferSize || 0;
+        if (pname === 0x8765) return 0x88E4;
+        return null;
+      },
+      createTexture() { return { __swTexture: true }; },
+      bindTexture() {}, activeTexture() {},
+      texImage2D() {}, texSubImage2D() {}, texParameteri() {}, texParameterf() {},
+      generateMipmap() {}, deleteTexture() {},
+      pixelStorei() {},
+      createFramebuffer() { return { __swFramebuffer: true }; },
+      bindFramebuffer() {}, framebufferTexture2D() {}, framebufferRenderbuffer() {},
+      checkFramebufferStatus() { return 0x8CD5; }, deleteFramebuffer() {},
+      createRenderbuffer() { return { __swRenderbuffer: true }; },
+      bindRenderbuffer() {}, renderbufferStorage() {}, deleteRenderbuffer() {},
+      createVertexArray() { return { __swVertexArray: true }; },
+      bindVertexArray() {}, deleteVertexArray() {},
+      viewport() {}, scissor() {}, clearColor() {}, clearDepth() {}, clearStencil() {}, clear() {},
+      enable() {}, disable() {}, blendFunc() {}, blendFuncSeparate() {}, blendEquation() {},
+      blendEquationSeparate() {}, depthFunc() {}, depthMask() {}, depthRange() {}, colorMask() {},
+      cullFace() {}, frontFace() {}, lineWidth() {}, polygonOffset() {}, stencilFunc() {},
+      stencilMask() {}, stencilOp() {}, finish() {}, flush() {},
+      getUniformLocation(program, name) { return { __swUniform: true, name: String(name) }; },
+      getAttribLocation() { return -1; },
+      bindAttribLocation() {}, disableVertexAttribArray() {}, enableVertexAttribArray() {},
+      vertexAttribPointer() {}, vertexAttrib1f() {}, vertexAttrib2f() {}, vertexAttrib3f() {}, vertexAttrib4fv() {},
+      createSampler() { return { __swSampler: true }; }, bindSampler() {}, deleteSampler() {},
+      drawArrays() {}, drawElements() {}, drawArraysInstanced() {}, drawElementsInstanced() {},
+      uniform1i() {}, uniform1f() {}, uniform2f() {}, uniform3f() {}, uniform4f() {},
+      uniform1fv() {}, uniform2fv() {}, uniform3fv() {}, uniform4fv() {},
+      uniform1iv() {}, uniform2iv() {}, uniform3iv() {}, uniform4iv() {},
+      uniformMatrix4fv() {}, uniformMatrix3fv() {}, uniformMatrix2fv() {},
+      readPixels(x, y, w, h, format, type, pixels) { writePixels(x, y, w, h, pixels); },
+      getVertexAttrib(index, pname) {
+        pname >>>= 0;
+        if (pname === 0x8622) return false;
+        if (pname === 0x8623) return 4;
+        if (pname === 0x8624) return 5126;
+        if (pname === 0x8625) return owner.floatArray([0, 0, 0, 1]);
+        if (pname === 0x8626) return 4;
+        if (pname === 0x886A) return false;
+        if (pname === 0x88FE) return 0;
+        if (pname === 0x889F) return null;
+        return null;
+      },
+      getTexParameter(target, pname) {
+        pname >>>= 0;
+        if (pname === 0x2800) return 9729;
+        if (pname === 0x2801) return 9986;
+        if (pname === 0x2802 || pname === 0x2803) return 10497;
+        return null;
+      },
+      getRenderbufferParameter(target, pname) {
+        pname >>>= 0;
+        if (pname === 0x8D54 || pname === 0x8D55) return 0;
+        if (pname === 0x8D59) return 0x8D41;
+        if (pname === 0x8CA3) return 0x8058;
+        return null;
+      },
+      getFramebufferAttachmentParameter() { return null; },
+      getQuery() { return null; }, createQuery() { return { __swQuery: true }; }, deleteQuery() {},
+      beginQuery() {}, endQuery() {},
+      getActiveAttrib() { return null; }, getActiveUniform() { return null; }, getUniform() { return null; },
+      getUniformBlockIndex() { return 0; },
+      getActiveUniformBlockParameter() { return null; },
+      fenceSync() { return { __swSync: true }; }, isSync() { return false; }, deleteSync() {},
+      clientWaitSync() { return 0x911A; }, waitSync() {}, getSyncParameter() { return null; },
+    };
+    const defineValue = (name, value, enumerable) => {
+      Object.defineProperty(ctx, name, { value: value, writable: true, configurable: true, enumerable: enumerable });
+    };
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name === 'constructor' || Object.prototype.hasOwnProperty.call(impl, name)) continue;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+      if (!descriptor || typeof descriptor.value !== 'function') continue;
+      defineValue(name, noop, false);
+    }
+    for (const name of Object.getOwnPropertyNames(impl)) {
+      defineValue(name, mark(impl[name]), false);
+    }
+    const buffer = new Uint8ClampedArray(s.width * s.height * 4);
+    writePixels(0, 0, s.width, s.height, buffer);
+    ctx._buf = buffer; ctx._w = s.width; ctx._h = s.height;
+    for (const [name, getter] of [
+      ['canvas', () => canvas],
+      ['drawingBufferWidth', () => Math.max(1, canvas.width | 0 || 300)],
+      ['drawingBufferHeight', () => Math.max(1, canvas.height | 0 || 150)],
+      ['drawingBufferColorSpace', () => 'srgb'],
+      ['unpackColorSpace', () => 'srgb'],
+    ]) {
+      Object.defineProperty(ctx, name, { get: mark(getter), configurable: true, enumerable: true });
+    }
+    return ctx;
+  }
+  __obscuraWebGL2Context = gl => gl && gl.__swWebGL2 !== undefined
+    ? gl.__swWebGL2 : (getContextRecord(gl)?.webgl2);
+  return function __obscuraCreateWebGL(canvas, options, webgl2) {
+    if (globalThis.__obscura_webgl_disabled) return null;
+    if (!globalThis.__obscura_webgl_swiftshader || typeof ops.op_native_webgl_create !== 'function') {
+      return __swCreateContext(canvas, options, webgl2);
+    }"""
+
+WEBGL_IDENTITY_NATIVE_FALLBACK_ANCHOR = """    const state = startContext(canvas, canvas._nid, webgl2, encodeOptions(attributes), false);
+    if (!state) return null;"""
+WEBGL_IDENTITY_NATIVE_FALLBACK_REPL = """    const state = startContext(canvas, canvas._nid, webgl2, encodeOptions(attributes), false);
+    if (!state) return __swCreateContext(canvas, options, webgl2);"""
+
+
+def _ensure_patch(path, marker, anchor, repl, label):
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if marker in src:
+        return 0
+    count = src.count(anchor)
+    if count != 1:
+        print(f"FAIL anchor {label} in {path}: found {count} times")
+        return 1
+    src = src.replace(anchor, repl)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    print(f"patched {label} in {path}")
+    return 0
+
+
+SNAPSHOT_SCREEN_ANCHOR = """        const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, name);
+        if (!descriptor) throw Error('Missing snapshot member: ' + constructor.name + '.' + String(name));"""
+SNAPSHOT_SCREEN_REPL = """        const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, name);
+        if (!descriptor) {
+          // Screen getters are installed natively at runtime by the device-profile patch.
+          if (constructor === Screen) continue;
+          throw Error('Missing snapshot member: ' + constructor.name + '.' + String(name));
+        }"""
+
+
+def apply_webgl_identity(src_root):
+    """Give every build a software-rendering WebGL identity.
+
+    Default: getContext('webgl') returns a real context object reporting the
+    SwiftShader software renderer. Optional feature webgl-swiftshader (off by
+    default): the native SwiftShader helper runs and reports the profile's
+    low-power integrated GPU instead.
+    """
+    runtime = os.path.join(src_root, "crates/obscura-js/src/runtime.rs")
+    rc = _ensure_patch(runtime, "__obscura_webgl_identity", WEBGL_IDENTITY_RUNTIME_ANCHOR,
+                       WEBGL_IDENTITY_RUNTIME_REPL, "webgl identity env globals")
+    if rc:
+        return rc
+    with open(runtime, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if '            "__obscura_webgl_vendor",' not in src:
+        row = WEBGL_IDENTITY_RUNTIME_LIST_ANCHOR
+        start = src.find(row)
+        if start < 0:
+            print(f"FAIL anchor webgl identity global list in {runtime}")
+            return 1
+        end = src.find("] = [", start)
+        if end < 0:
+            print(f"FAIL anchor webgl identity global list end in {runtime}")
+            return 1
+        declaration = src[start:end + 5]
+        count = int(declaration[len("        const IDENTITY_GLOBALS: [&str; "):-5])
+        src = src[:start] + declaration.replace(f"[&str; {count}]", f"[&str; {count + 5}]") + src[end + 5:]
+        marker = '            "__obscura_mem",\n            "__obscura_tz_installed",\n        ];'
+        if marker not in src:
+            print(f"FAIL anchor webgl identity copy list in {runtime}")
+            return 1
+        src = src.replace(marker, WEBGL_IDENTITY_RUNTIME_NAMES_REPL, 1)
+        with open(runtime, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched webgl identity global list in {runtime}")
+    rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+                       "__obscura_webgl_vendor", WEBGL_IDENTITY_BOOTSTRAP_ANCHOR,
+                       WEBGL_IDENTITY_BOOTSTRAP_REPL, "webgl gpu env override")
+    if rc:
+        return rc
+    webgl = os.path.join(src_root, "crates/obscura-js/js/webgl.js")
+    rc = _ensure_patch(webgl, "__swCreateContext", WEBGL_IDENTITY_CREATE_ANCHOR,
+                       WEBGL_IDENTITY_CREATE_REPL, "software webgl identity")
+    if rc:
+        return rc
+    rc = _ensure_patch(webgl, "__swCreateContext(canvas, options, webgl2);",
+                       WEBGL_IDENTITY_NATIVE_FALLBACK_ANCHOR,
+                       WEBGL_IDENTITY_NATIVE_FALLBACK_REPL, "software webgl native fallback")
+    if rc:
+        return rc
+    for crate, anchor, repl in [
+        ("crates/obscura-cli/Cargo.toml", WEBGL_IDENTITY_CARGO_CLI_ANCHOR, WEBGL_IDENTITY_CARGO_CLI_REPL),
+        ("crates/obscura-browser/Cargo.toml", WEBGL_IDENTITY_CARGO_BROWSER_ANCHOR, WEBGL_IDENTITY_CARGO_BROWSER_REPL),
+        ("crates/obscura-js/Cargo.toml", WEBGL_IDENTITY_CARGO_JS_ANCHOR, WEBGL_IDENTITY_CARGO_JS_REPL),
+    ]:
+        rc = _ensure_patch(os.path.join(src_root, crate), "webgl-swiftshader =", anchor, repl,
+                           "webgl-swiftshader feature")
+        if rc:
+            return rc
+RESIDUAL_JS = r'''
+/* ---- CAPY-307: residual engine-layer gaps (performance surface, native
+ * call disguise, constructor details) ---- */
+(function _obscuraResidualGaps() {
+  const G = globalThis;
+  if (!G || typeof _markNative !== 'function') return;
+  const nameOf = function (fn, name) {
+    try { Object.defineProperty(fn, 'name', { value: name, configurable: true }); } catch (e) {}
+    return fn;
+  };
+  const asGetter = function (fn, key) {
+    try { Object.defineProperty(fn, 'name', { value: 'get ' + key, configurable: true }); } catch (e) {}
+    try { _markNativeGetter(fn, key); } catch (e) {}
+    return fn;
+  };
+  const asSetter = function (fn, key) {
+    try { Object.defineProperty(fn, 'name', { value: 'set ' + key, configurable: true }); } catch (e) {}
+    try { _markNativeSetter(fn, key); } catch (e) {}
+    return fn;
+  };
+  const isNative = function (fn) {
+    try { return Function.prototype.toString.call(fn).indexOf('[native code]') !== -1; } catch (e) { return true; }
+  };
+  const defineGetter = function (target, key, fn) {
+    Object.defineProperty(target, key, { get: asGetter(fn, key), set: undefined, enumerable: true, configurable: true });
+  };
+
+  /* ---- performance surface ---- */
+  (function () {
+    const perf = G.performance;
+    const PerformanceCtor = G.Performance;
+    if (!perf || !PerformanceCtor || !PerformanceCtor.prototype) return;
+    const proto = PerformanceCtor.prototype;
+
+    // timeOrigin is an integer millisecond timestamp.
+    try {
+      const desc = Object.getOwnPropertyDescriptor(perf, 'timeOrigin');
+      if (desc && !desc.get) {
+        const fixed = Math.floor(Number(desc.value) || Date.now());
+        Object.defineProperty(perf, 'timeOrigin', {
+          get: asGetter(function () { return fixed; }, 'timeOrigin'),
+          set: undefined, enumerable: true, configurable: true,
+        });
+      }
+    } catch (e) {}
+    const origin = function () {
+      const raw = Number(perf.timeOrigin);
+      return Number.isFinite(raw) ? Math.floor(raw) : Math.floor(Date.now());
+    };
+
+    // performance.now lives on Performance.prototype and reports as native.
+    try {
+      if (!Object.prototype.hasOwnProperty.call(proto, 'now')) {
+        const impl = perf.now;
+        const protoNow = _markNative(nameOf(function now() { return impl.call(perf); }, 'now'));
+        Object.defineProperty(proto, 'now', { value: protoNow, writable: true, enumerable: true, configurable: true });
+        delete perf.now;
+      }
+    } catch (e) {}
+
+    const entryProto = G.PerformanceEntry && G.PerformanceEntry.prototype;
+    const makeEntry = function (fields, tag) {
+      const entry = entryProto ? Object.create(entryProto) : {};
+      Object.defineProperty(entry, Symbol.toStringTag, { value: tag, configurable: true });
+      for (const key of Object.keys(fields)) {
+        Object.defineProperty(entry, key, { value: fields[key], enumerable: true, configurable: true });
+      }
+      Object.defineProperty(entry, 'toJSON', {
+        value: _markNative(nameOf(function toJSON() {
+          const out = {};
+          for (const key of Object.keys(this)) out[key] = this[key];
+          return out;
+        }, 'toJSON')),
+        writable: true, enumerable: true, configurable: true,
+      });
+      return entry;
+    };
+    const navigationEntry = function () {
+      const elapsed = Math.max(0, Math.round(perf.now ? perf.now() : 0));
+      const duration = Math.max(elapsed, 140);
+      const nav = perf.navigation || { type: 0, redirectCount: 0 };
+      const kind = ['navigate', 'reload', 'back_forward'][nav.type | 0] || 'navigate';
+      const dcl = Math.round(duration * 0.55);
+      const interactive = Math.round(duration * 0.5);
+      return makeEntry({
+        name: String((G.location && G.location.href) || ''),
+        entryType: 'navigation',
+        startTime: 0,
+        duration: duration,
+        redirectCount: nav.redirectCount | 0,
+        type: kind,
+        unloadEventStart: 0,
+        unloadEventEnd: 0,
+        domInteractive: interactive,
+        domContentLoadedEventStart: interactive,
+        domContentLoadedEventEnd: dcl,
+        loadEventStart: duration,
+        loadEventEnd: duration,
+        fetchStart: 0,
+        domainLookupStart: 0,
+        domainLookupEnd: 0,
+        connectStart: 0,
+        connectEnd: 7,
+        secureConnectionStart: 2,
+        requestStart: 9,
+        responseStart: 31,
+        responseEnd: 38,
+        nextHopProtocol: 'h2',
+        workerStart: 0,
+        redirectStart: 0,
+        redirectEnd: 0,
+        transferSize: 21500,
+        encodedBodySize: 19800,
+        decodedBodySize: 47000,
+        responseStatus: 200,
+        serverTiming: [],
+        deliveryType: 'cache',
+        renderBlockingStatus: 'blocking',
+      }, 'PerformanceNavigationTiming');
+    };
+    const resourceEntries = function () {
+      const out = [];
+      const doc = G.document;
+      if (!doc || typeof doc.getElementsByTagName !== 'function') return out;
+      const tags = [['script', 'script'], ['link', 'link'], ['img', 'img'], ['iframe', 'iframe'], ['video', 'video'], ['audio', 'audio']];
+      let index = 0;
+      for (const pair of tags) {
+        let list;
+        try { list = doc.getElementsByTagName(pair[0]); } catch (e) { continue; }
+        for (let i = 0; i < list.length && index < 64; i++) {
+          const el = list[i];
+          let url = el.currentSrc || el.src || el.href || '';
+          if (!url && el.getAttribute) url = el.getAttribute('src') || el.getAttribute('href') || '';
+          if (!url) continue;
+          const start = 24 + index * 9;
+          const duration = 11 + ((index * 17) % 43);
+          index++;
+          out.push(makeEntry({
+            name: String(url),
+            entryType: 'resource',
+            startTime: start,
+            duration: duration,
+            initiatorType: pair[1] === 'link' ? 'link' : pair[1],
+            nextHopProtocol: 'h2',
+            workerStart: 0,
+            redirectStart: 0,
+            redirectEnd: 0,
+            fetchStart: start,
+            domainLookupStart: start,
+            domainLookupEnd: start + 1,
+            connectStart: start + 1,
+            connectEnd: start + 4,
+            secureConnectionStart: start + 2,
+            requestStart: start + 5,
+            responseStart: start + duration - 4,
+            responseEnd: start + duration,
+            transferSize: 4000 + ((index * 733) % 21000),
+            encodedBodySize: 3800 + ((index * 641) % 19000),
+            decodedBodySize: 9000 + ((index * 1877) % 52000),
+            responseStatus: 200,
+            serverTiming: [],
+            deliveryType: 'cache',
+            renderBlockingStatus: pair[1] === 'link' ? 'blocking' : 'non-blocking',
+          }, 'PerformanceResourceTiming'));
+        }
+      }
+      return out;
+    };
+    const extras = function () { return [navigationEntry()].concat(resourceEntries()); };
+    const sorted = function (list) {
+      return list.sort(function (a, b) { return (a.startTime || 0) - (b.startTime || 0); });
+    };
+    const originalGetEntries = proto.getEntries;
+    const originalGetEntriesByType = proto.getEntriesByType;
+    const originalGetEntriesByName = proto.getEntriesByName;
+    if (typeof originalGetEntries === 'function') {
+      proto.getEntries = _markNative(nameOf(function getEntries() {
+        return sorted(originalGetEntries.call(this).concat(extras()));
+      }, 'getEntries'));
+    }
+    if (typeof originalGetEntriesByType === 'function') {
+      proto.getEntriesByType = _markNative(nameOf(function getEntriesByType(type) {
+        const base = originalGetEntriesByType.call(this, type);
+        const wanted = String(type);
+        const extra = extras().filter(function (entry) { return entry.entryType === wanted; });
+        return sorted(base.concat(extra));
+      }, 'getEntriesByType'));
+    }
+    if (typeof originalGetEntriesByName === 'function') {
+      proto.getEntriesByName = _markNative(nameOf(function getEntriesByName(name, type) {
+        const base = originalGetEntriesByName.call(this, name, type);
+        const wanted = String(name);
+        const extra = extras().filter(function (entry) {
+          return entry.name === wanted && (type === undefined || entry.entryType === String(type));
+        });
+        return sorted(base.concat(extra));
+      }, 'getEntriesByName'));
+    }
+    if (!proto.toJSON) {
+      proto.toJSON = _markNative(nameOf(function toJSON() {
+        return { timeOrigin: origin() };
+      }, 'toJSON'));
+    }
+    try {
+      if (!('eventCounts' in perf)) {
+        const counts = new Map();
+        const countsGetter = function (type) { return counts.get(String(type)) || 0; };
+        const api = {
+          get: countsGetter,
+          has: function (type) { return counts.has(String(type)); },
+          entries: function () { return counts.entries(); },
+          keys: function () { return counts.keys(); },
+          values: function () { return counts.values(); },
+          forEach: function (callback, thisArg) {
+            counts.forEach(function (value, key) { callback.call(thisArg, value, key, api); });
+          },
+        };
+        Object.defineProperty(api, Symbol.toStringTag, { value: 'EventCounts', configurable: true });
+        Object.defineProperty(api, 'size', {
+          get: asGetter(function () { return counts.size; }, 'size'),
+          enumerable: true, configurable: true,
+        });
+        for (const key of ['get', 'has', 'entries', 'keys', 'values', 'forEach']) {
+          Object.defineProperty(api, key, {
+            value: _markNative(nameOf(api[key], key)),
+            writable: true, enumerable: true, configurable: true,
+          });
+        }
+        Object.defineProperty(api, Symbol.iterator, { value: api.entries, configurable: true });
+        Object.defineProperty(perf, 'eventCounts', {
+          get: asGetter(function () { return api; }, 'eventCounts'),
+          enumerable: true, configurable: true,
+        });
+      }
+    } catch (e) {}
+    try {
+      if (G.PerformanceObserver) {
+        Object.defineProperty(G.PerformanceObserver, 'supportedEntryTypes', {
+          get: function () { return ['mark', 'measure', 'navigation', 'resource']; },
+          configurable: true,
+        });
+      }
+    } catch (e) {}
+  })();
+
+  /* ---- window event target methods: native name, Firefox arity ---- */
+  try {
+    G.addEventListener = _markNative(nameOf(function addEventListener(type, listener) {
+      _eventTargetAdd(G, type, listener, arguments[2]);
+    }, 'addEventListener'));
+    G.removeEventListener = _markNative(nameOf(function removeEventListener(type, listener) {
+      _eventTargetRemove(G, type, listener, arguments[2]);
+    }, 'removeEventListener'));
+    G.dispatchEvent = _markNative(nameOf(function dispatchEvent(event) {
+      return _eventTargetDispatch(G, event, true);
+    }, 'dispatchEvent'));
+  } catch (e) {}
+
+  /* ---- fetch: native name and arity ---- */
+  try {
+    const rawFetch = G.fetch;
+    if (typeof rawFetch === 'function' && rawFetch.name !== 'fetch') {
+      G.fetch = _markNative(nameOf(function fetch(input) {
+        return rawFetch(input, arguments.length > 1 ? arguments[1] : {});
+      }, 'fetch'));
+    }
+  } catch (e) {}
+
+  /* ---- Navigator brand and the window.clientInformation alias ---- */
+  try {
+    if (G.Navigator && G.Navigator.prototype) {
+      Object.defineProperty(G.Navigator.prototype, Symbol.toStringTag, { value: 'Navigator', configurable: true });
+    }
+    if (!('clientInformation' in G)) {
+      Object.defineProperty(G, 'clientInformation', {
+        get: asGetter(function () { return G.navigator; }, 'clientInformation'),
+        enumerable: true, configurable: true,
+      });
+    }
+  } catch (e) {}
+
+  /* ---- SubtleCrypto: methods belong on the prototype ---- */
+  try {
+    const subtle = G.crypto && G.crypto.subtle;
+    const SubtleCryptoCtor = G.SubtleCrypto;
+    if (subtle && SubtleCryptoCtor && SubtleCryptoCtor.prototype) {
+      const proto = SubtleCryptoCtor.prototype;
+      Object.defineProperty(proto, Symbol.toStringTag, { value: 'SubtleCrypto', configurable: true });
+      for (const key of Object.getOwnPropertyNames(subtle)) {
+        if (key === 'constructor' || Object.prototype.hasOwnProperty.call(proto, key)) continue;
+        const desc = Object.getOwnPropertyDescriptor(subtle, key);
+        if (!desc || desc.get || desc.set || typeof desc.value !== 'function') continue;
+        Object.defineProperty(proto, key, {
+          value: _markNative(nameOf(desc.value, key)),
+          writable: true, enumerable: true, configurable: true,
+        });
+        try { delete subtle[key]; } catch (e) {}
+      }
+    }
+  } catch (e) {}
+
+  /* ---- Audio constructors: tags and the BaseAudioContext chain ---- */
+  try {
+    const AudioCtor = G.AudioContext;
+    const OfflineCtor = G.OfflineAudioContext;
+    if (AudioCtor && OfflineCtor) {
+      const tag = function (ctor, string) {
+        if (!ctor || !ctor.prototype) return;
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: string, configurable: true });
+      };
+      tag(AudioCtor, 'AudioContext');
+      tag(OfflineCtor, 'OfflineAudioContext');
+      if (!G.BaseAudioContext) {
+        const Base = function BaseAudioContext() { throw new TypeError('Illegal constructor'); };
+        Base.prototype = Object.create(G.EventTarget ? G.EventTarget.prototype : Object.prototype);
+        Object.defineProperty(Base.prototype, 'constructor', { value: Base, writable: true, configurable: true });
+        Object.defineProperty(Base.prototype, Symbol.toStringTag, { value: 'BaseAudioContext', configurable: true });
+        G.BaseAudioContext = _markNative(Base);
+        for (const ctor of [AudioCtor, OfflineCtor]) {
+          const parent = Object.getPrototypeOf(ctor.prototype);
+          if (parent && parent !== G.Object.prototype && parent !== Base.prototype) {
+            Object.setPrototypeOf(Base.prototype, parent);
+          }
+          Object.setPrototypeOf(ctor.prototype, Base.prototype);
+        }
+      }
+    }
+  } catch (e) {}
+
+  /* ---- Sweep: anything still showing JavaScript source reports as native ---- */
+  (function () {
+    const sweep = function (target) {
+      if (!target || (typeof target !== 'object' && typeof target !== 'function')) return;
+      let names;
+      try { names = Object.getOwnPropertyNames(target); } catch (e) { return; }
+      for (const key of names) {
+        if (key === 'constructor' || key === 'prototype') continue;
+        let desc;
+        try { desc = Object.getOwnPropertyDescriptor(target, key); } catch (e) { continue; }
+        if (!desc) continue;
+        try {
+          if (typeof desc.value === 'function') {
+            if (!isNative(desc.value)) {
+              if (!desc.value.name && key.charAt(0) !== '_') {
+                Object.defineProperty(desc.value, 'name', { value: key, configurable: true });
+              }
+              _markNative(desc.value);
+            }
+          } else {
+            if (typeof desc.get === 'function' && !isNative(desc.get)) {
+              Object.defineProperty(desc.get, 'name', { value: 'get ' + key, configurable: true });
+              _markNativeGetter(desc.get, key);
+            }
+            if (typeof desc.set === 'function' && !isNative(desc.set)) {
+              Object.defineProperty(desc.set, 'name', { value: 'set ' + key, configurable: true });
+              _markNativeSetter(desc.set, key);
+            }
+          }
+        } catch (e) {}
+      }
+    };
+    sweep(G);
+    const names = ['Document', 'HTMLElement', 'Element', 'Node', 'Navigator', 'Screen', 'EventTarget', 'Event',
+      'HTMLCanvasElement', 'CanvasRenderingContext2D', 'WebGLRenderingContext', 'WebGL2RenderingContext',
+      'Location', 'History', 'Storage', 'HTMLInputElement', 'MouseEvent', 'KeyboardEvent',
+      'XMLHttpRequest', 'HTMLDocument', 'DOMRect', 'DOMRectReadOnly', 'DOMRectReadOnly', 'SVGElement',
+      'AudioContext', 'OfflineAudioContext', 'BaseAudioContext', 'SubtleCrypto', 'Crypto', 'Performance',
+      'PerformanceEntry', 'PerformanceObserver', 'PerformanceObserverEntryList', 'Window'];
+    for (const name of names) {
+      const ctor = G[name];
+      if (typeof ctor === 'function' && ctor.prototype) sweep(ctor.prototype);
+    }
+  })();
+})();
+'''
+
+RESIDUAL_JS_MARKERS = ("_obscuraResidualGaps",)
+RESIDUAL_JS_ANCHOR = "(function _markBuiltinsNative() {"
+
+# innerText: rows and cells are laid out as flex boxes, so their styled
+# display must still be the table role the text walker breaks on; text inside
+# <pre> keeps its authored whitespace.
+RESIDUAL_BOOTSTRAP_PATCHES = [
+    (
+        "innerText table and pre",
+        """function _collectInnerText(node, items, inheritedVisibility = 'visible', styleOf = getComputedStyle) {
+  if (node.nodeType === 3) {
+    if (inheritedVisibility === 'visible') items.push(node.data ?? '');
+    return;
+  }
+  if (node.nodeType !== 1) return;
+
+  const style = styleOf(node);
+  const display = style.display;
+  if (display === 'none') return;
+  const visibility = style.visibility || inheritedVisibility;
+  if (visibility === 'visible' && node.tagName === 'BR') {
+    items.push('\\n');
+    return;
+  }
+  const breaks = visibility === 'visible'
+    ? (node.tagName === 'P' ? 2 : (_innerTextBlockDisplays.has(display) ? 1 : 0))
+    : 0;
+  if (breaks) items.push(breaks);
+  for (const child of node.childNodes) {
+    _collectInnerText(child, items, visibility, styleOf);
+  }
+  if (visibility !== 'visible') return;
+  if (display === 'table-cell') items.push('\\t');
+  if (display === 'table-row') items.push('\\n');
+  if (breaks) items.push(breaks);
+}""",
+        """function _collectInnerText(node, items, inheritedVisibility = 'visible', styleOf = getComputedStyle, preformatted = false) {
+  if (node.nodeType === 3) {
+    if (inheritedVisibility === 'visible') {
+      const text = node.data ?? '';
+      items.push(preformatted ? { pre: text } : text);
+    }
+    return;
+  }
+  if (node.nodeType !== 1) return;
+
+  const style = styleOf(node);
+  const tag = node.tagName;
+  // Rows and cells lay out as flex boxes internally; their styled display is
+  // still the table role that breaks rows and separates cells.
+  let display = style.display;
+  if (tag === 'TD' || tag === 'TH') display = 'table-cell';
+  else if (tag === 'TR') display = 'table-row';
+  else if (tag === 'TABLE') display = 'table';
+  if (display === 'none') return;
+  const visibility = style.visibility || inheritedVisibility;
+  if (visibility === 'visible' && tag === 'BR') {
+    items.push('\\n');
+    return;
+  }
+  const herePreformatted = preformatted || tag === 'PRE' || tag === 'TEXTAREA';
+  const breaks = visibility === 'visible'
+    ? (tag === 'P' ? 2 : (_innerTextBlockDisplays.has(display) ? 1 : 0))
+    : 0;
+  if (breaks) items.push(breaks);
+  for (const child of node.childNodes) {
+    _collectInnerText(child, items, visibility, styleOf, herePreformatted);
+  }
+  if (visibility !== 'visible') return;
+  if (display === 'table-cell') items.push('\\t');
+  if (display === 'table-row') items.push('\\n');
+  if (breaks) items.push(breaks);
+}""",
+    ),
+    (
+        "innerText preformatted assembly",
+        """  let result = '';
+  let pendingBreaks = 0;
+  for (const item of items) {
+    if (typeof item === 'number') {
+      pendingBreaks = Math.max(pendingBreaks, item);
+      continue;
+    }
+    const text = item === '\\n' || item === '\\t'
+      ? item
+      : String(item).replace(/[\\t\\n\\f\\r ]+/g, ' ');
+    if (!text || (pendingBreaks && text === ' ')) continue;
+    if (pendingBreaks && result) result += '\\n'.repeat(pendingBreaks);
+    pendingBreaks = 0;
+    result += text;
+  }
+  return result.replace(/ +/g, ' ').replace(/ *\\n */g, '\\n')
+    .replace(/^[ \\n\\t]+|[ \\n\\t]+$/g, '');""",
+        """  const verbatim = [];
+  let result = '';
+  let pendingBreaks = 0;
+  for (const item of items) {
+    if (typeof item === 'number') {
+      pendingBreaks = Math.max(pendingBreaks, item);
+      continue;
+    }
+    if (item && typeof item === 'object') {
+      if (pendingBreaks && result) result += '\\n'.repeat(pendingBreaks);
+      pendingBreaks = 0;
+      verbatim.push(item.pre);
+      result += '\\ue000' + (verbatim.length - 1) + '\\ue001';
+      continue;
+    }
+    const text = item === '\\n' || item === '\\t'
+      ? item
+      : String(item).replace(/[\\t\\n\\f\\r ]+/g, ' ');
+    if (!text || (pendingBreaks && text === ' ')) continue;
+    if (pendingBreaks && result) result += '\\n'.repeat(pendingBreaks);
+    pendingBreaks = 0;
+    result += text;
+  }
+  result = result.replace(/ +/g, ' ').replace(/ *\\n */g, '\\n')
+    .replace(/\\t+(?=\\n)/g, '').replace(/^[ \\n\\t]+|[ \\n\\t]+$/g, '');
+  if (verbatim.length) {
+    result = result.replace(/\\ue000(\\d+)\\ue001/g, (_, index) => verbatim[+index]);
+  }
+  return result;""",
+    ),
+]
+
+# `computed_display` never reported the table role of a cell box: `td`/`th`
+# fall through to the internal flex container and answer "block", which is
+# what made innerText separate cells with newlines.
+RESIDUAL_RUST_PATCHES = [
+    (
+        "crates/obscura-render/src/paint.rs",
+        "table cell computed display",
+        """    } else if let Some(display) = style.table_row_display {""",
+        """    } else if style.is_table_cell_box {
+        "table-cell"
+    } else if let Some(display) = style.table_row_display {""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text table roles and preformatted text",
+        """        let mut parents_visible = vec![true];
+        let mut pending: Vec<Step> =
+            dom.children(NodeId::new(nid)).into_iter().rev().map(Step::Visit).collect();
+        while let Some(step) = pending.pop() {
+            let id = match step {
+                Step::Visit(id) => id,
+                Step::Close(open) => {
+                    parents_visible.pop();""",
+        """        let mut parents_visible = vec![true];
+        let mut parents_pre = vec![false];
+        let mut pending: Vec<Step> =
+            dom.children(NodeId::new(nid)).into_iter().rev().map(Step::Visit).collect();
+        while let Some(step) = pending.pop() {
+            let id = match step {
+                Step::Visit(id) => id,
+                Step::Close(open) => {
+                    parents_visible.pop();
+                    parents_pre.pop();""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text tag roles",
+        """            let tag = dom.with_node(id, |node| match &node.data {
+                NodeData::Text { contents } => {
+                    if parents_visible.last().copied().unwrap_or(true) {
+                        text.push(contents);
+                    }
+                    None
+                }
+                // `tagName === 'BR'` / `'P'`, without building the name.
+                NodeData::Element { name, .. } => Some((tag_name_is(name, "BR"), tag_name_is(name, "P"))),
+                _ => None,
+            })?;
+            let Some((is_br, is_p)) = tag else { continue };
+            let (display, visibility) = match cascade.as_mut() {
+                Some(cache) => cache.cascade.resolve_display_and_visibility(dom, id),
+                None => prepared.and_then(|prepared| prepared.computed_display_and_visibility(id)),
+            }?;
+            if display == "none" {
+                continue;
+            }
+            let visible = visibility == "visible";
+            if visible && is_br {
+                text.push("\\n");
+                continue;
+            }""",
+        """            let tag = dom.with_node(id, |node| match &node.data {
+                NodeData::Text { contents } => {
+                    if parents_visible.last().copied().unwrap_or(true) {
+                        if parents_pre.last().copied().unwrap_or(false) {
+                            text.push_raw(contents);
+                        } else {
+                            text.push(contents);
+                        }
+                    }
+                    None
+                }
+                // `tagName === 'BR'` / `'P'`, without building the name.
+                NodeData::Element { name, .. } => Some((
+                    tag_name_is(name, "BR"),
+                    tag_name_is(name, "P"),
+                    tag_name_is(name, "TD") || tag_name_is(name, "TH"),
+                    tag_name_is(name, "TR"),
+                    tag_name_is(name, "TABLE"),
+                    tag_name_is(name, "PRE") || tag_name_is(name, "TEXTAREA"),
+                )),
+                _ => None,
+            })?;
+            let Some((is_br, is_p, is_cell, is_row, is_table, is_pre)) = tag else { continue };
+            let (computed_display, visibility) = match cascade.as_mut() {
+                Some(cache) => cache.cascade.resolve_display_and_visibility(dom, id),
+                None => prepared.and_then(|prepared| prepared.computed_display_and_visibility(id)),
+            }?;
+            if computed_display == "none" {
+                continue;
+            }
+            // Rows and cells are internal flex boxes; the display they report
+            // is still the table role innerText breaks and separates on.
+            let display = if is_cell {
+                "table-cell"
+            } else if is_row {
+                "table-row"
+            } else if is_table {
+                "table"
+            } else {
+                computed_display
+            };
+            let visible = visibility == "visible";
+            if visible && is_br {
+                text.push("\\n");
+                continue;
+            }""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text pre tracking",
+        """            text.require_breaks(breaks);
+            parents_visible.push(visible);
+            pending.push(Step::Close(Open { visible, display, breaks }));""",
+        """            text.require_breaks(breaks);
+            parents_visible.push(visible);
+            parents_pre.push(parents_pre.last().copied().unwrap_or(false) || is_pre);
+            pending.push(Step::Close(Open { visible, display, breaks }));""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text verbatim spans",
+        """#[cfg(feature = "render")]
+#[derive(Default)]
+struct InnerText {
+    result: String,
+    /// Line breaks owed before the next text, the largest requested so far.
+    pending_breaks: u8,
+}""",
+        """#[cfg(feature = "render")]
+#[derive(Default)]
+struct InnerText {
+    result: String,
+    /// Line breaks owed before the next text, the largest requested so far.
+    pending_breaks: u8,
+    /// Byte ranges of `result` copied from preformatted text: kept as authored.
+    verbatim: Vec<(usize, usize)>,
+}""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text raw push and finish",
+        """    /// Collapse runs of spaces, drop spaces around newlines, and trim.
+    fn finish(self) -> String {
+        let mut out = String::with_capacity(self.result.len());
+        let mut chars = self.result.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                ' ' => {
+                    while chars.peek() == Some(&' ') {
+                        chars.next();
+                    }
+                    // A space run directly before a newline belongs to it.
+                    if chars.peek() != Some(&'\\n') {
+                        out.push(' ');
+                    }
+                }
+                '\\n' => {
+                    out.push('\\n');
+                    while chars.peek() == Some(&' ') {
+                        chars.next();
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        out.trim_matches([' ', '\\n', '\\t']).to_owned()
+    }""",
+        """    /// One text node inside a preformatted element: kept exactly as authored.
+    fn push_raw(&mut self, item: &str) {
+        if item.is_empty() {
+            return;
+        }
+        if self.pending_breaks > 0 && !self.result.is_empty() {
+            for _ in 0..self.pending_breaks {
+                self.result.push('\\n');
+            }
+        }
+        self.pending_breaks = 0;
+        let start = self.result.len();
+        self.result.push_str(item);
+        self.verbatim.push((start, self.result.len()));
+    }
+
+    /// Collapse runs of spaces, drop spaces around newlines, and trim. The
+    /// verbatim ranges of preformatted text pass through untouched.
+    fn finish(self) -> String {
+        let bytes = self.result.as_bytes();
+        let mut out = String::with_capacity(self.result.len());
+        let mut spans = self.verbatim.into_iter().peekable();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let next_span = spans.peek().copied();
+            if let Some((start, end)) = next_span {
+                if i == start {
+                    out.push_str(&self.result[start..end]);
+                    i = end;
+                    spans.next();
+                    continue;
+                }
+                if i > start {
+                    spans.next();
+                    continue;
+                }
+            }
+            let c = self.result[i..].chars().next().unwrap();
+            match c {
+                ' ' => {
+                    let mut j = i;
+                    while j < bytes.len() && bytes[j] == b' ' {
+                        j += 1;
+                    }
+                    // A space run directly before a newline belongs to it.
+                    if self.result[j..].chars().next() != Some('\\n') {
+                        out.push(' ');
+                    }
+                    i = j;
+                }
+                '\\t' => {
+                    // A tab directly before a line break belongs to it.
+                    let next = self.result[i + 1..].chars().next();
+                    if next.is_some() && next != Some('\\n') {
+                        out.push('\\t');
+                    }
+                    i += 1;
+                }
+                '\\n' => {
+                    out.push('\\n');
+                    let mut j = i + 1;
+                    while j < bytes.len() && bytes[j] == b' ' {
+                        j += 1;
+                    }
+                    i = j;
+                }
+                other => {
+                    out.push(other);
+                    i += other.len_utf8();
+                }
+            }
+        }
+        out.trim_matches([' ', '\\n', '\\t']).to_owned()
+    }""",
+    ),
+    (
+        "crates/obscura-js/src/inner_text_tests.rs",
+        "inner text test keeps preformatted spacing",
+        """    assert!(!body.contains("  "), "runs of spaces are collapsed: {body:?}");""",
+        """    // <pre> keeps the spacing it was authored with; the rest still collapses.
+    assert!(body.contains("  pre   formatted\n  text  "), "preformatted text keeps its spacing: {body:?}");
+    let collapsed = body.replace("  pre   formatted\n  text  ", "");
+    assert!(!collapsed.contains("  "), "runs of spaces are collapsed: {collapsed:?}");""",
+    ),
+]
+
+
+def apply_residual(src_root):
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    for name, anchor, repl in RESIDUAL_BOOTSTRAP_PATCHES:
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor residual {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched residual {name} in {path}")
+    if not all(marker in src for marker in RESIDUAL_JS_MARKERS):
+        count = src.count(RESIDUAL_JS_ANCHOR)
+        if count != 1:
+            print(f"FAIL anchor residual js in {path}: found {count} times")
+            return 1
+        src = src.replace(RESIDUAL_JS_ANCHOR, RESIDUAL_JS.strip("\n") + "\n" + RESIDUAL_JS_ANCHOR)
+        print(f"patched residual js in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    for relative, name, anchor, repl in RESIDUAL_RUST_PATCHES:
+        path = os.path.join(src_root, relative)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if repl in src:
+            print(f"already patched: {path} ({name})")
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor residual {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched residual {name} in {path}")
     return 0
 
 

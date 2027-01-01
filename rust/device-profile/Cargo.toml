@@ -13,10 +13,16 @@ crate-type = ["rlib", "cdylib"]
 name = "device-profile"
 path = "src/main.rs"
 
+[features]
+default = []
+# Registers the V8 accessors (window viewport, NavigatorUAData) from Rust.
+v8-bindings = ["dep:v8"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+v8 = { version = "150", optional = true }
 
 [profile.release]
 opt-level = "z"

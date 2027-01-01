@@ -40,6 +40,18 @@ with:
 sections when `__obscura_native_profile` is set, so nothing overrides the
 native getters.
 
+## Second pass: window viewport, NavigatorUAData, Intl zone, Rust noise
+
+| Layer | Change |
+| --- | --- |
+| `device-profile/src/native_bindings.rs` | New V8 accessor module (feature `v8-bindings`). Registers `window.innerWidth/innerHeight/outerWidth/outerHeight/devicePixelRatio` as native read/write accessors over the realm's `__obscura_viewport` state object, and builds `NavigatorUAData` (`brands`/`mobile`/`platform` getters, `getHighEntropyValues` returning a Promise, `toJSON`) with `Object.prototype.toString.call(navigator.userAgentData) === "[object NavigatorUAData]"`. Everything is a `FunctionTemplate` getter; no JavaScript is evaluated. |
+| `device-profile/src/noise.rs` | Canvas alpha ±1 rectangle noise, read-back pixel noise and OfflineAudioContext sample noise as pure functions of `(seed, x, y, channel)`. Same seed → byte-identical output. |
+| `obscura-js/src/ops.rs` | `op_obscura_canvas_noise`, `op_obscura_canvas_pixel_noise`, `op_obscura_audio_noise` — the ops write straight into the JS pixel/sample buffers; the seed comes from the profile (`OBSCURA_FINGERPRINT_SEED` fallback). |
+| `obscura-js/src/runtime.rs` | At isolate creation the profile's zone is exported as `TZ` before ICU resolves the default time zone, so `Intl.DateTimeFormat().resolvedOptions().timeZone` is the profile zone natively. |
+| `obscura-js/js/bootstrap.js` | The JS noise helpers (`_obNoiseSeed`, `_obNoiseUnit`, the alpha loop, the sample loop, the read-back pixel loop) are gone; the paint hooks call the ops. |
+| `rust/src/browser.rs` / `session.rs` | The service hands the engine `FASTINK_DEVICE_PROFILE` (and `TZ`) from the session identity, so the native getters are the only identity on the page. |
+| `rust/src/worker/spoof_identity.js` | The page-side init script skips its navigator / screen / window / Intl / canvas / audio blocks when `__obscura_native_profile` is set. |
+
 ## Verification
 
 CreepJS prototype tab (`https://abrahamjuliot.github.io/creepjs/tests/prototype.html`),
