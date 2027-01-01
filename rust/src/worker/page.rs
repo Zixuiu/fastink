@@ -710,24 +710,83 @@ impl Page {
     /// render inline.
     pub async fn click_turnstile(&self) -> Value {
         let contexts = self.contexts.lock().await.clone();
-        let mut order: Vec<Option<i64>> = contexts
+        eprintln!(
+            "turnstile contexts={:?} targets={:?}",
+            contexts,
+            self.targets.lock().await.values().map(|t| (t.target_type.clone(), t.target_url.clone())).collect::<Vec<_>>()
+        );
+        let mut order: Vec<(Option<i64>, String)> = contexts
             .iter()
             .filter(|(_, origin)| origin.contains("challenges.cloudflare.com"))
-            .map(|(id, _)| Some(*id))
+            .map(|(id, origin)| (Some(*id), origin.clone()))
             .collect();
-        order.push(None);
-        for context_id in order {
+        order.push((None, "top".to_owned()));
+        let mut fallback: Option<Value> = None;
+        for (context_id, origin) in order {
             let result = match context_id {
                 Some(id) => self.evaluate_in_context(id, js::TURNSTILE_CLICK).await,
                 None => self.evaluate(js::TURNSTILE_CLICK).await,
             };
-            if let Ok(value) = result {
+            if let Ok(mut value) = result {
                 if value.get("clicked").and_then(Value::as_bool) == Some(true) {
-                    return value;
+                    if let Some(fields) = value.as_object_mut() {
+                        fields.insert("origin".to_owned(), json!(origin));
+                    }
+                    // Only a checkbox reached through the DOM / an open shadow
+                    // root receives the dispatched sequence; a hit on the
+                    // shadow host does not cross into a closed shadow tree.
+                    let direct = value.get("found_checkboxes").and_then(Value::as_u64).unwrap_or(0) > 0
+                        || value.get("how").and_then(Value::as_str) == Some("shadow");
+                    if direct {
+                        return value;
+                    }
+                    fallback.get_or_insert(value);
                 }
             }
         }
-        json!({"clicked": false})
+        // Fallback: a real CDP input click at the widget's checkbox spot in
+        // the top document. The engine's own hit testing reaches into the
+        // cross-origin challenge iframe and its closed shadow tree.
+        if let Ok(Value::Object(point)) = self.evaluate(js::TURNSTILE_WIDGET_POINT).await {
+            if let (Some(x), Some(y)) = (
+                point.get("x").and_then(Value::as_f64),
+                point.get("y").and_then(Value::as_f64),
+            ) {
+                if self.input_click(x, y).await {
+                    return json!({"clicked": true, "how": "cdp-input", "x": x, "y": y});
+                }
+            }
+        }
+        fallback.unwrap_or_else(|| json!({"clicked": false}))
+    }
+
+    async fn input_click(&self, x: f64, y: f64) -> bool {
+        for (kind, buttons) in [
+            ("mouseMoved", 0),
+            ("mousePressed", 1),
+            ("mouseReleased", 0),
+        ] {
+            let clicked = self
+                .cdp
+                .call(
+                    "Input.dispatchMouseEvent",
+                    json!({
+                        "type": kind,
+                        "x": x,
+                        "y": y,
+                        "button": "left",
+                        "clickCount": if kind == "mouseMoved" { 0 } else { 1 },
+                        "buttons": buttons,
+                        "pointerType": "mouse",
+                    }),
+                    Some(&self.session),
+                )
+                .await;
+            if clicked.is_err() {
+                return false;
+            }
+        }
+        true
     }
 
     pub async fn aria_snapshot(&self) -> Result<String, WorkerError> {
