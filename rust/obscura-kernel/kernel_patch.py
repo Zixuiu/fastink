@@ -3409,11 +3409,6 @@ HOOKS_JS_PATCHES = [
         "    if (failure) this.#reportError(scope, failure[0], failure[1], failure[2]);",
     ),
     (
-        "worker eval source record",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const _hookCtx",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { if (__obscura_hooks && __obscura_hooks.config && __obscura_hooks.config.eval) __obscura_hooks.recordEval('worker-eval', String(source)); } catch (_he) {}\n      const _hookCtx",
-    ),
-    (
         "worker bootstrap context",
         "      const failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);",
         "      const _hookCtx = typeof _obscuraHooksEnterWorker === 'function' ? _obscuraHooksEnterWorker(scope) : null;\n"
@@ -3421,6 +3416,11 @@ HOOKS_JS_PATCHES = [
         "      try {\n"
         "        failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);\n"
         "      } finally { if (typeof _obscuraHooksLeaveWorker === 'function') _obscuraHooksLeaveWorker(_hookCtx); }",
+    ),
+    (
+        "worker eval source record",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const _hookCtx",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { if (__obscura_hooks && __obscura_hooks.config && __obscura_hooks.config.eval) __obscura_hooks.recordEval('worker-eval', String(source)); } catch (_he) {}\n      const _hookCtx",
     ),
 ]
 
