@@ -41,7 +41,7 @@ class FingerprintTests(unittest.TestCase):
     def test_init_script_carries_the_whole_identity(self):
         identity = fingerprint.generate_identity(seed=9)
         script = fingerprint.init_script(identity)
-        for field in ("user_agent", "timezone", "locale", "hardware_concurrency", "audio_seed"):
+        for field in ("user_agent", "timezone", "locale", "hardware_concurrency", "audio_noise_seed"):
             self.assertIn(str(identity[field]), script)
 
 

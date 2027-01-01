@@ -443,3 +443,47 @@ Firefox with mDNS obfuscation (the default there):
 The UUID, port, ufrag, pwd, fingerprint and session id are derived from
 `_fpRand`, so the same `OBSCURA_FINGERPRINT_SEED` reproduces the same WebRTC
 identity.
+
+## Forged policy additions: raster-path canvas noise, audio noise, profile fonts
+
+`kernel_patch.py` (`apply_forged_noise`) extends the stealth kernel for the
+`policy=economy` engine. All three additions read globals the FastInk identity
+init script sets on the page (`fingerprint.init_script`, also embedded in
+`spoof_camoufox.js`):
+
+- `__obscura_canvas_noise_seed` — profile `canvas_noise_seed`
+- `__obscura_audio_noise_seed` — profile `audio_noise_seed`
+- `__obscura_identity_fonts` — profile `fonts` list
+
+Without those globals the kernel falls back to the per-context fingerprint seed
+and the per-OS font pool, so plain `--stealth` builds keep working.
+
+### Canvas 2D (rasterizer path)
+
+`fillText` / `strokeText` (glyph mask paint), `arc` fills and strokes, and
+`drawImage` now dither the alpha channel by ±1/255 on the pixels they touched,
+using a hash PRNG keyed by `canvas_noise_seed` and the pixel coordinate
+(`_obNoiseUnit`). The noise happens at draw time, inside the 2D raster path,
+so `getImageData` and `toDataURL` both observe it without a separate pass.
+The same profile seed reproduces the same bytes for the same draw sequence;
+a different profile seed produces different bytes. Canvases never come back
+blank or all-zero.
+
+### OfflineAudioContext
+
+The post-render perturbation of `OfflineAudioContext.startRendering` now uses
+the profile `audio_noise_seed` (`_obNoiseSeed('audio')`) with the same hash
+PRNG instead of the context fingerprint seed.
+
+### Fonts
+
+- `document.fonts.check()` / `FontFaceSet.check()` answer from the profile
+  `fonts` list when it is present (previously the fixed per-OS pool).
+- `measureText()` and glyph painting substitute a requested family that is not
+  in the profile list with the generic default, so an unavailable font measures
+  like the fallback it would really get. Widths still come from FreeType/cosmic
+  text (`font_patch.py`), never a hardcoded table.
+
+Probe: `rust/obscura-kernel/forged_noise_probe.py --obscura <binary>` prints
+canvas (`toDataURL`, `getImageData`), audio and font hashes for two profile
+seeds and checks that the same seed is stable and a different seed differs.

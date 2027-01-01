@@ -4863,6 +4863,9 @@ def main():
         rc = apply_js_engine_net(str(root))
         if rc:
             return rc
+        rc = apply_forged_noise(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4896,6 +4899,9 @@ def main():
         if rc:
             return rc
         rc = apply_js_engine_net(str(root))
+        if rc:
+            return rc
+        rc = apply_forged_noise(str(root))
         if rc:
             return rc
     else:
@@ -8037,6 +8043,89 @@ JS_ENGINE_NET_PATCHES = [
 ]
 
 
+# ---- Forged policy (§2.4 canvas / §2.6 fonts / §2.7 audio) -----------------
+# Deterministic per-profile noise in the Canvas 2D raster path (fillText / arc
+# / drawImage alpha channel ±1), OfflineAudioContext sample perturbation and
+# profile-scoped font availability. All three read the profile seeds and font
+# list from globals the FastInk identity init script sets on the page
+# (`__obscura_canvas_noise_seed`, `__obscura_audio_noise_seed`,
+# `__obscura_identity_fonts`). Without them the kernel falls back to the
+# context fingerprint seed and the OS font pool.
+FORGED_NOISE_HELPERS = r"""function _obNoiseSeed(kind) {
+  var g = globalThis;
+  var key = kind === 'audio' ? '__obscura_audio_noise_seed' : '__obscura_canvas_noise_seed';
+  var value = g[key];
+  if (typeof value === 'number' && value === value) return value >>> 0;
+  return ((_fpSeed | 0) ^ (kind === 'audio' ? 0x51ED270B : 0x02F6E2B1)) >>> 0;
+}
+function _obNoiseUnit(seed, x, y, c) {
+  var h = (seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c | 0, 2246822519)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
+  if (!globalThis.__obscura_stealth) return;
+  var buf = ctx && ctx._buf;
+  if (!buf) return;
+  var w = ctx._w, h = ctx._h;
+  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0));
+  x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1));
+  if (!(x0 < x1 && y0 < y1)) return;
+  var seed = _obNoiseSeed('canvas');
+  for (var y = y0; y < y1; y++) {
+    var row = y * w;
+    for (var x = x0; x < x1; x++) {
+      var i = (row + x) * 4 + 3;
+      var a = buf[i];
+      if (!a) continue;
+      var bit = _obNoiseUnit(seed, x, y, 1);
+      if (bit < 0.25) buf[i] = a - 1;
+      else if (bit > 0.75) buf[i] = a < 255 ? a + 1 : a;
+    }
+  }
+}
+function _obscuraNoisePath(ctx, path) {
+  if (!globalThis.__obscura_stealth) return;
+  var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  var grow = function (px, py) {
+    if (px < x0) x0 = px; if (px > x1) x1 = px;
+    if (py < y0) y0 = py; if (py > y1) y1 = py;
+  };
+  for (var i = 0; i < path.length; i++) {
+    var seg = path[i];
+    if (seg.t === 'R') { grow(seg.x, seg.y); grow(seg.right, seg.bottom); }
+    else if (seg.t === 'A') { grow(seg.x - seg.r, seg.y - seg.r); grow(seg.x + seg.r, seg.y + seg.r); }
+    else if (seg.x !== undefined) grow(seg.x, seg.y);
+  }
+  if (x0 <= x1) _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1);
+}
+function _obscuraRestrictFont(font) {
+  if (!globalThis.__obscura_stealth) return font;
+  var source = String(font || '');
+  var size = source.match(/\d+(?:\.\d+)?(?:px|pt|em|rem|%)/);
+  if (!size) return font;
+  var head = source.slice(0, source.indexOf(size[0]) + size[0].length);
+  var families = source.slice(head.length).trim();
+  if (!families) return font;
+  var allowed = _obscuraIdentityFonts();
+  var generic = { 'sans-serif': 1, 'serif': 1, 'monospace': 1, 'cursive': 1, 'fantasy': 1, 'system-ui': 1, '-apple-system': 1, 'math': 1, 'emoji': 1, 'fangsong': 1 };
+  var kept = [];
+  var parts = families.split(',');
+  for (var i = 0; i < parts.length; i++) {
+    var name = parts[i].trim().replace(/^["']|["']$/g, '');
+    if (!name) continue;
+    var lower = name.toLowerCase();
+    if (generic[lower]) { kept.push(name); continue; }
+    for (var j = 0; j < allowed.length; j++) {
+      if (allowed[j].toLowerCase() === lower) { kept.push(name); break; }
+    }
+  }
+  if (!kept.length) kept.push('sans-serif');
+  return head + ' ' + kept.join(', ');
+}
+"""
+
+
 def apply_js_engine_net(src_root):
     for relative, name, anchor, repl in JS_ENGINE_NET_PATCHES:
         path = os.path.join(src_root, relative)
@@ -8053,6 +8142,137 @@ def apply_js_engine_net(src_root):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
         print(f"patched {name} in {path}")
+    return 0
+
+
+
+def apply_forged_noise(src_root):
+    """Canvas 2D raster noise, OfflineAudioContext noise and profile fonts."""
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "_obNoiseSeed" not in src:
+        anchor = "function _obscuraFontFamilyOf(font) {"
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor forged noise helpers in {path}: {src.count(anchor)}")
+            return 1
+        src = src.replace(anchor, FORGED_NOISE_HELPERS + anchor, 1)
+    edits = [
+        (
+            "profile fonts",
+            """function _obscuraIdentityFonts() {
+  if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
+  var plat = globalThis.__obscura_ua_platform || 'Windows';""",
+            """function _obscuraIdentityFonts() {
+  var profile = globalThis.__obscura_identity_fonts;
+  if (profile && typeof profile.length === 'number' && profile.length) {
+    var key = _fpSeed + ':' + profile.length + ':' + String(profile[0]);
+    if (_obscuraFontsCache !== null && _obscuraFontsKey === key) return _obscuraFontsCache;
+    _obscuraFontsCache = Array.prototype.slice.call(profile);
+    _obscuraFontsKey = key;
+    _obscuraFontsSeed = _fpSeed;
+    return _obscuraFontsCache;
+  }
+  if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
+  var plat = globalThis.__obscura_ua_platform || 'Windows';""",
+        ),
+        (
+            "audio noise seed",
+            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;",
+            "      var audioSeed = _obNoiseSeed('audio');\n"
+            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_obNoiseUnit(audioSeed, i, c, 7) - 0.5) * 4e-5;",
+        ),
+        (
+            "font restrict in measure",
+            """      _canvasMeasureText(this.font, text, this.textBaseline, values,""",
+            """      _canvasMeasureText(_obscuraRestrictFont(this.font), text, this.textBaseline, values,""",
+        ),
+        (
+            "font restrict in paint text",
+            """  const alpha = _canvasGlyphRun(ctx.font, text, ctx.textBaseline, values,""",
+            """  const alpha = _canvasGlyphRun(_obscuraRestrictFont(ctx.font), text, ctx.textBaseline, values,""",
+        ),
+        (
+            "text raster noise",
+            """  ctx._markPaintDamage();
+}
+const _canvasModes = new Set([""",
+            """  if (globalThis.__obscura_stealth) _obscuraNoiseAlphaRect(ctx, left, top, left + width, top + height);
+  ctx._markPaintDamage();
+}
+const _canvasModes = new Set([""",
+        ),
+        (
+            "arc path flag",
+            """  beginPath() { this._path = []; }""",
+            """  beginPath() { this._path = []; this._pathArc = false; }""",
+        ),
+        (
+            "arc marks path",
+            """  arc(x, y, r, s, e, counterclockwise=false) {
+    x = +x; y = +y; r = +r; s = +s; e = +e;""",
+            """  arc(x, y, r, s, e, counterclockwise=false) {
+    this._pathArc = true;
+    x = +x; y = +y; r = +r; s = +s; e = +e;""",
+        ),
+        (
+            "fill arc noise",
+            """    this._compositeLayer(() => this._fillPath(this._path, this.fillStyle, rule === 'evenodd'));
+    this._markPaintDamage();""",
+            """    this._compositeLayer(() => this._fillPath(this._path, this.fillStyle, rule === 'evenodd'));
+    if (this._pathArc) _obscuraNoisePath(this, this._path);
+    this._markPaintDamage();""",
+        ),
+        (
+            "stroke arc noise",
+            """        } else if (seg.t === 'Z') { if (cur && sub) segment(cur.x, cur.y, sub.x, sub.y); cur = sub; }
+      }
+    });
+    this._markPaintDamage();
+  }""",
+            """        } else if (seg.t === 'Z') { if (cur && sub) segment(cur.x, cur.y, sub.x, sub.y); cur = sub; }
+      }
+    });
+    if (this._pathArc) _obscuraNoisePath(this, this._path);
+    this._markPaintDamage();
+  }""",
+        ),
+        (
+            "drawImage noise",
+            """      });
+    });
+    this._markPaintDamage();
+  }
+  beginPath() { this._path = []; this._pathArc = false; }""",
+            """      });
+    });
+    if (globalThis.__obscura_stealth) {
+      var corners = [[dx, dy], [dx + dw, dy], [dx, dy + dh], [dx + dw, dy + dh]];
+      var bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      for (var ci = 0; ci < 4; ci++) {
+        var px = this._matrix[0] * corners[ci][0] + this._matrix[2] * corners[ci][1] + this._matrix[4];
+        var py = this._matrix[1] * corners[ci][0] + this._matrix[3] * corners[ci][1] + this._matrix[5];
+        if (px < bx0) bx0 = px; if (px > bx1) bx1 = px;
+        if (py < by0) by0 = py; if (py > by1) by1 = py;
+      }
+      if (bx0 <= bx1) _obscuraNoiseAlphaRect(this, bx0, by0, bx1, by1);
+    }
+    this._markPaintDamage();
+  }
+  beginPath() { this._path = []; this._pathArc = false; }""",
+        ),
+    ]
+    for name, anchor, repl in edits:
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor forged-{name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl, 1)
+        print(f"patched forged-{name} in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
     return 0
 
 
