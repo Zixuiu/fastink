@@ -49,6 +49,50 @@ class ProfileGenerationTests(unittest.TestCase):
             device_profile.generate_profile(seed=1, os_name="beos")
 
 
+class WebGLIdentityTests(unittest.TestCase):
+    def test_default_profile_disables_webgl(self):
+        for seed in range(30):
+            profile = device_profile.generate_profile(seed=seed)
+            self.assertEqual(profile["webgl"], "disabled")
+            identity = device_profile.profile_to_identity(profile)
+            self.assertEqual(identity["webgl"]["mode"], "disabled")
+            self.assertFalse(identity["webgl"]["available"])
+
+    def test_swiftshader_profiles_use_low_power_integrated_gpus(self):
+        for os_name in ("windows", "macos", "linux"):
+            for seed in range(10):
+                profile = device_profile.generate_profile(seed=seed, os_name=os_name, webgl="swiftshader")
+                device_profile.validate_profile(profile)
+                gpu = (profile["webgl_vendor"], profile["webgl_renderer"])
+                self.assertIn(gpu, [(entry[0], entry[1]) for entry in device_profile.SWIFTSHADER_GPUS[os_name]])
+                self.assertIn("Intel", profile["webgl_renderer"])
+                identity = device_profile.profile_to_identity(profile)
+                self.assertEqual(identity["webgl"]["mode"], "swiftshader")
+                self.assertTrue(identity["webgl"]["available"])
+
+    def test_swiftshader_rejects_high_end_gpu_identity(self):
+        profile = copy.deepcopy(device_profile.generate_profile(seed=5, os_name="windows", webgl="swiftshader"))
+        profile["webgl_vendor"] = "Google Inc. (NVIDIA)"
+        profile["webgl_renderer"] = "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+        with self.assertRaises(ValueError) as caught:
+            device_profile.validate_profile(profile)
+        self.assertIn("low-power", str(caught.exception))
+
+    def test_unknown_webgl_mode_is_rejected(self):
+        with self.assertRaises(ValueError):
+            device_profile.generate_profile(seed=1, webgl="vulkan")
+
+    def test_init_script_carries_webgl_mode(self):
+        disabled = fingerprint.init_script(fingerprint.generate_identity(seed=11))
+        swiftshader = fingerprint.init_script(
+            fingerprint.generate_identity(profile=device_profile.generate_profile(seed=11, webgl="swiftshader"))
+        )
+        self.assertIn("webglMode", disabled)
+        self.assertIn('"mode":"disabled"', disabled)
+        self.assertIn('"mode":"swiftshader"', swiftshader)
+        self.assertIn("isGL && !webglEnabled", disabled)
+
+
 class ProfileValidationTests(unittest.TestCase):
     def setUp(self):
         self.profiles = {

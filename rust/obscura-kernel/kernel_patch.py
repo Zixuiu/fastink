@@ -4857,6 +4857,9 @@ def main():
         rc = apply_cf_typerror(str(root))
         if rc:
             return rc
+        rc = apply_webgl_identity(str(root))
+        if rc:
+            return rc
         rc = apply_js_engine(str(root))
         if rc:
             return rc
@@ -4890,6 +4893,9 @@ def main():
         if rc:
             return rc
         rc = apply_cf_typerror(str(root))
+        if rc:
+            return rc
+        rc = apply_webgl_identity(str(root))
         if rc:
             return rc
         rc = apply_js_engine(str(root))
@@ -7305,6 +7311,93 @@ def apply_cf_typerror(src_root):
         return rc
     return 0
 
+
+
+WEBGL_IDENTITY_RUNTIME_ANCHOR = """            if std::env::var("OBSCURA_DEBUG_UNDEF")
+                .ok()
+                .is_some_and(|value| !value.is_empty() && value != "0")
+            {
+                let key = v8::String::new(scope, "__obscura_debug_undef").unwrap();
+                let value = v8::Boolean::new(scope, true);
+                let _ = global.set(scope, key.into(), value.into());
+            }"""
+
+WEBGL_IDENTITY_RUNTIME_REPL = WEBGL_IDENTITY_RUNTIME_ANCHOR + """
+            if std::env::var("OBSCURA_WEBGL_DISABLED")
+                .ok()
+                .is_some_and(|value| !value.is_empty() && value != "0")
+            {
+                let key = v8::String::new(scope, "__obscura_webgl_disabled").unwrap();
+                let value = v8::Boolean::new(scope, true);
+                let _ = global.set(scope, key.into(), value.into());
+            }
+            for (webgl_env, webgl_global) in [
+                ("OBSCURA_WEBGL_VENDOR", "__obscura_webgl_vendor"),
+                ("OBSCURA_WEBGL_RENDERER", "__obscura_webgl_renderer"),
+            ] {
+                if let Ok(webgl_value) = std::env::var(webgl_env) {
+                    if !webgl_value.is_empty() {
+                        let key = v8::String::new(scope, webgl_global).unwrap();
+                        if let Some(value) = v8::String::new(scope, &webgl_value) {
+                            let _ = global.set(scope, key.into(), value.into());
+                        }
+                    }
+                }
+            }"""
+
+WEBGL_IDENTITY_RUNTIME_GLOBALS_ANCHOR = """        const IDENTITY_GLOBALS: [&str; 20] = ["""
+WEBGL_IDENTITY_RUNTIME_GLOBALS_REPL = """        const IDENTITY_GLOBALS: [&str; 23] = ["""
+
+WEBGL_IDENTITY_RUNTIME_NAMES_ANCHOR = """            "__obscura_mem",
+            "__obscura_tz_installed",
+        ];"""
+WEBGL_IDENTITY_RUNTIME_NAMES_REPL = """            "__obscura_mem",
+            "__obscura_tz_installed",
+            "__obscura_webgl_disabled",
+            "__obscura_webgl_vendor",
+            "__obscura_webgl_renderer",
+        ];"""
+
+WEBGL_IDENTITY_BOOTSTRAP_ANCHOR = """function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return _fp('gpu'); }"""
+WEBGL_IDENTITY_BOOTSTRAP_REPL = """function _obscuraWebGLVendor() { return globalThis.__obscura_webgl_vendor || _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return globalThis.__obscura_webgl_renderer || _fp('gpu'); }"""
+
+WEBGL_IDENTITY_CREATE_ANCHOR = """  return function __obscuraCreateWebGL(canvas, options, webgl2) {
+    if (typeof ops.op_native_webgl_create !== 'function') return null;"""
+WEBGL_IDENTITY_CREATE_REPL = """  return function __obscuraCreateWebGL(canvas, options, webgl2) {
+    if (globalThis.__obscura_webgl_disabled) return null;
+    if (typeof ops.op_native_webgl_create !== 'function') return null;"""
+
+
+def apply_webgl_identity(src_root):
+    rc = apply(os.path.join(src_root, "crates/obscura-js/src/runtime.rs"),
+               [("webgl identity env", WEBGL_IDENTITY_RUNTIME_ANCHOR, WEBGL_IDENTITY_RUNTIME_REPL)],
+               ("__obscura_webgl_disabled",))
+    if rc:
+        return rc
+    runtime_path = os.path.join(src_root, "crates/obscura-js/src/runtime.rs")
+    with open(runtime_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "__obscura_webgl_disabled" not in src:
+        return 1
+    if WEBGL_IDENTITY_RUNTIME_GLOBALS_ANCHOR in src:
+        src = src.replace(WEBGL_IDENTITY_RUNTIME_GLOBALS_ANCHOR, WEBGL_IDENTITY_RUNTIME_GLOBALS_REPL)
+    if WEBGL_IDENTITY_RUNTIME_NAMES_ANCHOR in src:
+        src = src.replace(WEBGL_IDENTITY_RUNTIME_NAMES_ANCHOR, WEBGL_IDENTITY_RUNTIME_NAMES_REPL)
+    with open(runtime_path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+               [("webgl gpu env override", WEBGL_IDENTITY_BOOTSTRAP_ANCHOR, WEBGL_IDENTITY_BOOTSTRAP_REPL)],
+               ("__obscura_webgl_vendor",))
+    if rc:
+        return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/webgl.js"),
+               [("webgl disabled gate", WEBGL_IDENTITY_CREATE_ANCHOR, WEBGL_IDENTITY_CREATE_REPL)],
+               ("__obscura_webgl_disabled",))
+    if rc:
+        return rc
+    return 0
 
 
 def apply_engine_side(src_root):

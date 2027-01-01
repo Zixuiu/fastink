@@ -198,6 +198,8 @@ OS_SPECS = {
             ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)", "x86", "64", None, 13),
             ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", "x86", "64", None, 11),
             ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11 vs_5_0 ps_5_0, D3D11)", "x86", "64", None, 6),
+            ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) HD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)", "x86", "64", None, 3),
+            ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) HD Graphics 530 Direct3D11 vs_5_0 ps_5_0, D3D11)", "x86", "64", None, 2),
             ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)", "x86", "64", None, 4),
             ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", "x86", "64", None, 3),
             ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 5700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", "x86", "64", None, 2),
@@ -259,9 +261,38 @@ GPU_FAMILY = {
     "Google Inc. (AMD)": "AMD",
 }
 
+# Two WebGL identities a machine can present. ``disabled`` is the default: the
+# GPU is blocked (enterprise policy, remote desktop, blacklisted driver), so
+# getContext('webgl') returns null and WEBGL_debug_renderer_info is never
+# reachable. ``swiftshader`` runs a real software GL context and reports the
+# masked identity of an ordinary low-power integrated GPU.
+WEBGL_MODES = ("disabled", "swiftshader")
+LOW_POWER_GPU_KEYS = {
+    "windows": (
+        "Intel(R) HD Graphics 620",
+        "Intel(R) HD Graphics 530",
+        "Intel(R) UHD Graphics 630",
+        "Intel(R) Iris(R) Xe Graphics",
+        "Intel(R) UHD Graphics 770",
+    ),
+    "macos": ("Intel(R) Iris(TM) Plus Graphics",),
+    "linux": (
+        "Mesa Intel(R) UHD Graphics 630",
+        "Mesa Intel(R) Iris(R) Xe Graphics",
+        "Mesa Intel(R) UHD Graphics 770",
+    ),
+}
+SWIFTSHADER_GPUS = {
+    os_name: tuple(
+        gpu for gpu in OS_SPECS[os_name]["gpus"]
+        if any(key in gpu[1] for key in keys)
+    )
+    for os_name, keys in LOW_POWER_GPU_KEYS.items()
+}
+
 REQUIRED_KEYS = {
     "os", "ua", "ua_client_hints", "platform", "hardware_concurrency", "device_memory",
-    "screen", "timezone", "locale", "languages", "fonts", "webgl_vendor",
+    "screen", "timezone", "locale", "languages", "fonts", "webgl", "webgl_vendor",
     "webgl_renderer", "webgl_extensions", "canvas_noise_seed", "audio_noise_seed",
     "do_not_track",
 }
@@ -321,8 +352,12 @@ def _fonts_for(os_name, locale):
     return list(OS_FONTS[os_name]) + list(LOCALE_FONTS.get(os_name, {}).get(locale, []))
 
 
-def generate_profile(seed=None, os_name=None):
+def generate_profile(seed=None, os_name=None, webgl=None):
     """Draw one complete, self-consistent device profile."""
+    if webgl is None:
+        webgl = "disabled"
+    if webgl not in WEBGL_MODES:
+        raise ValueError(f"Unknown webgl mode {webgl!r}; expected one of {list(WEBGL_MODES)}")
     rng = random.Random(seed if seed is not None else secrets.randbits(64))
     if os_name is None:
         os_name = _pick(rng, OS_WEIGHTS)
@@ -339,7 +374,8 @@ def generate_profile(seed=None, os_name=None):
     timezone_id = rng.choice(locale_timezones)
     languages = list(LOCALES[locale][2])
 
-    gpu = _pick_row(rng, spec["gpus"])
+    gpu_pool = SWIFTSHADER_GPUS[os_name] if webgl == "swiftshader" else spec["gpus"]
+    gpu = _pick_row(rng, gpu_pool)
     webgl_vendor, webgl_renderer, arch, bitness, gpu_cores = gpu[:5]
     if gpu_cores is not None:
         hardware_concurrency = gpu_cores
@@ -393,6 +429,7 @@ def generate_profile(seed=None, os_name=None):
         "locale": locale,
         "languages": languages,
         "fonts": _fonts_for(os_name, locale),
+        "webgl": webgl,
         "webgl_vendor": webgl_vendor,
         "webgl_renderer": webgl_renderer,
         "webgl_extensions": list(WEBGL_EXTENSIONS),
@@ -461,6 +498,10 @@ def validate_profile(profile):
             if screen["colorDepth"] != 24 or screen["pixelDepth"] != 24:
                 problems.append("colorDepth and pixelDepth must be 24")
 
+    webgl_mode = profile.get("webgl")
+    if webgl_mode not in WEBGL_MODES:
+        problems.append(f"webgl must be one of {list(WEBGL_MODES)}")
+
     gpu = None
     for entry in spec["gpus"]:
         if entry[0] == profile.get("webgl_vendor") and entry[1] == profile.get("webgl_renderer"):
@@ -468,6 +509,8 @@ def validate_profile(profile):
             break
     if gpu is None:
         problems.append("WebGL vendor/renderer does not belong to the OS profile")
+    elif webgl_mode == "swiftshader" and gpu not in SWIFTSHADER_GPUS[os_name]:
+        problems.append("swiftshader WebGL identity requires a low-power integrated GPU")
     else:
         family = GPU_FAMILY.get(gpu[0])
         if not profile.get("webgl_renderer", "").startswith(f"ANGLE ({family},"):
@@ -640,6 +683,8 @@ def profile_to_identity(profile):
         },
         "window": _window_for_profile(profile),
         "webgl": {
+            "mode": profile["webgl"],
+            "available": profile["webgl"] == "swiftshader",
             "vendor": profile["webgl_vendor"],
             "renderer": profile["webgl_renderer"],
             "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
@@ -704,12 +749,17 @@ def validate_identity(identity, profile=None):
     return identity
 
 
-def load_profile(spec, seed=None, os_name=None):
+def load_profile(spec, seed=None, os_name=None, webgl=None):
     """Resolve ``random`` or ``fixed=/path/to/profile.json`` into a profile."""
     if spec is None or spec == "random":
-        return generate_profile(seed=seed, os_name=os_name)
+        return generate_profile(seed=seed, os_name=os_name, webgl=webgl)
     if spec.startswith("fixed="):
-        return load_profile_file(spec[len("fixed="):])
+        profile = load_profile_file(spec[len("fixed="):])
+        if webgl is not None and profile.get("webgl") != webgl:
+            raise ValueError(
+                f"fixed profile has webgl={profile.get('webgl')!r}, requested {webgl!r}"
+            )
+        return profile
     raise ValueError("--profile must be 'random' or 'fixed=<path to profile.json>'")
 
 
@@ -724,9 +774,10 @@ def main(argv=None):
     parser.add_argument("--profile", default="random", help="random or fixed=/path/to/profile.json")
     parser.add_argument("--seed", type=int, default=None, help="seed for random profile generation")
     parser.add_argument("--os", dest="os_name", default=None, choices=sorted(OS_SPECS), help="pin the OS")
+    parser.add_argument("--webgl", default=None, choices=WEBGL_MODES, help="WebGL identity mode (default disabled)")
     parser.add_argument("--out", default=None, help="write the profile JSON to this path instead of stdout")
     args = parser.parse_args(argv)
-    profile = load_profile(args.profile, seed=args.seed, os_name=args.os_name)
+    profile = load_profile(args.profile, seed=args.seed, os_name=args.os_name, webgl=args.webgl)
     payload = json.dumps(profile, indent=2, ensure_ascii=False) + "\n"
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:

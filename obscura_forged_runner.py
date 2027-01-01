@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 import psutil
 
-import device_profile
+import fingerprint
 
 
 # Old-space cap is configurable so low-memory deployments can tighten it without
@@ -58,7 +58,34 @@ class ObscuraServer:
         self.directory = directory
 
     @classmethod
-    async def launch(cls, executable, *, stealth=True, connections=1):
+    def _webgl_env(cls, webgl, identity):
+        """Environment that selects the engine WebGL identity for this launch."""
+        env = dict(os.environ)
+        mode = webgl or "disabled"
+        if identity is not None:
+            mode = identity.get("webgl", {}).get("mode", mode)
+        if mode == "swiftshader":
+            env.pop("OBSCURA_WEBGL_DISABLED", None)
+            env["OBSCURA_WEBGL_ENABLE"] = "1"
+            helper = env.get("OBSCURA_WEBGL_HELPER", "/opt/obscura-webgl/obscura-webgl-helper")
+            runtime = env.get("OBSCURA_WEBGL_RUNTIME_DIR", "/opt/obscura-webgl/runtime")
+            if os.path.exists(helper):
+                env.setdefault("OBSCURA_WEBGL_HELPER", helper)
+            if os.path.isdir(runtime):
+                env.setdefault("OBSCURA_WEBGL_RUNTIME_DIR", runtime)
+            env.setdefault("OBSCURA_WEBGL_UNSANDBOXED", "1")
+            if identity is not None:
+                env["OBSCURA_WEBGL_VENDOR"] = identity["webgl"]["vendor"]
+                env["OBSCURA_WEBGL_RENDERER"] = identity["webgl"]["renderer"]
+        else:
+            env["OBSCURA_WEBGL_DISABLED"] = "1"
+            env.pop("OBSCURA_WEBGL_ENABLE", None)
+            env.pop("OBSCURA_WEBGL_VENDOR", None)
+            env.pop("OBSCURA_WEBGL_RENDERER", None)
+        return env
+
+    @classmethod
+    async def launch(cls, executable, *, stealth=True, connections=1, webgl=None, identity=None):
         directory = TemporaryDirectory(prefix="fastink-obscura-")
         ready = Path(directory.name, "ready.json")
         arguments = [
@@ -77,6 +104,7 @@ class ObscuraServer:
                 *arguments,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
+                env=cls._webgl_env(webgl, identity),
             )
         except BaseException:
             directory.cleanup()
@@ -126,9 +154,10 @@ class ObscuraForgedRunner:
         self.next_browser = 0
 
     @classmethod
-    async def launch(cls, driver, executable, *, stealth=True, connections=1, identity=None, proxy=None):
+    async def launch(cls, driver, executable, *, stealth=True, connections=1, identity=None, proxy=None, webgl=None):
         server, endpoint = await ObscuraServer.launch(
-            executable, stealth=stealth, connections=connections
+            executable, stealth=stealth, connections=connections,
+            webgl=webgl, identity=identity,
         )
         browsers = []
         try:
@@ -146,16 +175,16 @@ class ObscuraForgedRunner:
     async def new_context(self, *, identity=None, proxy=None, **kwargs):
         identity = identity if identity is not None else self.identity
         if identity is None:
-            identity = device_profile.generate_identity()
+            identity = fingerprint.generate_identity()
         proxy = proxy if proxy is not None else self.proxy
         browser = self.browsers[self.next_browser % len(self.browsers)]
         self.next_browser += 1
-        options = device_profile.context_options(identity)
+        options = fingerprint.context_options(identity)
         if proxy is not None:
             options["proxy"] = proxy
         options.update(kwargs)
         context = await browser.new_context(**options)
-        await context.add_init_script(device_profile.init_script(identity))
+        await context.add_init_script(fingerprint.init_script(identity))
         return context
 
     def is_connected(self):

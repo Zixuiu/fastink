@@ -225,6 +225,7 @@ class SessionManager:
         proxies=None,
         os_name=None,
         profile=None,
+        webgl="disabled",
         clock=time.time,
         random_source=None,
     ):
@@ -234,6 +235,9 @@ class SessionManager:
         self.backend = POLICY_BACKENDS[policy]
         self.ttl = ttl
         self.os_name = os_name
+        if webgl not in device_profile.WEBGL_MODES:
+            raise ValueError(f"Unknown webgl mode {webgl!r}; expected one of {list(device_profile.WEBGL_MODES)}")
+        self.webgl = webgl
         self.profile = dict(device_profile.validate_profile(profile)) if profile is not None else None
         self.clock = clock
         self.random = random_source or random.Random()
@@ -255,7 +259,9 @@ class SessionManager:
         self.generation += 1
         now = self.clock()
         ttl = self._ttl()
-        profile = self.profile if self.profile is not None else device_profile.generate_profile(os_name=self.os_name)
+        profile = self.profile if self.profile is not None else device_profile.generate_profile(
+            os_name=self.os_name, webgl=self.webgl
+        )
         identity = fingerprint.generate_identity(profile=profile)
         self.session = Session(
             policy=self.policy,

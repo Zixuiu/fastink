@@ -1006,9 +1006,10 @@ async def main(args):
     if policy is None:
         policy = "stealth" if args.camoufox_executable is not None else "economy"
     executable = args.camoufox_executable if policy == "stealth" else args.obscura_executable
-    sessions = SessionManager(policy)
+    webgl_mode = getattr(args, "webgl", None) or os.environ.get("FASTINK_WEBGL") or "disabled"
+    sessions = SessionManager(policy, webgl=webgl_mode)
     runtime = BrowserRuntime(
-        lambda: launch(policy, executable=executable, connections=args.contexts),
+        lambda: launch(policy, executable=executable, connections=args.contexts, webgl=webgl_mode),
         idle=args.idle_seconds,
         limit=args.rss_mib * 1024**2,
         poll=0.25,
@@ -1067,6 +1068,7 @@ if __name__ == "__main__":
     parser.add_argument("--restart-seconds", type=float, default=0)
     parser.add_argument("--worker-idle-seconds", type=float, default=0)
     parser.add_argument("--policy", choices=("economy", "stealth"), default=None)
+    parser.add_argument("--webgl", choices=("disabled", "swiftshader"), default=None)
     engines = parser.add_mutually_exclusive_group()
     engines.add_argument("--camoufox-executable", type=Path)
     engines.add_argument("--obscura-executable", type=Path)

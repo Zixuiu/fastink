@@ -91,6 +91,7 @@ async def launch(
     connections=1,
     cdp_port=None,
     stealth=True,
+    webgl=None,
 ):
     """Launch the backend of one policy: economy (obscura_forged) or stealth (camoufox).
 
@@ -112,7 +113,7 @@ async def launch(
                 raise ValueError("Economy policy requires the Obscura executable")
             runner = await ObscuraForgedRunner.launch(
                 driver, str(executable), stealth=stealth, connections=connections,
-                identity=identity, proxy=proxy,
+                identity=identity, proxy=proxy, webgl=webgl,
             )
         elif policy == "stealth":
             if executable is None:

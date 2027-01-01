@@ -127,3 +127,35 @@ obscura fetch --stealth --wait 1 \
 | `getExtension('NOT_AN_EXTENSION')` | `null` |
 | `getParameter(0x1F03)` | `null` |
 | WebGL2 + WebGL1 同一页面 | 都能取到上下文（默认每 context 一个 helper） |
+
+## WebGL 身份（2027-01-01，§2.5：默认禁用，可选 SwiftShader）
+
+profile 新增 `webgl` 字段，默认值 `disabled`；只有显式 `--webgl=swiftshader`（或
+`generate_profile(..., webgl="swiftshader")`）才开启真实软件渲染。
+
+- `webgl=disabled`（默认身份）：模拟「这台机器 WebGL 被禁用 / 被企业策略或远程
+  桌面屏蔽」。`HTMLCanvasElement.getContext('webgl' | 'experimental-webgl' |
+  'webgl2')` 与 `OffscreenCanvas.getContext` 一律返回 `null`，
+  `WEBGL_debug_renderer_info`（`UNMASKED_VENDOR_WEBGL` /
+  `UNMASKED_RENDERER_WEBGL`）无从暴露。内核侧由 `OBSCURA_WEBGL_DISABLED=1`
+  汇总（`__obscura_webgl_disabled` 全局，iframe 同步），`webgl.js` 的
+  `__obscuraCreateWebGL` 直接返回 `null`，不会启动 WebGL helper；init script
+  再兜一层，即使引擎将来恢复软件上下文也返回 `null`。
+- `webgl=swiftshader`（可选）：引擎用 ANGLE + SwiftShader 真跑（`OBSCURA_WEBGL_ENABLE=1`，
+  helper / runtime 默认取 `/opt/obscura-webgl`，容器内无 user namespace 时
+  `OBSCURA_WEBGL_UNSANDBOXED=1`）。GPU 身份只从低性能集显池抽取：
+  - Windows：Intel HD Graphics 620 / 530、Intel UHD Graphics 630 / Iris Xe / UHD Graphics 770
+  - macOS：Intel Iris Plus Graphics
+  - Linux：Mesa Intel UHD Graphics 630 / Iris Xe / UHD Graphics 770
+  `validate_profile` 会拒绝 `webgl=swiftshader` 配 RTX 等高端独显的身份（避免
+  「声称 RTX 4090 却跑 SwiftShader」）。运行时把 profile 的
+  `webgl_vendor` / `webgl_renderer` 传给内核（`OBSCURA_WEBGL_VENDOR` /
+  `OBSCURA_WEBGL_RENDERER`），init script 也在原生上下文上把
+  `getParameter(0x9245)` / `getParameter(0x9246)` 改写成 profile 值
+  （`VENDOR`/`RENDERER` 仍是 `WebKit` / `WebKit WebGL`），保留真实绘制与
+  `readPixels`。
+
+接口：`python3 device_profile.py --webgl disabled|swiftshader`；运行时
+`python3 rust/browser_worker.py --policy economy --webgl swiftshader ...`（或
+环境变量 `FASTINK_WEBGL`）；`SessionManager(policy, webgl=...)`；
+`browser_runtime.launch(..., webgl=...)`。

@@ -338,6 +338,8 @@ INIT_SCRIPT = r"""
   }
 
   /* ---- WebGL ---- */
+  var webglMode = (I.webgl && I.webgl.mode) || 'disabled';
+  var webglEnabled = webglMode !== 'disabled';
   var glMeta = new WeakMap();
   var glOverrides = null;
   var GL_CONSTANTS = {
@@ -479,7 +481,7 @@ INIT_SCRIPT = r"""
       case 0x0B44: case 0x0B71: case 0x0B90: case 0x0BE2: case 0x0C11:
       case 0x8037: case 0x809E: case 0x80A0: return false;
       case 0x0BD0: return true;
-      default: return null;
+      default: return undefined;
     }
   }
   function glPrecision(shaderType, precisionType) {
@@ -508,7 +510,12 @@ INIT_SCRIPT = r"""
     var overrides = {
       getParameter: function (pname) {
         var meta = glMeta.get(this);
-        if (meta) return glParameter(meta, pname);
+        if (meta) {
+          var mapped = glParameter(meta, pname);
+          if (mapped !== undefined) return mapped;
+          if (meta.native && nativeGetParameter) return nativeGetParameter.apply(this, arguments);
+          return null;
+        }
         if (nativeGetParameter) return nativeGetParameter.apply(this, arguments);
         return null;
       },
@@ -520,7 +527,13 @@ INIT_SCRIPT = r"""
       },
       getExtension: function (name) {
         var meta = glMeta.get(this);
-        if (meta) return glExtension(meta, String(name));
+        if (meta) {
+          if (meta.native && nativeGetExtension) {
+            var real = nativeGetExtension.apply(this, arguments);
+            if (real) return real;
+          }
+          return glExtension(meta, String(name));
+        }
         if (nativeGetExtension) return nativeGetExtension.apply(this, arguments);
         return null;
       },
@@ -692,12 +705,22 @@ INIT_SCRIPT = r"""
     var getContext = mark(function getContext(type, attributes) {
       var kind = String(type || '').toLowerCase();
       var isGL = kind === 'webgl' || kind === 'experimental-webgl' || kind === 'webgl2';
+      if (isGL && !webglEnabled) return null;
       var result = null;
       try { result = origGetContext.apply(this, arguments); } catch (e) {}
       if (result && isGL) {
         try {
           if (typeof result.isContextLost === 'function' && result.isContextLost()) result = null;
         } catch (e) {}
+        if (result && !glMeta.has(result)) {
+          var nativeIs2 = kind === 'webgl2';
+          glMeta.set(result, {
+            canvas: this, is2: nativeIs2, native: true,
+            width: Math.max(1, this.width || 300), height: Math.max(1, this.height || 150),
+            version: nativeIs2 ? I.webgl.version2 : I.webgl.version,
+            slVersion: nativeIs2 ? I.webgl.shading_language_version2 : I.webgl.shading_language_version,
+          });
+        }
       }
       if (result || !isGL) return result;
       var key = kind === 'webgl2' ? 'webgl2' : 'webgl';
@@ -707,6 +730,26 @@ INIT_SCRIPT = r"""
       return store[key];
     }, 'getContext');
     try { Object.defineProperty(g.HTMLCanvasElement.prototype, 'getContext', { value: getContext, configurable: true, writable: true }); } catch (e) {}
+  }
+  if (g.OffscreenCanvas && g.OffscreenCanvas.prototype.getContext) {
+    var origOffscreenGetContext = g.OffscreenCanvas.prototype.getContext;
+    var offscreenGetContext = mark(function getContext(type) {
+      var kind = String(type || '').toLowerCase();
+      var isGL = kind === 'webgl' || kind === 'experimental-webgl' || kind === 'webgl2';
+      if (isGL && !webglEnabled) return null;
+      var result = origOffscreenGetContext.apply(this, arguments);
+      if (result && isGL && !glMeta.has(result)) {
+        var offscreenIs2 = kind === 'webgl2';
+        glMeta.set(result, {
+          canvas: this, is2: offscreenIs2, native: true,
+          width: Math.max(1, this.width || 300), height: Math.max(1, this.height || 150),
+          version: offscreenIs2 ? I.webgl.version2 : I.webgl.version,
+          slVersion: offscreenIs2 ? I.webgl.shading_language_version2 : I.webgl.shading_language_version,
+        });
+      }
+      return result;
+    }, 'getContext');
+    try { Object.defineProperty(g.OffscreenCanvas.prototype, 'getContext', { value: offscreenGetContext, configurable: true, writable: true }); } catch (e) {}
   }
 
   /* ---- offline audio compressor ---- */
