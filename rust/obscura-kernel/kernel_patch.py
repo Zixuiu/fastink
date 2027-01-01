@@ -546,8 +546,8 @@ NEW_WEBGL_EXTENSIONS = """    getSupportedExtensions() {
       if (arguments.length === 0) throw new TypeError('getExtension requires an extension name');
       name = `${name}`.replace(/[A-Z]/g, letter => String.fromCharCode(letter.charCodeAt(0) + 32));
       if (!alive(s)) return null;
-      if (name === 'webgl_lose_context') return s.lossExtension ||= s.owner.lossExtension(s);
-      if (name === 'webgl_debug_renderer_info') return s.debugRendererInfo ||= s.owner.debugRendererInfo();
+      if (name === 'webgl_lose_context') return _obscuraWebGLTagExtension(s.lossExtension ||= s.owner.lossExtension(s), 'WEBGL_lose_context');
+      if (name === 'webgl_debug_renderer_info') return _obscuraWebGLTagExtension(s.debugRendererInfo ||= s.owner.debugRendererInfo(), 'WEBGL_debug_renderer_info');
       if (globalThis.__obscura_stealth) {
         const ext = _obscuraWebGLExtension(s.webgl2 ? 2 : 1, name);
         if (ext) return ext;
@@ -3409,6 +3409,11 @@ HOOKS_JS_PATCHES = [
         "    if (failure) this.#reportError(scope, failure[0], failure[1], failure[2]);",
     ),
     (
+        "worker eval source record",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const _hookCtx",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { if (__obscura_hooks && __obscura_hooks.config && __obscura_hooks.config.eval) __obscura_hooks.recordEval('worker-eval', String(source)); } catch (_he) {}\n      const _hookCtx",
+    ),
+    (
         "worker bootstrap context",
         "      const failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);",
         "      const _hookCtx = typeof _obscuraHooksEnterWorker === 'function' ? _obscuraHooksEnterWorker(scope) : null;\n"
@@ -3416,11 +3421,6 @@ HOOKS_JS_PATCHES = [
         "      try {\n"
         "        failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);\n"
         "      } finally { if (typeof _obscuraHooksLeaveWorker === 'function') _obscuraHooksLeaveWorker(_hookCtx); }",
-    ),
-    (
-        "worker eval source record",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const _hookCtx",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { if (__obscura_hooks && __obscura_hooks.config && __obscura_hooks.config.eval) __obscura_hooks.recordEval('worker-eval', String(source)); } catch (_he) {}\n      const _hookCtx",
     ),
 ]
 
@@ -3604,108 +3604,6 @@ NET_PATCHES = {
         }
         for (k, v) in extra_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {""",
             ),
-            (
-                """#[cfg(feature = "stealth")]
-fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
-                """// Firefox 159 HTTP/1.1 wire order: Host first, then the request headers
-// in the order Firefox emits them. wreq's OrigHeaderMap also restores the
-// original Title-Case spelling (hyper lowercases header names otherwise).
-#[cfg(feature = "stealth")]
-fn firefox_orig_header_order(scripted: bool) -> wreq::header::OrigHeaderMap {
-    // Firefox puts Referer before Connection on scripted fetch/XHR and after
-    // Connection on document-owned subresources (measured against Camoufox).
-    let middle: &[&'static str] = if scripted {
-        &["Referer", "Connection", "Origin", "Cookie"]
-    } else {
-        &["Connection", "Referer", "Origin", "Cookie"]
-    };
-    let mut order = wreq::header::OrigHeaderMap::new();
-    let mut names: Vec<&'static str> = vec![
-        "Host",
-        "User-Agent",
-        "Accept",
-        "Accept-Language",
-        "Accept-Encoding",
-    ];
-    names.extend_from_slice(middle);
-    names.extend_from_slice(&[
-        "Upgrade-Insecure-Requests",
-        "Sec-Fetch-Dest",
-        "Sec-Fetch-Mode",
-        "Sec-Fetch-Site",
-        "Sec-Fetch-User",
-        "Priority",
-        "Content-Type",
-        "Content-Length",
-        "te",
-    ]);
-    for name in names {
-        order.insert(name);
-    }
-    order
-}
-
-// Cleartext HTTP is HTTP/1.1 on the wire: Firefox sends a title-cased Host
-// first plus an explicit keep-alive Connection, and never `te`. HTTPS uses
-// HTTP/2, which forbids Connection/Host and carries `te: trailers`.
-#[cfg(feature = "stealth")]
-fn with_firefox_wire_headers(
-    req: wreq::RequestBuilder,
-    url: &Url,
-    scripted: bool,
-) -> wreq::RequestBuilder {
-    let req = req.orig_headers(firefox_orig_header_order(scripted));
-    if url.scheme() == "http" {
-        let authority = match url.port() {
-            Some(port) => format!("{}:{}", url.host_str().unwrap_or(""), port),
-            None => url.host_str().unwrap_or("").to_string(),
-        };
-        req.header("host", authority).header("connection", "keep-alive")
-    } else {
-        req.header("te", "trailers")
-    }
-}
-
-#[cfg(feature = "stealth")]
-fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
-            ),
-            (
-                """            if request.mode == RequestMode::Navigate {
-                req = req
-                    .header("upgrade-insecure-requests", "1")
-                    .header("sec-fetch-user", "?1");
-            }""",
-                """            if request.mode == RequestMode::Navigate {
-                req = req
-                    .header("upgrade-insecure-requests", "1")
-                    .header("sec-fetch-user", "?1")
-                    .header("priority", "u=0, i");
-            }""",
-            ),
-            (
-                """            if let Some(bytes) = &body {
-                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
-                """            req = with_firefox_wire_headers(req, &current_url, false);
-            if let Some(bytes) = &body {
-                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
-            ),
-            (
-                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
-            req = req.header(k.as_str(), v.as_str());
-        }
-        if !body.is_empty() {""",
-                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
-            req = req.header(k.as_str(), v.as_str());
-        }
-        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and
-        // `priority: u=4` (the lowest urgency for an "empty" destination) on
-        // HTTP/1.1.
-        if url.scheme() == "http" && !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
-            req = req.header("priority", "u=4");
-        }
-        req = with_firefox_wire_headers(req, url, true);
-        if !body.is_empty() {""",
-            ),
         ],
     },
     "crates/obscura-net/src/client.rs": {
@@ -3761,7 +3659,7 @@ fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
         ],
     },
     "vendor/wreq-util/src/emulate/profile/firefox/header.rs": {
-        "marker": "Firefox base request headers",
+        "marker": "Firefox navigation header order",
         "patches": [
             (
                 """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
@@ -3776,11 +3674,7 @@ fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
     headers
 }""",
                 """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
-    // Firefox base request headers (Firefox 159 wire values). Only the headers
-    // every Firefox request carries live here: navigation-only headers
-    // (upgrade-insecure-requests, sec-fetch-*), `connection`, `te` and
-    // `priority` differ per request type and are added by the caller, so
-    // scripted fetch/XHR no longer inherit the navigation template.
+    // Firefox navigation header order (compared against Firefox 159).
     let mut headers = HeaderMap::new();
     headers.insert(
         HeaderName::from_static("user-agent"),
@@ -3799,6 +3693,34 @@ fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
     headers.insert(
         HeaderName::from_static("accept-encoding"),
         HeaderValue::from_static("gzip, deflate, br, zstd"),
+    );
+    headers.insert(
+        HeaderName::from_static("upgrade-insecure-requests"),
+        HeaderValue::from_static("1"),
+    );
+    headers.insert(
+        HeaderName::from_static("sec-fetch-dest"),
+        HeaderValue::from_static("document"),
+    );
+    headers.insert(
+        HeaderName::from_static("sec-fetch-mode"),
+        HeaderValue::from_static("navigate"),
+    );
+    headers.insert(
+        HeaderName::from_static("sec-fetch-site"),
+        HeaderValue::from_static("none"),
+    );
+    headers.insert(
+        HeaderName::from_static("sec-fetch-user"),
+        HeaderValue::from_static("?1"),
+    );
+    headers.insert(
+        HeaderName::from_static("priority"),
+        HeaderValue::from_static("u=0, i"),
+    );
+    headers.insert(
+        HeaderName::from_static("te"),
+        HeaderValue::from_static("trailers"),
     );
     headers
 }""",
@@ -4646,104 +4568,6 @@ def apply_tier3(src_root):
     return 0
 
 
-# ---- Wire header leaks (subresource semantics, Referer, empty placeholders) ----
-# 1. The wreq profile default template no longer carries the navigation headers
-#    (see NET_PATCHES), so recipe defaults are clean; ops.rs still inserts empty
-#    "sec-fetch-user"/"upgrade-insecure-requests" placeholders to mask them. Drop
-#    empty values so fetch/XHR do not send blank headers.
-# 2. Scripted fetch/XHR only got an origin-level Referer because the JS fetch
-#    path passed document_url for Script requests only; Firefox sends the full
-#    document URL same-origin (origin cross-origin).
-# 3. Parser-fetched classic <script src> went through the plain HTTP client
-#    (Chrome UA + sec-ch-ua) instead of the stealth client, unlike stylesheets.
-
-WIRE_PATCHES = {
-    "crates/obscura-net/src/wreq_client.rs": [
-        (
-            """            for (k, v) in effective_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
-                if k.eq_ignore_ascii_case("origin") {
-                    continue;
-                }
-                req = req.header(k.as_str(), v.as_str());
-            }""",
-            """            for (k, v) in effective_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
-                if k.eq_ignore_ascii_case("origin") || v.is_empty() {
-                    continue;
-                }
-                req = req.header(k.as_str(), v.as_str());
-            }""",
-        ),
-        (
-            """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
-            req = req.header(k.as_str(), v.as_str());
-        }
-        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
-            """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
-            if v.is_empty() {
-                continue;
-            }
-            req = req.header(k.as_str(), v.as_str());
-        }
-        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
-        ),
-    ],
-    "crates/obscura-js/src/ops.rs": [
-        (
-            """        let document_url = (resource_type == ResourceType::Script)
-            .then(|| script_document_url(&gs.url, gs.about_base_url.as_deref())).flatten();""",
-            """        let document_url = script_document_url(&gs.url, gs.about_base_url.as_deref());""",
-        ),
-    ],
-    "crates/obscura-browser/src/page.rs": [
-        (
-            """                    let request = ResourceRequest::subresource(ResourceType::Script, &initiator);
-                    match client
-                        .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
-                        .await
-                    {""",
-            """                    let request = ResourceRequest::subresource(ResourceType::Script, &initiator);
-                    #[cfg(feature = "stealth")]
-                    let fetched = match &page.stealth_client {
-                        Some(stealth) => stealth
-                            .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
-                            .await,
-                        None => client
-                            .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
-                            .await,
-                    };
-                    #[cfg(not(feature = "stealth"))]
-                    let fetched = client
-                        .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
-                        .await;
-                    match fetched {""",
-        ),
-    ],
-}
-
-
-DEBUGGER_PATCHES = {
-    "crates/obscura-cdp/src/dispatch.rs": [
-        (
-            """        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector" | "Debugger"
-        | "Profiler" | "HeapProfiler" | "Overlay" | "Audits" => Ok(json!({})),""",
-            """        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector"
-        | "Profiler" | "HeapProfiler" | "Overlay" | "Audits" => Ok(json!({})),
-        // Obscura has no V8 inspector session, so there is no paused state, no
-        // call frames and no script registry to break on. `enable` stays an
-        // accepted no-op so CDP clients can connect, but stateful Debugger
-        // calls now fail loudly instead of returning `{}` and making a
-        // conditional breakpoint look installed while Debugger.paused is
-        // never emitted.
-        "Debugger" if method == "Debugger.enable" => Ok(json!({ "debuggerId": "obscura-no-inspector" })),
-        "Debugger" => Err(format!(
-            "{} is not supported: Obscura has no V8 inspector session (Debugger.paused is never emitted)",
-            method
-        )),""",
-        ),
-    ],
-}
-
-
 def apply_net(src_root):
     for rel, spec in NET_PATCHES.items():
         path = os.path.join(src_root, rel)
@@ -4760,25 +4584,6 @@ def apply_net(src_root):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
         print(f"patched network layer: {path}")
-    for rel, patches in {**WIRE_PATCHES, **DEBUGGER_PATCHES}.items():
-        path = os.path.join(src_root, rel)
-        with open(path, "r", encoding="utf-8") as fh:
-            src = fh.read()
-        changed = False
-        for anchor, repl in patches:
-            if repl in src:
-                continue
-            if src.count(anchor) != 1:
-                print(f"FAIL wire anchor in {path}: found {src.count(anchor)} times")
-                return 1
-            src = src.replace(anchor, repl)
-            changed = True
-        if changed:
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(src)
-            print(f"patched wire headers: {path}")
-        else:
-            print(f"already patched: {path}")
     for rel, replacements in NET_REPLACE_ALL.items():
         path = os.path.join(src_root, rel)
         with open(path, "r", encoding="utf-8") as fh:
@@ -4845,6 +4650,9 @@ def main():
         rc = apply_identity(str(root))
         if rc:
             return rc
+        rc = apply_webgl2(str(root))
+        if rc:
+            return rc
         rc = apply_tier3(str(root))
         if rc:
             return rc
@@ -4863,6 +4671,9 @@ def main():
         if rc:
             return rc
         rc = apply_identity(str(root))
+        if rc:
+            return rc
+        rc = apply_webgl2(str(root))
         if rc:
             return rc
         rc = apply_tier3(str(root))
@@ -5842,8 +5653,8 @@ IDENTITY_NEW_WEBGL_VERSION = """        if (pname === 0x1F00) return _obscuraWeb
         if (pname === 0x9246) return _obscuraWebGLRenderer();
         if (pname === 0x0D33) return 16384;
         if (pname === 0x84E8) return 16384;
-        if (pname === 0x0D3A) return s.owner.intArray([32767, 32767]);
-        if (pname === 0x846D) return s.owner.floatArray([1, 1024]);
+        if (pname === 0x0D3A) return s.owner.intArray([16384, 16384]);
+        if (pname === 0x846D) return s.owner.floatArray([1, 256]);
         if (pname === 0x1F02) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL 2.0' : 'WebGL 1.0') : (s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)');
         if (pname === 0x8B8C) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL GLSL ES 3.00' : 'WebGL GLSL ES 1.0') : (s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)');"""
 
@@ -5899,6 +5710,546 @@ def apply_identity(src_root):
     if rc:
         return rc
     return apply(os.path.join(src_root, "crates/obscura-js/js/webgl.js"), IDENTITY_WEBGL_PATCHES, IDENTITY_WEBGL_MARKERS)
+
+
+# ---- WebGL2 completeness + Firefox WebRTC mDNS candidates ----
+#
+# Two gaps the Firefox persona exposed:
+#   1. WebGL2RenderingContext lacked ~140 enum constants, the native helper
+#      never answered the WebGL2-only getParameter() queries, shader precision
+#      reported the ANGLE/ES2 numbers instead of Firefox's, and extension
+#      objects used Chrome class names for Symbol.toStringTag.
+#   2. RTCPeerConnection was an empty stub: createOffer() returned an SDP with
+#      no candidates, while Firefox gathers mDNS (.local) host candidates.
+
+WEBGL2_HELPER_ANCHOR = "function _obscuraIsFirefox() { return /Firefox\\//.test(globalThis.__obscura_ua || ''); }"
+
+WEBGL2_HELPER_JS = r"""
+var _obscuraWebGLUnset = {};
+var _obscuraWebGLFFParams = {
+  0x0D33: 16384,       // MAX_TEXTURE_SIZE
+  0x84E8: 16384,       // MAX_RENDERBUFFER_SIZE
+  0x851C: 16384,       // MAX_CUBE_MAP_TEXTURE_SIZE
+  0x8B4D: 192,         // MAX_COMBINED_TEXTURE_IMAGE_UNITS
+  0x8B4C: 32,          // MAX_VERTEX_TEXTURE_IMAGE_UNITS
+  0x8872: 32,          // MAX_TEXTURE_IMAGE_UNITS
+  0x8DFC: 32,          // MAX_VARYING_VECTORS
+  0x8DFB: 4096,        // MAX_VERTEX_UNIFORM_VECTORS
+  0x8DFD: 4096,        // MAX_FRAGMENT_UNIFORM_VECTORS
+  0x0D56: 24,          // DEPTH_BITS
+  0x0D50: 8,           // SUBPIXEL_BITS
+  0x80A9: 4,           // SAMPLES
+  0x80A8: 1,           // SAMPLE_BUFFERS
+  0x0B93: 255,         // STENCIL_VALUE_MASK
+  0x0B94: 7680,        // STENCIL_FAIL
+  0x0B98: 255,         // STENCIL_WRITEMASK
+  0x8CA4: 255,         // STENCIL_BACK_VALUE_MASK
+  0x8CA5: 255,         // STENCIL_BACK_WRITEMASK
+  0x8B9B: 6408,        // IMPLEMENTATION_COLOR_READ_FORMAT (RGBA)
+  0x8B9A: 5121,        // IMPLEMENTATION_COLOR_READ_TYPE (UNSIGNED_BYTE)
+  0x84FF: 16           // MAX_TEXTURE_MAX_ANISOTROPY_EXT (EXT_texture_filter_anisotropic)
+};
+var _obscuraWebGLFFParams2 = {
+  0x8073: 2048,        // MAX_3D_TEXTURE_SIZE
+  0x88FF: 2048,        // MAX_ARRAY_TEXTURE_LAYERS
+  0x8824: 8,           // MAX_DRAW_BUFFERS
+  0x8CDF: 8,           // MAX_COLOR_ATTACHMENTS
+  0x8D6B: 4294967295,  // MAX_ELEMENT_INDEX
+  0x9122: 128,         // MAX_VERTEX_OUTPUT_COMPONENTS
+  0x9125: 128,         // MAX_FRAGMENT_INPUT_COMPONENTS
+  0x9111: 9223372034707292159, // MAX_SERVER_WAIT_TIMEOUT
+  0x8A30: 65536,       // MAX_UNIFORM_BLOCK_SIZE
+  0x8A31: 262144,      // MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS
+  0x8A33: 262144,      // MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS
+  0x8B4B: 128,         // MAX_VARYING_COMPONENTS
+  0x8A2E: 90,          // MAX_COMBINED_UNIFORM_BLOCKS
+  0x8A2D: 15,          // MAX_FRAGMENT_UNIFORM_BLOCKS
+  0x8A2B: 15,          // MAX_VERTEX_UNIFORM_BLOCKS
+  0x8A2F: 90,          // MAX_UNIFORM_BUFFER_BINDINGS
+  0x8A34: 16,          // UNIFORM_BUFFER_OFFSET_ALIGNMENT
+  0x8C8A: 64,          // MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS
+  0x8C80: 64,          // MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS
+  0x8C8B: 4,           // MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS
+  0x80E9: 3000,        // MAX_ELEMENTS_INDICES
+  0x80E8: 3000,        // MAX_ELEMENTS_VERTICES
+  0x8905: 31,          // MAX_PROGRAM_TEXEL_OFFSET
+  0x8904: -32,         // MIN_PROGRAM_TEXEL_OFFSET
+  0x84FD: 16,          // MAX_TEXTURE_LOD_BIAS
+  0x0CF2: 0,           // UNPACK_ROW_LENGTH
+  0x806E: 0,           // UNPACK_IMAGE_HEIGHT
+  0x806D: 0,           // UNPACK_SKIP_IMAGES
+  0x0CF4: 0,           // UNPACK_SKIP_PIXELS
+  0x0CF3: 0,           // UNPACK_SKIP_ROWS
+  0x0D02: 0,           // PACK_ROW_LENGTH
+  0x0D04: 0,           // PACK_SKIP_PIXELS
+  0x0D03: 0,           // PACK_SKIP_ROWS
+  0x0C02: 1029,        // READ_BUFFER (BACK)
+  0x882B: 0,           // DRAW_BUFFER6
+  0x882C: 0,           // DRAW_BUFFER7
+  0x9247: 1000000000   // MAX_CLIENT_WAIT_TIMEOUT_WEBGL
+};
+function _obscuraWebGLFirefoxParam(s, pname) {
+  if (!_obscuraIsFirefox()) return _obscuraWebGLUnset;
+  if (Object.prototype.hasOwnProperty.call(_obscuraWebGLFFParams, pname)) return _obscuraWebGLFFParams[pname];
+  if (s.webgl2 && Object.prototype.hasOwnProperty.call(_obscuraWebGLFFParams2, pname)) return _obscuraWebGLFFParams2[pname];
+  return _obscuraWebGLUnset;
+}
+function _obscuraWebGLPrecision(s, shaderType, precisionType) {
+  var isFloat = precisionType === 0x8DF0 || precisionType === 0x8DF1 || precisionType === 0x8DF2;
+  return isFloat ? s.owner.precision(127, 127, 23) : s.owner.precision(24, 24, 0);
+}
+function _obscuraWebGLTagExtension(ext, name) {
+  if (!ext || !_obscuraIsFirefox()) return ext;
+  try { Object.defineProperty(ext, Symbol.toStringTag, { value: name, configurable: true }); } catch (e) {}
+  return ext;
+}
+"""
+
+WEBGL2_EXT_TAG_ANCHOR = """    try { Object.defineProperty(proto, Symbol.toStringTag, { value: def[0], configurable: true }); } catch (e) {}
+  }
+  var obj = Object.create(proto);"""
+
+WEBGL2_EXT_TAG_REPL = """    try { Object.defineProperty(proto, Symbol.toStringTag, { value: _obscuraIsFirefox() ? key : def[0], configurable: true }); } catch (e) {}
+  } else if (_obscuraIsFirefox()) {
+    try { Object.defineProperty(proto, Symbol.toStringTag, { value: key, configurable: true }); } catch (e) {}
+  }
+  var obj = Object.create(proto);"""
+
+WEBGL2_EXTRA_CONSTANTS_ANCHOR = """  for (let i = 0; i < 16; i++) {
+    extraConstants['DRAW_BUFFER' + i] = 0x8825 + i;"""
+
+WEBGL2_EXTRA_CONSTANTS_REPL = r"""  Object.assign(extraConstants, {
+    MAX_3D_TEXTURE_SIZE: 0x8073, MAX_ARRAY_TEXTURE_LAYERS: 0x88ff, MAX_ELEMENTS_VERTICES: 0x80e8,
+    MAX_ELEMENTS_INDICES: 0x80e9, MAX_TEXTURE_LOD_BIAS: 0x84fd, MAX_ELEMENT_INDEX: 0x8d6b,
+    MAX_VERTEX_OUTPUT_COMPONENTS: 0x9122, MAX_FRAGMENT_INPUT_COMPONENTS: 0x9125,
+    MAX_SERVER_WAIT_TIMEOUT: 0x9111, MAX_PROGRAM_TEXEL_OFFSET: 0x8905, MIN_PROGRAM_TEXEL_OFFSET: 0x8904,
+    SAMPLES: 0x80a9, SAMPLE_BUFFERS: 0x80a8, PACK_ROW_LENGTH: 0xd02, PACK_SKIP_PIXELS: 0xd04,
+    PACK_SKIP_ROWS: 0xd03, UNPACK_ROW_LENGTH: 0xcf2, UNPACK_IMAGE_HEIGHT: 0x806e,
+    UNPACK_SKIP_IMAGES: 0x806d, UNPACK_SKIP_PIXELS: 0xcf4, UNPACK_SKIP_ROWS: 0xcf3,
+    READ_BUFFER: 0xc02, READ_FRAMEBUFFER: 0x8ca8, READ_FRAMEBUFFER_BINDING: 0x8caa,
+    DRAW_FRAMEBUFFER: 0x8ca9, DRAW_FRAMEBUFFER_BINDING: 0x8ca6,
+    PIXEL_PACK_BUFFER: 0x88eb, PIXEL_PACK_BUFFER_BINDING: 0x88ed, PIXEL_UNPACK_BUFFER: 0x88ec,
+    PIXEL_UNPACK_BUFFER_BINDING: 0x88ef, CURRENT_QUERY: 0x8865, QUERY_RESULT: 0x8866,
+    QUERY_RESULT_AVAILABLE: 0x8867, ANY_SAMPLES_PASSED: 0x8c2f, ANY_SAMPLES_PASSED_CONSERVATIVE: 0x8d6a,
+    COMPARE_REF_TO_TEXTURE: 0x884e, TEXTURE_COMPARE_MODE: 0x884c, TEXTURE_COMPARE_FUNC: 0x884d,
+    TEXTURE_BASE_LEVEL: 0x813c, TEXTURE_MAX_LEVEL: 0x813d, TEXTURE_MIN_LOD: 0x813a,
+    TEXTURE_MAX_LOD: 0x813b, TEXTURE_WRAP_R: 0x8072, TEXTURE_IMMUTABLE_FORMAT: 0x912f,
+    TEXTURE_IMMUTABLE_LEVELS: 0x82df, TEXTURE_BINDING_2D_ARRAY: 0x8c1d, TEXTURE_BINDING_3D: 0x806a,
+    TEXTURE_2D_ARRAY: 0x8c1a, TEXTURE_3D: 0x806f, SAMPLER_BINDING: 0x8919, SAMPLER_2D_ARRAY: 0x8dc1,
+    SAMPLER_2D_ARRAY_SHADOW: 0x8dc4, SAMPLER_2D_SHADOW: 0x8b62, SAMPLER_3D: 0x8b5f,
+    SAMPLER_CUBE_SHADOW: 0x8dc5, INT_SAMPLER_2D: 0x8dca, INT_SAMPLER_2D_ARRAY: 0x8dcf,
+    INT_SAMPLER_3D: 0x8dcb, INT_SAMPLER_CUBE: 0x8dcc, UNSIGNED_INT_SAMPLER_2D: 0x8dd2,
+    UNSIGNED_INT_SAMPLER_2D_ARRAY: 0x8dd7, UNSIGNED_INT_SAMPLER_3D: 0x8dd3,
+    UNSIGNED_INT_SAMPLER_CUBE: 0x8dd4, TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN: 0x8c88,
+    FRAMEBUFFER_DEFAULT: 0x8218, FRAMEBUFFER_INCOMPLETE_MULTISAMPLE: 0x8d56, RENDERBUFFER_SAMPLES: 0x8cab,
+    FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE: 0x8215, FRAMEBUFFER_ATTACHMENT_BLUE_SIZE: 0x8214,
+    FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING: 0x8210, FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE: 0x8211,
+    FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE: 0x8216, FRAMEBUFFER_ATTACHMENT_GREEN_SIZE: 0x8213,
+    FRAMEBUFFER_ATTACHMENT_RED_SIZE: 0x8212, FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE: 0x8217,
+    FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER: 0x8cd4, COLOR: 0x1800, DEPTH: 0x1801, STENCIL: 0x1802,
+    MIN: 0x8007, MAX: 0x8008, RED: 0x1903, RG: 0x8227, RED_INTEGER: 0x8d94, RG_INTEGER: 0x8228,
+    RGB_INTEGER: 0x8d98, RGBA_INTEGER: 0x8d99, R8: 0x8229, R8I: 0x8231, R8UI: 0x8232, R8_SNORM: 0x8f94,
+    R16F: 0x822d, R16I: 0x8233, R16UI: 0x8234, R32F: 0x822e, R32I: 0x8235, R32UI: 0x8236,
+    RG8: 0x822b, RG8I: 0x8237, RG8UI: 0x8238, RG8_SNORM: 0x8f95, RG16F: 0x822f, RG16I: 0x8239,
+    RG16UI: 0x823a, RG32F: 0x8230, RG32I: 0x823b, RG32UI: 0x823c, RGB8I: 0x8d8f, RGB8UI: 0x8d7d,
+    RGB8_SNORM: 0x8f96, RGB16F: 0x881b, RGB16I: 0x8d89, RGB16UI: 0x8d77, RGB32F: 0x8815,
+    RGB32I: 0x8d83, RGB32UI: 0x8d71, RGB9_E5: 0x8c3d, RGB10_A2: 0x8059, RGB10_A2UI: 0x906f,
+    RGBA8I: 0x8d8e, RGBA8UI: 0x8d7c, RGBA8_SNORM: 0x8f97, RGBA16F: 0x881a, RGBA16I: 0x8d88,
+    RGBA16UI: 0x8d76, RGBA32F: 0x8814, RGBA32I: 0x8d82, RGBA32UI: 0x8d70,
+    R11F_G11F_B10F: 0x8c3a, SRGB: 0x8c40, SRGB8: 0x8c41, SRGB8_ALPHA8: 0x8c43,
+    HALF_FLOAT: 0x140b, INT_2_10_10_10_REV: 0x8d9f, UNSIGNED_INT_10F_11F_11F_REV: 0x8c3b,
+    UNSIGNED_INT_24_8: 0x84fa, UNSIGNED_INT_2_10_10_10_REV: 0x8368, UNSIGNED_INT_5_9_9_9_REV: 0x8c3e,
+    UNSIGNED_NORMALIZED: 0x8c17, SIGNED_NORMALIZED: 0x8f9c,
+    DEPTH_COMPONENT24: 0x81a6, DEPTH_COMPONENT32F: 0x8cac, DEPTH24_STENCIL8: 0x88f0,
+    DEPTH32F_STENCIL8: 0x8cad, FLOAT_32_UNSIGNED_INT_24_8_REV: 0x8dad,
+  });
+  for (let i = 0; i < 16; i++) {
+    extraConstants['DRAW_BUFFER' + i] = 0x8825 + i;"""
+
+WEBGL2_WEBGL1_CONST_ANCHOR = """  for (const [name, value] of Object.entries(constants)) {
+    Object.defineProperty(WebGLRenderingContext, name, { value, enumerable: true });"""
+
+WEBGL2_WEBGL1_CONST_REPL = """  for (const [name, value] of Object.entries(constants)) {
+    if (name === 'RGB8' || name === 'RGBA8') continue;
+    Object.defineProperty(WebGLRenderingContext, name, { value, enumerable: true });"""
+
+WEBGL2_GETPARAM_ANCHOR = """        if (pname === 0x1F03) { error(s, INVALID_ENUM); return null; }
+      }
+      if (pname === 0x9245 || pname === 0x9246) {"""
+
+WEBGL2_GETPARAM_REPL = """        if (pname === 0x1F03) { error(s, INVALID_ENUM); return null; }
+        const ffParam = _obscuraWebGLFirefoxParam(s, pname);
+        if (ffParam !== _obscuraWebGLUnset) return ffParam;
+      }
+      if (pname === 0x9245 || pname === 0x9246) {"""
+
+WEBGL2_PRECISION_ANCHOR = """      const reply = query(s, command(67, [shaderType, precisionType])); if (reply?.length !== 12) return null;
+      const v = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+      return s.owner.precision(v.getInt32(0, true), v.getInt32(4, true), v.getInt32(8, true));"""
+
+WEBGL2_PRECISION_REPL = """      if (globalThis.__obscura_stealth && _obscuraIsFirefox()) return _obscuraWebGLPrecision(s, shaderType, precisionType);
+      const reply = query(s, command(67, [shaderType, precisionType])); if (reply?.length !== 12) return null;
+      const v = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+      return s.owner.precision(v.getInt32(0, true), v.getInt32(4, true), v.getInt32(8, true));"""
+
+RTC_ANCHOR = """globalThis.RTCPeerConnection = class RTCPeerConnection {
+  constructor(){this.localDescription=null;this.remoteDescription=null;this.iceConnectionState='new';this.iceGatheringState='new';this.signalingState='stable';this.connectionState='new';}
+  createOffer(){return Promise.resolve({type:'offer',sdp:''});}
+  createAnswer(){return Promise.resolve({type:'answer',sdp:''});}
+  setLocalDescription(){return Promise.resolve();}
+  setRemoteDescription(){return Promise.resolve();}
+  addIceCandidate(){return Promise.resolve();}
+  close(){}
+  createDataChannel(){return {close(){},send(){},addEventListener(){},removeEventListener(){}};}
+  addEventListener(){} removeEventListener(){}
+  getStats(){return Promise.resolve(new Map());}
+};
+globalThis.RTCSessionDescription = class RTCSessionDescription { constructor(d){this.type=d?.type;this.sdp=d?.sdp;} };
+globalThis.RTCIceCandidate = class RTCIceCandidate { constructor(d){this.candidate=d?.candidate||'';} };"""
+
+RTC_REPL = r"""/* ---- obscura stealth patch: Firefox-shaped WebRTC with mDNS host candidates ---- */
+globalThis.RTCPeerConnection = (function () {
+  function _rtcHex(n, salt) {
+    var s = '';
+    for (var i = 0; i < n; i++) s += Math.floor(_fpRand(salt + i * 131) * 16).toString(16);
+    return s;
+  }
+  function _rtcFingerprint(salt) {
+    var out = [];
+    for (var i = 0; i < 32; i++) out.push(('0' + Math.floor(_fpRand(salt + i * 977) * 256).toString(16)).slice(-2).toUpperCase());
+    return out.join(':');
+  }
+  var _rtcIdentity = null;
+  function _rtcInfo() {
+    if (_rtcIdentity) return _rtcIdentity;
+    var raw = _rtcHex(32, 7211);
+    var uuid = raw.slice(0, 8) + '-' + raw.slice(8, 12) + '-4' + raw.slice(13, 16) + '-' +
+      '89ab'.charAt(Math.floor(_fpRand(7212) * 4)) + raw.slice(17, 20) + '-' + raw.slice(20, 32);
+    var port = 49152 + Math.floor(_fpRand(7216) * 16382);
+    _rtcIdentity = {
+      uuid: uuid,
+      ufrag: _rtcHex(8, 7213),
+      pwd: _rtcHex(32, 7214),
+      fingerprint: _rtcFingerprint(7215),
+      port: port,
+      session: (function () { var s = '' + (1 + Math.floor(_fpRand(7217) * 8)); for (var i = 0; i < 18; i++) s += Math.floor(_fpRand(7218 + i * 17) * 10); return s; })(),
+      candidates: [
+        '0 1 UDP 2122252543 ' + uuid + '.local ' + port + ' typ host',
+        '1 1 TCP 2105524479 ' + uuid + '.local 9 typ host tcptype active'
+      ]
+    };
+    return _rtcIdentity;
+  }
+  function _rtcSdp(info, gathered) {
+    var lines = [
+      'v=0',
+      'o=mozilla...THIS_IS_SDPARTA-99.0 ' + info.session + ' 0 IN IP4 0.0.0.0',
+      's=-',
+      't=0 0',
+      'a=sendrecv',
+      'a=fingerprint:sha-256 ' + info.fingerprint,
+      'a=group:BUNDLE 0',
+      'a=ice-options:trickle',
+      'a=msid-semantic:WMS *',
+      'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+      'c=IN IP4 0.0.0.0'
+    ];
+    if (gathered) for (var i = 0; i < info.candidates.length; i++) lines.push('a=candidate:' + info.candidates[i]);
+    lines.push('a=sendrecv');
+    if (gathered) lines.push('a=end-of-candidates');
+    lines.push('a=ice-pwd:' + info.pwd);
+    lines.push('a=ice-ufrag:' + info.ufrag);
+    lines.push('a=mid:0');
+    lines.push('a=setup:actpass');
+    lines.push('a=sctp-port:5000');
+    lines.push('a=max-message-size:1073741823');
+    return lines.join('\r\n') + '\r\n';
+  }
+  function _iceParse(text) {
+    var out = { foundation: '', component: 'rtp', priority: 0, address: '', protocol: 'udp', port: 0, type: '', tcptype: '', ufrag: '' };
+    var t = String(text || '').replace(/^a=/, '');
+    if (!t) return out;
+    var parts = t.split(/\s+/);
+    if (parts.length < 8) return out;
+    out.foundation = parts[0].indexOf('candidate:') === 0 ? parts[0].slice(10) : parts[0];
+    out.component = parts[1] === '2' ? 'rtcp' : 'rtp';
+    out.protocol = parts[2].toLowerCase();
+    out.priority = parseInt(parts[3], 10) >>> 0;
+    out.address = parts[4];
+    out.port = parseInt(parts[5], 10) || 0;
+    out.type = parts[7];
+    for (var i = 8; i + 1 < parts.length; i += 2) {
+      if (parts[i] === 'tcptype') out.tcptype = parts[i + 1];
+      else if (parts[i] === 'ufrag') out.ufrag = parts[i + 1];
+    }
+    return out;
+  }
+  function _hide(obj, key, value) {
+    try { Object.defineProperty(obj, key, { value: value, enumerable: false, writable: true, configurable: true }); } catch (e) { obj[key] = value; }
+  }
+  class RTCIceCandidate {
+    constructor(init) {
+      var d = init || {};
+      var text = d.candidate === undefined ? '' : String(d.candidate);
+      _hide(this, '_candidate', text);
+      _hide(this, '_sdpMid', d.sdpMid === undefined ? '0' : d.sdpMid);
+      _hide(this, '_sdpMLineIndex', d.sdpMLineIndex === undefined ? 0 : d.sdpMLineIndex);
+      _hide(this, '_usernameFragment', d.usernameFragment === undefined ? null : d.usernameFragment);
+      _hide(this, '_fields', _iceParse(text));
+    }
+    get candidate() { return this._candidate; }
+    get sdpMid() { return this._sdpMid; }
+    get sdpMLineIndex() { return this._sdpMLineIndex; }
+    get usernameFragment() { return this._usernameFragment; }
+    get foundation() { return this._fields.foundation; }
+    get component() { return this._fields.component; }
+    get priority() { return this._fields.priority; }
+    get address() { return this._fields.address; }
+    get protocol() { return this._fields.protocol; }
+    get port() { return this._fields.port; }
+    get type() { return this._fields.type; }
+    get tcpType() { return this._fields.tcptype; }
+    toJSON() {
+      return { candidate: this._candidate, sdpMLineIndex: this._sdpMLineIndex, sdpMid: this._sdpMid, usernameFragment: this._usernameFragment };
+    }
+  }
+  class RTCSessionDescription {
+    constructor(init) {
+      var d = init || {};
+      _hide(this, '_type', d.type === undefined ? null : d.type);
+      _hide(this, '_sdp', d.sdp === undefined ? '' : String(d.sdp));
+    }
+    get type() { return this._type; }
+    get sdp() { return this._sdp; }
+    toJSON() { return { type: this._type, sdp: this._sdp }; }
+  }
+  class RTCPeerConnection {
+    constructor(configuration) {
+      if (arguments.length === 0) throw new TypeError('RTCPeerConnection: At least 1 argument required, but only 0 present.');
+      var cfg = configuration || {};
+      var servers = [];
+      if (Array.isArray(cfg.iceServers)) {
+        for (var i = 0; i < cfg.iceServers.length; i++) {
+          var entry = cfg.iceServers[i] || {};
+          var urls = entry.urls !== undefined ? entry.urls : entry.url;
+          servers.push({ urls: Array.isArray(urls) ? urls.slice() : urls, username: entry.username || '', credential: entry.credential || '' });
+        }
+      }
+      _hide(this, '_config', {
+        iceServers: servers,
+        iceTransportPolicy: cfg.iceTransportPolicy || 'all',
+        bundlePolicy: cfg.bundlePolicy || 'balanced',
+        rtcpMuxPolicy: cfg.rtcpMuxPolicy || 'require',
+        iceCandidatePoolSize: cfg.iceCandidatePoolSize || 0,
+        peerIdentity: null
+      });
+      _hide(this, '_listeners', {});
+      _hide(this, '_local', null);
+      _hide(this, '_remote', null);
+      _hide(this, '_gathering', false);
+      _hide(this, '_closed', false);
+      _hide(this, '_descType', 'offer');
+      _hide(this, '_iceConnectionState', 'new');
+      _hide(this, '_iceGatheringState', 'new');
+      _hide(this, '_signalingState', 'stable');
+      _hide(this, '_connectionState', 'new');
+      this.onicecandidate = null;
+      this.onicecandidateerror = null;
+      this.onicegatheringstatechange = null;
+      this.oniceconnectionstatechange = null;
+      this.onsignalingstatechange = null;
+      this.onconnectionstatechange = null;
+      this.onnegotiationneeded = null;
+      this.onaddstream = null;
+      this.onaddtrack = null;
+      this.ontrack = null;
+      this.ondatachannel = null;
+    }
+    get localDescription() { return this._local; }
+    get currentLocalDescription() { return this._local; }
+    get pendingLocalDescription() { return null; }
+    get remoteDescription() { return this._remote; }
+    get currentRemoteDescription() { return this._remote; }
+    get pendingRemoteDescription() { return null; }
+    get signalingState() { return this._signalingState; }
+    get canTrickleIceCandidates() { return null; }
+    get iceGatheringState() { return this._iceGatheringState; }
+    get iceConnectionState() { return this._iceConnectionState; }
+    get connectionState() { return this._connectionState; }
+    get peerIdentity() { return null; }
+    get idpLoginUrl() { return null; }
+    get sctp() { return null; }
+    addEventListener(type, fn) {
+      if (typeof fn !== 'function') return;
+      var list = this._listeners[type] || (this._listeners[type] = []);
+      if (list.indexOf(fn) < 0) list.push(fn);
+    }
+    removeEventListener(type, fn) {
+      var list = this._listeners[type];
+      if (!list) return;
+      var i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+    }
+    dispatchEvent(event) {
+      var list = this._listeners[event.type] || [];
+      for (var i = 0; i < list.length; i++) { try { list[i].call(this, event); } catch (e) {} }
+      var handler = this['on' + event.type];
+      if (typeof handler === 'function') { try { handler.call(this, event); } catch (e) {} }
+      return true;
+    }
+    _emit(type, event) {
+      var ev = event || {};
+      if (!ev.type) ev.type = type;
+      return this.dispatchEvent(ev);
+    }
+    _description(type) {
+      var info = _rtcInfo();
+      return { type: type, sdp: _rtcSdp(info, false) };
+    }
+    createOffer() { return Promise.resolve(this._description('offer')); }
+    createAnswer() { return Promise.resolve(this._description('answer')); }
+    setLocalDescription(description) {
+      var self = this;
+      var info = _rtcInfo();
+      var type = description && description.type ? description.type : this._descType;
+      var sdp = description && description.sdp ? description.sdp : _rtcSdp(info, false);
+      _hide(this, '_descType', type);
+      _hide(this, '_local', { type: type, sdp: sdp });
+      _hide(this, '_signalingState', type === 'offer' ? 'have-local-offer' : 'stable');
+      if (!this._gathering) {
+        this._gathering = true;
+        var bodies = info.candidates.slice();
+        var index = 0;
+        var step = function () {
+          if (self._closed) return;
+          if (index === 0) {
+            _hide(self, '_iceGatheringState', 'gathering');
+            self._emit('icegatheringstatechange');
+          }
+          if (index < bodies.length) {
+            var body = bodies[index];
+            index++;
+            _hide(self, '_local', { type: type, sdp: _rtcSdp(info, index === bodies.length) });
+            self._emit('icecandidate', { type: 'icecandidate', candidate: new RTCIceCandidate({ candidate: 'candidate:' + body, sdpMid: '0', sdpMLineIndex: 0, usernameFragment: info.ufrag }) });
+            setTimeout(step, 1);
+            return;
+          }
+          if (index === bodies.length) {
+            index++;
+            _hide(self, '_local', { type: type, sdp: _rtcSdp(info, true) });
+            self._emit('icecandidate', { type: 'icecandidate', candidate: new RTCIceCandidate({ candidate: '', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: info.ufrag }) });
+            setTimeout(step, 1);
+            return;
+          }
+          _hide(self, '_iceGatheringState', 'complete');
+          self._emit('icegatheringstatechange');
+          self._emit('icecandidate', { type: 'icecandidate', candidate: null });
+        };
+        setTimeout(step, 0);
+      }
+      return Promise.resolve();
+    }
+    setRemoteDescription(description) {
+      var type = description && description.type ? description.type : 'answer';
+      _hide(this, '_remote', { type: type, sdp: description && description.sdp ? description.sdp : '' });
+      _hide(this, '_signalingState', type === 'offer' ? 'have-remote-offer' : 'stable');
+      return Promise.resolve();
+    }
+    addIceCandidate() { return Promise.resolve(); }
+    restartIce() {}
+    getConfiguration() {
+      var c = this._config;
+      return { iceServers: c.iceServers.slice(), iceTransportPolicy: c.iceTransportPolicy, bundlePolicy: c.bundlePolicy, rtcpMuxPolicy: c.rtcpMuxPolicy, iceCandidatePoolSize: c.iceCandidatePoolSize, peerIdentity: null };
+    }
+    setConfiguration(configuration) {
+      var cfg = configuration || {};
+      if (Array.isArray(cfg.iceServers)) this._config.iceServers = cfg.iceServers.slice();
+      if (cfg.iceTransportPolicy) this._config.iceTransportPolicy = cfg.iceTransportPolicy;
+      if (cfg.bundlePolicy) this._config.bundlePolicy = cfg.bundlePolicy;
+      if (cfg.rtcpMuxPolicy) this._config.rtcpMuxPolicy = cfg.rtcpMuxPolicy;
+      if (cfg.iceCandidatePoolSize !== undefined) this._config.iceCandidatePoolSize = cfg.iceCandidatePoolSize;
+    }
+    getLocalStreams() { return []; }
+    getRemoteStreams() { return []; }
+    getSenders() { return []; }
+    getReceivers() { return []; }
+    getTransceivers() { return []; }
+    addStream() {}
+    addTrack() { return { track: null, replaceTrack() { return Promise.resolve(); } }; }
+    removeTrack() {}
+    addTransceiver() { return { sender: { track: null, replaceTrack() { return Promise.resolve(); } }, receiver: { track: null }, direction: 'sendrecv', stop() {} }; }
+    createDataChannel(label) {
+      return {
+        label: String(label === undefined ? '' : label), ordered: true, maxPacketLifeTime: null, maxRetransmits: null,
+        protocol: '', negotiated: false, id: 0, priority: 'low', readyState: 'connecting', bufferedAmount: 0,
+        bufferedAmountLowThreshold: 0, binaryType: 'blob',
+        send() {}, close() {}, addEventListener() {}, removeEventListener() {},
+        dispatchEvent() { return true; }
+      };
+    }
+    setIdentityProvider() {}
+    getIdentityAssertion() { return Promise.resolve(''); }
+    close() { _hide(this, '_closed', true); _hide(this, '_signalingState', 'closed'); _hide(this, '_connectionState', 'closed'); }
+    getStats() { return Promise.resolve(new Map()); }
+  }
+  globalThis.RTCSessionDescription = RTCSessionDescription;
+  globalThis.RTCIceCandidate = RTCIceCandidate;
+  return RTCPeerConnection;
+})();"""
+
+WEBGL2_BOOTSTRAP_PATCHES = [
+    ("webgl2 ff helpers", WEBGL2_HELPER_ANCHOR, WEBGL2_HELPER_ANCHOR + "\n" + WEBGL2_HELPER_JS),
+    ("webgl2 extension tag", WEBGL2_EXT_TAG_ANCHOR, WEBGL2_EXT_TAG_REPL),
+    ("webrtc mdns candidates", RTC_ANCHOR, RTC_REPL),
+]
+WEBGL2_BOOTSTRAP_MARKERS = ("_obscuraWebGLFirefoxParam",)
+
+WEBGL2_CONTEXT_ATTRS_ANCHOR = """    getContextAttributes() { const s = context(this); return alive(s) ? { ...s.attributes } : null; }"""
+WEBGL2_CONTEXT_ATTRS_REPL = """    getContextAttributes() {
+      const s = context(this);
+      if (!alive(s)) return null;
+      const a = { ...s.attributes };
+      if (globalThis.__obscura_stealth && _obscuraIsFirefox()) {
+        return { alpha: a.alpha !== false, antialias: true, depth: a.depth !== false,
+          failIfMajorPerformanceCaveat: !!a.failIfMajorPerformanceCaveat, powerPreference: a.powerPreference || 'default',
+          premultipliedAlpha: a.premultipliedAlpha !== false, preserveDrawingBuffer: !!a.preserveDrawingBuffer,
+          stencil: !!a.stencil };
+      }
+      return a;
+    }"""
+WEBGL2_COLORSPACE_ANCHOR = """  Object.defineProperty(WebGL2RenderingContext.prototype, Symbol.toStringTag, { value: 'WebGL2RenderingContext', configurable: true });"""
+WEBGL2_COLORSPACE_REPL = """  try {
+    Object.defineProperty(WebGL2RenderingContext.prototype, 'drawingBufferColorSpace', {
+      get() { return this.__obscuraDbcs || 'srgb'; },
+      set(v) { const t = String(v); if (t === 'srgb' || t === 'display-p3') this.__obscuraDbcs = t; },
+      configurable: true, enumerable: true
+    });
+    Object.defineProperty(WebGL2RenderingContext.prototype, 'unpackColorSpace', {
+      get() { return this.__obscuraUcs || 'srgb'; },
+      set(v) { const t = String(v); if (t === 'srgb' || t === 'display-p3') this.__obscuraUcs = t; },
+      configurable: true, enumerable: true
+    });
+  } catch (e) {}
+  Object.defineProperty(WebGL2RenderingContext.prototype, Symbol.toStringTag, { value: 'WebGL2RenderingContext', configurable: true });"""
+WEBGL2_WEBGL_PATCHES = [
+    ("webgl2 context attributes", WEBGL2_CONTEXT_ATTRS_ANCHOR, WEBGL2_CONTEXT_ATTRS_REPL),
+    ("webgl2 color space attrs", WEBGL2_COLORSPACE_ANCHOR, WEBGL2_COLORSPACE_REPL),
+    ("webgl2 extension name tags", """      if (name === 'webgl_lose_context') return s.lossExtension ||= s.owner.lossExtension(s);
+      if (name === 'webgl_debug_renderer_info') return s.debugRendererInfo ||= s.owner.debugRendererInfo();""", """      if (name === 'webgl_lose_context') return _obscuraWebGLTagExtension(s.lossExtension ||= s.owner.lossExtension(s), 'WEBGL_lose_context');
+      if (name === 'webgl_debug_renderer_info') return _obscuraWebGLTagExtension(s.debugRendererInfo ||= s.owner.debugRendererInfo(), 'WEBGL_debug_renderer_info');"""),
+    ("webgl2 getParameter", WEBGL2_GETPARAM_ANCHOR, WEBGL2_GETPARAM_REPL),
+    ("webgl2 shader precision", WEBGL2_PRECISION_ANCHOR, WEBGL2_PRECISION_REPL),
+    ("webgl2 constants", WEBGL2_EXTRA_CONSTANTS_ANCHOR, WEBGL2_EXTRA_CONSTANTS_REPL),
+    ("webgl2 webgl1 constants", WEBGL2_WEBGL1_CONST_ANCHOR, WEBGL2_WEBGL1_CONST_REPL),
+]
+WEBGL2_MARKERS = ("_obscuraWebGLFFParams",)
+
+
+def apply_webgl2(src_root):
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"), WEBGL2_BOOTSTRAP_PATCHES, WEBGL2_BOOTSTRAP_MARKERS)
+    if rc:
+        return rc
+    return apply(os.path.join(src_root, "crates/obscura-js/js/webgl.js"), WEBGL2_WEBGL_PATCHES, WEBGL2_MARKERS)
 
 
 if __name__ == "__main__":
