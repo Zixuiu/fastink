@@ -19,7 +19,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from browser_runtime import BrowserRuntime, launch
 from mvp import AccessUnavailable, FIXTURES, ReplayService, Reply
-from session import SessionManager
+from session import BLOCKED_CHALLENGE, BlockedChallenge, SessionManager
 
 TOKEN_FIELD_SELECTOR = (
     'input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"], '
@@ -481,7 +481,7 @@ async def wait_challenge_clear(page, timeout_seconds=10.0):
 @asynccontextmanager
 async def resource_guard(runtime, context, origin, inspect, allow_challenge=False, allow_images=False):
     request_context = None
-    if runtime.instance is not None and runtime.instance.mode == "fast":
+    if runtime.instance is not None and runtime.instance.policy == "economy":
         request_context = await runtime.instance.driver.request.new_context()
 
     async def abort(route, reason):
@@ -754,7 +754,7 @@ async def render(runtime, url, main_selector=None, token=None, actions=None, all
     target = main_selector is not None
     inspector = (
         inspect_document
-        if target and token is None and runtime.mode == "fast"
+        if target and token is None and runtime.policy == "economy"
         else None
     )
     async with runtime.context(origin, inspect_document=inspector) as context:
@@ -785,7 +785,7 @@ async def render(runtime, url, main_selector=None, token=None, actions=None, all
             if target and token is not None:
                 await inject_token(page, token)
             elif target:
-                if runtime.mode == "fast":
+                if runtime.policy == "economy":
                     # Obscura cannot solve Turnstile; only give the widget its
                     # short window when the page really rendered one.
                     fields = await page.evaluate(TURNSTILE_TOKEN_JS)
@@ -798,7 +798,7 @@ async def render(runtime, url, main_selector=None, token=None, actions=None, all
                 else:
                     await solve_turnstile(page, 40.0)
                 if await page.evaluate(CHALLENGE_REMAINING_JS):
-                    if runtime.mode == "stealth":
+                    if runtime.policy == "stealth":
                         await wait_challenge_clear(page, 12.0)
                     if await page.evaluate(CHALLENGE_REMAINING_JS):
                         runtime.burn_session("challenge")
@@ -929,12 +929,12 @@ async def report(runtime):
 
 async def handle(runtime, origin, reference, pool, request):
     target = request["target"]
-    requested = request.get("mode")
-    if requested is not None and requested != runtime.mode:
+    requested = request.get("policy")
+    if requested is not None and requested != runtime.policy:
         send({
             "id": request["id"],
             "status": 400,
-            "body": {"error": f"Worker runs mode {runtime.mode}, request asked for {requested}"},
+            "body": {"error": f"Worker runs policy {runtime.policy}, request asked for {requested}"},
         })
         return
     try:
@@ -951,6 +951,8 @@ async def handle(runtime, origin, reference, pool, request):
             })
             return
         if target["kind"] == "target":
+            if runtime.sessions is not None and runtime.sessions.needs_warmup():
+                await asyncio.wait_for(runtime.warmup(target["url"]), 40)
             operation = render(
                 runtime,
                 target["url"],
@@ -971,9 +973,23 @@ async def handle(runtime, origin, reference, pool, request):
             else:
                 operation = render(runtime, url)
         result = await asyncio.wait_for(operation, 50)
+        session = runtime.sessions.session if runtime.sessions is not None else None
+        challenge = bool(session is not None and session.burned is not None)
+        if session is not None and isinstance(result, dict):
+            result = {**result, **session.result_fields(challenge_detected=challenge)}
         send({"id": request["id"], "status": 200, "body": result, "stats": stats(runtime)})
+    except BlockedChallenge as error:
+        session = runtime.sessions.session if runtime.sessions is not None else None
+        body = {"error": BLOCKED_CHALLENGE, "code": BLOCKED_CHALLENGE}
+        if session is not None:
+            body.update(session.result_fields(challenge_detected=True))
+        send({"id": request["id"], "status": 409, "body": body, "stats": stats(runtime)})
     except AccessUnavailable as error:
-        send({"id": request["id"], "status": 422, "body": {"error": str(error)}})
+        session = runtime.sessions.session if runtime.sessions is not None else None
+        body = {"error": str(error)}
+        if session is not None:
+            body.update(session.result_fields(challenge_detected=True))
+        send({"id": request["id"], "status": 422, "body": body, "stats": stats(runtime)})
     except TimeoutError:
         send({"id": request["id"], "status": 504, "body": {"error": "Render timed out"}})
     except Exception as error:
@@ -986,13 +1002,13 @@ async def handle(runtime, origin, reference, pool, request):
 
 
 async def main(args):
-    mode = args.mode
-    if mode is None:
-        mode = "stealth" if args.camoufox_executable is not None else "fast"
-    executable = args.camoufox_executable if mode == "stealth" else args.obscura_executable
-    sessions = SessionManager(mode)
+    policy = args.policy
+    if policy is None:
+        policy = "stealth" if args.camoufox_executable is not None else "economy"
+    executable = args.camoufox_executable if policy == "stealth" else args.obscura_executable
+    sessions = SessionManager(policy)
     runtime = BrowserRuntime(
-        lambda: launch(mode, executable=executable, connections=args.contexts),
+        lambda: launch(policy, executable=executable, connections=args.contexts),
         idle=args.idle_seconds,
         limit=args.rss_mib * 1024**2,
         poll=0.25,
@@ -1000,7 +1016,7 @@ async def main(args):
         restart_contexts=args.restart_contexts,
         restart_seconds=args.restart_seconds,
         sessions=sessions,
-        mode=mode,
+        policy=policy,
     )
     origin = f"http://127.0.0.1:{args.fixture_port}"
     reference = ReplayService(origin, runtime, {}) if args.reference else None
@@ -1009,7 +1025,7 @@ async def main(args):
         status_task = asyncio.create_task(report(runtime))
         active = set()
 
-        worker_idle = args.worker_idle_seconds or (60 if mode == "stealth" else 0)
+        worker_idle = args.worker_idle_seconds or (60 if policy == "stealth" else 0)
 
         async def exit_when_idle():
             idle_since = None
@@ -1050,7 +1066,7 @@ if __name__ == "__main__":
     parser.add_argument("--restart-contexts", type=int, default=0)
     parser.add_argument("--restart-seconds", type=float, default=0)
     parser.add_argument("--worker-idle-seconds", type=float, default=0)
-    parser.add_argument("--mode", choices=("fast", "stealth"), default=None)
+    parser.add_argument("--policy", choices=("economy", "stealth"), default=None)
     engines = parser.add_mutually_exclusive_group()
     engines.add_argument("--camoufox-executable", type=Path)
     engines.add_argument("--obscura-executable", type=Path)

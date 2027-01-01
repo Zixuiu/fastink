@@ -1,6 +1,5 @@
-"""Unit tests for identity coherence and the single-session renderer contract."""
+"""Unit tests for device profiles, the policy session contract and warmup."""
 
-import asyncio
 import unittest
 
 import fingerprint
@@ -8,14 +7,16 @@ import session
 from browser_runtime import BrowserRuntime, launch
 
 
-class FingerprintTests(unittest.TestCase):
+class DeviceProfileTests(unittest.TestCase):
     def test_identities_are_coherent_across_os_profiles(self):
         for seed in range(300):
             identity = fingerprint.generate_identity(seed=seed)
             fingerprint.validate_identity(identity)
 
     def test_identity_is_reproducible_from_seed(self):
-        self.assertEqual(fingerprint.generate_identity(seed=42), fingerprint.generate_identity(seed=42))
+        self.assertEqual(
+            fingerprint.generate_identity(seed=42), fingerprint.generate_identity(seed=42)
+        )
 
     def test_cross_profile_mixing_is_rejected(self):
         identity = fingerprint.generate_identity(seed=1, os_name="windows")
@@ -46,16 +47,32 @@ class FingerprintTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
-    def test_ttl_sits_between_30_and_45_minutes(self):
-        manager = session.SessionManager("fast")
-        for _ in range(100):
-            current = manager.build()
-            self.assertTrue(1800 <= current.ttl <= 2700, current.ttl)
+    def test_policy_maps_to_backend(self):
+        self.assertEqual(session.POLICY_BACKENDS, {"economy": "obscura_forged", "stealth": "camoufox"})
+        self.assertEqual(session.SessionManager("economy").backend, "obscura_forged")
+        self.assertEqual(session.SessionManager("stealth").backend, "camoufox")
+
+    def test_default_ttl_is_forty_minutes(self):
+        self.assertEqual(session.SESSION_TTL_SECONDS, 40 * 60)
+        manager = session.SessionManager("economy")
+        self.assertEqual(manager.current().ttl, 2400)
+
+    def test_result_fields_carry_the_required_contract(self):
+        manager = session.SessionManager("economy")
+        current = manager.current()
+        fields = current.result_fields(challenge_detected=True)
+        self.assertEqual(fields["backend_used"], "obscura_forged")
+        self.assertEqual(fields["session_id"], current.session_id)
+        self.assertEqual(fields["identity_hash"], current.identity_hash)
+        self.assertTrue(fields["challenge_detected"])
+        self.assertEqual(len(current.identity_hash), 64)
 
     def test_expiry_rebuilds_identity_proxy_and_cookies(self):
         now = [1000.0]
         manager = session.SessionManager(
-            "fast", proxies=["http://a:b@1.1.1.1:8080", "http://2.2.2.2:3128"], clock=lambda: now[0]
+            "economy",
+            proxies=["http://a:b@1.1.1.1:8080", "http://2.2.2.2:3128"],
+            clock=lambda: now[0],
         )
         first = manager.current()
         first.cookies = [{"name": "sid", "value": "1", "domain": "example.com", "path": "/"}]
@@ -64,14 +81,16 @@ class SessionTests(unittest.TestCase):
         second = manager.current()
         self.assertEqual(second.rebuild_reason, "expired")
         self.assertNotEqual(first.identity, second.identity)
+        self.assertNotEqual(first.identity_hash, second.identity_hash)
+        self.assertNotEqual(first.session_id, second.session_id)
         self.assertNotEqual(first.proxy, second.proxy)
         self.assertEqual(second.cookies, [])
-        self.assertEqual(second.backend, "obscura")
-        self.assertEqual(second.mode, "fast")
+        self.assertFalse(second.warmed)
+        self.assertEqual(second.backend, "obscura_forged")
+        self.assertEqual(second.policy, "economy")
         self.assertEqual(manager.rebuilds, 1)
 
     def test_challenge_403_and_captcha_burn_and_rebuild_same_backend(self):
-        manager = session.SessionManager("stealth", proxies=["http://1.1.1.1:8080"])
         for status, headers, body in (
             (403, None, b"<html>nope</html>"),
             (200, {"cf-mitigated": "challenge"}, b""),
@@ -79,6 +98,7 @@ class SessionTests(unittest.TestCase):
             (200, None, b'<div class="cf-turnstile"></div>'),
         ):
             with self.subTest(status=status, headers=headers, body=body):
+                manager = session.SessionManager("stealth", proxies=["http://1.1.1.1:8080"])
                 before = manager.current()
                 before.cookies = [{"name": "sid", "value": "1", "domain": "example.com", "path": "/"}]
                 self.assertIsNotNone(manager.observe(status=status, headers=headers, body=body))
@@ -86,11 +106,55 @@ class SessionTests(unittest.TestCase):
                 self.assertIsNot(after, before)
                 self.assertEqual(after.rebuild_reason, f"burned:{before.burned}")
                 self.assertEqual(after.backend, "camoufox")
-                self.assertEqual(after.mode, "stealth")
+                self.assertEqual(after.policy, "stealth")
                 self.assertEqual(after.cookies, [])
 
+    def test_three_consecutive_burns_raise_blocked_challenge(self):
+        manager = session.SessionManager("economy", proxies=["http://1.1.1.1:8080"])
+        backends = set()
+        for attempt in range(3):
+            current = manager.current()
+            backends.add(current.backend)
+            self.assertIsNotNone(manager.observe(status=403))
+        backends.add(manager.backend)
+        self.assertEqual(backends, {"obscura_forged"})
+        self.assertTrue(manager.blocked)
+        with self.assertRaises(session.BlockedChallenge) as caught:
+            manager.current()
+        self.assertEqual(caught.exception.code, "BLOCKED_CHALLENGE")
+        self.assertEqual(manager.consecutive_burns, 3)
+        self.assertEqual(manager.backend, "obscura_forged")
+
+    def test_backend_never_switches_across_rebuilds(self):
+        for policy, backend in (("economy", "obscura_forged"), ("stealth", "camoufox")):
+            with self.subTest(policy=policy):
+                manager = session.SessionManager(policy)
+                observed = [manager.current().backend]
+                for _ in range(2):
+                    manager.observe(status=403)
+                    observed.append(manager.current().backend)
+                self.assertEqual(set(observed), {backend})
+                manager.observe(status=403)
+                with self.assertRaises(session.BlockedChallenge):
+                    manager.current()
+                self.assertEqual(manager.backend, backend)
+
+    def test_clean_response_resets_consecutive_burns(self):
+        manager = session.SessionManager("economy")
+        manager.current()
+        manager.observe(status=403)
+        manager.current()
+        manager.observe(status=403)
+        self.assertEqual(manager.consecutive_burns, 2)
+        self.assertIsNone(manager.observe(status=200, body=b"<h1>ok</h1>"))
+        self.assertEqual(manager.consecutive_burns, 0)
+        manager.current()
+        manager.observe(status=403)
+        self.assertFalse(manager.blocked)
+        self.assertEqual(manager.current().backend, "obscura_forged")
+
     def test_clean_response_does_not_burn(self):
-        manager = session.SessionManager("fast")
+        manager = session.SessionManager("economy")
         current = manager.current()
         self.assertIsNone(manager.observe(status=200, headers={"content-type": "text/html"}, body=b"<h1>ok</h1>"))
         self.assertIs(manager.current(), current)
@@ -105,20 +169,46 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(rotator.next()["server"], "http://2.2.2.2:80")
         self.assertEqual(rotator.next()["server"], "http://1.1.1.1:80")
 
-    def test_unknown_mode_is_rejected(self):
-        with self.assertRaises(ValueError):
-            session.SessionManager("l4")
+    def test_unknown_policy_is_rejected(self):
+        for policy in ("fast", "l4", "obscura"):
+            with self.subTest(policy=policy):
+                with self.assertRaises(ValueError):
+                    session.SessionManager(policy)
+
+    def test_warmup_urls_cover_home_and_about(self):
+        self.assertEqual(
+            session.warmup_urls("https://shop.example.com/api/items?page=2"),
+            ["https://shop.example.com/", "https://shop.example.com/about"],
+        )
+        self.assertEqual(session.warmup_urls("not a url"), [])
+
+
+class FakePage:
+    def __init__(self, context):
+        self.context = context
+        self.closed = False
+
+    async def goto(self, url, **kwargs):
+        self.context.visited.append(url)
+        return None
+
+    async def close(self):
+        self.closed = True
 
 
 class FakeContext:
     def __init__(self):
         self.injected = []
+        self.visited = []
 
     async def add_cookies(self, cookies):
         self.injected = list(cookies)
 
     async def cookies(self):
         return [{"name": "sid", "value": "1", "domain": "example.com", "path": "/"}]
+
+    async def new_page(self):
+        return FakePage(self)
 
     async def route(self, *args, **kwargs):
         pass
@@ -131,7 +221,8 @@ class FakeContext:
 
 
 class FakeInstance:
-    mode = "stealth"
+    policy = "stealth"
+    backend = "camoufox"
     no_viewport = False
     context_limit = None
 
@@ -168,7 +259,7 @@ class RuntimeSessionTests(unittest.IsolatedAsyncioTestCase):
             instances.append(instance)
             return instance
 
-        runtime = BrowserRuntime(opener, sessions=sessions, mode="stealth", poll=10)
+        runtime = BrowserRuntime(opener, sessions=sessions, poll=10)
         async with runtime:
             async with runtime.context(("http", "example.com")) as _:
                 pass
@@ -192,7 +283,7 @@ class RuntimeSessionTests(unittest.IsolatedAsyncioTestCase):
                 pass
             self.assertEqual(runtime.launches, 2)
 
-            now[0] += 46 * 60
+            now[0] += 41 * 60
             expired = sessions.current()
             self.assertEqual(expired.rebuild_reason, "expired")
             self.assertEqual(expired.cookies, [])
@@ -203,15 +294,43 @@ class RuntimeSessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stats["backend"], "camoufox")
             self.assertEqual(stats["rebuilds"], 2)
 
+    async def test_warmup_visits_home_and_about_once_per_session(self):
+        sessions = session.SessionManager("stealth", proxies=["http://1.1.1.1:80"])
+        instances = []
+
+        async def opener():
+            instance = FakeInstance()
+            instances.append(instance)
+            return instance
+
+        runtime = BrowserRuntime(opener, sessions=sessions, poll=10)
+        async with runtime:
+            sessions.current()
+            self.assertTrue(sessions.needs_warmup())
+            visited = await runtime.warmup("https://shop.example.com/api/items")
+            self.assertEqual(visited, ["https://shop.example.com/", "https://shop.example.com/about"])
+            self.assertEqual(instances[0].contexts[0][1].visited, visited)
+            self.assertFalse(sessions.needs_warmup())
+
+            self.assertEqual(await runtime.warmup("https://shop.example.com/api/items"), [])
+            self.assertEqual(len(instances[0].contexts), 1)
+
+            runtime.burn_session("challenge")
+            sessions.current()
+            self.assertTrue(sessions.needs_warmup())
+            await runtime.warmup("https://shop.example.com/api/items")
+            self.assertEqual(len(instances[1].contexts), 1)
+
 
 class LaunchTests(unittest.IsolatedAsyncioTestCase):
     async def test_backends_do_not_fall_back_to_each_other(self):
         with self.assertRaises(ValueError):
-            await launch("fast", executable=None)
+            await launch("economy", executable=None)
         with self.assertRaises(ValueError):
             await launch("stealth", executable=None)
-        with self.assertRaises(ValueError):
-            await launch("auto", executable="/bin/true")
+        for policy in ("fast", "auto"):
+            with self.assertRaises(ValueError):
+                await launch(policy, executable="/bin/true")
 
 
 if __name__ == "__main__":
