@@ -8,7 +8,7 @@ another engine: a missing camoufox package or a failed launch raises.
 import asyncio
 from contextlib import suppress
 
-import fingerprint
+import device_profile
 
 
 CAMOUFOX_PREFS = {
@@ -30,6 +30,8 @@ CAMOUFOX_PREFS = {
 class CamoufoxRunner:
     """One Camoufox browser opened with a fixed session identity."""
 
+    backend = "camoufox"
+
     def __init__(self, driver, browser, new_context, *, identity, proxy=None):
         self.driver = driver
         self.browser = browser
@@ -43,9 +45,9 @@ class CamoufoxRunner:
             from camoufox.async_api import AsyncNewBrowser, AsyncNewContext
         except ImportError as error:
             raise RuntimeError(
-                "Stealth mode requires the camoufox package (pip install camoufox)"
+                "Stealth policy requires the camoufox package (pip install camoufox)"
             ) from error
-        identity = identity if identity is not None else fingerprint.generate_identity()
+        identity = identity if identity is not None else device_profile.generate_identity()
         options = {"geoip": False, "firefox_user_prefs": CAMOUFOX_PREFS}
         try:
             from camoufox.addons import DefaultAddons
@@ -65,12 +67,12 @@ class CamoufoxRunner:
     async def new_context(self, *, identity=None, proxy=None, **kwargs):
         identity = identity if identity is not None else self.identity
         proxy = proxy if proxy is not None else self.proxy
-        options = fingerprint.context_options(identity)
+        options = device_profile.context_options(identity)
         if proxy is not None:
             options["proxy"] = proxy
         options.update(kwargs)
         context = await self._new_context(self.browser, os=identity["os"], **options)
-        await context.add_init_script(fingerprint.init_script(identity))
+        await context.add_init_script(device_profile.init_script(identity))
         return context
 
     def is_connected(self):

@@ -93,14 +93,16 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 
 ## 渲染会话（Python 侧）
 
-Python 侧拆成四块，不再有跨引擎回退：
+Python 侧拆成六块，不再有跨引擎回退，入口统一为 `/render?url=...&policy=economy|stealth`：
 
-- `fingerprint.py`：从一个 OS profile 一次性抽出整套自洽身份（UA / Client Hints / 屏幕 / 时区 / 语言 / 字体 / WebGL / hardwareConcurrency / deviceMemory / 音频与 canvas 噪声种子），`validate_identity` 可校验不串档。
-- `obscura_runner.py`：只负责启动 Obscura 二进制并连 CDP（`fast` 模式）。
-- `camoufox_runner.py`：只用会话身份启动 Camoufox（`stealth` 模式）。
-- `session.py`：把身份 + 代理 + cookie jar + TTL 绑成一个会话；TTL 30–45 分钟，到期或遇到 403/质询/验证码标记即整体重建（新身份、下一个代理、空 cookie），后端保持不变。
+- `device_profile.py`：从一个 OS profile 一次性抽出整套自洽设备身份（UA / Client Hints / 屏幕 / 时区 / 语言 / 字体 / WebGL / hardwareConcurrency / deviceMemory / 音频与 canvas 噪声种子），`validate_identity` 可校验不串档。
+- `obscura_forged_runner.py`：只负责启动 Obscura 二进制并连 CDP（`economy` 策略，后端 `obscura_forged`）。
+- `camoufox_runner.py`：只用会话身份启动 Camoufox（`stealth` 策略，后端 `camoufox`）。
+- `session.py`：把身份 + 代理 + cookie jar + TTL 绑成一个会话；TTL 默认 40 分钟，到期或遇到 403/质询/验证码标记即整体重建（新身份、下一个代理、空 cookie），后端保持不变；连续 3 次烧毁返回 `BLOCKED_CHALLENGE`，由调用方自己换策略。
+- `extract.py`：纯离线把 HTML 变成正文与 Markdown。
+- `browser_runtime.py`：浏览器进程生命周期与并发槽位，`BrowserRuntime(sessions=...)` 把会话身份与 cookie 注入每个 context，新会话第一次使用前先访问目标站首页/about 热身。
 
-`browser_runtime.py` 负责浏览器进程生命周期与并发槽位，并由 `BrowserRuntime(sessions=...)` 把会话身份与 cookie 注入每个 context。与 Rust `/render` 的 `mode=fast|stealth` 约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
+每个响应都带 `backend_used` / `session_id` / `identity_hash` / `challenge_detected`。与 Rust `/render` 的约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
 
 ## 脚本会话（CDP）
 
