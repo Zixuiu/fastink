@@ -12,7 +12,7 @@
 
 ## 性能门线判定（2026-12-30 晚）
 
-门线只卡 Obscura：RSS 峰值 < 200 MiB、稳态（探针后）RSS < 80 MiB、启动 < 50 ms。Camoufox 是 `policy=stealth` 的另一个后端，这里只做对照，不进门线表。
+门线只卡我们的引擎 `fastink-engine`：RSS 峰值 < 200 MiB、稳态（探针后）RSS < 80 MiB、启动 < 50 ms。Camoufox 是历史对照臂（当时用来衡量差距，不是我们的交付物），只做对照，不进门线表。
 
 | 构建 / 机器 | 引擎 | RSS 峰值 | 稳态 RSS | 启动耗时（脚本 5 轮中位） | 结论 |
 | --- | --- | --- | --- | --- | --- |
@@ -74,7 +74,7 @@
 - Obscura 峰值 189.0→171.9 MiB（裸）/ 192.2→173.5 MiB（stealth），稳态 74.4→64.6 / 77.7→67.7 MiB。
 - 公开页面（CreepJS / FingerprintJS）仍然把峰值从 ~65 MiB 推到 ~172 MiB，说明峰值主要跟页面内容走，不是引擎固定开销。
 - Camoufox 对照组的内存从峰值 853.5 涨到 1509.8 MiB、稳态 704.0 涨到 1162.9 MiB，是 Camoucat 159 版本的变化，不是 FastInk 改走；
-  Camoufox 作为 `policy=stealth` 的独立后端 + 周期重启（`--restart-seconds` / `--restart-contexts`）的定位不变。
+  Camoufox 在本页只作为历史对照臂；我们交付的是单二进制 `fastink-engine`（单引擎），`policy=stealth` 是同一引擎的困难档 profile。
 
 ### 2. 启动耗时：引擎本身 <50 ms，但共享宿主上抖
 
@@ -190,9 +190,9 @@ context 换一份；显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一�
 #### 4. 吞吐与内存差距
 
 - Obscura 峰值 RSS 189–195 MiB、结束后 74–78 MiB、启动 37 ms；Camoufox 峰值 854–861 MiB、结束后 704 MiB、启动 3.8 s。
-- 峰值比约 4.5 倍，结束后常驻比约 9 倍，启动慢约 100 倍，同机房冷启动 Camoufox 一次就吃掉 0.85 GB。
+- 峰值比约 4.5 倍，结束后常驻比约 9 倍，启动慢约 100 倍，同机房 Camoufox 冷启动一次就吃掉 0.85 GB。
 - 公开页面（CreepJS / FingerprintJS）会把 Obscura 峰值从 74 MiB 推到 ~190 MiB，说明峰值主要由页面内容决定，不是引擎固定开销。
-- 这组数字支持「`policy=economy` 走 Obscura、`policy=stealth` 走 Camoufox」的分工，以及 Camoufox 周期性重启（`--restart-contexts` / `--restart-seconds`）的必要性。
+- 这组数字是当时拿 Camoufox 当对照臂的理由（当时 stealth 档还挂在 Gecko 上），以及当时给 Camoufox 加周期重启（`--restart-contexts` / `--restart-seconds`）的依据。
 
 #### 5. 已知限制
 
@@ -203,7 +203,7 @@ context 换一份；显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一�
 ### 给「轻量化」板块的建议
 
 1. **以本页为回归门线**：Obscura 峰值 ≤ 200 MiB、稳态 ≤ 80 MiB、启动 ≤ 50 ms；改完跑 `run-all.sh` 对比，不超过门线不算改走。
-2. **Camoufox 按需使用**：Camoufox 峰值约 0.85 GiB、启动 3.8 s，默认 `policy=economy` 继续走 Obscura，明确需要 Gecko 的调用方自己发 `policy=stealth`（服务内部不换后端）；Camoufox 的周期重启参数保持开启。
+2. **当时对 Camoufox 的结论（已作废）**：Camoufox 峰值约 0.85 GiB、启动 3.8 s，所以当时的建议是只在 `policy=stealth` 部署时启用它。现在不再起 Camoufox：单二进制 `fastink-engine` 一个引擎跑两档 profile，目标内存 60–110 MB。
 3. **新增伪装能力要先看内存**：WebGL、音频、字体表补全都可能在页面内分配大量对象，实施前先在裸引擎上记录峰值 RSS，避免把 Obscura 的优势吃回去。
 4. **保持脚本零依赖**：只用 Python 3 标准库，临时机 8 GB 也能跑，后续板块复用同一套工具即可。
 

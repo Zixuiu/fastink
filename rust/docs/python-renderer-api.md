@@ -7,8 +7,7 @@
 | 模块 | 职责 | 不做什么 |
 | --- | --- | --- |
 | `device_profile.py` | `generate_identity(seed=None, os_name=None)` 从同一 OS profile 一次抽整套设备身份；`validate_identity(identity)` 校验不串档；`context_options` / `init_script` 应用身份 | 不启动浏览器；`fingerprint.py` 仅保留为兼容转出 |
-| `obscura_forged_runner.py` | `ObscuraForgedRunner.launch(driver, executable, stealth=True, connections=N, identity=..., proxy=...)` 启动 Obscura 二进制、连 CDP、开 context（后端名 `obscura_forged`） | 不碰 Camoufox，不换引擎 |
-| `camoufox_runner.py` | `CamoufoxRunner.launch(driver, executable, identity=..., proxy=...)` 只用这份身份起 Camoufox 并开 context（后端名 `camoufox`） | 不碰 Obscura，缺 camoufox 包直接报错 |
+| `obscura_forged_runner.py` | `ObscuraForgedRunner.launch(driver, executable, stealth=True, connections=N, identity=..., proxy=...)` 启动 `fastink-engine` 引擎、连 CDP、开 context | 只跑这一个引擎，不换引擎 |
 | `session.py` | `Session`（身份 + 代理 + cookie jar + TTL + burned 标记 + 热身标记）与 `SessionManager`（单一会话、到期/烧毁整体重建、连续 3 次烧毁返回 `BLOCKED_CHALLENGE`） | 不启动浏览器，不换后端 |
 | `browser_runtime.py` | `launch(policy, executable=..., connections=...)` 选且只选一个后端；`BrowserRuntime(sessions=SessionManager)` 管理进程生命周期、并发槽位、把会话身份/代理/cookie 注入 context；`runtime.warmup(url)` 热身 | 不做跨后端回退 |
 | `extract.py` | `html_to_text(html)` / `html_to_markdown(html)` / `extract(html)` 纯离线把 HTML 变成正文与 Markdown | 不联网、不启动浏览器 |
@@ -17,17 +16,17 @@
 
 | `policy` | 后端 `backend_used` | 说明 |
 | --- | --- | --- |
-| `economy` | `obscura_forged` | 默认 |
-| `stealth` | `camoufox` | 需要安装 camoufox 包 |
+| `economy` | `fastink-engine` | profile 档：普通消费者设备（默认） |
+| `stealth` | `fastink-engine` | profile 档：企业无 GPU / 软件渲染的高匿名设备；同一个引擎 |
 | `chromium` | `chromium` | 仅测试/录制/工具用，不是服务策略，接口拒绝 |
 
-`policy` 在进程启动时确定；同一进程不会在两个后端之间切换，也没有任何升级或回退分支。
+`policy` 在进程启动时确定，只决定用哪一档 profile；两档同一个引擎，同一进程不会换引擎，也没有任何升级或回退分支。
 
 ## 返回字段
 
 每个渲染响应（成功、422 拒绝、409 阻断）都带：
 
-- `backend_used`：`obscura_forged` 或 `camoufox`
+- `backend_used`：当前引擎标识（单引擎后只有一个值）
 - `session_id`：当前会话 ID（重建后换新）
 - `identity_hash`：整套设备身份的 sha256（重建后换新）
 - `challenge_detected`：本次渲染是否触发质询/403/验证码
@@ -42,7 +41,7 @@
 
 ## worker 协议（`rust/browser_worker.py`）
 
-1. 启动参数：`--policy {economy,stealth}` 加对应的 `--obscura-executable` 或 `--camoufox-executable`；不传 `--policy` 时按旧规则从可执行文件推断（有 `--camoufox-executable` → `stealth`，否则 `economy`）。
+1. 启动参数：`--policy {economy,stealth}` 选 profile 难度档，两档走同一个引擎（单二进制 `fastink-engine`）。
 2. 请求字段 `"policy": "economy" | "stealth"` 必须与启动策略一致，不一致直接返回 400。
 3. 目标渲染前 worker 会自动调用一次 `runtime.warmup(url)`（每个新会话一次）。
 4. 响应 `stats` 里 `session` 字段给出当前会话快照：`policy`、`backend`、`session_id`、`identity_hash`、`generation`、`rebuilds`、`consecutive_burns`、`blocked`、`ttl_seconds`、`burned`、`warmed`、`rebuild_reason`、`proxy`、`cookies`、`os`、`chrome_major`、`timezone`、`locale`。

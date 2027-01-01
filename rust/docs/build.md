@@ -33,4 +33,4 @@ cargo build --locked --release
 cargo test --locked
 ```
 
-产物在 `rust/target/release/camoufox-replay`。
+产物在 `rust/target/release/fastink-engine`。
