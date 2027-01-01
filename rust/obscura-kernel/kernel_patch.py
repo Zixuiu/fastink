@@ -3352,13 +3352,21 @@ IDB_USAGE_NEW = """impl IndexedDbStorage {
 IDB_USAGE_PATCHES = [("usage", IDB_USAGE_ANCHOR, IDB_USAGE_NEW)]
 IDB_USAGE_MARKERS = ("origin_bytes",)
 
-# Color scheme default: left at the upstream light value on purpose.
-# A patch here used to flip both defaults to dark ("prefersColorLight" as a
-# CreepJS headless signal), which broke rendering parity: CSS @media and
-# matchMedia followed the dark pref while light-dark() and the white canvas
-# stayed light, so dark-themed sites painted a full dark page and still
-# disagreed with themselves. A stock desktop Firefox reports
-# prefers-color-scheme: light, so light keeps all four on the same answer.
+# Prefer dark color scheme by default: a light default is one of CreepJS's
+# "like headless" signals (prefersColorLight, 1/16 = 6%). Keep the JS media
+# query state and the render/CSS media state on the same dark preference.
+DARK_SCHEME_JS_PATCHES = [
+    ("prefers dark default", "let _prefersDark = false;", "let _prefersDark = true;"),
+]
+DARK_SCHEME_JS_MARKERS = ("let _prefersDark = true;",)
+DARK_SCHEME_OPS_PATCHES = [
+    (
+        "dark scheme default",
+        "Self { reduce: false, dark: false, points: 0, scale: 1.0, orientation: None }",
+        "Self { reduce: false, dark: true, points: 0, scale: 1.0, orientation: None }",
+    ),
+]
+DARK_SCHEME_OPS_MARKERS = ("dark: true, points: 0, scale: 1.0, orientation: None",)
 
 
 # ---- Engine debug hooks: WASM instance tracking + eval/Function capture ----
@@ -3470,6 +3478,8 @@ SOURCE_PATCHES = [
     ("crates/obscura-browser/src/context.rs", AUX_CONTEXT_MARKERS, AUX_CONTEXT_PATCHES),
     ("crates/obscura-browser/src/page.rs", AUX_PAGE_MARKERS, AUX_PAGE_PATCHES),
     ("crates/obscura-js/src/indexed_db.rs", IDB_USAGE_MARKERS, IDB_USAGE_PATCHES),
+    ("crates/obscura-js/js/bootstrap.js", DARK_SCHEME_JS_MARKERS, DARK_SCHEME_JS_PATCHES),
+    ("crates/obscura-js/src/ops.rs", DARK_SCHEME_OPS_MARKERS, DARK_SCHEME_OPS_PATCHES),
     ("crates/obscura-js/js/bootstrap.js", HOOKS_JS_MARKERS, HOOKS_JS_PATCHES),
     ("crates/obscura-js/src/runtime.rs", HOOKS_RUNTIME_MARKERS, HOOKS_RUNTIME_PATCHES),
 ]
@@ -4853,9 +4863,6 @@ def main():
         rc = apply_js_engine_net(str(root))
         if rc:
             return rc
-        rc = apply_inner_text(str(root))
-        if rc:
-            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4889,9 +4896,6 @@ def main():
         if rc:
             return rc
         rc = apply_js_engine_net(str(root))
-        if rc:
-            return rc
-        rc = apply_inner_text(str(root))
         if rc:
             return rc
     else:
@@ -8035,111 +8039,6 @@ JS_ENGINE_NET_PATCHES = [
 
 def apply_js_engine_net(src_root):
     for relative, name, anchor, repl in JS_ENGINE_NET_PATCHES:
-        path = os.path.join(src_root, relative)
-        with open(path, "r", encoding="utf-8") as fh:
-            src = fh.read()
-        if repl in src:
-            print(f"already patched: {path}")
-            continue
-        count = src.count(anchor)
-        if count != 1:
-            print(f"FAIL anchor {name} in {path}: found {count} times")
-            return 1
-        src = src.replace(anchor, repl)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(src)
-        print(f"patched {name} in {path}")
-    return 0
-
-
-# ---- innerText: replaced form controls and <select> options ------------
-# Chrome's innerText reads the rendered text: a <textarea>, <meter> or
-# <progress> is a replaced control, so its child text is not part of innerText
-# (""), while the options of a <select> each sit on their own line
-# ("optA\noptB") even though the UA stylesheet gives <option> display:none.
-# Obscura did the opposite. The native walk in ops.rs and the script fallback
-# in bootstrap.js both change, the same way.
-INNER_TEXT_PATCHES = [
-    (
-        "crates/obscura-js/js/bootstrap.js",
-        "innerText textarea/select in the script walk",
-        """  const style = styleOf(node);
-  const display = style.display;
-  if (display === 'none') return;
-  const visibility = style.visibility || inheritedVisibility;
-  if (visibility === 'visible' && node.tagName === 'BR') {
-    items.push('\\n');
-    return;
-  }
-  const breaks = visibility === 'visible'
-    ? (node.tagName === 'P' ? 2 : (_innerTextBlockDisplays.has(display) ? 1 : 0))
-    : 0;""",
-        """  const style = styleOf(node);
-  const display = style.display;
-  if (node.tagName === 'TEXTAREA' || node.tagName === 'METER' || node.tagName === 'PROGRESS') return;
-  const isOption = node.tagName === 'OPTION';
-  if (display === 'none' && !isOption) return;
-  const visibility = style.visibility || inheritedVisibility;
-  if (visibility === 'visible' && node.tagName === 'BR') {
-    items.push('\\n');
-    return;
-  }
-  const breaks = visibility === 'visible'
-    ? (node.tagName === 'P' ? 2 : (_innerTextBlockDisplays.has(display) || isOption ? 1 : 0))
-    : 0;""",
-    ),
-    (
-        "crates/obscura-js/src/ops.rs",
-        "innerText textarea/select in the native walk",
-        """                NodeData::Element { name, .. } => Some((tag_name_is(name, "BR"), tag_name_is(name, "P"))),
-                _ => None,
-            })?;
-            let Some((is_br, is_p)) = tag else { continue };""",
-        """                NodeData::Element { name, .. } => Some((
-                    tag_name_is(name, "BR"),
-                    tag_name_is(name, "P"),
-                    tag_name_is(name, "TEXTAREA") || tag_name_is(name, "METER") || tag_name_is(name, "PROGRESS"),
-                    tag_name_is(name, "OPTION"),
-                )),
-                _ => None,
-            })?;
-            let Some((is_br, is_p, is_replaced_control, is_option)) = tag else { continue };
-            if is_replaced_control { continue; }""",
-    ),
-    (
-        "crates/obscura-js/src/ops.rs",
-        "innerText option lines in the native walk",
-        """            if display == "none" {
-                continue;
-            }
-            let visible = visibility == "visible";""",
-        """            if display == "none" && !is_option {
-                continue;
-            }
-            let visible = visibility == "visible";""",
-    ),
-    (
-        "crates/obscura-js/src/ops.rs",
-        "innerText option break in the native walk",
-        """            let breaks = match (visible, is_p, display) {
-                (false, ..) => 0,
-                (true, true, _) => 2,
-                (true, false, "block" | "flow-root" | "flex" | "grid" | "list-item" | "table" | "table-caption") => 1,
-                (true, false, _) => 0,
-            };""",
-        """            let mut breaks = match (visible, is_p, display) {
-                (false, ..) => 0,
-                (true, true, _) => 2,
-                (true, false, "block" | "flow-root" | "flex" | "grid" | "list-item" | "table" | "table-caption") => 1,
-                (true, false, _) => 0,
-            };
-            if visible && is_option { breaks = breaks.max(1); }""",
-    ),
-]
-
-
-def apply_inner_text(src_root):
-    for relative, name, anchor, repl in INNER_TEXT_PATCHES:
         path = os.path.join(src_root, relative)
         with open(path, "r", encoding="utf-8") as fh:
             src = fh.read()

@@ -27,7 +27,7 @@
 | 判定 | 只看页面自己的输出：creepjs 的 `chromium:` 标志与 `% headless`；browserleaks canvas 是否给出 32 位十六进制签名；browserleaks webgl 是否给出 Renderer；bot.sannysoft 表格 passed/failed 行数；Turnstile 页 `cf-turnstile-response` 是否非空；Cloudflare 整页是否还停在质询页（`_cf_chl_opt` / 多语言质询文案 / Ray ID） |
 | 交互 | Turnstile 页会在 challenge iframe 或组件坐标上点一次复选框（最多 3 次），不注入、不伪造 token |
 
-脚本与原始数据：`tools/anti-detect-validation/`（`results/raw/` 下 29 个 JSON）。
+脚本与原始数据：`tools/anti-detect-validation/`（`results/raw/` 下 37 个 JSON）。
 
 ## 结果总表
 
@@ -37,6 +37,8 @@
 | --- | --- | --- | --- |
 | demo.turnstile.workers.dev（测试 key） | 5/5 | 3/3 | 3/3 |
 | captcha-test.pages.dev（测试 key） | 5/5 | 3/3 | 3/3 |
+| bypass.so Turnstile Demo（测试 key） | 2/2 | 2/2 | 2/2 |
+| projects.halit.org Turnstile Demo（测试 key） | 2/2 | 2/2 | 2/2 |
 | nopecha.com/demo/turnstile（真实组件） | 0/5 | 0/3 | 0/3 |
 | solvegate.io/demo（真实 sitekey） | 0/5 | 0/3 | 0/3 |
 | nopecha.com/demo/cloudflare（整页质询） | 0/5 | 0/3 | 0/3 |
@@ -50,7 +52,7 @@
 
 ### 1. Turnstile 测试 key 页（必过 key）
 
-三条路径全部 100%。L3 拿到 token 的轮次里组件是自动通过的（`clicked=0`，无需点击）；
+四个测试 key 页面（demo.turnstile.workers.dev、captcha-test.pages.dev、bypass.so、projects.halit.org）三条路径全部 100%，对照臂也全过。L3 拿到 token 的轮次里组件是自动通过的（`clicked=0`，无需点击）；
 L4 / Camoufox 同样。耗时受主机 load 影响，L3 约 2.5–3.7 s，L4 / Camoufox 约 10–25 s。
 这两页的 token 是 `XXXX.DUMMY.TOKEN.XXXX` 占位值，只能说明「客户端能跑完 Turnstile 校验流程」，不能说明真实站点会放行。
 
