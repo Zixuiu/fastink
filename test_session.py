@@ -2,7 +2,7 @@
 
 import unittest
 
-import device_profile
+import fingerprint
 import session
 from browser_runtime import BrowserRuntime, launch
 
@@ -10,38 +10,38 @@ from browser_runtime import BrowserRuntime, launch
 class DeviceProfileTests(unittest.TestCase):
     def test_identities_are_coherent_across_os_profiles(self):
         for seed in range(300):
-            identity = device_profile.generate_identity(seed=seed)
-            device_profile.validate_identity(identity)
+            identity = fingerprint.generate_identity(seed=seed)
+            fingerprint.validate_identity(identity)
 
     def test_identity_is_reproducible_from_seed(self):
         self.assertEqual(
-            device_profile.generate_identity(seed=42), device_profile.generate_identity(seed=42)
+            fingerprint.generate_identity(seed=42), fingerprint.generate_identity(seed=42)
         )
 
     def test_cross_profile_mixing_is_rejected(self):
-        identity = device_profile.generate_identity(seed=1, os_name="windows")
+        identity = fingerprint.generate_identity(seed=1, os_name="windows")
         identity["platform"] = "MacIntel"
         with self.assertRaises(ValueError):
-            device_profile.validate_identity(identity)
+            fingerprint.validate_identity(identity)
 
-        identity = device_profile.generate_identity(seed=2, os_name="windows")
+        identity = fingerprint.generate_identity(seed=2, os_name="windows")
         identity["webgl"]["renderer"] = "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)"
         with self.assertRaises(ValueError):
-            device_profile.validate_identity(identity)
+            fingerprint.validate_identity(identity)
 
-        identity = device_profile.generate_identity(seed=3, os_name="macos")
+        identity = fingerprint.generate_identity(seed=3, os_name="macos")
         identity["timezone"] = "Asia/Shanghai"
         with self.assertRaises(ValueError):
-            device_profile.validate_identity(identity)
+            fingerprint.validate_identity(identity)
 
-        identity = device_profile.generate_identity(seed=4, os_name="linux")
+        identity = fingerprint.generate_identity(seed=4, os_name="linux")
         identity["fonts"] = ["Segoe UI", "Calibri"]
         with self.assertRaises(ValueError):
-            device_profile.validate_identity(identity)
+            fingerprint.validate_identity(identity)
 
     def test_init_script_carries_the_whole_identity(self):
-        identity = device_profile.generate_identity(seed=9)
-        script = device_profile.init_script(identity)
+        identity = fingerprint.generate_identity(seed=9)
+        script = fingerprint.init_script(identity)
         for field in ("user_agent", "timezone", "locale", "hardware_concurrency", "audio_seed"):
             self.assertIn(str(identity[field]), script)
 

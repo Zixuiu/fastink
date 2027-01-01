@@ -1,13 +1,13 @@
-"""One renderer session: identity + proxy + cookie jar + bounded TTL.
+"""One renderer session: device profile + identity + proxy + cookie jar + bounded TTL.
 
 A session belongs to exactly one policy: ``economy`` runs the
 ``obscura_forged`` backend and ``stealth`` runs the ``camoufox`` backend. A
 session lives 40 minutes by default, then it is rebuilt as a whole: a new
-device profile, the next proxy and an empty cookie jar, with the same backend.
-A challenge, a 403 or a captcha burns the session and triggers the same full
-rebuild. After three consecutive burned sessions the manager refuses to serve
-and raises BlockedChallenge (BLOCKED_CHALLENGE) so the caller can pick another
-policy; the engine itself never switches backends.
+device profile and identity, the next proxy and an empty cookie jar, with the
+same backend. A challenge, a 403 or a captcha burns the session and triggers
+the same full rebuild. After three consecutive burned sessions the manager
+refuses to serve and raises BlockedChallenge (BLOCKED_CHALLENGE) so the caller
+can pick another policy; the engine itself never switches backends.
 """
 
 from dataclasses import dataclass, field
@@ -20,6 +20,7 @@ from urllib.parse import unquote, urlsplit
 import uuid
 
 import device_profile
+import fingerprint
 
 
 POLICY_BACKENDS = {"economy": "obscura_forged", "stealth": "camoufox"}
@@ -99,7 +100,7 @@ def proxies_from_env():
 
 
 def identity_hash(identity):
-    """Stable digest of one complete device profile."""
+    """Stable digest of one complete device identity."""
     canonical = json.dumps(identity, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -140,6 +141,7 @@ class Session:
     expires_at: float
     ttl: float
     generation: int
+    profile: dict | None = None
     rebuild_reason: str = "initial"
     cookies: list = field(default_factory=list)
     burned: str | None = None
@@ -205,6 +207,10 @@ class Session:
             "chrome_major": self.identity.get("chrome_major"),
             "timezone": self.identity.get("timezone"),
             "locale": self.identity.get("locale"),
+            "hardware_concurrency": self.identity.get("hardware_concurrency"),
+            "device_memory": self.identity.get("device_memory"),
+            "screen": self.identity.get("screen"),
+            "webgl_renderer": self.identity.get("webgl", {}).get("renderer"),
         }
 
 
@@ -218,6 +224,7 @@ class SessionManager:
         ttl=SESSION_TTL_SECONDS,
         proxies=None,
         os_name=None,
+        profile=None,
         clock=time.time,
         random_source=None,
     ):
@@ -227,6 +234,7 @@ class SessionManager:
         self.backend = POLICY_BACKENDS[policy]
         self.ttl = ttl
         self.os_name = os_name
+        self.profile = dict(device_profile.validate_profile(profile)) if profile is not None else None
         self.clock = clock
         self.random = random_source or random.Random()
         self.proxies = ProxyRotator(proxies)
@@ -247,7 +255,8 @@ class SessionManager:
         self.generation += 1
         now = self.clock()
         ttl = self._ttl()
-        identity = device_profile.generate_identity(os_name=self.os_name)
+        profile = self.profile if self.profile is not None else device_profile.generate_profile(os_name=self.os_name)
+        identity = fingerprint.generate_identity(profile=profile)
         self.session = Session(
             policy=self.policy,
             backend=self.backend,
@@ -259,6 +268,7 @@ class SessionManager:
             expires_at=now + ttl,
             ttl=ttl,
             generation=self.generation,
+            profile=profile,
             rebuild_reason=reason,
         )
         if reason != "initial":
