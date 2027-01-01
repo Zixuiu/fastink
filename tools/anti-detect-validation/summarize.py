@@ -5,7 +5,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-ARMS = ["l3", "l4", "camoufox"]
+ARMS = ["economy", "stealth", "camoufox"]
 PAGES = [
     "creepjs", "browserleaks_canvas", "browserleaks_webgl", "sannysoft",
     "turnstile_workers_dev", "turnstile_captcha_test", "turnstile_nopecha",

@@ -170,7 +170,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(rotator.next()["server"], "http://1.1.1.1:80")
 
     def test_unknown_policy_is_rejected(self):
-        for policy in ("fast", "l4", "obscura"):
+        for policy in ("fast", "camoufox", "obscura"):
             with self.subTest(policy=policy):
                 with self.assertRaises(ValueError):
                     session.SessionManager(policy)

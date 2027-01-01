@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Anti-detection effectiveness benchmark: FastInk L3 / FastInk L4 / Camoufox standalone."""
+"""Anti-detection effectiveness benchmark: FastInk economy / FastInk stealth / Camoufox standalone."""
 import argparse
 import asyncio
 import json
@@ -237,12 +237,12 @@ async def run_arm(arm):
     driver = await async_playwright().start()
     closer = None
     new_context = None
-    if arm == "l3":
+    if arm == "economy":
         from browser_runtime import launch
-        lb = await launch("fast", executable=str(FIDIR / "bin/obscura"))
+        lb = await launch("economy", executable=str(FIDIR / "bin/obscura"))
         new_context = lb.new_context
         closer = lb.close
-    elif arm == "l4":
+    elif arm == "stealth":
         from browser_runtime import launch
         lb = await launch("stealth", executable=CAMOUCAT_BIN)
         new_context = lb.new_context
@@ -295,7 +295,7 @@ async def run_arm(arm):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", required=True, choices=["l3", "l4", "camoufox"])
+    ap.add_argument("--arm", required=True, choices=["economy", "stealth", "camoufox"])
     ap.add_argument("--run", type=int, default=0)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
