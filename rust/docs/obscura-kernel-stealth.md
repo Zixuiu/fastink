@@ -221,7 +221,7 @@ seeded GPU pool (`_getFp`), but could not be exercised here.
 
 Stability: the same seed reproduces every row exactly (3rd column), while a
 different seed changes canvas, audio, timezone/locale, font subset, voices and
-hardware. The FastInk L3 launcher leaves `OBSCURA_FINGERPRINT_SEED` unset when
+hardware. The FastInk Obscura launcher leaves `OBSCURA_FINGERPRINT_SEED` unset when
 `--obscura-stealth` is used, so each browser context draws its own seed: pages
 and reloads in one context stay coherent, and another context or the next
 process gets a new identity.

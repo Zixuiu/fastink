@@ -2,7 +2,7 @@
 
 性能口径已改为三组数（检测站组 / 反爬站组 / 内存实测，另附缓存命中与并发 N 延迟），说明、脚本和本次实测见 [benchmark.md](benchmark.md)。本文件只保留通用口径。
 
-旧版「串行 / 并发 4 / 并发 8」的同一 URL p50/p95 表已删除：同一 URL 的并发请求会在 L0 缓存的 single-flight 上排队，量到的是排队时长，不是并发能力。**single-flight 是去重，不是并发**——同一个缓存 key 的并发请求只渲染一次，其余等待后拿同一份结果；真正的并发要跨 URL 测。
+旧版「串行 / 并发 4 / 并发 8」的同一 URL p50/p95 表已删除：同一 URL 的并发请求会在 缓存的 single-flight 上排队，量到的是排队时长，不是并发能力。**single-flight 是去重，不是并发**——同一个缓存 key 的并发请求只渲染一次，其余等待后拿同一份结果；真正的并发要跨 URL 测。
 
 **不测自动降级，因为没有降级**：`policy=economy` 固定 Obscura，`policy=stealth` 固定 Camoufox，一个请求只走一个后端，失败带 `challenge_detected` 如实返回。
 

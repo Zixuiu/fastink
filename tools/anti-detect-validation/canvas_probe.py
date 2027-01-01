@@ -16,9 +16,9 @@ async def one(arm):
     elif arm in ("l3", "l4"):
         from browser_runtime import launch
         if arm == "l3":
-            lb = await launch(obscura_executable=str(bench.FIDIR / "bin/obscura"), obscura_stealth=True, spoof="camoufox")
+            lb = await launch("fast", executable=str(bench.FIDIR / "bin/obscura"))
         else:
-            lb = await launch(camoufox_executable=bench.CAMOUCAT_BIN)
+            lb = await launch("stealth", executable=bench.CAMOUCAT_BIN)
         ctx, closer = await lb.new_context(), lb.close
     else:
         from camoufox.async_api import AsyncNewBrowser

@@ -1,18 +1,24 @@
 # FastInk
 
-FastInk 是 Obscura 轻量引擎 + 伪装内核的结合体：渲染由轻量的 Obscura 内核完成，配合伪装内核给每个会话生成随机且自洽的浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声等），两者直接组合，不做多引擎之间的分层调度或降级。
+fastink = 缓存 + 单一会话渲染服务，启动时选 Obscura 或 Camoufox，全程不换身份。
 
-Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子进程设置 cgroup v2 内存上限。L4 Camoufox 回退层已弃用，默认关闭；需要时用 `--enable-l4` 显式开启（仍需 `--camoufox-executable`）。L1.5 的 JavaScript 转换使用 rquickjs（QuickJS），不是 veri。构建、配置和验收见 [rust/README.md](rust/README.md)。
+同一个 URL 的响应在进程内缓存（默认 30 秒 TTL），未命中才渲染；渲染只用启动时选定的那个引擎（`--engine obscura` 或 `--engine camoufox`），并配上它自己的一套自洽浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声等），进程运行期间不换引擎、不换身份。
 
-## 性能与通过率（三组数）
+Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子进程设置 cgroup v2 内存上限。使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，安全问题上报见 [SECURITY.md](SECURITY.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
-性能不再用「串行 / 并发 4 / 并发 8 的同一 URL p50/p95」那张表：同一 URL 的并发请求会先在缓存的 single-flight 上排队，那个表量的是排队时长，不是并发能力，**绝不许把排队 p50 写成并发 p50**。现在分三组给数，口径、脚本和实测记录在 [rust/docs/benchmark.md](rust/docs/benchmark.md)：
+## 目前的实测性能
+
+统一口径（指标、样本数、并发档位、复现命令）见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)，Windows 与 Linux 都用同一个脚本 `rust/bench_render.py` 采集：每路由预热 1 次后串行采样（static 30 次、dynamic 20 次），并发档位 4×12、8×16，判定为 HTTP 200 且快照内容校验通过。跨平台对照时请连同实际渲染引擎和 `browser.context_limit` 一起看。
+
+### 三组数
+
+性能不再用「串行 / 并发 4 / 并发 8 的同一 URL p50/p95」那张表：同一 URL 的并发请求会先在缓存的 single-flight 上排队，那个表量的是排队时长，不是并发能力，**绝不许把排队 p50 写成并发 p50**。口径、脚本和实测记录在 [rust/docs/benchmark.md](rust/docs/benchmark.md)：
 
 1. **检测站组（policy=economy）**：CreepJS、BrowserScan、bot.sannysoft、FingerprintJS demo、AmIUnique 五站，每站 10 个不同 profile，截图存 `benchmark/`。验收线：CreepJS 的 lie 项 < 5；FingerprintJS 哈希 10 个 profile 全不同且各自稳定。
 2. **反爬站组**：Cloudflare Turnstile demo、Kasada demo、DataDome demo、reCAPTCHA v3 demo + 一个普通站对照，每站 20 次。验收线：economy 普通站 ≥ 95%，CF / Kasada / DataDome 允许失败但失败必须返回 `challenge_detected`；stealth 下 CF Turnstile ≥ 70%、Kasada / DataDome ≥ 50%。
 3. **内存实测**：`smem -P obscura-forged` 与 `smem -P camoufox`，报告每个实例的 PSS。
 
-另给缓存命中延迟（命中 L0 的 p50/p95/p99）与 economy 下静态页 / 轻动态页在并发 N=4、N=8（互不相同的 URL）的 p50/p95/p99 和实测 RSS。
+另给缓存命中延迟（命中缓存的 p50/p95/p99）与 economy 下静态页 / 轻动态页在并发 N=4、N=8（互不相同的 URL）的 p50/p95/p99 和实测 RSS。
 
 **不测自动降级，因为没有降级**：`policy=economy` 固定 Obscura，`policy=stealth` 固定 Camoufox，失败就带 `challenge_detected` 如实返回。响应字段：`backend_used`、`session_id`、`identity_hash`、`challenge_detected`。
 
@@ -27,12 +33,24 @@ python3 rust/accept_session.py --base-url http://127.0.0.1:8793 --policy stealth
 
 下文的 Python 原型接受内置样本名，服务和样本站均绑定 `127.0.0.1`。原型返回示例格式 `{"snapshot": "...", "refs": {...}}`。
 
+## 渲染会话（Python 侧）
+
+Python 侧拆成四块，不再有跨引擎回退：
+
+- `device_profile.py`：设备 Profile 分布系统。按 BrowserForge / fpgen 的真实配比（哪个 OS 配哪些 GPU、哪些分辨率真实存在、locale 配哪些时区与语言、字体包按 OS 与 locale 排好序）生成一份完整 JSON（os、ua、完整 Sec-CH-UA-* client hints、platform、hardware_concurrency、device_memory、screen、timezone、locale、languages、有序 fonts、WebGL vendor/renderer/extensions、canvas/audio 噪声种子、do_not_track），禁止交叉拼档；`validate_profile` 校验一份 profile，`validate_identity` 校验由它推出的身份并拒绝串档。CLI：`python3 device_profile.py --profile random` 或 `--profile fixed=xxx.json`。
+- `fingerprint.py`：把一份 device profile 转成引擎身份（含 context options 里的 Sec-CH-UA-* 头与 document-start init 脚本），不再自带分布表。
+- `obscura_runner.py`：只负责启动 Obscura 二进制并连 CDP（`fast` 模式）。
+- `camoufox_runner.py`：只用会话身份启动 Camoufox（`stealth` 模式）。
+- `session.py`：把身份 + 代理 + cookie jar + TTL 绑成一个会话；TTL 30–45 分钟，到期或遇到 403/质询/验证码标记即整体重建（新身份、下一个代理、空 cookie），后端保持不变。
+
+`browser_runtime.py` 负责浏览器进程生命周期与并发槽位，并由 `BrowserRuntime(sessions=...)` 把会话身份与 cookie 注入每个 context。与 Rust `/render` 的 `mode=fast|stealth` 约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
+
 ## 脚本会话（CDP）
 
-`session.py` 用同一个 L3 Chromium 启动一个可被外部脚本接管的浏览器，通过 `--cdp-port` 暴露回环 CDP 端口，就绪后输出一行 `{"cdp": "http://127.0.0.1:<port>", "pid": ...}`。会话期间浏览器保持运行，进程退出时关闭，不经过 L0–L4 缓存和 `/stats`。
+`browser_runtime.py --cdp-port` 用同一个 Chromium 启动一个可被外部脚本接管的浏览器，通过 `--cdp-port` 暴露回环 CDP 端口，就绪后输出一行 `{"cdp": "http://127.0.0.1:<port>", "pid": ...}`。会话期间浏览器保持运行，进程退出时关闭，不经过缓存和 `/stats`。
 
 ```sh
-python3 session.py --cdp-port 9334
+python3 browser_runtime.py --cdp-port 9334
 ```
 
 外部脚本用 Playwright 的 `connect_over_cdp` 或任意 CDP 客户端连上后自行新建 context 和页面，适合走多步表单、登录等需要脚本逐步操作的流程。
