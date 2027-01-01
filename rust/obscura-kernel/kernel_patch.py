@@ -8191,62 +8191,6 @@ function _geckoNativeStr(src) {
     Object.defineProperty(windowProto, 'wrappedJSObject', { get: wrapped, set: undefined, enumerable: false, configurable: true });
   } catch (e) {}
 
-  /* ---- Number/String range errors use SpiderMonkey wording ---- */
-  (function () {
-    const intArg = (value) => {
-      let num = Number(value);
-      if (num !== num) return 0;
-      if (!Number.isFinite(num)) return num;
-      return num < 0 ? Math.ceil(num) : Math.floor(num);
-    };
-    const toStringArg = Number.prototype.toString;
-    const toFixed = _markNative({ toFixed(digits) {
-      if (arguments.length === 0) return Number.prototype._obscuraToFixed.call(this);
-      const d = intArg(digits);
-      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
-      return Number.prototype._obscuraToFixed.call(this, d);
-    } }.toFixed);
-    const toPrecision = _markNative({ toPrecision(precision) {
-      if (arguments.length === 0 || precision === undefined) return Number.prototype._obscuraToPrecision.call(this);
-      const p = intArg(precision);
-      if (!(p >= 1 && p <= 100)) throw new RangeError('precision ' + p + ' out of range');
-      return Number.prototype._obscuraToPrecision.call(this, p);
-    } }.toPrecision);
-    const toExponential = _markNative({ toExponential(digits) {
-      if (arguments.length === 0 || digits === undefined) return Number.prototype._obscuraToExponential.call(this);
-      const d = intArg(digits);
-      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
-      return Number.prototype._obscuraToExponential.call(this, d);
-    } }.toExponential);
-    const numToString = _markNative({ toString(radix) {
-      if (arguments.length !== 0 && radix !== undefined) {
-        const r = Number(radix);
-        if (r !== r || !Number.isFinite(r) || r < 2 || r > 36) {
-          throw new RangeError('radix must be an integer at least 2 and no greater than 36');
-        }
-      }
-      return toStringArg.apply(this, arguments);
-    } }.toString);
-    Object.defineProperties(Number.prototype, {
-      _obscuraToFixed: { value: Number.prototype.toFixed, configurable: true, writable: true },
-      _obscuraToPrecision: { value: Number.prototype.toPrecision, configurable: true, writable: true },
-      _obscuraToExponential: { value: Number.prototype.toExponential, configurable: true, writable: true },
-    });
-    Number.prototype.toFixed = toFixed;
-    Number.prototype.toPrecision = toPrecision;
-    Number.prototype.toExponential = toExponential;
-    Number.prototype.toString = numToString;
-
-    const stringRepeat = String.prototype.repeat;
-    String.prototype.repeat = _markNative({ repeat(count) {
-      if (count !== undefined) {
-        const n = Number(count);
-        if (n < 0) throw new RangeError('repeat count must be non-negative');
-      }
-      return stringRepeat.apply(this, arguments);
-    } }.repeat);
-  })();
-
   /* ---- Navigator.prototype: Firefox own members, accessor descriptors ---- */
   const _navUserActivation = { isActive: false, hasBeenActive: false };
   const _navMediaCapabilities = {
@@ -8477,6 +8421,69 @@ function _geckoNativeStr(src) {
     G.SourceBuffer = SourceBuffer;
     G.ManagedMediaSource = undefined;
   }
+})();
+
+/* ---- creepjs JS-engine tell: SpiderMonkey range-error wording ----
+ * creepjs derives its chromium verdict from the (-1).toFixed(-1) RangeError
+ * text plus the [].constructor source, so the wording has to come from the
+ * Gecko block even when the identity UA is Chrome (the Firefox path already
+ * installs it above; skip here to avoid re-wrapping _obscuraToFixed). */
+if (!_obscuraIsFirefox()) (function () {
+  /* ---- Number/String range errors use SpiderMonkey wording ---- */
+  (function () {
+    const intArg = (value) => {
+      let num = Number(value);
+      if (num !== num) return 0;
+      if (!Number.isFinite(num)) return num;
+      return num < 0 ? Math.ceil(num) : Math.floor(num);
+    };
+    const toStringArg = Number.prototype.toString;
+    const toFixed = _markNative({ toFixed(digits) {
+      if (arguments.length === 0) return Number.prototype._obscuraToFixed.call(this);
+      const d = intArg(digits);
+      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
+      return Number.prototype._obscuraToFixed.call(this, d);
+    } }.toFixed);
+    const toPrecision = _markNative({ toPrecision(precision) {
+      if (arguments.length === 0 || precision === undefined) return Number.prototype._obscuraToPrecision.call(this);
+      const p = intArg(precision);
+      if (!(p >= 1 && p <= 100)) throw new RangeError('precision ' + p + ' out of range');
+      return Number.prototype._obscuraToPrecision.call(this, p);
+    } }.toPrecision);
+    const toExponential = _markNative({ toExponential(digits) {
+      if (arguments.length === 0 || digits === undefined) return Number.prototype._obscuraToExponential.call(this);
+      const d = intArg(digits);
+      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
+      return Number.prototype._obscuraToExponential.call(this, d);
+    } }.toExponential);
+    const numToString = _markNative({ toString(radix) {
+      if (arguments.length !== 0 && radix !== undefined) {
+        const r = Number(radix);
+        if (r !== r || !Number.isFinite(r) || r < 2 || r > 36) {
+          throw new RangeError('radix must be an integer at least 2 and no greater than 36');
+        }
+      }
+      return toStringArg.apply(this, arguments);
+    } }.toString);
+    Object.defineProperties(Number.prototype, {
+      _obscuraToFixed: { value: Number.prototype.toFixed, configurable: true, writable: true },
+      _obscuraToPrecision: { value: Number.prototype.toPrecision, configurable: true, writable: true },
+      _obscuraToExponential: { value: Number.prototype.toExponential, configurable: true, writable: true },
+    });
+    Number.prototype.toFixed = toFixed;
+    Number.prototype.toPrecision = toPrecision;
+    Number.prototype.toExponential = toExponential;
+    Number.prototype.toString = numToString;
+
+    const stringRepeat = String.prototype.repeat;
+    String.prototype.repeat = _markNative({ repeat(count) {
+      if (count !== undefined) {
+        const n = Number(count);
+        if (n < 0) throw new RangeError('repeat count must be non-negative');
+      }
+      return stringRepeat.apply(this, arguments);
+    } }.repeat);
+  })();
 })();
 """
 
