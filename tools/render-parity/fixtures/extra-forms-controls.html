@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<title>Form controls</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; }
+  form { max-width: 520px; }
+  fieldset { border: 2px solid #555; border-radius: 6px; padding: 12px; }
+  label { display: block; margin: 8px 0 2px; font-size: 14px; }
+  input[type="text"], input[type="email"], select, textarea {
+    width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #888;
+  }
+  button { padding: 8px 16px; border: 0; border-radius: 4px; background: #1971c2; color: #fff; }
+  .row { display: flex; gap: 16px; align-items: center; margin-top: 12px; }
+</style>
+<form>
+  <fieldset>
+    <legend>Checkout</legend>
+    <label>Name</label>
+    <input type="text" value="Ada Lovelace" />
+    <label>Email</label>
+    <input type="email" value="ada@example.org" />
+    <label>Plan</label>
+    <select>
+      <option>Starter</option>
+      <option selected>Team</option>
+      <option>Enterprise</option>
+    </select>
+    <label>Notes</label>
+    <textarea rows="3">Ship it by Friday.</textarea>
+    <div class="row">
+      <input type="checkbox" checked /> <span>Remember me</span>
+      <input type="radio" name="tier" checked /> <span>Monthly</span>
+      <input type="radio" name="tier" /> <span>Yearly</span>
+    </div>
+    <div class="row">
+      <input type="range" min="0" max="100" value="40" />
+      <input type="number" value="3" min="1" max="9" />
+      <button type="button">Pay now</button>
+    </div>
+    <div class="row">
+      <progress value="60" max="100"></progress>
+      <meter value="0.7">70%</meter>
+    </div>
+  </fieldset>
+</form>
+</html>
