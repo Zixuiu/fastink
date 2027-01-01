@@ -8183,6 +8183,24 @@ def apply_forged_noise(src_root):
   var plat = globalThis.__obscura_ua_platform || 'Windows';""",
         ),
         (
+            "toDataURL noise seed",
+            """  var k = n < 16 ? n : 16;
+  for (var i = 0; i < k; i++) {
+    var px = Math.floor(_fpRand(9100 + i) * n);
+    var off = px * 4;
+    if (data[off + 3] === 0) continue;
+    var ch = Math.floor(_fpRand(9200 + i) * 3);
+    var delta = _fpRand(9300 + i) < 0.5 ? -1 : 1;""",
+            """  var k = n < 16 ? n : 16;
+  var canvasSeed = _obNoiseSeed('canvas');
+  for (var i = 0; i < k; i++) {
+    var px = Math.floor(_obNoiseUnit(canvasSeed, i, 9100, 0) * n);
+    var off = px * 4;
+    if (data[off + 3] === 0) continue;
+    var ch = Math.floor(_obNoiseUnit(canvasSeed, i, 9200, 0) * 3);
+    var delta = _obNoiseUnit(canvasSeed, i, 9300, 0) < 0.5 ? -1 : 1;""",
+        ),
+        (
             "audio noise seed",
             "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;",
             "      var audioSeed = _obNoiseSeed('audio');\n"

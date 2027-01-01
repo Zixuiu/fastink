@@ -91,7 +91,7 @@ JS = r'''(async () => {
 
 
 async def sample(binary, identity):
-    browser = await browser_runtime.launch("economy", executable=binary)
+    browser = await browser_runtime.launch("economy", executable=binary, identity=identity)
     try:
         context = await browser.new_context(identity=identity)
         page = await context.new_page()
