@@ -18,7 +18,7 @@
 | 项目 | 设置 |
 | --- | --- |
 | 机器 | 临时机 `9ec3a8bd7188`（x86_64 Debian 13，容器 cgroup 配额 **1.5 核**，宿主机 load 80–100，与其它线程共享） |
-| 出口 IP | `89.38.97.116`（单一 IP，全程无代理轮换） |
+| 出口 IP | `89.38.99.219`（临时机 9ec3a8bd7188 的出口；单一 IP，全程无代理轮换。incolumitas 页把它识别成 WorldStream B.V. / AS49981 / 荷兰 Naaldwijk） |
 | 时间 | 2027-01-01 16:33–17:30 UTC |
 | FastInk L3 | FastInk v0.1.0 release 的 `bin/obscura`（sha256 `0febdb22…5ea2`）+ `--stealth` + `spoof="camoufox"`（每 context 随机自洽身份，`browser_runtime.launch`，与 `camoufox-replay --obscura-stealth --spoof camoufox` 的 L3 worker 同一条路径） |
 | FastInk L4 | `camoucat-bin` 159.0-beta.54（sha256 `9fb97577…56cd`），`browser_runtime.launch(camoufox_executable=…)`：`AsyncNewBrowser(os="linux", geoip=False, exclude_addons=[UBO], headless=True)` + `AsyncNewContext(os="linux")`，即 `--enable-l4` 时服务的路径 |
@@ -27,7 +27,7 @@
 | 判定 | 只看页面自己的输出：creepjs 的 `chromium:` 标志与 `% headless`；browserleaks canvas 是否给出 32 位十六进制签名；browserleaks webgl 是否给出 Renderer；bot.sannysoft 表格 passed/failed 行数；Turnstile 页 `cf-turnstile-response` 是否非空；Cloudflare 整页是否还停在质询页（`_cf_chl_opt` / 多语言质询文案 / Ray ID） |
 | 交互 | Turnstile 页会在 challenge iframe 或组件坐标上点一次复选框（最多 3 次），不注入、不伪造 token |
 
-脚本与原始数据：`tools/anti-detect-validation/`（`results/raw/` 下 39 个 JSON）。
+脚本与原始数据：`tools/anti-detect-validation/`（`results/raw/` 下 43 个 JSON）。
 
 ## 结果总表
 
@@ -145,6 +145,15 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
 | browserleaks webgl | 2/2 |
 
 非无头的原装 Chromium 在真实质询上同样 0 通过——这把「0 通过」更明确地指向本机出口 IP 的环境，而不是 FastInk / Camoufox 或无头本身。creepjs 仍然判 chromium: true（Playwright 驱动的 Chromium 有自动化特征）。
+
+### 9. 更严格的检测页：bot.incolumitas.com 与 pixelscan.net
+
+- **bot.incolumitas.com** 的老测试组（intoli + fpscanner 共 27 项）：
+  FastInk L3 是 **25 OK / 2 FAIL**（挂 fpscanner.WEBDRIVER、fpscanner.CHR_BATTERY）；
+  原装 headless Chromium 是 **15 OK / 11 FAIL / 1 WARN**（挂 intoli.userAgent/webDriver/webDriverAdvanced/pluginsLength/pluginArray、HEADCHR_UA/HEADCHR_CHROME_OBJ/HEADCHR_PERMISSIONS/HEADCHR_PLUGINS/HEADCHR_IFRAME、CHR_MEMORY 等）。
+  这再次说明 L3 的伪装层在表层检测上确实把裸 Chromium 的 11 项失败压到 2 项。
+- **L4 / Camoufox**：这一页在 35 秒等待内只渲染出页面正文（约 4.9 KB），没有产出结果 JSON 块，本轮取不到分值，记为未完成。
+- **pixelscan.net/fingerprint-check**：四条路径都停在 “Collecting Data…”（正文 2.5 KB），没有给出任何结论，记为未完成。
 
 ## 推论：「叠加还是打折」
 
