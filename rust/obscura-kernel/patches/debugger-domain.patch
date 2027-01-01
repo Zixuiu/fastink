@@ -1,0 +1,792 @@
+diff --git a/crates/obscura-cdp/src/dispatch.rs b/crates/obscura-cdp/src/dispatch.rs
+--- a/crates/obscura-cdp/src/dispatch.rs	2027-01-01 12:41:11.455443529 +0000
++++ b/crates/obscura-cdp/src/dispatch.rs	2027-01-01 12:03:53.603119044 +0000
+@@ -135,6 +135,13 @@
+     /// Sessions that called Runtime.enable. Console and exception events are
+     /// page-scoped but only delivered to these subscribers.
+     pub runtime_enabled_sessions: HashSet<String>,
++    /// Sessions that called Debugger.enable. Inspector events are delivered to
++    /// these only.
++    pub debugger_enabled_sessions: HashSet<String>,
++    /// Debugger commands a session sent before its page had a runtime (a
++    /// breakpoint set on about:blank, say). Replayed when the inspector
++    /// attaches, because V8 only learns breakpoints after Debugger.enable.
++    pub pending_debugger_commands: Vec<(Option<String>, String, serde_json::Value)>,
+     /// Page.setLifecycleEventsEnabled subscriptions, independent of Runtime.
+     pub(crate) lifecycle_enabled_sessions: HashSet<String>,
+     /// Reached phases of the current main-frame document, retained for late
+@@ -214,6 +221,8 @@
+             preload_counter: self.preload_counter,
+             binding_sessions: self.binding_sessions,
+             runtime_enabled_sessions: self.runtime_enabled_sessions,
++            debugger_enabled_sessions: self.debugger_enabled_sessions,
++            pending_debugger_commands: self.pending_debugger_commands,
+             lifecycle_enabled_sessions: self.lifecycle_enabled_sessions,
+             lifecycle_timestamps: self.lifecycle_timestamps,
+             pending_load_sessions: self.pending_load_sessions,
+@@ -303,6 +312,8 @@
+             preload_script_pages: HashMap::new(),
+             binding_sessions: HashMap::new(),
+             runtime_enabled_sessions: HashSet::new(),
++            debugger_enabled_sessions: HashSet::new(),
++            pending_debugger_commands: Vec::new(),
+             lifecycle_enabled_sessions: HashSet::new(),
+             lifecycle_timestamps: HashMap::new(),
+             pending_load_sessions: HashMap::new(),
+@@ -511,6 +522,7 @@
+             self.fetch_intercept.remove_session(&Some(session_id.clone()));
+             self.runtime_enabled_sessions.remove(session_id);
+             self.lifecycle_enabled_sessions.remove(session_id);
++            self.debugger_enabled_sessions.remove(session_id);
+         }
+         if let Some(context_ids) = self.page_contexts.remove(id) {
+             for context_id in context_ids {
+@@ -1110,7 +1122,8 @@
+         // Accepted but no-op. Puppeteer's FrameManager.initialize calls
+         // Audits.enable on connect — refusing it breaks puppeteer.connect()
+         // before any user code runs.
+-        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector" | "Debugger"
++        "Debugger" => domains::debugger::handle(method, &req.params, ctx, &req.session_id).await,
++        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector"
+         | "Profiler" | "HeapProfiler" | "Overlay" | "Audits" => Ok(json!({})),
+         _ => Err(format!("Unknown domain: {}", domain)),
+     };
+@@ -1138,6 +1151,7 @@
+     }
+ 
+     drain_runtime_events(ctx);
++    drain_debugger_events(ctx);
+     drain_binding_calls(ctx);
+     drain_frame_events(ctx);
+ 
+@@ -1263,6 +1277,52 @@
+ // connected client. Called after every dispatch — binding calls only land
+ // in the queue while V8 is running inside a CDP handler, so there is no
+ // window in which they could pile up without a draining opportunity.
++// Attach the debugger's V8 inspector to every page a `Debugger.enable` session
++// watches, then turn the inspector notifications into CDP events. Runs after
++// every dispatch, so a document that only just got its runtime is attached on
++// the next command and breakpoints set before navigation still apply.
++pub(crate) fn drain_debugger_events(ctx: &mut CdpContext) {
++    if ctx.debugger_enabled_sessions.is_empty() {
++        return;
++    }
++    let mut page_to_sessions: HashMap<String, Vec<String>> = HashMap::new();
++    for session_id in &ctx.debugger_enabled_sessions {
++        if let Some(page_id) = ctx.sessions.get(session_id) {
++            page_to_sessions
++                .entry(page_id.clone())
++                .or_default()
++                .push(session_id.clone());
++        }
++    }
++    let mut events = Vec::new();
++    let pending = std::mem::take(&mut ctx.pending_debugger_commands);
++    for page in &mut ctx.pages {
++        let Some(sessions) = page_to_sessions.get(&page.id) else { continue };
++        let Some(js) = page.js.as_mut() else { continue };
++        if !js.debugger_attached() && js.debugger_ensure().is_err() {
++            continue;
++        }
++        if !js.debugger_enabled() {
++            let _ = js.debugger_send("Debugger.enable", serde_json::json!({}));
++            for (_, method, params) in &pending {
++                let _ = js.debugger_send(method, params.clone());
++            }
++        }
++        for event in js.debugger_take_events() {
++            let Some(method) = event.get("method").and_then(|value| value.as_str()) else { continue };
++            let params = event.get("params").cloned().unwrap_or_else(|| serde_json::json!({}));
++            for session in sessions {
++                events.push(CdpEvent {
++                    method: method.to_string(),
++                    params: params.clone(),
++                    session_id: Some(session.clone()),
++                });
++            }
++        }
++    }
++    ctx.pending_events.extend(events);
++}
++
+ pub(crate) fn drain_binding_calls(ctx: &mut CdpContext) {
+     let mut drained = Vec::new();
+     for page in &mut ctx.pages {
+diff --git a/crates/obscura-cdp/src/domains/debugger.rs b/crates/obscura-cdp/src/domains/debugger.rs
+--- a/crates/obscura-cdp/src/domains/debugger.rs	1970-01-01 00:00:00.000000000 +0000
++++ b/crates/obscura-cdp/src/domains/debugger.rs	2027-01-01 12:10:23.545238564 +0000
+@@ -0,0 +1,104 @@
++//! CDP `Debugger` domain, backed by V8's own inspector.
++//!
++//! Script enumeration, breakpoints (including their `condition`) and
++//! pause-on-exception are V8's; Obscura only resolves *how* a pause ends.
++//! A pause happens on the same thread that serves the CDP connection, so a
++//! blocking pause loop could never read the frontend's `Debugger.resume`.
++//! Instead the inspector's pause policy dumps `OBSCURA_DEBUG_PAUSE_EXPR` (when
++//! set) and resumes, and every `Debugger.paused` event still reaches the
++//! client in order.
++
++use serde_json::{json, Value};
++
++use crate::dispatch::CdpContext;
++
++fn attached(ctx: &mut CdpContext, session_id: &Option<String>) -> bool {
++    ctx.get_session_page_mut(session_id)
++        .and_then(|page| page.js.as_ref())
++        .is_some_and(|js| js.debugger_enabled())
++}
++
++pub(crate) async fn handle(
++    method: &str,
++    params: &Value,
++    ctx: &mut CdpContext,
++    session_id: &Option<String>,
++) -> Result<Value, String> {
++    match method {
++        "enable" => {
++            if let Some(session) = session_id {
++                ctx.debugger_enabled_sessions.insert(session.clone());
++            }
++            if !attached(ctx, session_id) {
++                // No document script yet: the drain attaches the inspector as
++                // soon as the page has a runtime.
++                return Ok(json!({"debuggerId": "obscura"}));
++            }
++            let js = ctx
++                .get_session_page_mut(session_id)
++                .and_then(|page| page.js.as_mut())
++                .expect("attached page has a runtime");
++            js.debugger_send("Debugger.enable", params.clone())
++        }
++        "disable" => {
++            if let Some(session) = session_id {
++                ctx.debugger_enabled_sessions.remove(session);
++            }
++            ctx.pending_debugger_commands.retain(|(session, _, _)| session != session_id);
++            if !attached(ctx, session_id) {
++                return Ok(json!({}));
++            }
++            let js = ctx
++                .get_session_page_mut(session_id)
++                .and_then(|page| page.js.as_mut())
++                .expect("attached page has a runtime");
++            js.debugger_send("Debugger.disable", json!({})).map(|_| json!({}))
++        }
++        // Every pause already resumes itself once the pause policy ran, so a
++        // resume from the frontend has nothing left to unpark.
++        "resume" => Ok(json!({})),
++        method => {
++            if !session_id.as_ref().is_some_and(|session| {
++                ctx.debugger_enabled_sessions.contains(session)
++            }) {
++                return Err("Debugger domain is not enabled".into());
++            }
++            let command = format!("Debugger.{}", method);
++            // Commands that configure the debugger are kept and replayed on
++            // every attach: a navigation replaces the page's runtime, and the
++            // new inspector starts with none of them.
++            let replayable = matches!(
++                method,
++                "setBreakpointByUrl"
++                    | "setBreakpoint"
++                    | "setPauseOnExceptions"
++                    | "setBreakpointsActive"
++                    | "setSkipAllPauses"
++                    | "setBlackboxPatterns"
++                    | "setAsyncCallStackDepth"
++            );
++            if replayable {
++                // Kept in the engine too, so a document that starts later
++                // (a navigation creates a fresh runtime) gets the same config
++                // before its first script compiles.
++                obscura_js::debugger::remember_command(&command, params);
++                if !ctx.pending_debugger_commands.iter().any(|(session, existing, saved)| {
++                    session == session_id && existing == &command && saved == params
++                }) {
++                    ctx.pending_debugger_commands
++                        .push((session_id.clone(), command.clone(), params.clone()));
++                }
++            }
++            if !attached(ctx, session_id) {
++                // V8 only learns of a breakpoint after Debugger.enable, so a
++                // command sent before the document exists waits for the attach.
++                return Ok(json!({}));
++            }
++            let js = ctx
++                .get_session_page_mut(session_id)
++                .and_then(|page| page.js.as_mut())
++                .expect("attached page has a runtime");
++            js.debugger_send(&command, params.clone())
++        }
++    }
++}
+diff --git a/crates/obscura-cdp/src/domains/mod.rs b/crates/obscura-cdp/src/domains/mod.rs
+--- a/crates/obscura-cdp/src/domains/mod.rs	2027-01-01 12:41:11.479443661 +0000
++++ b/crates/obscura-cdp/src/domains/mod.rs	2027-01-01 10:58:30.201708029 +0000
+@@ -1,4 +1,5 @@
+ pub mod accessibility;
++pub mod debugger;
+ pub mod browser;
+ pub mod dom;
+ pub mod domsnapshot;
+diff --git a/crates/obscura-cdp/src/domains/target.rs b/crates/obscura-cdp/src/domains/target.rs
+--- a/crates/obscura-cdp/src/domains/target.rs	2027-01-01 12:41:11.535443973 +0000
++++ b/crates/obscura-cdp/src/domains/target.rs	2027-01-01 10:58:32.113718908 +0000
+@@ -62,6 +62,7 @@
+     }
+     ctx.runtime_enabled_sessions.remove(session);
+     ctx.lifecycle_enabled_sessions.remove(session);
++    ctx.debugger_enabled_sessions.remove(session);
+     ctx.refresh_runtime_event_collection(&page);
+     #[cfg(feature = "render")]
+     ctx.screencasts.remove(session);
+diff --git a/crates/obscura-cdp/src/server.rs b/crates/obscura-cdp/src/server.rs
+--- a/crates/obscura-cdp/src/server.rs	2027-01-01 12:41:11.535443973 +0000
++++ b/crates/obscura-cdp/src/server.rs	2027-01-01 11:28:37.615675745 +0000
+@@ -3104,7 +3104,7 @@
+         "Runtime.runIfWaitingForDebugger" | "Runtime.discardConsoleEntries" |
+         "Performance.enable" | "Log.enable" | "Security.enable" |
+         "CSS.enable" | "Accessibility.enable" | "ServiceWorker.enable" |
+-        "Inspector.enable" | "Debugger.enable" | "Profiler.enable" |
++        "Inspector.enable" | "Profiler.enable" |
+         "HeapProfiler.enable" | "Overlay.enable" | "Storage.enable" => {
+             Some(json!({}))
+         }
+diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.rs
+--- a/crates/obscura-js/src/debugger.rs	1970-01-01 00:00:00.000000000 +0000
++++ b/crates/obscura-js/src/debugger.rs	2027-01-01 13:00:18.017788354 +0000
+@@ -0,0 +1,371 @@
++//! V8 inspector bridge behind the CDP `Debugger` domain.
++//!
++//! Obscura's CDP connection runs on one thread and owns its V8 isolates, so a
++//! blocking debugger pause loop could never read the frontend's
++//! `Debugger.resume` from the same thread. This bridge keeps the real V8
++//! debugger (script enumeration, breakpoints with conditions, pause-on-
++//! exception) but resolves every pause itself through a pause policy instead
++//! of parking: see [`PausePolicy`].
++
++use std::cell::{Cell, RefCell};
++use std::collections::HashMap;
++use std::rc::Rc;
++
++use deno_core::v8;
++use deno_core::v8::inspector::{
++    Channel, ChannelImpl, StringBuffer, StringView, V8Inspector, V8InspectorClient,
++    V8InspectorClientImpl, V8InspectorClientTrustLevel, V8InspectorSession,
++};
++use serde_json::{json, Value};
++
++const CONTEXT_GROUP_ID: i32 = 1;
++
++/// Set once any CDP client enabled the debugger in this process. A document
++/// runtime built afterwards attaches its inspector immediately, so scripts it
++/// compiles are debuggable from their first line.
++static DEBUGGER_WANTED: std::sync::atomic::AtomicBool =
++    std::sync::atomic::AtomicBool::new(false);
++
++pub fn debugger_wanted() -> bool {
++    DEBUGGER_WANTED.load(std::sync::atomic::Ordering::Relaxed)
++}
++
++/// Debugger configuration (breakpoints, pause-on-exception) the CDP frontend
++/// already sent. A document runtime built later replays it before its first
++/// script runs, which is the only time it still matters.
++static DEBUGGER_CONFIG: std::sync::Mutex<Vec<(String, serde_json::Value)>> =
++    std::sync::Mutex::new(Vec::new());
++
++pub fn remember_command(method: &str, params: &serde_json::Value) {
++    let mut config = DEBUGGER_CONFIG.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
++    if !config
++        .iter()
++        .any(|(saved_method, saved_params)| saved_method == method && saved_params == params)
++    {
++        config.push((method.to_string(), params.clone()));
++    }
++}
++
++pub fn remembered_commands() -> Vec<(String, serde_json::Value)> {
++    DEBUGGER_CONFIG
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner())
++        .clone()
++}
++
++/// Ids handed to the pause-policy session live above every frontend id, so
++/// their responses never collide with a frontend request.
++const PAUSE_ID_BASE: i32 = 0x4000_0000;
++
++struct Shared {
++    events: RefCell<Vec<Value>>,
++    responses: RefCell<HashMap<i32, Value>>,
++    paused: RefCell<Option<Value>>,
++    /// The same `Debugger.paused` notification as the pause-policy session
++    /// received it. Object ids and call-frame ids are per session, so the
++    /// policy must use its own copy, not the frontend session's.
++    pause_view: RefCell<Option<Value>>,
++    pause_session: RefCell<Option<V8InspectorSession>>,
++    next_pause_id: Cell<i32>,
++    pause_dump: Option<String>,
++    /// Only dump/act when the top frame's URL contains this substring, so a
++    /// probe on a page with unrelated exceptions stays readable.
++    pause_match: Option<String>,
++    /// Skip pauses whose top frame has this function name (bootstrap helpers
++    /// throw on purpose while probing the host).
++    pause_skip: Option<String>,
++    /// Dump the paused frame's scopes (local variables) to stderr.
++    pause_scope: bool,
++}
++
++struct BridgeChannel {
++    shared: Rc<Shared>,
++}
++
++impl ChannelImpl for BridgeChannel {
++    fn send_response(&self, call_id: i32, mut message: v8::UniquePtr<StringBuffer>) {
++        let Some(buffer) = message.as_mut() else { return };
++        let text = buffer.string().to_string();
++        if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
++            self.shared.responses.borrow_mut().insert(call_id, parsed);
++        }
++    }
++
++    fn send_notification(&self, mut message: v8::UniquePtr<StringBuffer>) {
++        let Some(buffer) = message.as_mut() else { return };
++        let text = buffer.string().to_string();
++        let Ok(parsed) = serde_json::from_str::<Value>(&text) else { return };
++        if parsed.get("method").and_then(Value::as_str) == Some("Debugger.paused") {
++            *self.shared.paused.borrow_mut() = Some(parsed.clone());
++        }
++        self.shared.events.borrow_mut().push(parsed);
++    }
++
++    fn flush_protocol_notifications(&self) {}
++}
++
++struct PausePolicy {
++    shared: Rc<Shared>,
++}
++
++impl PausePolicy {
++    /// Dispatch a message to V8 on the pause session and return its response.
++    fn call(&self, method: &str, params: Value) -> Option<Value> {
++        let id = self.shared.next_pause_id.get();
++        self.shared.next_pause_id.set(id + 1);
++        let message = json!({"id": id, "method": method, "params": params});
++        let text = message.to_string();
++        {
++            let session = self.shared.pause_session.borrow();
++            session
++                .as_ref()?
++                .dispatch_protocol_message(StringView::from(text.as_bytes()));
++        }
++        self.shared.responses.borrow_mut().remove(&id)
++    }
++
++    /// One line per scope of a paused frame: `name=type` summaries, so a
++    /// probe can see the debuggee's state without knowing its identifiers.
++    fn scope_summary(&self, frame: &Value) -> String {
++        let mut out = String::new();
++        let scopes = frame.get("scopeChain").and_then(Value::as_array).cloned().unwrap_or_default();
++        for (index, scope) in scopes.iter().enumerate() {
++            let kind = scope.get("type").and_then(Value::as_str).unwrap_or("?");
++            let Some(object_id) = scope
++                .get("object")
++                .and_then(|object| object.get("objectId"))
++                .and_then(Value::as_str)
++            else {
++                continue;
++            };
++            let Some(response) = self.call(
++                "Runtime.getProperties",
++                json!({"objectId": object_id, "ownProperties": true}),
++            ) else {
++                continue;
++            };
++            if response.get("error").is_some() || response.get("exceptionDetails").is_some() {
++                out.push_str(&format!(
++                    "[{}:{} raw {}] ",
++                    index,
++                    kind,
++                    response.to_string().chars().take(300).collect::<String>()
++                ));
++                continue;
++            }
++            let mut parts = Vec::new();
++            for property in response
++                .get("result")
++                .and_then(|result| result.get("result"))
++                .and_then(Value::as_array)
++                .cloned()
++                .unwrap_or_default()
++            {
++                let name = property.get("name").and_then(Value::as_str).unwrap_or("?");
++                let value = property.get("value").cloned().unwrap_or(Value::Null);
++                let kind = value.get("type").and_then(Value::as_str).unwrap_or("?");
++                let shown = value
++                    .get("value")
++                    .map(|value| value.to_string())
++                    .or_else(|| value.get("description").and_then(Value::as_str).map(str::to_string))
++                    .unwrap_or_default();
++                parts.push(format!("{}={}({})", name, kind, shown.chars().take(24).collect::<String>()));
++            }
++            out.push_str(&format!("[{}:{}] {}", index, kind, parts.join(" ")));
++            out.push(' ');
++        }
++        out.chars().take(4000).collect()
++    }
++}
++
++impl V8InspectorClientImpl for PausePolicy {
++    /// Called by V8 while execution is paused. Nothing can talk to this
++    /// thread while it is paused (the CDP frontend shares it), so the policy
++    /// runs here: optionally dump an expression on the top frame, then resume.
++    fn run_message_loop_on_pause(&self, _context_group_id: i32) {
++        let paused = self
++            .shared
++            .pause_view
++            .borrow()
++            .clone()
++            .or_else(|| self.shared.paused.borrow().clone());
++        let top = paused
++            .as_ref()
++            .and_then(|event| event.get("params"))
++            .and_then(|params| params.get("callFrames"))
++            .and_then(|frames| frames.get(0))
++            .cloned();
++        let skipped = match (&self.shared.pause_skip, &top) {
++            (Some(pattern), Some(frame)) => frame
++                .get("functionName")
++                .and_then(Value::as_str)
++                .is_some_and(|name| name == pattern.as_str()),
++            _ => false,
++        };
++        let matched = !skipped
++            && match (&self.shared.pause_match, &top) {
++                (Some(pattern), Some(frame)) => {
++                    frame
++                        .get("url")
++                        .and_then(Value::as_str)
++                        .is_some_and(|url| url.contains(pattern.as_str()))
++                        || frame
++                            .get("functionName")
++                            .and_then(Value::as_str)
++                            .is_some_and(|name| name == pattern.as_str())
++                }
++                (Some(_), None) => false,
++                (None, _) => true,
++            };
++        if let (true, Some(frame)) = (matched, top.as_ref()) {
++            if self.shared.pause_scope {
++                eprintln!("OBSCURA_PAUSE_SCOPE {}", self.scope_summary(frame));
++            }
++            if let (Some(expression), Some(call_frame_id)) = (
++                self.shared.pause_dump.clone(),
++                frame.get("callFrameId").and_then(Value::as_str),
++            ) {
++                let response = self.call(
++                    "Debugger.evaluateOnCallFrame",
++                    json!({"callFrameId": call_frame_id, "expression": expression, "returnByValue": true}),
++                );
++                let dumped = response
++                    .as_ref()
++                    .and_then(|value| value.get("result"))
++                    .and_then(|result| result.get("result"))
++                    .map(|result| {
++                        result
++                            .get("value")
++                            .cloned()
++                            .or_else(|| result.get("description").cloned())
++                            .unwrap_or_else(|| result.clone())
++                    })
++                    .unwrap_or(Value::Null);
++                eprintln!("OBSCURA_PAUSE_DUMP {}", dumped);
++            }
++        }
++        self.call("Debugger.resume", json!({}));
++    }
++
++    fn quit_message_loop_on_pause(&self) {}
++
++    fn resource_name_to_url(
++        &self,
++        _resource_name: &StringView,
++    ) -> Option<v8::UniquePtr<StringBuffer>> {
++        None
++    }
++}
++
++/// One V8 inspector attached to a runtime's isolate.
++pub struct DebuggerBridge {
++    // Sessions first: V8 must tear them down before the inspector that owns
++    // them, and Rust drops fields in declaration order.
++    front: RefCell<V8InspectorSession>,
++    shared: Rc<Shared>,
++    next_id: Cell<i32>,
++    /// Whether the CDP frontend ran Debugger.enable on this inspector. A
++    /// runtime attached ahead of time still needs that call before V8 will
++    /// accept breakpoints or report scripts.
++    enabled: Cell<bool>,
++    inspector: V8Inspector,
++}
++
++impl DebuggerBridge {
++    /// `scope` must be entered on this runtime's isolate with a context.
++    pub fn new(scope: &mut v8::PinScope, main: v8::Local<v8::Context>) -> Self {
++        let shared = Rc::new(Shared {
++            events: RefCell::new(Vec::new()),
++            responses: RefCell::new(HashMap::new()),
++            paused: RefCell::new(None),
++            pause_view: RefCell::new(None),
++            pause_session: RefCell::new(None),
++            next_pause_id: Cell::new(PAUSE_ID_BASE),
++            pause_dump: std::env::var("OBSCURA_DEBUG_PAUSE_EXPR")
++                .ok()
++                .filter(|expression| !expression.is_empty()),
++            pause_match: std::env::var("OBSCURA_DEBUG_PAUSE_MATCH")
++                .ok()
++                .filter(|pattern| !pattern.is_empty()),
++            pause_skip: std::env::var("OBSCURA_DEBUG_PAUSE_SKIP")
++                .ok()
++                .filter(|pattern| !pattern.is_empty()),
++            pause_scope: std::env::var("OBSCURA_DEBUG_PAUSE_SCOPE")
++                .ok()
++                .is_some_and(|value| !value.is_empty() && value != "0"),
++        });
++        DEBUGGER_WANTED.store(true, std::sync::atomic::Ordering::Relaxed);
++        let client = V8InspectorClient::new(Box::new(PausePolicy { shared: shared.clone() }));
++        let inspector = V8Inspector::create(scope, client);
++        let front = inspector.connect(
++            CONTEXT_GROUP_ID,
++            Channel::new(Box::new(BridgeChannel { shared: shared.clone() })),
++            StringView::empty(),
++            V8InspectorClientTrustLevel::FullyTrusted,
++        );
++        let pause = inspector.connect(
++            CONTEXT_GROUP_ID,
++            Channel::new(Box::new(BridgeChannel { shared: shared.clone() })),
++            StringView::empty(),
++            V8InspectorClientTrustLevel::FullyTrusted,
++        );
++        *shared.pause_session.borrow_mut() = Some(pause);
++
++        let bridge = Self {
++            inspector,
++            front: RefCell::new(front),
++            shared,
++            next_id: Cell::new(1),
++            enabled: Cell::new(false),
++        };
++        bridge.context_created(main);
++        bridge
++    }
++
++    /// Register a realm with the inspector so its scripts and exceptions are
++    /// visible to the debugger.
++    pub fn context_created(&self, context: v8::Local<v8::Context>) {
++        let name = StringView::from(&b"obscura realm"[..]);
++        let aux = StringView::from(&br#"{"isDefault": false, "type": "default"}"#[..]);
++        self.inspector.context_created(context, CONTEXT_GROUP_ID, name, aux);
++    }
++
++    /// Send a CDP message to V8 and return its `result` object.
++    pub fn send(&self, method: &str, params: Value) -> Result<Value, String> {
++        if method == "Debugger.enable" {
++            self.enabled.set(true);
++        }
++        let id = self.next_id.get();
++        self.next_id.set(id + 1);
++        let message = json!({"id": id, "method": method, "params": params});
++        let text = message.to_string();
++        {
++            let session = self.front.borrow();
++            session.dispatch_protocol_message(StringView::from(text.as_bytes()));
++        }
++        let response = self.shared.responses.borrow_mut().remove(&id);
++        match response {
++            Some(value) => {
++                if let Some(error) = value.get("error") {
++                    let text = error
++                        .get("message")
++                        .and_then(Value::as_str)
++                        .unwrap_or("Debugger command failed");
++                    return Err(text.to_string());
++                }
++                Ok(value.get("result").cloned().unwrap_or_else(|| json!({})))
++            }
++            None => Err(format!("Debugger.{} produced no response", method)),
++        }
++    }
++
++    /// Whether the frontend enabled the Debugger domain on this inspector.
++    pub fn is_enabled(&self) -> bool {
++        self.enabled.get()
++    }
++
++    /// Notifications V8 emitted since the last call, in order.
++    pub fn take_events(&self) -> Vec<Value> {
++        std::mem::take(&mut *self.shared.events.borrow_mut())
++    }
++}
+diff --git a/crates/obscura-js/src/lib.rs b/crates/obscura-js/src/lib.rs
+--- a/crates/obscura-js/src/lib.rs	2027-01-01 12:41:11.831445616 +0000
++++ b/crates/obscura-js/src/lib.rs	2027-01-01 10:58:04.993564587 +0000
+@@ -1,4 +1,5 @@
+ pub mod cdp_watchdog;
++pub mod debugger;
+ pub mod frame;
+ mod import_map;
+ pub mod indexed_db;
+diff --git a/crates/obscura-js/src/ops.rs b/crates/obscura-js/src/ops.rs
+--- a/crates/obscura-js/src/ops.rs	2027-01-01 12:41:16.219469955 +0000
++++ b/crates/obscura-js/src/ops.rs	2027-01-01 11:02:10.434961245 +0000
+@@ -1555,6 +1555,18 @@
+ }
+ 
+ impl RealmStates {
++    /// Announce every child realm created before the debugger attached.
++    pub(crate) fn register_realm_contexts(
++        &self,
++        debugger: &crate::debugger::DebuggerBridge,
++        scope: &mut v8::PinScope,
++    ) {
++        for (context, _, _) in &self.entries {
++            let local = v8::Local::new(scope, context);
++            debugger.context_created(local);
++        }
++    }
++
+     #[cfg(all(feature = "native-webgl", target_os = "linux"))]
+     pub(crate) fn discard_native_canvases(&self) {
+         for (_, _, state) in &self.entries {
+diff --git a/crates/obscura-js/src/runtime.rs b/crates/obscura-js/src/runtime.rs
+--- a/crates/obscura-js/src/runtime.rs	2027-01-01 12:41:16.267470222 +0000
++++ b/crates/obscura-js/src/runtime.rs	2027-01-01 12:10:25.581249684 +0000
+@@ -596,6 +596,9 @@
+     /// their shims can call ops; nothing else can reach it, including page
+     /// script.
+     ops_handoff: Option<deno_core::v8::Global<deno_core::v8::Value>>,
++    /// V8 inspector behind the CDP Debugger domain. Created on the first
++    /// `Debugger.enable`, so an un-debugged page pays nothing for it.
++    debugger: Option<Rc<crate::debugger::DebuggerBridge>>,
+     // Pending commands are runtime-owned, not client handles that releaseObjectGroup can discard.
+     pending_cdp_evaluations: HashMap<String, v8::Global<v8::Value>>,
+     // Keep the runtime last: custom `Drop` enters its isolate, then every
+@@ -900,6 +903,9 @@
+         unsafe {
+             self.js_runtime.v8_isolate().enter();
+         }
++        // The inspector holds raw V8 handles and destroys V8 objects, so it
++        // goes while the isolate is still entered and before the isolate dies.
++        self.debugger = None;
+     }
+ }
+ 
+@@ -927,6 +933,64 @@
+         self.runtime().v8_isolate().low_memory_notification();
+     }
+ 
++    /// Attach the V8 inspector the CDP Debugger domain drives. Idempotent;
++    /// realms created earlier are registered with the new inspector too.
++    pub fn debugger_ensure(&mut self) -> Result<(), String> {
++        if self.debugger.is_some() {
++            return Ok(());
++        }
++        let realms = self.realm_states();
++        let main = self.runtime().main_context();
++        let bridge = {
++            let mut entered = self.runtime();
++            let isolate = entered.v8_isolate();
++            v8::scope!(let scope, isolate);
++            let context = v8::Local::new(scope, main);
++            let scope = &mut v8::ContextScope::new(scope, context);
++            let bridge = Rc::new(crate::debugger::DebuggerBridge::new(scope, context));
++            realms.borrow().register_realm_contexts(&bridge, scope);
++            bridge
++        };
++        self.debugger = Some(bridge);
++        Ok(())
++    }
++
++    /// Whether the Debugger domain attached its inspector to this runtime.
++    pub fn debugger_attached(&self) -> bool {
++        self.debugger.is_some()
++    }
++
++    /// Whether the Frontend's Debugger.enable reached this runtime's inspector.
++    pub fn debugger_enabled(&self) -> bool {
++        self.debugger.as_ref().is_some_and(|bridge| bridge.is_enabled())
++    }
++
++    /// Send one CDP Debugger command to V8 and return its `result` object.
++    pub fn debugger_send(
++        &mut self,
++        method: &str,
++        params: serde_json::Value,
++    ) -> Result<serde_json::Value, String> {
++        let Some(bridge) = self.debugger.clone() else {
++            return Err("Debugger is not enabled".into());
++        };
++        let main = self.runtime().main_context();
++        let mut entered = self.runtime();
++        let isolate = entered.v8_isolate();
++        v8::scope!(let scope, isolate);
++        let context = v8::Local::new(scope, main);
++        let _scope = &mut v8::ContextScope::new(scope, context);
++        bridge.send(method, params)
++    }
++
++    /// Debugger notifications V8 produced since the last call.
++    pub fn debugger_take_events(&mut self) -> Vec<serde_json::Value> {
++        self.debugger
++            .as_ref()
++            .map(|bridge| bridge.take_events())
++            .unwrap_or_default()
++    }
++
+     /// Freeze the document timeline for one JavaScript task. Browser timelines
+     /// update at task/rendering boundaries, not on each forced style or layout
+     /// read. Keeping one sample across the task also lets repeated CSSOM reads
+@@ -1079,6 +1143,7 @@
+             loaded_module_specifiers,
+             evaluated_module_specifiers: HashMap::new(),
+             ops_handoff: None,
++            debugger: None,
+             pending_cdp_evaluations: HashMap::new(),
+             js_runtime: runtime,
+         };
+@@ -1094,6 +1159,17 @@
+         //
+         // SAFETY: this isolate is the current one -- it was entered above and
+         // nothing on this thread has entered another since.
++        // A CDP client enabled the debugger in this process: a document that
++        // starts now must be debuggable before its first script runs.
++        if crate::debugger::debugger_wanted() {
++            if instance.debugger_ensure().is_ok() {
++                let _ = instance.debugger_send("Debugger.enable", serde_json::json!({}));
++                for (method, params) in crate::debugger::remembered_commands() {
++                    let _ = instance.debugger_send(&method, params);
++                }
++            }
++        }
++
+         unsafe {
+             instance.js_runtime.v8_isolate().exit();
+         }
+@@ -1115,6 +1191,7 @@
+     pub(crate) fn create_realm_context(
+         &mut self,
+     ) -> Option<deno_core::v8::Global<deno_core::v8::Context>> {
++        let debugger = self.debugger.clone();
+         let context = {
+             let mut entered = self.runtime();
+             let isolate = entered.v8_isolate();
+@@ -1131,6 +1208,9 @@
+                     deno_core::v8::ContextOptions::default(),
+                 )
+             })?;
++            if let Some(debugger) = &debugger {
++                debugger.context_created(context);
++            }
+             deno_core::v8::Global::new(scope, context)
+         };
+         Some(context)
