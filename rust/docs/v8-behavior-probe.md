@@ -135,3 +135,16 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:<真 Chrome 的 CDP �
 ## 不在本测试台范围内的
 
 布局几何（`tools/layout_diff.py`）、Canvas/WebGL/音频指纹、TLS/JA4/Client Hints、字体度量、以及 CreepJS 这类整站检测，各有自己的脚本；本文件只管"JS 语义与浏览器对象表面"这 50 项。
+
+## 引擎实测（CAPY-330）
+
+最新 main + kernel_patch 编出的引擎，`fastink-engine --policy economy --obscura-stealth --spoof identity` 起服务后跑 `--base-url`：**48/50**，红项 2 条，属于「已知差异、不影响 CreepJS 判定」：
+
+| id | 引擎实际 | 期望 | 原因 |
+| --- | --- | --- | --- |
+| `prototype.navigator-own-count` | 17 | 81 | Obscura 没有 Chrome 那 60 多个 Navigator 成员（hid/serial/bluetooth/ink/…）；CreepJS 不按属性个数判 lie，凑假属性反而制造新的 lie。 |
+| `date.epoch-to-string` | `Thu Jan 01 1970 00:00:00 GMT-0500 (Eastern Standard Time)` | `... GMT+0000 (…)` | 期望值钉的是 TZ=UTC 的 Chrome；引擎按会话身份输出真实时区。格式本身一致，只差偏移。 |
+
+另外 `intl.dtf-locale` 用 `en-US` 身份时是绿的，身份 locale 换成别的语言（随机 seed）会跟着变红，同属「身份决定」的差异。
+
+修掉的 18 条（详见报告 CAPY-330）：Gecko surface 只在 Firefox UA 下启用、native source / getter 标记、Crypto 等 `Symbol.toStringTag`、Window/Screen 原型链、`performance.now()` 换成引擎亚毫秒秒表 + 浮点 `timeOrigin`。
