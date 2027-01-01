@@ -77,7 +77,7 @@ cfsolve 只支持 Safari 与 Chromium/Chrome 类型的 profile，**不支持 Fir
 
 - 一个 profile 只在录制它的出口 IP 上使用；换出口 IP 必须重录，不能复用。
 - 多份 profile 放在同一目录即可自动轮换（按文件名排序后轮询）。某份 profile 连续失败达到 `--cfsolve-unsolved-limit` 会被标记停用，不再参与轮询；其余仍可正常使用。
-- 如果所有 profile 都被停用，cfsolve 直接返回未解决并降级到 Obscura，不阻塞请求。
+- 如果所有 profile 都被停用，cfsolve 直接返回未解决并换层到 Obscura，不阻塞请求。
 
 ## 5. 何时重录
 
@@ -116,4 +116,4 @@ cfsolve 只支持 Safari 与 Chromium/Chrome 类型的 profile，**不支持 Fir
 
 - 每次 challenge 调用使用独立临时目录 `/tmp/fastink-cfsolve-<pid>-<seq>`，结束（包含超时、失败）后立即删除，运行时不保留下载目录。
 - `challenge` 以 `kill_on_drop` 方式启动，超时后子进程被杀掉，内核回收其内存。
-- cfsolve 不处理需要登录、需要 JavaScript 渲染或非 Cloudflare 的防护；这些情况继续降级到 Obscura/Camoufox。
+- cfsolve 不处理需要登录、需要 JavaScript 渲染或非 Cloudflare 的防护；这些情况继续换层到 Obscura/Camoufox。

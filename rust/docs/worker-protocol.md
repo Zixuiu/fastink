@@ -20,7 +20,7 @@ camoufox-replay (HTTP service, Rust)
   worker when a slot is free. The worker additionally enforces the engine's
   own context limit (Obscura/Camoufox serialise to one context).
 * The Python worker is `rust/browser_worker.py` (plus `browser_runtime.py` and
-  `mvp.py` at the repository root). It is kept as the fallback and as the only
+  `mvp.py` at the repository root). It is kept as the 渲染路径 and as the only
   implementation of the Camoufox/Juggler path.
 
 ## Worker command line
@@ -37,6 +37,7 @@ camoufox-replay (HTTP service, Rust)
 | `--chromium-executable <path>` | Rust worker only: Chromium binary (CDP). |
 | `--camoufox-executable <path>` | Engine: Camoufox. The Python worker drives it over Juggler; the Rust worker drives it over WebDriver BiDi. |
 | `--reference` | Python worker only: render fixtures through Playwright's record path. |
+| `--mode fast\|stealth` | Backend mode this worker must run in; requests asking for another mode get 400. |
 
 The Obscura, Chromium and Camoufox flags are mutually exclusive. When none is
 given the Python worker uses Playwright's bundled Chromium; the Rust worker
@@ -50,11 +51,23 @@ style escaping is accepted).
 ### Request (service → worker, one per line)
 
 ```json
-{"id": 7, "target": {"kind": "fixture", "fixture": "dynamic"}}
-{"id": 8, "target": {"kind": "target", "url": "https://example.test/page",
+{"id": 7, "mode": "fast", "target": {"kind": "fixture", "fixture": "dynamic"}}
+{"id": 8, "mode": "stealth", "target": {"kind": "target", "url": "https://example.test/page",
   "main_selector": "main", "token": null, "actions": [...], "allow_images": false}}
-{"id": 9, "target": {"kind": "warmup"}}
+{"id": 9, "mode": "fast", "target": {"kind": "warmup"}}
 ```
+
+`mode` is `fast` (Obscura) or `stealth` (Camoufox) and is fixed for the worker
+process (`--mode`). A request whose `mode` differs from the worker's startup mode
+gets `{"status": 400, "body": {"error": "Worker runs mode X, request asked for Y"}}`
+instead of a silent backend switch.
+
+The service also hands the session identity to the worker through environment
+variables: `FASTINK_IDENTITY` (JSON of the browser-visible identity),
+`FASTINK_IDENTITY_SEED`, `OBSCURA_FINGERPRINT_SEED`, and `FASTINK_PROXY` /
+`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` when a proxy is configured. The Rust
+worker's spoof script applies `FASTINK_IDENTITY` verbatim so every page in the
+session reads exactly the identity reported by `identity_hash`.
 
 `target.kind` is one of:
 
@@ -225,18 +238,20 @@ camoufox build only answers BiDi commands and emits no BiDi events:
 * the Python `camoufox` package's fingerprint env (`CAMOU_CONFIG`) is not applied;
   camoucat's built-in defaults are used.
 
-### Switching and rollback
+### Backend selection (no switching, no rollback)
 
 ```sh
-# Obscura on the Rust worker, independent port, Python Camoufox unchanged
-./camoufox-replay --port 8795 --worker rust --obscura-executable /path/to/obscura
-# or, without Obscura
-FASTINK_CHROMIUM_EXECUTABLE=/path/to/chrome ./camoufox-replay --port 8795 --worker rust --engine chromium
-# Camoufox on the Rust worker (BiDi)
-./camoufox-replay --port 8798 --worker rust --engine camoufox --camoufox-executable /path/to/camoucat
+# policy=economy → fixed Obscura (default)
+./camoufox-replay --port 8795 --policy economy --obscura-executable /path/to/obscura
+# policy=stealth → fixed Camoufox
+./camoufox-replay --port 8798 --policy stealth --camoufox-executable /path/to/camoucat
 ```
 
-The default stays `--worker python`; flipping the flag back is the rollback.
+The policy is fixed for the whole process: there is no automatic switch between
+backends and no rollback path inside a process. When the origin keeps
+challenging (3 consecutive burned renders) the service answers
+`409 {"error": "BLOCKED_CHALLENGE"}` and the caller decides whether to run a
+second process with the other policy.
 
 ### Remaining gaps / plan
 

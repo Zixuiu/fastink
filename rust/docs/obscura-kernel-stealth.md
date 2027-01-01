@@ -60,7 +60,7 @@ precedence over the seeded profile.
 `crates/obscura-js/src/ops.rs`: when `OBSCURA_FINGERPRINT_SEED` is unset it
 draws one random seed per browser process instead of returning `-1` (which
 made `bootstrap.js` re-randomize all of the above on every navigation). That
-op is now only the fallback: `crates/obscura-browser/src/context.rs` gives every
+op is now only the 渲染路径: `crates/obscura-browser/src/context.rs` gives every
 `BrowserContext` its own seed (a fresh draw per incognito/CDP context, shared
 with its persistent copies), and `page.rs` / `runtime.rs` publish it as
 `__obscura_fingerprint_seed`, which `bootstrap.js` prefers. A context reload
@@ -281,14 +281,14 @@ Reference values sampled from Camoufox 159 on Linux (`/root/.cache/camoucat/...`
 and `paint.rs` (applied by `build.sh --patch` after `kernel_patch.py`):
 
 - Lazy host font catalog: configured `--font-dir` directories (fastink passes
-  the Camoufox Linux font pack `L/LM/LW/LMW`, fallback `/usr/share/fonts`) are
+  the Camoufox Linux font pack `L/LM/LW/LMW`, 渲染路径 `/usr/share/fonts`) are
   indexed by reading only each sfnt `name`/`OS/2`/`fvar` table. Font bytes are
   read on first use, shared through an `Arc` cache bounded at 48 MiB, and never
   keep the full pack resident.
 - Generic families follow Camoufox on Linux: `sans-serif` -> Noto Sans,
   `serif` / `system-ui` / default -> Noto Serif, `monospace` -> DejaVu Sans
   Mono; Arial/Times New Roman/Courier New use Liberation, Helvetica uses Nimbus
-  Sans when available. Default font fallback is serif (Gecko behaviour).
+  Sans when available. Default font 渲染路径 is serif (Gecko behaviour).
 - Per-document preloading reads only the families referenced by the cascade;
   CJK text triggers a single regular Noto CJK face on demand.
 - `build.sh --patch` applies both patches; `browser_runtime.py` passes the
@@ -363,7 +363,7 @@ every surface from it.
 | Surface | Behaviour under `--stealth` |
 | --- | --- |
 | `_obscuraPersona()` | one seeded persona: platform screen pool entry `[w, h, availH, dpr]`, `hardwareConcurrency` (`4/6/8/12/16`), memory tied to core count, connection downlink/rtt, window chrome per OS |
-| window geometry | the screen is chosen so the real layout viewport fits inside it; `outerWidth = innerWidth + border` (16 Windows / 0 macOS-Linux), `outerHeight = innerHeight + chrome` (87 / 28 / 74), `devicePixelRatio` from the screen pool, `availHeight` from the pool (`h - 40` Windows fallback) |
+| window geometry | the screen is chosen so the real layout viewport fits inside it; `outerWidth = innerWidth + border` (16 Windows / 0 macOS-Linux), `outerHeight = innerHeight + chrome` (87 / 28 / 74), `devicePixelRatio` from the screen pool, `availHeight` from the pool (`h - 40` Windows 渲染路径) |
 | `window.chrome` | deleted under a Firefox UA (`typeof window.chrome === 'undefined'`) |
 | Chrome-only navigator APIs | `navigator.deviceMemory`, `connection`, `userAgentData`, `getBattery` removed under a Firefox UA |
 | Firefox navigator APIs | `oscpu` from the claimed OS, `buildID` `20181001000000`, `doNotTrack` `unspecified`, `globalPrivacyControl` `false`, `vendorSub` `''`, Firefox-form `appVersion` (`5.0 (Windows)` / `5.0 (X11; Ubuntu)` / `5.0 (Macintosh)`), `navigator.serial` |
@@ -443,3 +443,47 @@ Firefox with mDNS obfuscation (the default there):
 The UUID, port, ufrag, pwd, fingerprint and session id are derived from
 `_fpRand`, so the same `OBSCURA_FINGERPRINT_SEED` reproduces the same WebRTC
 identity.
+
+## Forged policy additions: raster-path canvas noise, audio noise, profile fonts
+
+`kernel_patch.py` (`apply_forged_noise`) extends the stealth kernel for the
+`policy=economy` engine. All three additions read globals the FastInk identity
+init script sets on the page (`fingerprint.init_script`, also embedded in
+`spoof_camoufox.js`):
+
+- `__obscura_canvas_noise_seed` — profile `canvas_noise_seed`
+- `__obscura_audio_noise_seed` — profile `audio_noise_seed`
+- `__obscura_identity_fonts` — profile `fonts` list
+
+Without those globals the kernel falls back to the per-context fingerprint seed
+and the per-OS font pool, so plain `--stealth` builds keep working.
+
+### Canvas 2D (rasterizer path)
+
+`fillText` / `strokeText` (glyph mask paint), `arc` fills and strokes, and
+`drawImage` now dither the alpha channel by ±1/255 on the pixels they touched,
+using a hash PRNG keyed by `canvas_noise_seed` and the pixel coordinate
+(`_obNoiseUnit`). The noise happens at draw time, inside the 2D raster path,
+so `getImageData` and `toDataURL` both observe it without a separate pass.
+The same profile seed reproduces the same bytes for the same draw sequence;
+a different profile seed produces different bytes. Canvases never come back
+blank or all-zero.
+
+### OfflineAudioContext
+
+The post-render perturbation of `OfflineAudioContext.startRendering` now uses
+the profile `audio_noise_seed` (`_obNoiseSeed('audio')`) with the same hash
+PRNG instead of the context fingerprint seed.
+
+### Fonts
+
+- `document.fonts.check()` / `FontFaceSet.check()` answer from the profile
+  `fonts` list when it is present (previously the fixed per-OS pool).
+- `measureText()` and glyph painting substitute a requested family that is not
+  in the profile list with the generic default, so an unavailable font measures
+  like the fallback it would really get. Widths still come from FreeType/cosmic
+  text (`font_patch.py`), never a hardcoded table.
+
+Probe: `rust/obscura-kernel/forged_noise_probe.py --obscura <binary>` prints
+canvas (`toDataURL`, `getImageData`), audio and font hashes for two profile
+seeds and checks that the same seed is stable and a different seed differs.

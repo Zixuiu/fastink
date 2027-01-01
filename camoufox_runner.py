@@ -30,6 +30,8 @@ CAMOUFOX_PREFS = {
 class CamoufoxRunner:
     """One Camoufox browser opened with a fixed session identity."""
 
+    backend = "camoufox"
+
     def __init__(self, driver, browser, new_context, *, identity, proxy=None):
         self.driver = driver
         self.browser = browser
@@ -43,10 +45,10 @@ class CamoufoxRunner:
             from camoufox.async_api import AsyncNewBrowser, AsyncNewContext
         except ImportError as error:
             raise RuntimeError(
-                "Stealth mode requires the camoufox package (pip install camoufox)"
+                "Stealth policy requires the camoufox package (pip install camoufox)"
             ) from error
         identity = identity if identity is not None else fingerprint.generate_identity()
-        options = {"geoip": False, "firefox_user_prefs": CAMOUFOX_PREFS}
+        options = {"geoip": False, "canvas_noise": True, "firefox_user_prefs": CAMOUFOX_PREFS}
         try:
             from camoufox.addons import DefaultAddons
             options["exclude_addons"] = [DefaultAddons.UBO]
@@ -66,6 +68,9 @@ class CamoufoxRunner:
         identity = identity if identity is not None else self.identity
         proxy = proxy if proxy is not None else self.proxy
         options = fingerprint.context_options(identity)
+        if kwargs.get("no_viewport"):
+            for key in ("viewport", "screen", "device_scale_factor"):
+                options.pop(key, None)
         if proxy is not None:
             options["proxy"] = proxy
         options.update(kwargs)

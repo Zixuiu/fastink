@@ -4848,6 +4848,12 @@ def main():
         rc = apply_js_engine_net(str(root))
         if rc:
             return rc
+        rc = apply_device_profile(str(root))
+        if rc:
+            return rc
+        rc = apply_forged_noise(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4881,6 +4887,12 @@ def main():
         if rc:
             return rc
         rc = apply_js_engine_net(str(root))
+        if rc:
+            return rc
+        rc = apply_device_profile(str(root))
+        if rc:
+            return rc
+        rc = apply_forged_noise(str(root))
         if rc:
             return rc
     else:
@@ -8008,6 +8020,89 @@ JS_ENGINE_NET_PATCHES = [
 ]
 
 
+# ---- Forged policy (§2.4 canvas / §2.6 fonts / §2.7 audio) -----------------
+# Deterministic per-profile noise in the Canvas 2D raster path (fillText / arc
+# / drawImage alpha channel ±1), OfflineAudioContext sample perturbation and
+# profile-scoped font availability. All three read the profile seeds and font
+# list from globals the FastInk identity init script sets on the page
+# (`__obscura_canvas_noise_seed`, `__obscura_audio_noise_seed`,
+# `__obscura_identity_fonts`). Without them the kernel falls back to the
+# context fingerprint seed and the OS font pool.
+FORGED_NOISE_HELPERS = r"""function _obNoiseSeed(kind) {
+  var g = globalThis;
+  var key = kind === 'audio' ? '__obscura_audio_noise_seed' : '__obscura_canvas_noise_seed';
+  var value = g[key];
+  if (typeof value === 'number' && value === value) return value >>> 0;
+  return ((_fpSeed | 0) ^ (kind === 'audio' ? 0x51ED270B : 0x02F6E2B1)) >>> 0;
+}
+function _obNoiseUnit(seed, x, y, c) {
+  var h = (seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c | 0, 2246822519)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
+  if (!globalThis.__obscura_stealth) return;
+  var buf = ctx && ctx._buf;
+  if (!buf) return;
+  var w = ctx._w, h = ctx._h;
+  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0));
+  x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1));
+  if (!(x0 < x1 && y0 < y1)) return;
+  var seed = _obNoiseSeed('canvas');
+  for (var y = y0; y < y1; y++) {
+    var row = y * w;
+    for (var x = x0; x < x1; x++) {
+      var i = (row + x) * 4 + 3;
+      var a = buf[i];
+      if (!a) continue;
+      var bit = _obNoiseUnit(seed, x, y, 1);
+      if (bit < 0.25) buf[i] = a - 1;
+      else if (bit > 0.75) buf[i] = a < 255 ? a + 1 : a;
+    }
+  }
+}
+function _obscuraNoisePath(ctx, path) {
+  if (!globalThis.__obscura_stealth) return;
+  var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  var grow = function (px, py) {
+    if (px < x0) x0 = px; if (px > x1) x1 = px;
+    if (py < y0) y0 = py; if (py > y1) y1 = py;
+  };
+  for (var i = 0; i < path.length; i++) {
+    var seg = path[i];
+    if (seg.t === 'R') { grow(seg.x, seg.y); grow(seg.right, seg.bottom); }
+    else if (seg.t === 'A') { grow(seg.x - seg.r, seg.y - seg.r); grow(seg.x + seg.r, seg.y + seg.r); }
+    else if (seg.x !== undefined) grow(seg.x, seg.y);
+  }
+  if (x0 <= x1) _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1);
+}
+function _obscuraRestrictFont(font) {
+  if (!globalThis.__obscura_stealth) return font;
+  var source = String(font || '');
+  var size = source.match(/\d+(?:\.\d+)?(?:px|pt|em|rem|%)/);
+  if (!size) return font;
+  var head = source.slice(0, source.indexOf(size[0]) + size[0].length);
+  var families = source.slice(head.length).trim();
+  if (!families) return font;
+  var allowed = _obscuraIdentityFonts();
+  var generic = { 'sans-serif': 1, 'serif': 1, 'monospace': 1, 'cursive': 1, 'fantasy': 1, 'system-ui': 1, '-apple-system': 1, 'math': 1, 'emoji': 1, 'fangsong': 1 };
+  var kept = [];
+  var parts = families.split(',');
+  for (var i = 0; i < parts.length; i++) {
+    var name = parts[i].trim().replace(/^["']|["']$/g, '');
+    if (!name) continue;
+    var lower = name.toLowerCase();
+    if (generic[lower]) { kept.push(name); continue; }
+    for (var j = 0; j < allowed.length; j++) {
+      if (allowed[j].toLowerCase() === lower) { kept.push(name); break; }
+    }
+  }
+  if (!kept.length) kept.push('sans-serif');
+  return head + ' ' + kept.join(', ');
+}
+"""
+
+
 def apply_js_engine_net(src_root):
     for relative, name, anchor, repl in JS_ENGINE_NET_PATCHES:
         path = os.path.join(src_root, relative)
@@ -8024,6 +8119,1066 @@ def apply_js_engine_net(src_root):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
         print(f"patched {name} in {path}")
+    return 0
+
+
+
+def apply_forged_noise(src_root):
+    """Canvas 2D raster noise, OfflineAudioContext noise and profile fonts."""
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "_obNoiseSeed" not in src:
+        anchor = "function _obscuraFontFamilyOf(font) {"
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor forged noise helpers in {path}: {src.count(anchor)}")
+            return 1
+        src = src.replace(anchor, FORGED_NOISE_HELPERS + anchor, 1)
+    edits = [
+        (
+            "profile fonts",
+            """function _obscuraIdentityFonts() {
+  if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
+  var plat = globalThis.__obscura_ua_platform || 'Windows';""",
+            """function _obscuraIdentityFonts() {
+  var profile = globalThis.__obscura_identity_fonts;
+  if (profile && typeof profile.length === 'number' && profile.length) {
+    var key = _fpSeed + ':' + profile.length + ':' + String(profile[0]);
+    if (_obscuraFontsCache !== null && _obscuraFontsKey === key) return _obscuraFontsCache;
+    _obscuraFontsCache = Array.prototype.slice.call(profile);
+    _obscuraFontsKey = key;
+    _obscuraFontsSeed = _fpSeed;
+    return _obscuraFontsCache;
+  }
+  if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
+  var plat = globalThis.__obscura_ua_platform || 'Windows';""",
+        ),
+        (
+            "toDataURL noise seed",
+            """  var k = n < 16 ? n : 16;
+  for (var i = 0; i < k; i++) {
+    var px = Math.floor(_fpRand(9100 + i) * n);
+    var off = px * 4;
+    if (data[off + 3] === 0) continue;
+    var ch = Math.floor(_fpRand(9200 + i) * 3);
+    var delta = _fpRand(9300 + i) < 0.5 ? -1 : 1;""",
+            """  var k = n < 16 ? n : 16;
+  var canvasSeed = _obNoiseSeed('canvas');
+  for (var i = 0; i < k; i++) {
+    var px = Math.floor(_obNoiseUnit(canvasSeed, i, 9100, 0) * n);
+    var off = px * 4;
+    if (data[off + 3] === 0) continue;
+    var ch = Math.floor(_obNoiseUnit(canvasSeed, i, 9200, 0) * 3);
+    var delta = _obNoiseUnit(canvasSeed, i, 9300, 0) < 0.5 ? -1 : 1;""",
+        ),
+        (
+            "audio noise seed",
+            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;",
+            "      var audioSeed = _obNoiseSeed('audio');\n"
+            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_obNoiseUnit(audioSeed, i, c, 7) - 0.5) * 4e-5;",
+        ),
+        (
+            "font restrict in measure",
+            """      _canvasMeasureText(this.font, text, this.textBaseline, values,""",
+            """      _canvasMeasureText(_obscuraRestrictFont(this.font), text, this.textBaseline, values,""",
+        ),
+        (
+            "font restrict in paint text",
+            """  const alpha = _canvasGlyphRun(ctx.font, text, ctx.textBaseline, values,""",
+            """  const alpha = _canvasGlyphRun(_obscuraRestrictFont(ctx.font), text, ctx.textBaseline, values,""",
+        ),
+        (
+            "text raster noise",
+            """  ctx._markPaintDamage();
+}
+const _canvasModes = new Set([""",
+            """  if (globalThis.__obscura_stealth) _obscuraNoiseAlphaRect(ctx, left, top, left + width, top + height);
+  ctx._markPaintDamage();
+}
+const _canvasModes = new Set([""",
+        ),
+        (
+            "arc path flag",
+            """  beginPath() { this._path = []; }""",
+            """  beginPath() { this._path = []; this._pathArc = false; }""",
+        ),
+        (
+            "arc marks path",
+            """  arc(x, y, r, s, e, counterclockwise=false) {
+    x = +x; y = +y; r = +r; s = +s; e = +e;""",
+            """  arc(x, y, r, s, e, counterclockwise=false) {
+    this._pathArc = true;
+    x = +x; y = +y; r = +r; s = +s; e = +e;""",
+        ),
+        (
+            "fill arc noise",
+            """    this._compositeLayer(() => this._fillPath(this._path, this.fillStyle, rule === 'evenodd'));
+    this._markPaintDamage();""",
+            """    this._compositeLayer(() => this._fillPath(this._path, this.fillStyle, rule === 'evenodd'));
+    if (this._pathArc) _obscuraNoisePath(this, this._path);
+    this._markPaintDamage();""",
+        ),
+        (
+            "stroke arc noise",
+            """        } else if (seg.t === 'Z') { if (cur && sub) segment(cur.x, cur.y, sub.x, sub.y); cur = sub; }
+      }
+    });
+    this._markPaintDamage();
+  }""",
+            """        } else if (seg.t === 'Z') { if (cur && sub) segment(cur.x, cur.y, sub.x, sub.y); cur = sub; }
+      }
+    });
+    if (this._pathArc) _obscuraNoisePath(this, this._path);
+    this._markPaintDamage();
+  }""",
+        ),
+        (
+            "drawImage noise",
+            """      });
+    });
+    this._markPaintDamage();
+  }
+  beginPath() { this._path = []; this._pathArc = false; }""",
+            """      });
+    });
+    if (globalThis.__obscura_stealth) {
+      var corners = [[dx, dy], [dx + dw, dy], [dx, dy + dh], [dx + dw, dy + dh]];
+      var bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      for (var ci = 0; ci < 4; ci++) {
+        var px = this._matrix[0] * corners[ci][0] + this._matrix[2] * corners[ci][1] + this._matrix[4];
+        var py = this._matrix[1] * corners[ci][0] + this._matrix[3] * corners[ci][1] + this._matrix[5];
+        if (px < bx0) bx0 = px; if (px > bx1) bx1 = px;
+        if (py < by0) by0 = py; if (py > by1) by1 = py;
+      }
+      if (bx0 <= bx1) _obscuraNoiseAlphaRect(this, bx0, by0, bx1, by1);
+    }
+    this._markPaintDamage();
+  }
+  beginPath() { this._path = []; this._pathArc = false; }""",
+        ),
+    ]
+    for name, anchor, repl in edits:
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor forged-{name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl, 1)
+        print(f"patched forged-{name} in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    return 0
+
+
+# ---- session DeviceProfile: native navigator / screen / timezone bindings ----
+# FastInk hands one fixed device profile to the engine as JSON
+# (FASTINK_DEVICE_PROFILE, plus TZ for the zone). The patch adds a small Rust
+# module that installs the profile's navigator / screen values as real V8
+# accessors on Navigator.prototype / Screen.prototype, sets the isolate default
+# locale from the profile, and seeds the browser context's identity profile
+# from it, so bootstrap.js no longer stubs navigator.* / screen.* in JS.
+DEVICE_PROFILE_RS = r"""//! Session DeviceProfile applied from the V8 binding layer.
+//!
+//! FastInk hands one fixed device profile to the engine through
+//! `FASTINK_DEVICE_PROFILE` (and `TZ` for the zone). This module installs the
+//! profile's navigator / screen values as real V8 accessors on
+//! `Navigator.prototype` / `Screen.prototype`: the getters are V8 API
+//! functions, so `Function.prototype.toString` reports `[native code]`,
+//! `Object.getOwnPropertyDescriptor(Navigator.prototype, 'userAgent').get` is
+//! a native getter, and calling it on a non-Navigator throws the same
+//! `TypeError: Illegal invocation` Chrome does.
+
+use std::sync::OnceLock;
+
+use deno_core::v8;
+
+#[derive(Debug, Clone, Default)]
+pub struct DeviceProfile {
+    pub user_agent: String,
+    pub app_version: String,
+    pub app_name: String,
+    pub app_code_name: String,
+    pub platform: String,
+    pub product: String,
+    pub product_sub: String,
+    pub vendor: String,
+    pub vendor_sub: String,
+    pub language: String,
+    pub languages: Vec<String>,
+    pub hardware_concurrency: f64,
+    pub device_memory: f64,
+    pub max_touch_points: f64,
+    pub webdriver: bool,
+    pub cookie_enabled: bool,
+    pub on_line: bool,
+    pub pdf_viewer_enabled: bool,
+    pub do_not_track: Option<String>,
+    pub ua_platform: String,
+    pub ua_platform_version: String,
+    pub locale: String,
+    pub timezone: String,
+    pub screen_width: f64,
+    pub screen_height: f64,
+    pub screen_avail_width: f64,
+    pub screen_avail_height: f64,
+    pub screen_avail_left: f64,
+    pub screen_avail_top: f64,
+    pub screen_color_depth: f64,
+    pub screen_pixel_depth: f64,
+    pub dpr: f64,
+    pub seed: f64,
+}
+
+static PROFILE: OnceLock<Option<DeviceProfile>> = OnceLock::new();
+
+fn json_str(value: &serde_json::Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn json_f64(value: &serde_json::Value, key: &str) -> f64 {
+    value.get(key).and_then(serde_json::Value::as_f64).unwrap_or(0.0)
+}
+
+fn json_bool(value: &serde_json::Value, key: &str) -> bool {
+    value.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false)
+}
+
+fn parse_profile() -> Option<DeviceProfile> {
+    let raw = std::env::var("FASTINK_DEVICE_PROFILE").ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let screen = value.get("screen").cloned().unwrap_or(serde_json::Value::Null);
+    let languages = value
+        .get("languages")
+        .and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .filter(|rows| !rows.is_empty())
+        .unwrap_or_else(|| vec![json_str(&value, "language")]);
+    let do_not_track = match value.get("doNotTrack") {
+        Some(serde_json::Value::String(text)) => Some(text.clone()),
+        _ => None,
+    };
+    Some(DeviceProfile {
+        user_agent: json_str(&value, "userAgent"),
+        app_version: json_str(&value, "appVersion"),
+        app_name: json_str(&value, "appName"),
+        app_code_name: json_str(&value, "appCodeName"),
+        platform: json_str(&value, "platform"),
+        product: json_str(&value, "product"),
+        product_sub: json_str(&value, "productSub"),
+        vendor: json_str(&value, "vendor"),
+        vendor_sub: json_str(&value, "vendorSub"),
+        language: json_str(&value, "language"),
+        languages,
+        hardware_concurrency: json_f64(&value, "hardwareConcurrency"),
+        device_memory: json_f64(&value, "deviceMemory"),
+        max_touch_points: json_f64(&value, "maxTouchPoints"),
+        webdriver: json_bool(&value, "webdriver"),
+        cookie_enabled: json_bool(&value, "cookieEnabled"),
+        on_line: json_bool(&value, "onLine"),
+        pdf_viewer_enabled: json_bool(&value, "pdfViewerEnabled"),
+        do_not_track,
+        ua_platform: json_str(&value, "uaPlatform"),
+        ua_platform_version: json_str(&value, "uaPlatformVersion"),
+        locale: json_str(&value, "locale"),
+        timezone: json_str(&value, "timezone"),
+        screen_width: json_f64(&screen, "width"),
+        screen_height: json_f64(&screen, "height"),
+        screen_avail_width: json_f64(&screen, "availWidth"),
+        screen_avail_height: json_f64(&screen, "availHeight"),
+        screen_avail_left: json_f64(&screen, "availLeft"),
+        screen_avail_top: json_f64(&screen, "availTop"),
+        screen_color_depth: json_f64(&screen, "colorDepth"),
+        screen_pixel_depth: json_f64(&screen, "pixelDepth"),
+        dpr: json_f64(&screen, "dpr"),
+        seed: json_f64(&value, "fingerprintSeed"),
+    })
+}
+
+/// The profile handed to this process, if any.
+pub fn profile() -> Option<&'static DeviceProfile> {
+    PROFILE.get_or_init(parse_profile).as_ref()
+}
+
+/// Locale / timezone the engine should use for this process.
+pub fn locale_and_timezone() -> Option<(&'static str, &'static str)> {
+    profile().map(|p| (p.locale.as_str(), p.timezone.as_str()))
+}
+
+/// Locale, timezone and language list of the profile, as `'static` slices for
+/// the browser context's Accept-Language header and page globals.
+pub fn identity() -> Option<(&'static str, &'static str, &'static [&'static str])> {
+    static LEAKED: OnceLock<Option<(&'static str, &'static str, &'static [&'static str])>> =
+        OnceLock::new();
+    *LEAKED.get_or_init(|| {
+        let profile = profile()?;
+        let locale: &'static str = Box::leak(profile.locale.clone().into_boxed_str());
+        let timezone: &'static str = Box::leak(profile.timezone.clone().into_boxed_str());
+        let languages: Vec<&'static str> = profile
+            .languages
+            .iter()
+            .map(|language| &*Box::leak(language.clone().into_boxed_str()))
+            .collect();
+        Some((locale, timezone, Box::leak(languages.into_boxed_slice())))
+    })
+}
+
+fn global_value<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str) -> Option<v8::Local<'s, v8::Value>> {
+    let key = v8::String::new(scope, name)?;
+    let global = scope.get_current_context().global(scope);
+    global.get(scope, key.into())
+}
+
+fn throw_illegal(scope: &mut v8::PinScope<'_, '_>) {
+    if let Some(message) = v8::String::new(scope, "Illegal invocation") {
+        let error = v8::Exception::type_error(scope, message);
+        scope.throw_exception(error);
+    }
+}
+
+fn check_receiver<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    this: v8::Local<'s, v8::Object>,
+    ctor_name: &str,
+) -> bool {
+    let global = scope.get_current_context().global(scope);
+    let Some(key) = v8::String::new(scope, ctor_name) else { return false };
+    let Some(ctor) = global.get(scope, key.into()) else { return false };
+    let Ok(ctor) = v8::Local::<v8::Object>::try_from(ctor) else { return false };
+    let Some(proto_key) = v8::String::new(scope, "prototype") else { return false };
+    let Some(proto) = ctor.get(scope, proto_key.into()) else { return false };
+    let Ok(proto) = v8::Local::<v8::Object>::try_from(proto) else { return false };
+    let mut current = Some(this);
+    while let Some(object) = current {
+        if object == proto {
+            return true;
+        }
+        current = object.get_prototype(scope);
+    }
+    false
+}
+
+fn set_string<'s>(scope: &mut v8::PinScope<'s, '_>, rv: v8::ReturnValue<'s, v8::Value>, text: &str) {
+    if let Some(value) = v8::String::new(scope, text) {
+        rv.set(value.into());
+    }
+}
+
+fn define_getter(
+    scope: &mut v8::PinScope<'_, '_>,
+    define_property: v8::Local<v8::Function>,
+    target: v8::Local<v8::Object>,
+    name: &str,
+    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+) {
+    let template = v8::FunctionTemplate::builder(callback).build(scope);
+    let Some(getter) = template.get_function(scope) else { return };
+    if let Some(function_name) = v8::String::new(scope, &format!("get {name}")) {
+        getter.set_name(function_name);
+    }
+    let descriptor = v8::Object::new(scope);
+    let Some(key) = v8::String::new(scope, "get") else { return };
+    descriptor.set(scope, key.into(), getter.into());
+    let Some(key) = v8::String::new(scope, "enumerable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(key) = v8::String::new(scope, "configurable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(name_key) = v8::String::new(scope, name) else { return };
+    let global = scope.get_current_context().global(scope);
+    let arguments = [target.into(), name_key.into(), descriptor.into()];
+    define_property.call(scope, global.into(), &arguments);
+}
+
+macro_rules! string_getter {
+    ($fn_name:ident, $ctor:literal, $field:ident) => {
+        fn $fn_name<'s>(
+            scope: &mut v8::PinScope<'s, '_>,
+            args: v8::FunctionCallbackArguments<'s>,
+            rv: v8::ReturnValue<'s, v8::Value>,
+        ) {
+            if !check_receiver(scope, args.this(), $ctor) {
+                throw_illegal(scope);
+                return;
+            }
+            let Some(profile) = profile() else { return };
+            let text = profile.$field.clone();
+            set_string(scope, rv, &text);
+        }
+    };
+}
+
+macro_rules! number_getter {
+    ($fn_name:ident, $ctor:literal, $field:ident) => {
+        fn $fn_name<'s>(
+            scope: &mut v8::PinScope<'s, '_>,
+            args: v8::FunctionCallbackArguments<'s>,
+            rv: v8::ReturnValue<'s, v8::Value>,
+        ) {
+            if !check_receiver(scope, args.this(), $ctor) {
+                throw_illegal(scope);
+                return;
+            }
+            let Some(profile) = profile() else { return };
+            rv.set(v8::Number::new(scope, profile.$field).into());
+        }
+    };
+}
+
+macro_rules! bool_getter {
+    ($fn_name:ident, $ctor:literal, $field:ident) => {
+        fn $fn_name<'s>(
+            scope: &mut v8::PinScope<'s, '_>,
+            args: v8::FunctionCallbackArguments<'s>,
+            rv: v8::ReturnValue<'s, v8::Value>,
+        ) {
+            if !check_receiver(scope, args.this(), $ctor) {
+                throw_illegal(scope);
+                return;
+            }
+            let Some(profile) = profile() else { return };
+            rv.set(v8::Boolean::new(scope, profile.$field).into());
+        }
+    };
+}
+
+string_getter!(nav_app_code_name, "Navigator", app_code_name);
+string_getter!(nav_app_name, "Navigator", app_name);
+string_getter!(nav_product, "Navigator", product);
+string_getter!(nav_product_sub, "Navigator", product_sub);
+string_getter!(nav_vendor, "Navigator", vendor);
+string_getter!(nav_vendor_sub, "Navigator", vendor_sub);
+number_getter!(nav_max_touch_points, "Navigator", max_touch_points);
+bool_getter!(nav_webdriver, "Navigator", webdriver);
+bool_getter!(nav_cookie_enabled, "Navigator", cookie_enabled);
+bool_getter!(nav_on_line, "Navigator", on_line);
+bool_getter!(nav_pdf_viewer_enabled, "Navigator", pdf_viewer_enabled);
+
+fn nav_user_agent<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(value) = global_value(scope, "__obscura_ua") {
+        if value.is_string() {
+            rv.set(value);
+            return;
+        }
+    }
+    let Some(profile) = profile() else { return };
+    let text = profile.user_agent.clone();
+    set_string(scope, rv, &text);
+}
+
+fn nav_app_version<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(value) = global_value(scope, "__obscura_ua") {
+        if let Some(text) = value.to_rust_string(scope) {
+            if let Some(rest) = text.strip_prefix("Mozilla/") {
+                set_string(scope, rv, rest);
+                return;
+            }
+        }
+    }
+    let Some(profile) = profile() else { return };
+    let text = profile.app_version.clone();
+    set_string(scope, rv, &text);
+}
+
+fn nav_platform<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(value) = global_value(scope, "__obscura_platform") {
+        if value.is_string() {
+            rv.set(value);
+            return;
+        }
+    }
+    let Some(profile) = profile() else { return };
+    let text = profile.platform.clone();
+    set_string(scope, rv, &text);
+}
+
+fn nav_language<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(value) = global_value(scope, "__obscura_language") {
+        if value.is_string() {
+            rv.set(value);
+            return;
+        }
+    }
+    let Some(profile) = profile() else { return };
+    let text = profile.language.clone();
+    set_string(scope, rv, &text);
+}
+
+fn nav_languages<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(value) = global_value(scope, "__obscura_languages_frozen") {
+        if !value.is_undefined() {
+            rv.set(value);
+            return;
+        }
+    }
+    let Some(profile) = profile() else { return };
+    let Some(array) = v8::Array::new(scope, profile.languages.len() as i32) else { return };
+    for (index, language) in profile.languages.iter().enumerate() {
+        if let Some(text) = v8::String::new(scope, language) {
+            array.set_index(scope, index as u32, text.into());
+        }
+    }
+    let _ = array.set_integrity_level(scope, v8::IntegrityLevel::Frozen);
+    if let Some(key) = v8::String::new(scope, "__obscura_languages_frozen") {
+        let global = scope.get_current_context().global(scope);
+        global.set(scope, key.into(), array.into());
+    }
+    rv.set(array.into());
+}
+
+fn nav_hardware_concurrency<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(value) = global_value(scope, "__obscura_hw") {
+        if value.is_number() {
+            rv.set(value);
+            return;
+        }
+    }
+    let Some(profile) = profile() else { return };
+    rv.set(v8::Number::new(scope, profile.hardware_concurrency).into());
+}
+
+fn nav_device_memory<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(value) = global_value(scope, "__obscura_mem") {
+        if value.is_number() {
+            rv.set(value);
+            return;
+        }
+    }
+    let Some(profile) = profile() else { return };
+    rv.set(v8::Number::new(scope, profile.device_memory).into());
+}
+
+fn nav_do_not_track<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    let Some(profile) = profile() else { return };
+    match profile.do_not_track.clone() {
+        Some(text) => set_string(scope, rv, &text),
+        None => rv.set(v8::null(scope).into()),
+    }
+}
+
+fn nav_from_global<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+    slot: &str,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(value) = global_value(scope, slot) {
+        if !value.is_undefined() {
+            rv.set(value);
+        }
+    }
+}
+
+fn nav_plugins<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    nav_from_global(scope, args, rv, "__obscura_plugins");
+}
+
+fn nav_mime_types<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    nav_from_global(scope, args, rv, "__obscura_mime_types");
+}
+
+fn nav_user_agent_data<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    nav_from_global(scope, args, rv, "__obscura_ua_data");
+}
+
+fn nav_connection<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    nav_from_global(scope, args, rv, "__obscura_connection");
+}
+
+fn screen_number<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+    field: &str,
+    fallback: f64,
+) {
+    if !check_receiver(scope, args.this(), "Screen") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(state) = global_value(scope, "__obscura_screen_state") {
+        if let Ok(state) = v8::Local::<v8::Object>::try_from(state) {
+            if let Some(key) = v8::String::new(scope, field) {
+                if let Some(value) = state.get(scope, key.into()) {
+                    if value.is_number() {
+                        rv.set(value);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    rv.set(v8::Number::new(scope, fallback).into());
+}
+
+macro_rules! screen_getter {
+    ($fn_name:ident, $field:literal, $profile_field:ident) => {
+        fn $fn_name<'s>(
+            scope: &mut v8::PinScope<'s, '_>,
+            args: v8::FunctionCallbackArguments<'s>,
+            rv: v8::ReturnValue<'s, v8::Value>,
+        ) {
+            let fallback = profile().map_or(0.0, |p| p.$profile_field);
+            screen_number(scope, args, rv, $field, fallback);
+        }
+    };
+}
+
+screen_getter!(screen_width, "width", screen_width);
+screen_getter!(screen_height, "height", screen_height);
+screen_getter!(screen_avail_width, "availWidth", screen_avail_width);
+screen_getter!(screen_avail_height, "availHeight", screen_avail_height);
+screen_getter!(screen_avail_left, "availLeft", screen_avail_left);
+screen_getter!(screen_avail_top, "availTop", screen_avail_top);
+screen_getter!(screen_color_depth, "colorDepth", screen_color_depth);
+screen_getter!(screen_pixel_depth, "pixelDepth", screen_pixel_depth);
+
+fn screen_is_extended<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Screen") {
+        throw_illegal(scope);
+        return;
+    }
+    rv.set(v8::Boolean::new(scope, false).into());
+}
+
+fn screen_orientation<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Screen") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(value) = global_value(scope, "__obscura_screen_orientation") {
+        if !value.is_undefined() {
+            rv.set(value);
+        }
+    }
+}
+
+/// Install the profile's accessors on the current realm's Navigator / Screen
+/// prototypes. Called from `__obscura_init`, so main and frame realms all get
+/// the same native bindings.
+pub fn install(scope: &mut v8::PinScope<'_, '_>) {
+    if profile().is_none() {
+        return;
+    }
+    let global = scope.get_current_context().global(scope);
+    let Some(object_key) = v8::String::new(scope, "Object") else { return };
+    let Some(object_ctor) = global.get(scope, object_key.into()) else { return };
+    let Ok(object_ctor) = v8::Local::<v8::Object>::try_from(object_ctor) else { return };
+    let Some(define_key) = v8::String::new(scope, "defineProperty") else { return };
+    let Some(define_property) = object_ctor.get(scope, define_key.into()) else { return };
+    let Ok(define_property) = v8::Local::<v8::Function>::try_from(define_property) else { return };
+
+    fn prototype_of<'s>(
+        scope: &mut v8::PinScope<'s, '_>,
+        ctor_name: &str,
+    ) -> Option<v8::Local<'s, v8::Object>> {
+        let key = v8::String::new(scope, ctor_name)?;
+        let global = scope.get_current_context().global(scope);
+        let ctor = global.get(scope, key.into())?;
+        let ctor = v8::Local::<v8::Object>::try_from(ctor).ok()?;
+        let proto_key = v8::String::new(scope, "prototype")?;
+        let proto = ctor.get(scope, proto_key.into())?;
+        v8::Local::<v8::Object>::try_from(proto).ok()
+    }
+
+    if let Some(nav_proto) = prototype_of(scope, "Navigator") {
+        define_getter(scope, define_property, nav_proto, "appCodeName", nav_app_code_name);
+        define_getter(scope, define_property, nav_proto, "appName", nav_app_name);
+        define_getter(scope, define_property, nav_proto, "appVersion", nav_app_version);
+        define_getter(scope, define_property, nav_proto, "product", nav_product);
+        define_getter(scope, define_property, nav_proto, "productSub", nav_product_sub);
+        define_getter(scope, define_property, nav_proto, "vendor", nav_vendor);
+        define_getter(scope, define_property, nav_proto, "vendorSub", nav_vendor_sub);
+        define_getter(scope, define_property, nav_proto, "userAgent", nav_user_agent);
+        define_getter(scope, define_property, nav_proto, "platform", nav_platform);
+        define_getter(scope, define_property, nav_proto, "language", nav_language);
+        define_getter(scope, define_property, nav_proto, "languages", nav_languages);
+        define_getter(scope, define_property, nav_proto, "hardwareConcurrency", nav_hardware_concurrency);
+        define_getter(scope, define_property, nav_proto, "deviceMemory", nav_device_memory);
+        define_getter(scope, define_property, nav_proto, "maxTouchPoints", nav_max_touch_points);
+        define_getter(scope, define_property, nav_proto, "webdriver", nav_webdriver);
+        define_getter(scope, define_property, nav_proto, "cookieEnabled", nav_cookie_enabled);
+        define_getter(scope, define_property, nav_proto, "onLine", nav_on_line);
+        define_getter(scope, define_property, nav_proto, "pdfViewerEnabled", nav_pdf_viewer_enabled);
+        define_getter(scope, define_property, nav_proto, "doNotTrack", nav_do_not_track);
+        define_getter(scope, define_property, nav_proto, "plugins", nav_plugins);
+        define_getter(scope, define_property, nav_proto, "mimeTypes", nav_mime_types);
+        define_getter(scope, define_property, nav_proto, "userAgentData", nav_user_agent_data);
+        define_getter(scope, define_property, nav_proto, "connection", nav_connection);
+    }
+    if let Some(screen_proto) = prototype_of(scope, "Screen") {
+        define_getter(scope, define_property, screen_proto, "width", screen_width);
+        define_getter(scope, define_property, screen_proto, "height", screen_height);
+        define_getter(scope, define_property, screen_proto, "availWidth", screen_avail_width);
+        define_getter(scope, define_property, screen_proto, "availHeight", screen_avail_height);
+        define_getter(scope, define_property, screen_proto, "availLeft", screen_avail_left);
+        define_getter(scope, define_property, screen_proto, "availTop", screen_avail_top);
+        define_getter(scope, define_property, screen_proto, "colorDepth", screen_color_depth);
+        define_getter(scope, define_property, screen_proto, "pixelDepth", screen_pixel_depth);
+        define_getter(scope, define_property, screen_proto, "isExtended", screen_is_extended);
+        define_getter(scope, define_property, screen_proto, "orientation", screen_orientation);
+    }
+}
+"""
+
+DEVICE_PROFILE_OPS_OP = """#[op2(nofast)]
+fn op_install_device_profile(scope: &mut v8::PinScope) {
+    crate::device_profile::install(scope);
+}
+
+"""
+
+
+def _install_device_profile_module(src_root):
+    path = os.path.join(src_root, "crates/obscura-js/src/device_profile.rs")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(DEVICE_PROFILE_RS)
+    lib = os.path.join(src_root, "crates/obscura-js/src/lib.rs")
+    with open(lib, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    if "pub mod device_profile;" not in text:
+        text = text.replace("pub mod cdp_watchdog;", "pub mod cdp_watchdog;\npub mod device_profile;", 1)
+        with open(lib, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    print("installed device_profile module")
+
+
+def _patch_once(path, name, anchor, replacement):
+    with open(path, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    if replacement in text:
+        return True
+    if text.count(anchor) != 1:
+        print(f"FAIL anchor {name} in {path}: found {text.count(anchor)} times")
+        return False
+    text = text.replace(anchor, replacement, 1)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print(f"patched {name} in {path}")
+    return True
+
+
+def apply_device_profile(src_root):
+    _install_device_profile_module(src_root)
+    # ops.rs: the binding-entry op
+    ops = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
+    with open(ops, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    if "op_install_device_profile" not in text:
+        anchor = "#[op2(nofast)]\nfn op_register_document_realm("
+        if text.count(anchor) != 1:
+            print("FAIL anchor device profile op in ops.rs")
+            return 1
+        text = text.replace(anchor, DEVICE_PROFILE_OPS_OP + anchor, 1)
+        text = text.replace("        op_register_document_realm(),", "        op_register_document_realm(),\n        op_install_device_profile(),", 1)
+        with open(ops, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        print("patched device profile op in ops.rs")
+
+    runtime = os.path.join(src_root, "crates/obscura-js/src/runtime.rs")
+    if not _patch_once(
+        runtime,
+        "device profile default locale",
+        '            if !ISOLATE_INITIALIZED.load(std::sync::atomic::Ordering::Relaxed) {\n                deno_core::v8::icu::set_default_locale("en-US");\n            }',
+        '''            if !ISOLATE_INITIALIZED.load(std::sync::atomic::Ordering::Relaxed) {
+                let locale = crate::device_profile::locale_and_timezone()
+                    .map(|(locale, _)| locale.to_string())
+                    .filter(|locale| !locale.is_empty())
+                    .unwrap_or_else(|| "en-US".to_string());
+                deno_core::v8::icu::set_default_locale(&locale);
+            }''',
+    ):
+        return 1
+    if not _patch_once(
+        runtime,
+        "device profile native flag",
+        '''            if let Some((lat, lon)) = nav.geolocation {
+                for (name, number) in [("__obscura_geo_lat", lat), ("__obscura_geo_lon", lon)] {
+                    let key = v8::String::new(scope, name).unwrap();
+                    let value = v8::Number::new(scope, number);
+                    let _ = global.set(scope, key.into(), value.into());
+                }
+            }''',
+        '''            if let Some((lat, lon)) = nav.geolocation {
+                for (name, number) in [("__obscura_geo_lat", lat), ("__obscura_geo_lon", lon)] {
+                    let key = v8::String::new(scope, name).unwrap();
+                    let value = v8::Number::new(scope, number);
+                    let _ = global.set(scope, key.into(), value.into());
+                }
+            }
+            if crate::device_profile::profile().is_some() {
+                let key = v8::String::new(scope, "__obscura_native_profile").unwrap();
+                let value = v8::Boolean::new(scope, true);
+                let _ = global.set(scope, key.into(), value.into());
+            }''',
+    ):
+        return 1
+
+    context = os.path.join(src_root, "crates/obscura-browser/src/context.rs")
+    if not _patch_once(
+        context,
+        "device profile identity",
+        "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {",
+        "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {\n    if let Some(profile) = crate::device_profile::identity() {\n        return profile;\n    }",
+    ):
+        return 1
+
+    return apply_device_profile_js(src_root)
+
+
+def apply_device_profile_js(src_root):
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        text = fh.read()
+
+    old_nav = """globalThis.navigator = {
+  onLine: true, cookieEnabled: true,
+  get maxTouchPoints() { return _touchPoints; },
+  vendor: "Google Inc.", product: "Gecko", productSub: "20030107",
+  doNotTrack: null,
+  connection: new NetworkInformation(),
+  pdfViewerEnabled: true,
+"""
+    new_nav = """globalThis.navigator = {
+  connection: new NetworkInformation(),
+"""
+    if old_nav in text:
+        text = text.replace(old_nav, new_nav, 1)
+        print("patched navigator literal in bootstrap.js")
+
+    old_hints = """var _obscuraUaHints = navigator.userAgentData;
+ try {"""
+    old_hints = old_hints.replace(" try", "try")
+    new_hints = """// Navigator values come from the engine's native device-profile getters; the
+// JS-built UserAgentData / connection objects are handed to them here.
+globalThis.__obscura_connection = globalThis.navigator.connection;
+globalThis.__obscura_ua_data = globalThis.navigator.userAgentData;
+try { delete globalThis.navigator.userAgentData; } catch (e) {}
+"""
+    if old_hints in text:
+        end = text.index("\n}\n", text.index(old_hints)) + 3
+        # find the closing of the try block: locate the known tail
+        tail = """  Object.defineProperty(navigator, 'productSub', {
+    get: function() { return /Firefox\\//.test(globalThis.__obscura_ua || '') ? '20100101' : '20030107'; },
+    enumerable: true, configurable: true,
+  });
+} catch (e) {}
+"""
+        end = text.index(tail, text.index(old_hints)) + len(tail)
+        text = text[:text.index(old_hints)] + new_hints + text[end:]
+        print("patched ua hints block in bootstrap.js")
+
+    start_marker = "// Put spoofed navigator props on a thin prototype above Navigator.prototype"
+    end_marker = "  Object.setPrototypeOf(globalThis.navigator, Navigator.prototype);\n})();\n"
+    if start_marker in text:
+        start = text.index(start_marker)
+        end = text.index(end_marker, start) + len(end_marker)
+        new_block = """// navigator is a plain Navigator instance: every fingerprint value lives on
+// Navigator.prototype as an engine (V8 binding) getter installed by
+// op_install_device_profile, so hasOwnProperty / getOwnPropertyDescriptor /
+// Function.prototype.toString and the prototype chain match Chrome.
+(function() {
+  // Cache plugins/mimeTypes so navigator.plugins === navigator.plugins.
+  var _pdfMimeTypes = [
+    new MimeType("application/pdf", "Portable Document Format", "pdf", null),
+    new MimeType("text/pdf", "Portable Document Format", "pdf", null),
+  ];
+  var _plugins = new PluginArray([
+    new Plugin("PDF Viewer", "internal-pdf-viewer", "Portable Document Format", _pdfMimeTypes),
+    new Plugin("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format", _pdfMimeTypes),
+    new Plugin("Chromium PDF Viewer", "internal-pdf-viewer", "Portable Document Format", _pdfMimeTypes),
+    new Plugin("Microsoft Edge PDF Viewer", "internal-pdf-viewer", "Portable Document Format", _pdfMimeTypes),
+    new Plugin("WebKit built-in PDF", "internal-pdf-viewer", "Portable Document Format", _pdfMimeTypes),
+  ]);
+  var _mimeTypes = new MimeTypeArray(_pdfMimeTypes);
+  for (var _mi = 0; _mi < _pdfMimeTypes.length; _mi++) _pdfMimeTypes[_mi].enabledPlugin = _plugins[0];
+  globalThis.__obscura_plugins = _plugins;
+  globalThis.__obscura_mime_types = _mimeTypes;
+
+  if (typeof EventTarget === 'function' && Object.getPrototypeOf(Navigator.prototype) === Object.prototype) {
+    try { Object.setPrototypeOf(Navigator.prototype, EventTarget.prototype); } catch (e) {}
+  }
+  try { Object.defineProperty(Navigator.prototype, Symbol.toStringTag, { value: 'Navigator', configurable: true }); } catch (e) {}
+  Navigator.prototype.share = _markNative(function share(data) {
+    return Promise.reject(new DOMException('Not allowed', 'NotAllowedError'));
+  });
+  Navigator.prototype.canShare = _markNative(function canShare() { return false; });
+  Object.setPrototypeOf(globalThis.navigator, Navigator.prototype);
+})();
+"""
+        text = text[:start] + new_block + text[end:]
+        print("patched navigator prototype block in bootstrap.js")
+
+    old_screen = """class Screen {
+  #w; #h; #availW; #availH; #orientation;
+  constructor(w, h, availW, availH) {
+    this.#w = w; this.#h = h;
+    this.#availW = availW === undefined ? w : availW;
+    this.#availH = availH === undefined ? h - 40 : availH;
+    this.#orientation = new ScreenOrientation();
+  }
+  get width() { return this.#w; }
+  get height() { return this.#h; }
+  get availWidth() { return this.#availW; }
+  get availHeight() { return this.#availH; }
+  get colorDepth() { return 24; }
+  get pixelDepth() { return 24; }
+  get availTop() { return 0; }
+  get availLeft() { return 0; }
+  get isExtended() { return false; }
+  get orientation() { return this.#orientation; }
+  _setSize(w, h, availW, availH) { this.#w = w; this.#h = h; this.#availW = availW; this.#availH = availH; }
+}
+['width','height','availWidth','availHeight','colorDepth','pixelDepth','availTop','availLeft','isExtended','orientation'].forEach(function(k) {
+  var d = Object.getOwnPropertyDescriptor(Screen.prototype, k);
+  if (d && d.get) _markNative(d.get);
+});
+try { Object.defineProperty(Screen.prototype, Symbol.toStringTag, { value: 'Screen', configurable: true }); } catch (e) {}
+try { Object.defineProperty(ScreenOrientation.prototype, Symbol.toStringTag, { value: 'ScreenOrientation', configurable: true }); } catch (e) {}
+globalThis.Screen = Screen;
+globalThis.screen = new Screen(1920, 1080);
+function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
+  var isLinux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  var availHeight = (emulated || isLinux) ? h : h - 40;
+  if (Number.isFinite(availHeightOverride) && availHeightOverride > 0 && availHeightOverride <= h) availHeight = availHeightOverride;
+  if (globalThis.screen instanceof Screen) {
+    globalThis.screen._setSize(w, h, w, availHeight);
+  } else {
+    globalThis.screen = new Screen(w, h, w, availHeight);
+  }
+  _updateOrientation(globalThis.screen);"""
+    new_screen = """// Screen values come from the engine's native Screen.prototype getters, which
+// read __obscura_screen_state (kept per page by _applyScreenSize).
+class Screen {
+  constructor() {}
+}
+try { Object.defineProperty(Screen.prototype, Symbol.toStringTag, { value: 'Screen', configurable: true }); } catch (e) {}
+try { Object.defineProperty(ScreenOrientation.prototype, Symbol.toStringTag, { value: 'ScreenOrientation', configurable: true }); } catch (e) {}
+if (typeof EventTarget === 'function' && Object.getPrototypeOf(Screen.prototype) === Object.prototype) {
+  try { Object.setPrototypeOf(Screen.prototype, EventTarget.prototype); } catch (e) {}
+}
+globalThis.Screen = Screen;
+globalThis.__obscura_screen_state = { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 0, colorDepth: 24, pixelDepth: 24 };
+globalThis.__obscura_screen_orientation = new ScreenOrientation();
+globalThis.screen = new Screen();
+function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
+  var isLinux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  var availHeight = (emulated || isLinux) ? h : h - 40;
+  if (Number.isFinite(availHeightOverride) && availHeightOverride > 0 && availHeightOverride <= h) availHeight = availHeightOverride;
+  globalThis.__obscura_screen_state = { width: w, height: h, availWidth: w, availHeight: availHeight, availLeft: 0, availTop: 0, colorDepth: 24, pixelDepth: 24 };
+  _updateOrientation(globalThis.screen);"""
+    if old_screen in text:
+        text = text.replace(old_screen, new_screen, 1)
+        print("patched Screen class in bootstrap.js")
+
+    old_init = "  if (globalThis.__obscura_stealth) _obscuraInstallTimezone();"
+    new_init = """  try { __obscuraCore.ops.op_install_device_profile(); } catch (e) {}
+  if (globalThis.__obscura_stealth && !globalThis.__obscura_native_profile) _obscuraInstallTimezone();"""
+    if old_init in text:
+        text = text.replace(old_init, new_init, 1)
+        print("patched __obscura_init native bindings in bootstrap.js")
+
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
     return 0
 
 

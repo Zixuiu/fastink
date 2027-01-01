@@ -24,10 +24,6 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A browser tier behind the service. Tests substitute a mock so the
 /// degradation paths run without spawning a browser process.
 pub trait Engine: Send + Sync {
-    fn camoufox(&self) -> bool;
-
-    fn obscura(&self) -> bool;
-
     fn stats(&self) -> BrowserStats;
 
     fn worker_pid(&self) -> Option<u32>;
@@ -134,6 +130,10 @@ pub struct Config {
     pub cgroup: Option<Limit>,
     pub worker: WorkerKind,
     pub chromium_executable: Option<PathBuf>,
+    pub identity: Option<crate::session::Identity>,
+    pub proxy: Option<String>,
+    /// Backend mode string the worker must run in: "fast" or "stealth".
+    pub worker_mode: String,
 }
 
 pub struct Browser {
@@ -352,8 +352,23 @@ impl Browser {
         if let Some(spoof) = &config.spoof {
             command.arg("--spoof").arg(spoof);
         }
+        command.arg("--mode").arg(&config.worker_mode);
         if config.reference && !rust_worker {
             command.arg("--reference");
+        }
+        if let Some(identity) = &config.identity {
+            let override_json = identity.worker_override().to_string();
+            command.env("FASTINK_IDENTITY", override_json);
+            command.env("FASTINK_IDENTITY_SEED", identity.seed.to_string());
+            command.env("OBSCURA_FINGERPRINT_SEED", identity.seed.to_string());
+        }
+        if let Some(proxy) = &config.proxy {
+            command.env("FASTINK_PROXY", proxy);
+            command.env("HTTP_PROXY", proxy);
+            command.env("HTTPS_PROXY", proxy);
+            command.env("ALL_PROXY", proxy);
+            command.env("http_proxy", proxy);
+            command.env("https_proxy", proxy);
         }
         let group = config.cgroup.as_ref().map(Group::create).transpose()?;
         if let Some(group) = &group {
@@ -373,8 +388,9 @@ impl Browser {
         let (input, pending) = mpsc::channel(config.contexts);
         let stats = Arc::clone(&self.stats);
         let worker_pid = Arc::clone(&self.worker_pid);
+        let worker_mode = config.worker_mode.clone();
         let task = tokio::spawn(async move {
-            run_worker(child, pending, stats, group).await;
+            run_worker(child, pending, stats, group, worker_mode).await;
             *worker_pid.lock().unwrap() = None;
         });
         Ok(Worker { input, task })
@@ -390,14 +406,6 @@ impl Browser {
 }
 
 impl Engine for Browser {
-    fn camoufox(&self) -> bool {
-        Browser::camoufox(self)
-    }
-
-    fn obscura(&self) -> bool {
-        Browser::obscura(self)
-    }
-
     fn stats(&self) -> BrowserStats {
         Browser::stats(self)
     }
@@ -438,6 +446,7 @@ async fn run_worker(
     mut pending: mpsc::Receiver<Job>,
     stats: Arc<StdMutex<BrowserStats>>,
     group: Option<Group>,
+    worker_mode: String,
 ) {
     let mut input = child.stdin.take().expect("piped browser worker stdin");
     let mut output =
@@ -453,7 +462,13 @@ async fn run_worker(
                     continue;
                 }
                 next_id += 1;
-                let line = json!({"id": next_id, "target": job.target}).to_string() + "\n";
+                let line = json!({
+                    "id": next_id,
+                    "mode": worker_mode,
+                    "target": job.target,
+                })
+                .to_string()
+                    + "\n";
                 if input.write_all(line.as_bytes()).await.is_err() {
                     break;
                 }

@@ -79,18 +79,18 @@ pub async fn record_target(
                 report["different_fields"] = json!(["http_response"]);
             } else {
                 let http_main = main_digest(&http.body, &target.main_selector);
-                let l3 = service.l3().render_target(target, None).await;
+                let rendered = service.render_target_raw(target).await;
                 let mut fields = Vec::new();
                 let (browser_status, browser) = if let Some(reference) = chromium_reference {
                     let expected = reference.render_target(target).await;
-                    let comparison = diff(name, &expected, &l3);
+                    let comparison = diff(name, &expected, &rendered);
                     if comparison["matched"] != true {
-                        fields.push("l3_output");
+                        fields.push("renderer_output");
                     }
-                    report["l3"] = comparison;
+                    report["renderer"] = comparison;
                     expected
                 } else {
-                    l3
+                    rendered
                 };
                 let browser_main = browser["main_sha256"].as_str();
                 if browser_status != StatusCode::OK {
@@ -120,7 +120,7 @@ pub async fn record_target(
                     }
                 }
                 if let Some(source) = &target.transform {
-                    report["transform"] = match service.transform(source, &http.body).await {
+                    report["transform"] = match service.extract(source, &http.body).await {
                         Some(candidate) => {
                             let comparison = diff(
                                 name,

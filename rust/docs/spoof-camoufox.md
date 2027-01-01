@@ -13,7 +13,7 @@
   --obscura-stealth --spoof camoufox
 ```
 
-实现位置：`fingerprint.py`（整套身份生成 + init script）、`obscura_runner.py`（`ObscuraServer` 启动参数与 context 注入）、`session.py`（身份 + 代理 + cookie + TTL，遇质询/403 整体重建）、`rust/browser_worker.py`（`--mode fast|stealth`）。旧的 `camoufox_spoof.py` 已拆分为上述模块，`--spoof` / `--obscura-stealth` 仅保留为兼容参数。
+实现位置：`device_profile.py`（整套身份生成 + init script）、`obscura_forged_runner.py`（`ObscuraServer` 启动参数与 context 注入）、`session.py`（身份 + 代理 + cookie + TTL，遇质询/403 整体重建）、`rust/browser_worker.py`（`--policy economy|stealth`）。旧的 `camoufox_spoof.py` 已拆分为上述模块，`--spoof` / `--obscura-stealth` 仅保留为兼容参数。
 
 ## Camoufox / Camoucat 做了什么（源码位置为安装包 `camoucore/camoucat` 与 `github.com/daijro/camoufox`）
 
@@ -40,7 +40,7 @@ Camoufox 的伪装分三层：Python 侧生成配置（`CAMOU_CONFIG`）、启�
 
 ## FastInk 这一层补了什么
 
-`fingerprint.py`：
+`device_profile.py`：
 
 - 每次 `new_context` 抽一份身份：OS（Windows/macOS/Linux 加权）、Chrome 143–146、`hardwareConcurrency`、`deviceMemory`、屏幕/任务栏/DPR、窗口尺寸与位置、locale+时区+语言列表（15 组常见搭配，彼此一致）、GPU 字符串、字体表、语音列表、媒体设备数量、canvas/audio 噪声种子。
 - context 选项：`user_agent`、`viewport`、`screen`、`device_scale_factor`、`locale`、`timezone_id`、`accept-language`。
@@ -80,7 +80,7 @@ Camoufox 列未验证：本机 Camoucat 159 浏览器在 Playwright 1.49 下启�
 | Obscura + stealth | 0.9 / 10.9 ms | 143.3 / 163.7 / 165.8 ms | 436.6 / 8.98 | 887.0 / 8.57 | 188.9 | 247.4 |
 | Obscura + stealth + spoof | 0.9 / 11.0 ms | 158.1 / 187.1 / 188.1 ms | 536.0 / 7.29 | 983.6 / 7.95 | 191.8 | 245.4 |
 
-`/stats` 增量三组一致：requests 108、l0_cache 58、l1_http 1、l3_engine 49、failed 0、launches 1、context_limit 4。
+`/stats` 增量三组一致：requests 108、l0_cache 58、l1_http 1、obscura_renders 49、failed 0、launches 1、context_limit 4。
 
 - spoof 相比裸 Obscura：动态串行 p50 +8.3 ms（+5.5%），avg_rss +4.5 MB（+2.4%），peak_rss +1.3 MB。
 - stealth 本身在样本上几乎没有额外开销（动态串行 p50 甚至略低，属同机波动范围）。

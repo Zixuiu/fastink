@@ -73,7 +73,7 @@
 
 - Obscura 峰值 189.0→171.9 MiB（裸）/ 192.2→173.5 MiB（stealth），稳态 74.4→64.6 / 77.7→67.7 MiB。
 - 公开页面（CreepJS / FingerprintJS）仍然把峰值从 ~65 MiB 推到 ~172 MiB，说明峰值主要跟页面内容走，不是引擎固定开销。
-- Camoufox 对照组的内存从峰值 853.5 涨到 1509.8 MiB、稳态 704.0 涨到 1162.9 MiB，是 Camoucat 159 版本的变化，不是 FastInk 回退；
+- Camoufox 对照组的内存从峰值 853.5 涨到 1509.8 MiB、稳态 704.0 涨到 1162.9 MiB，是 Camoucat 159 版本的变化，不是 FastInk 改走；
   Camoufox 兜底 + 周期重启（`--l4-restart-seconds` / `--l4-restart-memory-mib`）的定位不变。
 
 ### 2. 启动耗时：引擎本身 <50 ms，但共享宿主上抖
@@ -202,7 +202,7 @@ context 换一份；显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一�
 
 ### 给「轻量化」板块的建议
 
-1. **以本页为回归门线**：Obscura 峰值 ≤ 200 MiB、稳态 ≤ 80 MiB、启动 ≤ 50 ms；改完跑 `run-all.sh` 对比，不超过门线不算回退。
+1. **以本页为回归门线**：Obscura 峰值 ≤ 200 MiB、稳态 ≤ 80 MiB、启动 ≤ 50 ms；改完跑 `run-all.sh` 对比，不超过门线不算改走。
 2. **Camoufox 按需使用**：Camoufox 峰值约 0.85 GiB、启动 3.8 s，默认链路继续走 Obscura，只有 Obscura 失败或明确需要 Gecko 的页面进 Camoufox；Camoufox 的周期重启参数保持开启。
 3. **新增伪装能力要先看内存**：WebGL、音频、字体表补全都可能在页面内分配大量对象，实施前先在裸引擎上记录峰值 RSS，避免把 Obscura 的优势吃回去。
 4. **保持脚本零依赖**：只用 Python 3 标准库，临时机 8 GB 也能跑，后续板块复用同一套工具即可。

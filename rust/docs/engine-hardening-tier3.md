@@ -20,7 +20,7 @@
 - 做法：bootstrap 追加 `__obscuraCoverage()`，内置覆盖项检查：`webdriver`、`plugins`、`languages`、`ua_not_headless`、`chrome_object`、`permissions`、`speech_voices`、`media_devices`、`battery_api`、`fonts_check`、`timezone`、`canvas_perturbed`；每项给出 `ok` 与实测细节，并汇总 `covered/total`。不依赖外部探针脚本（`webapi_probe.js` 仍可做更细的 API 面探测）。
 - 实测：stelf 模式下 `covered` 与 `total` 输出见下方。
 
-## 14. 条件断点能力探测 + 回退
+## 14. 条件断点能力探测 + 改走
 
 - 做法：`rust/obscura-kernel/cdp_breakpoints.py` 的 `BreakpointHelper` 先探测引擎：
   1. `Debugger.enable` + `Debugger.setBreakpointByUrl`（带 `condition: "false"`）能否成功；
@@ -34,9 +34,9 @@
 - 做法：ops 层新增 `op_t3_script_register`，对每个执行过的 classic script（主页面、iframe 各自 realm）与 worker 入口脚本做 SHA-256，生成稳定 id `h:<前16位hex>` 并记首次出现顺序 `ordinal`、来源 `kind`（classic/worker）、url、字节长度、重复次数。页面里 `__obscuraScripts()` 列出全部记录，`__obscuraScriptReset()` 归零。相同内容跨轮次 / 跨 frame 得到同一个 id，内容变化 hash 立即变化，可直接对比两轮脚本差异。
 - 实测：顶层 inline 脚本、外链脚本、iframe inline 脚本、blob worker 各自有独立记录，同一页面二次加载 id 不变。
 
-## 16. IPv6 不通自动回退 IPv4
+## 16. IPv6 不通自动改走 IPv4
 
-- 做法：`crates/obscura-net/src/lib.rs` 追加 `ipv6_fallback` 模块；连接失败且报错是 unreachable/no route/101/113 时把 host 记为 broken，并立刻用克隆请求重试一次；两个 `SsrfGuardResolver` 在解析时对 broken host 丢掉 IPv6 地址（保留 IPv4 答案，SSRF 校验照旧先做）。脚本 fetch / XHR、导航、reqwest 回退路径都覆盖。
+- 做法：`crates/obscura-net/src/lib.rs` 追加 `ipv6_渲染路径` 模块；连接失败且报错是 unreachable/no route/101/113 时把 host 记为 broken，并立刻用克隆请求重试一次；两个 `SsrfGuardResolver` 在解析时对 broken host 丢掉 IPv6 地址（保留 IPv4 答案，SSRF 校验照旧先做）。脚本 fetch / XHR、导航、reqwest 改走路径都覆盖。
 - 实测：`/etc/hosts` 里给测试域名同时配 `2001:db8::1`（本机无 IPv6 路由）和 `127.0.0.1`，补丁前 `obscura fetch` 报 `Network is unreachable`；补丁后 200 拿到页面，随后同 host 请求只解析 IPv4。
 
 ## 实测输出
