@@ -35,15 +35,17 @@ python3 rust/accept_session.py --base-url http://127.0.0.1:8793 --policy stealth
 
 ## 渲染会话（Python 侧）
 
-Python 侧拆成四块，不再有跨引擎回退：
+Python 侧拆成七块，不再有跨引擎回退，入口统一为 `/render?url=...&policy=economy|stealth`：
 
 - `device_profile.py`：设备 Profile 分布系统。按 BrowserForge / fpgen 的真实配比（哪个 OS 配哪些 GPU、哪些分辨率真实存在、locale 配哪些时区与语言、字体包按 OS 与 locale 排好序）生成一份完整 JSON（os、ua、完整 Sec-CH-UA-* client hints、platform、hardware_concurrency、device_memory、screen、timezone、locale、languages、有序 fonts、WebGL vendor/renderer/extensions、canvas/audio 噪声种子、do_not_track），禁止交叉拼档；`validate_profile` 校验一份 profile，`validate_identity` 校验由它推出的身份并拒绝串档。CLI：`python3 device_profile.py --profile random` 或 `--profile fixed=xxx.json`。
 - `fingerprint.py`：把一份 device profile 转成引擎身份（含 context options 里的 Sec-CH-UA-* 头与 document-start init 脚本），不再自带分布表。
-- `obscura_runner.py`：只负责启动 Obscura 二进制并连 CDP（`fast` 模式）。
-- `camoufox_runner.py`：只用会话身份启动 Camoufox（`stealth` 模式）。
-- `session.py`：把身份 + 代理 + cookie jar + TTL 绑成一个会话；TTL 30–45 分钟，到期或遇到 403/质询/验证码标记即整体重建（新身份、下一个代理、空 cookie），后端保持不变。
+- `obscura_forged_runner.py`：只负责启动 Obscura 二进制并连 CDP（`economy` 策略，后端 `obscura_forged`）。
+- `camoufox_runner.py`：只用会话身份启动 Camoufox（`stealth` 策略，后端 `camoufox`）。
+- `session.py`：把身份 + 代理 + cookie jar + TTL 绑成一个会话；TTL 默认 40 分钟，到期或遇到 403/质询/验证码标记即整体重建（新身份、下一个代理、空 cookie），后端保持不变；连续 3 次烧毁返回 `BLOCKED_CHALLENGE`，由调用方自己换策略。
+- `extract.py`：纯离线把 HTML 变成正文与 Markdown。
+- `browser_runtime.py`：浏览器进程生命周期与并发槽位，`BrowserRuntime(sessions=...)` 把会话身份与 cookie 注入每个 context，新会话第一次使用前先访问目标站首页/about 热身。
 
-`browser_runtime.py` 负责浏览器进程生命周期与并发槽位，并由 `BrowserRuntime(sessions=...)` 把会话身份与 cookie 注入每个 context。与 Rust `/render` 的 `mode=fast|stealth` 约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
+每个响应都带 `backend_used` / `session_id` / `identity_hash` / `challenge_detected`。与 Rust `/render` 的约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
 
 ## 脚本会话（CDP）
 
