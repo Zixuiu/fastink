@@ -651,8 +651,8 @@ def profile_to_identity(profile):
         "fonts": list(profile["fonts"]),
         "voices": VOICES[os_name],
         "media_devices": MEDIA_DEVICES[os_name],
-        "canvas_seed": profile["canvas_noise_seed"],
-        "audio_seed": profile["audio_noise_seed"],
+        "canvas_noise_seed": profile["canvas_noise_seed"],
+        "audio_noise_seed": profile["audio_noise_seed"],
         "do_not_track": profile["do_not_track"],
         "device_profile": profile,
     }
@@ -678,7 +678,7 @@ def validate_identity(identity, profile=None):
         "os", "chrome_major", "user_agent", "app_version", "platform", "ua_platform",
         "ua_platform_version", "brands", "full_version_list", "hardware_concurrency",
         "device_memory", "max_touch_points", "locale", "timezone", "languages",
-        "webgl", "fonts", "voices", "media_devices", "canvas_seed", "audio_seed",
+        "webgl", "fonts", "voices", "media_devices", "canvas_noise_seed", "audio_noise_seed",
         "do_not_track",
     ):
         if identity.get(key) != expected[key]:

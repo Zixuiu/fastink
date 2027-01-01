@@ -201,8 +201,8 @@ class ProfileIdentityTests(unittest.TestCase):
             self.assertEqual(identity["user_agent"], profile["ua"])
             self.assertEqual(identity["webgl"]["renderer"], profile["webgl_renderer"])
             self.assertEqual(identity["fonts"], profile["fonts"])
-            self.assertEqual(identity["canvas_seed"], profile["canvas_noise_seed"])
-            self.assertEqual(identity["audio_seed"], profile["audio_noise_seed"])
+            self.assertEqual(identity["canvas_noise_seed"], profile["canvas_noise_seed"])
+            self.assertEqual(identity["audio_noise_seed"], profile["audio_noise_seed"])
             self.assertEqual(identity["screen"]["avail_width"], profile["screen"]["availWidth"])
             self.assertEqual(identity["timezone"], profile["timezone"])
 

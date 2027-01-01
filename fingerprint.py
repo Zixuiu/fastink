@@ -82,7 +82,7 @@ def native_profile(identity):
             "pixelDepth": screen["pixel_depth"],
             "dpr": screen["dpr"],
         },
-        "fingerprintSeed": identity["canvas_seed"],
+        "fingerprintSeed": identity["canvas_noise_seed"],
     }
 
 
@@ -118,6 +118,13 @@ INIT_SCRIPT = r"""
   'use strict';
   var I = __IDENTITY__;
   var g = globalThis;
+  /* Forged policy: the Obscura kernel keys its canvas/audio noise PRNG and its
+     font availability on the profile seeds below; set them before page code. */
+  try {
+    g.__obscura_canvas_noise_seed = I.canvas_noise_seed;
+    g.__obscura_audio_noise_seed = I.audio_noise_seed;
+    g.__obscura_identity_fonts = I.fonts.slice();
+  } catch (e) {}
   var nativeNames = new WeakMap();
   var originalToString = Function.prototype.toString;
   var mark = function (fn, name) {
@@ -362,7 +369,7 @@ INIT_SCRIPT = r"""
     origGetImageData = C2DProto.getImageData;
     var noisyGetImageData = mark(function getImageData(x, y, w, h) {
       var image = origGetImageData.apply(this, arguments);
-      try { perturbPixels(image.data, image.width, image.height, I.canvas_seed); } catch (e) {}
+      try { perturbPixels(image.data, image.width, image.height, I.canvas_noise_seed); } catch (e) {}
       return image;
     }, 'getImageData');
     try { Object.defineProperty(C2DProto, 'getImageData', { value: noisyGetImageData, configurable: true, writable: true }); } catch (e) {}
@@ -378,7 +385,7 @@ INIT_SCRIPT = r"""
           var ctx = copy.getContext('2d');
           ctx.drawImage(this, 0, 0);
           var image = origGetImageData.call(ctx, 0, 0, copy.width, copy.height);
-          perturbPixels(image.data, image.width, image.height, I.canvas_seed);
+          perturbPixels(image.data, image.width, image.height, I.canvas_noise_seed);
           ctx.putImageData(image, 0, 0);
           return origToDataURL.call(copy, type, quality);
         }
@@ -641,7 +648,7 @@ INIT_SCRIPT = r"""
       uniformMatrix4fv: function () {},
       readPixels: function (x, y, w, h, format, type, pixels) {
         if (!pixels || !pixels.length) return;
-        var seed = (I.canvas_seed || 1) ^ 0x5F356495;
+        var seed = (I.canvas_noise_seed || 1) ^ 0x5F356495;
         var width = Math.max(1, w | 0);
         for (var i = 0; i + 3 < pixels.length; i += 4) {
           var px = i >> 2;
@@ -812,7 +819,7 @@ INIT_SCRIPT = r"""
           var channel = buffer.getChannelData(0);
           var count = Math.min(channel.length, 4096);
           for (var i = 0; i < count; i++) {
-            channel[i] = channel[i] + (hashUnit(I.audio_seed, i, 0, 0) - 0.5) * 2e-5;
+            channel[i] = channel[i] + (hashUnit(I.audio_noise_seed, i, 0, 0) - 0.5) * 2e-5;
           }
         } catch (e) {}
         return buffer;

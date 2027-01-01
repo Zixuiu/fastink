@@ -71,7 +71,7 @@ class ObscuraServer:
             env["FASTINK_DEVICE_PROFILE"] = json.dumps(profile, separators=(",", ":"))
             env["TZ"] = identity["timezone"]
             env["OBSCURA_TIMEZONE"] = identity["timezone"]
-            env["OBSCURA_FINGERPRINT_SEED"] = str(identity["canvas_seed"])
+            env["OBSCURA_FINGERPRINT_SEED"] = str(identity["canvas_noise_seed"])
         return env
 
     @classmethod
