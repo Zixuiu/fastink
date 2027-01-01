@@ -192,6 +192,110 @@ class ProfileValidationTests(unittest.TestCase):
         self.assert_rejected(profile, "missing keys")
 
 
+class ProfileSurfaceTests(unittest.TestCase):
+    def assert_rejected(self, profile, message=None):
+        with self.assertRaises(ValueError) as caught:
+            device_profile.validate_profile(profile)
+        if message:
+            self.assertIn(message, str(caught.exception))
+
+    def test_plugins_and_mime_types_are_platform_specific(self):
+        plugin_lists = {}
+        for os_name in ("windows", "macos", "linux"):
+            profile = device_profile.generate_profile(seed=21, os_name=os_name)
+            device_profile.validate_profile(profile)
+            plugins = profile["plugins"]
+            self.assertEqual(len(plugins), 5)
+            names = [plugin["name"] for plugin in plugins]
+            self.assertEqual(len(set(names)), 5)
+            self.assertTrue(all(plugin["filename"] and plugin["description"] for plugin in plugins))
+            mime_types = profile["mime_types"]
+            self.assertIn("application/pdf", [entry["type"] for entry in mime_types])
+            self.assertIn("text/pdf", [entry["type"] for entry in mime_types])
+            plugin_lists[os_name] = names
+        self.assertIn("Microsoft Edge PDF Viewer", plugin_lists["windows"])
+        self.assertNotIn("Microsoft Edge PDF Viewer", plugin_lists["linux"])
+        self.assertNotEqual(plugin_lists["windows"], plugin_lists["macos"])
+        self.assertNotEqual(plugin_lists["windows"], plugin_lists["linux"])
+        self.assertNotEqual(plugin_lists["macos"], plugin_lists["linux"])
+
+    def test_battery_matches_device_tier(self):
+        tiers = set()
+        for seed in range(200):
+            profile = device_profile.generate_profile(seed=seed, os_name="linux")
+            tier = profile["device_type"]
+            tiers.add(tier)
+            battery = profile["battery"]
+            if tier == "laptop":
+                if battery["charging"]:
+                    self.assertIsNone(battery["dischargingTime"])
+                    self.assertIsInstance(battery["chargingTime"], int)
+                    self.assertGreaterEqual(battery["chargingTime"], 0)
+                else:
+                    self.assertIsNone(battery["chargingTime"])
+                    self.assertGreater(battery["dischargingTime"], 0)
+                self.assertGreater(battery["level"], 0)
+                self.assertLessEqual(battery["level"], 1)
+            else:
+                self.assertEqual(
+                    battery,
+                    {"charging": True, "level": 1.0, "chargingTime": 0, "dischargingTime": None},
+                )
+        self.assertEqual(tiers, {"laptop", "desktop", "server"})
+
+    def test_media_devices_have_real_labels(self):
+        for os_name, marker in (("windows", "Realtek"), ("macos", "Mac"), ("linux", "Built-in Audio")):
+            profile = device_profile.generate_profile(seed=31, os_name=os_name)
+            devices = profile["media_devices"]
+            self.assertTrue(devices)
+            self.assertEqual({device["kind"] for device in devices}, {"audioinput", "audiooutput", "videoinput"})
+            audio_inputs = [device for device in devices if device["kind"] == "audioinput"]
+            audio_outputs = [device for device in devices if device["kind"] == "audiooutput"]
+            cameras = [device for device in devices if device["kind"] == "videoinput"]
+            self.assertTrue(1 <= len(audio_inputs) <= 2)
+            self.assertTrue(1 <= len(audio_outputs) <= 2)
+            self.assertEqual(len(cameras), 1)
+            self.assertIn(marker, " ".join(device["label"] for device in devices))
+            self.assertTrue(all(device["label"] and device["groupId"] for device in devices))
+
+    def test_profile_rejects_invalid_new_fields(self):
+        profile = copy.deepcopy(device_profile.generate_profile(seed=41, os_name="windows"))
+        profile["plugins"] = []
+        self.assert_rejected(profile, "plugins")
+
+        profile = copy.deepcopy(device_profile.generate_profile(seed=41, os_name="windows"))
+        profile["plugins"] = device_profile._plugins_for("linux")
+        self.assert_rejected(profile, "plugins")
+
+        profile = copy.deepcopy(device_profile.generate_profile(seed=41, os_name="windows"))
+        profile["battery"] = {"charging": True, "level": 1.5, "chargingTime": 0, "dischargingTime": None}
+        self.assert_rejected(profile, "battery.level")
+
+        profile = copy.deepcopy(device_profile.generate_profile(seed=41, os_name="windows"))
+        profile["battery"] = {"charging": False, "level": 0.5, "chargingTime": 100, "dischargingTime": 600}
+        self.assert_rejected(profile, "battery.chargingTime")
+
+        profile = copy.deepcopy(device_profile.generate_profile(seed=41, os_name="windows"))
+        profile["device_type"] = "server"
+        self.assert_rejected(profile, "device_type")
+
+        profile = copy.deepcopy(device_profile.generate_profile(seed=41, os_name="windows"))
+        profile["media_devices"] = []
+        self.assert_rejected(profile, "media_devices")
+
+        profile = copy.deepcopy(device_profile.generate_profile(seed=41, os_name="windows"))
+        profile["media_devices"][0]["label"] = ""
+        self.assert_rejected(profile, "media_devices labels")
+
+    def test_do_not_track_and_hardware_fields_present(self):
+        for seed in range(50):
+            profile = device_profile.generate_profile(seed=seed)
+            self.assertIn(profile["do_not_track"], (None, "1", "0"))
+            self.assertIsInstance(profile["hardware_concurrency"], int)
+            self.assertGreater(profile["hardware_concurrency"], 0)
+            self.assertIn(profile["device_memory"], (4, 8))
+
+
 class ProfileIdentityTests(unittest.TestCase):
     def test_identity_derived_from_profile_validates(self):
         for seed in range(50):

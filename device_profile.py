@@ -2,7 +2,8 @@
 
 A device profile is a single desktop machine description (OS, browser
 release, full Sec-CH-UA-* client hints, platform, CPU/RAM, screen, timezone,
-locale, ordered font list, GPU and noise seeds). Every field is drawn from the
+locale, ordered font list, GPU and noise seeds, device tier, plugins and MIME
+types, battery and media devices). Every field is drawn from the
 distribution tables of the profile's own OS, paired with one locale profile,
 modelled on BrowserForge / fpgen real-world proportions (which GPUs ship with
 which OS, which resolutions actually exist). Fields never cross profiles: a
@@ -42,6 +43,52 @@ CHROME_VERSIONS = ((143, 12), (144, 22), (145, 34), (146, 32))
 OS_WEIGHTS = (("windows", 68), ("macos", 20), ("linux", 12))
 DEVICE_MEMORY = ((4, 35), (8, 65))
 DO_NOT_TRACK = ((None, 88), ("1", 10), ("0", 2))
+
+# Device tier per OS: which physical machine the profile describes. Drives the
+# battery shape (laptops run on a battery, desktops and servers report mains
+# power) and the camera label of the media device table.
+DEVICE_TIERS = {
+    "windows": (("laptop", 62), ("desktop", 38)),
+    "macos": (("laptop", 72), ("desktop", 28)),
+    "linux": (("desktop", 48), ("laptop", 32), ("server", 20)),
+}
+
+# Real Chrome plugin entries exposed through navigator.plugins. Chrome ships
+# the PDF viewers with every desktop build; Native Client is the Windows and
+# macOS legacy entry, and the platform-specific PDF viewer name is kept apart
+# per OS so the list is never identical across platforms.
+CHROME_PLUGINS = {
+    "windows": (
+        ("PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chromium PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Microsoft Edge PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Native Client", "internal-nacl-plugin", "Native Client"),
+    ),
+    "macos": (
+        ("PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chromium PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("WebKit built-in PDF", "internal-pdf-viewer", "Portable Document Format"),
+        ("Native Client", "internal-nacl-plugin", "Native Client"),
+    ),
+    "linux": (
+        ("PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chromium PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Native Client", "internal-nacl-plugin", "Native Client"),
+        ("WebKit built-in PDF", "internal-pdf-viewer", "Portable Document Format"),
+    ),
+}
+
+# navigator.mimeTypes entries Chrome reports next to the plugin list: the two
+# PDF types plus the Native Client ones for the platform that ships the plugin.
+CHROME_MIME_TYPES = (
+    ("application/pdf", "pdf", "Portable Document Format"),
+    ("text/pdf", "pdf", "Portable Document Format"),
+    ("application/x-nacl", "", "Native Client Executable"),
+    ("application/x-pnacl", "", "Portable Native Client Executable"),
+)
 
 GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"]
 GREASE_VERSIONS = ["8", "99", "24"]
@@ -263,7 +310,7 @@ REQUIRED_KEYS = {
     "os", "ua", "ua_client_hints", "platform", "hardware_concurrency", "device_memory",
     "screen", "timezone", "locale", "languages", "fonts", "webgl_vendor",
     "webgl_renderer", "webgl_extensions", "canvas_noise_seed", "audio_noise_seed",
-    "do_not_track",
+    "do_not_track", "device_type", "plugins", "mime_types", "battery", "media_devices",
 }
 SCREEN_KEYS = {"width", "height", "availWidth", "availHeight", "colorDepth", "pixelDepth", "dpr"}
 HINT_KEYS_BASE = {
@@ -339,6 +386,7 @@ def generate_profile(seed=None, os_name=None):
     timezone_id = rng.choice(locale_timezones)
     languages = list(LOCALES[locale][2])
 
+    device_type = _pick(rng, DEVICE_TIERS[os_name])
     gpu = _pick_row(rng, spec["gpus"])
     webgl_vendor, webgl_renderer, arch, bitness, gpu_cores = gpu[:5]
     if gpu_cores is not None:
@@ -399,6 +447,11 @@ def generate_profile(seed=None, os_name=None):
         "canvas_noise_seed": rng.randint(1, 2**31 - 1),
         "audio_noise_seed": rng.randint(1, 2**31 - 1),
         "do_not_track": _pick(rng, DO_NOT_TRACK),
+        "device_type": device_type,
+        "plugins": _plugins_for(os_name),
+        "mime_types": _mime_types_for(os_name),
+        "battery": _battery_for(rng, device_type),
+        "media_devices": [dict(device) for device in MEDIA_DEVICES[os_name][device_type]],
     }
 
 
@@ -529,6 +582,77 @@ def validate_profile(profile):
     if profile.get("do_not_track") not in (None, "1", "0"):
         problems.append("do_not_track must be null, \"1\" or \"0\"")
 
+    device_type = profile.get("device_type")
+    allowed_tiers = [tier for tier, _ in DEVICE_TIERS[os_name]]
+    if device_type not in allowed_tiers:
+        problems.append("device_type does not belong to the OS profile")
+
+    plugins = profile.get("plugins")
+    if not isinstance(plugins, list) or not plugins:
+        problems.append("plugins must be a non-empty list")
+    elif plugins != _plugins_for(os_name):
+        problems.append("plugins do not belong to the OS profile")
+
+    mime_types = profile.get("mime_types")
+    if not isinstance(mime_types, list) or not mime_types:
+        problems.append("mime_types must be a non-empty list")
+    elif mime_types != _mime_types_for(os_name):
+        problems.append("mime_types do not belong to the OS profile")
+
+    battery = profile.get("battery")
+    if not isinstance(battery, dict):
+        problems.append("battery must be an object")
+    elif set(battery) != BATTERY_KEYS:
+        problems.append("battery keys must be " + ", ".join(sorted(BATTERY_KEYS)))
+    else:
+        charging = battery["charging"]
+        level = battery["level"]
+        charging_time = battery["chargingTime"]
+        discharging_time = battery["dischargingTime"]
+        if not isinstance(charging, bool):
+            problems.append("battery.charging must be a boolean")
+        if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0 < level <= 1:
+            problems.append("battery.level must be in (0, 1]")
+        for name, value in (("chargingTime", charging_time), ("dischargingTime", discharging_time)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                problems.append(f"battery.{name} must be a non-negative integer or null")
+        if charging is True:
+            if discharging_time is not None:
+                problems.append("battery.dischargingTime must be null while charging")
+            if not isinstance(charging_time, int) or isinstance(charging_time, bool):
+                problems.append("battery.chargingTime must be an integer while charging")
+        elif charging is False:
+            if charging_time is not None:
+                problems.append("battery.chargingTime must be null while discharging")
+            if not isinstance(discharging_time, int) or isinstance(discharging_time, bool) or discharging_time <= 0:
+                problems.append("battery.dischargingTime must be a positive integer while discharging")
+        if device_type in allowed_tiers and device_type != "laptop" and battery != NO_BATTERY:
+            problems.append("battery does not match the device tier")
+
+    media_devices = profile.get("media_devices")
+    if not isinstance(media_devices, list) or not media_devices:
+        problems.append("media_devices must be a non-empty list")
+    else:
+        kinds = set()
+        for device in media_devices:
+            if not isinstance(device, dict) or set(device) != {"deviceId", "kind", "label", "groupId"}:
+                problems.append("media_devices entries need deviceId, kind, label and groupId")
+                break
+            if device["kind"] not in ("audioinput", "audiooutput", "videoinput"):
+                problems.append("media_devices kind outside the media device kinds")
+            if not isinstance(device["label"], str) or not device["label"]:
+                problems.append("media_devices labels must be real device names")
+            kinds.add(device["kind"])
+        else:
+            if kinds != {"audioinput", "audiooutput", "videoinput"}:
+                problems.append("media_devices must list audio input, audio output and a camera")
+            if device_type in allowed_tiers and media_devices != [
+                dict(device) for device in MEDIA_DEVICES[os_name][device_type]
+            ]:
+                problems.append("media_devices do not belong to the OS and device tier")
+
     if problems:
         raise ValueError("incoherent device profile: " + "; ".join(problems))
     return profile
@@ -576,25 +700,101 @@ VOICES = {
     ],
 }
 
+def _device(device_id, kind, label, group_id):
+    return {"deviceId": device_id, "kind": kind, "label": label, "groupId": group_id}
+
+
+# navigator.mediaDevices.enumerateDevices() as seen after the page has been
+# granted audio and camera access: real hardware labels for the machine tier.
 MEDIA_DEVICES = {
-    "windows": [
-        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
-        {"deviceId": "communications", "kind": "audioinput", "label": "", "groupId": "communications"},
-        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
-        {"deviceId": "communications", "kind": "audiooutput", "label": "", "groupId": "communications"},
-        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
-    ],
-    "macos": [
-        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
-        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
-        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
-    ],
-    "linux": [
-        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
-        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
-        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
-    ],
+    "windows": {
+        "laptop": [
+            _device("default", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("communications", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("default", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("communications", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("device-1", "videoinput", "Integrated Webcam", "group-2"),
+        ],
+        "desktop": [
+            _device("default", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("communications", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("default", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("communications", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("device-1", "videoinput", "HD Pro Webcam C920", "group-2"),
+        ],
+        "server": [
+            _device("default", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("default", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("device-1", "videoinput", "HD Pro Webcam C920", "group-2"),
+        ],
+    },
+    "macos": {
+        "laptop": [
+            _device("default", "audioinput", "MacBook Pro Microphone", "group-1"),
+            _device("default", "audiooutput", "MacBook Pro Speakers", "group-1"),
+            _device("device-1", "videoinput", "FaceTime HD Camera", "group-2"),
+        ],
+        "desktop": [
+            _device("default", "audioinput", "External Microphone", "group-1"),
+            _device("default", "audiooutput", "Mac Studio Speakers", "group-1"),
+            _device("device-1", "videoinput", "Studio Display Camera", "group-2"),
+        ],
+        "server": [
+            _device("default", "audioinput", "External Microphone", "group-1"),
+            _device("default", "audiooutput", "Mac Studio Speakers", "group-1"),
+            _device("device-1", "videoinput", "Studio Display Camera", "group-2"),
+        ],
+    },
+    "linux": {
+        "laptop": [
+            _device("default", "audioinput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("default", "audiooutput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("device-1", "videoinput", "Integrated Webcam", "group-2"),
+        ],
+        "desktop": [
+            _device("default", "audioinput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("default", "audiooutput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("device-1", "videoinput", "HD Webcam", "group-2"),
+        ],
+        "server": [
+            _device("default", "audioinput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("default", "audiooutput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("device-1", "videoinput", "HD Webcam", "group-2"),
+        ],
+    },
 }
+
+NO_BATTERY = {"charging": True, "level": 1.0, "chargingTime": 0, "dischargingTime": None}
+BATTERY_KEYS = {"charging", "level", "chargingTime", "dischargingTime"}
+
+
+def _plugins_for(os_name):
+    return [
+        {"name": name, "filename": filename, "description": description}
+        for name, filename, description in CHROME_PLUGINS[os_name]
+    ]
+
+
+def _mime_types_for(os_name):
+    has_nacl = any(name == "Native Client" for name, _, _ in CHROME_PLUGINS[os_name])
+    return [
+        {"type": mime_type, "suffixes": suffixes, "description": description}
+        for mime_type, suffixes, description in CHROME_MIME_TYPES
+        if has_nacl or mime_type not in ("application/x-nacl", "application/x-pnacl")
+    ]
+
+
+def _battery_for(rng, device_type):
+    """BatteryManager snapshot: laptops sit on a live battery, desktops and
+    servers run on mains and report the no-battery shape Chrome returns."""
+    if device_type != "laptop":
+        return dict(NO_BATTERY)
+    level = round(rng.uniform(0.18, 1.0), 2)
+    if rng.random() < 0.45:
+        charging_time = 0 if level >= 1.0 else int((1.0 - level) * rng.uniform(3600, 7200))
+        return {"charging": True, "level": level, "chargingTime": charging_time, "dischargingTime": None}
+    discharge_time = max(900, int(level * rng.uniform(7200, 14400)))
+    return {"charging": False, "level": level, "chargingTime": None, "dischargingTime": discharge_time}
 
 
 def profile_to_identity(profile):
@@ -650,7 +850,11 @@ def profile_to_identity(profile):
         },
         "fonts": list(profile["fonts"]),
         "voices": VOICES[os_name],
-        "media_devices": MEDIA_DEVICES[os_name],
+        "device_type": profile["device_type"],
+        "plugins": [dict(plugin) for plugin in profile["plugins"]],
+        "mime_types": [dict(mime_type) for mime_type in profile["mime_types"]],
+        "battery": dict(profile["battery"]),
+        "media_devices": [dict(device) for device in profile["media_devices"]],
         "canvas_noise_seed": profile["canvas_noise_seed"],
         "audio_noise_seed": profile["audio_noise_seed"],
         "do_not_track": profile["do_not_track"],
@@ -678,8 +882,8 @@ def validate_identity(identity, profile=None):
         "os", "chrome_major", "user_agent", "app_version", "platform", "ua_platform",
         "ua_platform_version", "brands", "full_version_list", "hardware_concurrency",
         "device_memory", "max_touch_points", "locale", "timezone", "languages",
-        "webgl", "fonts", "voices", "media_devices", "canvas_noise_seed", "audio_noise_seed",
-        "do_not_track",
+        "webgl", "fonts", "voices", "device_type", "plugins", "mime_types", "battery",
+        "media_devices", "canvas_noise_seed", "audio_noise_seed", "do_not_track",
     ):
         if identity.get(key) != expected[key]:
             problems.append(f"{key} does not come from the device profile")
