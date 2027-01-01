@@ -122,6 +122,9 @@ python3 bench/detection/summarize.py --weeks 8 --out /tmp/weekly.md
   不设就只跑 Chrome fixture + 汇总，其余步骤记为跳过。
 - `workflow_dispatch` 输入：`base_url`、`profiles`、`antibot_runs`、`antibot_bench`。
 - 权限：`contents: write`（推结果分支）、`issues: write`（建 issue）、`pull-requests: write`（开 PR）。
+  开 PR 还要求仓库本身允许 Actions 建 PR（`settings.actions` 里的 `can_approve_pull_request_reviews=true`），
+  workflow 里已给 detect job 声明了 `permissions`；无权限时 `open_green_pr.sh` 会在结果里记一行 skip 并正常退出，
+  本轮显示成功（不是失败）。
 - 并发：`concurrency: ai-detect-loop`，同一时间只跑一轮。
 - 产物：上传 `bench/detection/loop/<date>/` 与 `bench/detection/results/` 为 artifact（保留 30 天），
   并推到 `ai-detect/results` 分支。
