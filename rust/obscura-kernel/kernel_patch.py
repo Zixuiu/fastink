@@ -3950,6 +3950,7 @@ pub(crate) struct ChromeWireIdentity {
 
 impl ChromeWireIdentity {
     /// JA4 every wreq Chrome132+ preset produces (real Chrome 143-147 too).
+    #[allow(dead_code)]
     pub(crate) const JA4: &'static str = "t13d1516h2_8daaf6152771_d8a2da3f94cd";
 
     pub(crate) fn from_user_agent(ua: &str) -> Option<Self> {
