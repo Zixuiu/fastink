@@ -73,15 +73,17 @@ python3 -B test_integration.py ./target/debug/camoufox-replay \
 
 ## 性能验收
 
-渲染延迟（static/dynamic 串行 p50/p95/p99、并发 4/8 档位、`/stats` 增量）统一按 [docs/perf-standard.md](docs/perf-standard.md) 测量，Windows 与 Linux 共用同一套参数和 JSON 输出；同进程多连接并行渲染的评估与实现见 [docs/multi-context-concurrency.md](docs/multi-context-concurrency.md)；并发衰减与多 context 并行质疑的复核（同一 URL 单飞排队、Rust worker 槽位修复、跨 URL 并发实测）见 [docs/concurrency-claims-review.md](docs/concurrency-claims-review.md)：
+性能按 [docs/benchmark.md](docs/benchmark.md) 的三组数测：检测站组（5 站 × 10 profile，CreepJS lies < 5、FingerprintJS 哈希全不同且稳定）、反爬站组（5 站 × 20 次，失败必须带 `challenge_detected`）、内存实测（`smem -P obscura-forged` / `smem -P camoufox` 的每实例 PSS），另附缓存命中延迟与 economy 的并发 N 延迟/RSS。口径见 [docs/perf-standard.md](docs/perf-standard.md)。
+
+- **single-flight 是去重，不是并发**：同一缓存 key 的并发请求只渲染一次；并发档位用互不相同的 URL，**绝不许把排队 p50 写成并发 p50**。
+- **不测自动降级，因为没有降级**：`policy=economy` 固定 Obscura，`policy=stealth` 固定 Camoufox。
+- 会话一致性（同 session_id 身份一致、TTL 重建不混用、日志 `backend_used` 单值）用 `rust/accept_session.py` 验收，见 [docs/acceptance.md](docs/acceptance.md)。
 
 ```sh
-python3 -B bench_render.py ./target/release/camoufox-replay --engine obscura --json /tmp/linux-bench.json
-python -B bench_render.py .\target\release\camoufox-replay.exe --engine chromium --service-arg=--rss-mib --service-arg=2048 --json %TEMP%\win-bench.json
-python3 -B bench_render.py --base-url http://127.0.0.1:8793 --json /tmp/bench.json
+python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group detection,antibot,memory
+python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group antibot --policy stealth
+python3 rust/accept_session.py --base-url http://127.0.0.1:8793 --policy stealth
 ```
-
-脚本用 `--port 0` 拉起内置样本服务（或加 `--base-url` 指向现有服务），不占用固定端口。Windows 与 Linux 的实测基线见 [docs/perf-standard.md](docs/perf-standard.md) 与根 README 的「目前的实测性能」。
 
 ## Windows
 
