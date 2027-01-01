@@ -3352,13 +3352,21 @@ IDB_USAGE_NEW = """impl IndexedDbStorage {
 IDB_USAGE_PATCHES = [("usage", IDB_USAGE_ANCHOR, IDB_USAGE_NEW)]
 IDB_USAGE_MARKERS = ("origin_bytes",)
 
-# Color scheme default: left at the upstream light value on purpose.
-# A patch here used to flip both defaults to dark ("prefersColorLight" as a
-# CreepJS headless signal), which broke rendering parity: CSS @media and
-# matchMedia followed the dark pref while light-dark() and the white canvas
-# stayed light, so dark-themed sites painted a full dark page and still
-# disagreed with themselves. A stock desktop Firefox reports
-# prefers-color-scheme: light, so light keeps all four on the same answer.
+# Prefer dark color scheme by default: a light default is one of CreepJS's
+# "like headless" signals (prefersColorLight, 1/16 = 6%). Keep the JS media
+# query state and the render/CSS media state on the same dark preference.
+DARK_SCHEME_JS_PATCHES = [
+    ("prefers dark default", "let _prefersDark = false;", "let _prefersDark = true;"),
+]
+DARK_SCHEME_JS_MARKERS = ("let _prefersDark = true;",)
+DARK_SCHEME_OPS_PATCHES = [
+    (
+        "dark scheme default",
+        "Self { reduce: false, dark: false, points: 0, scale: 1.0, orientation: None }",
+        "Self { reduce: false, dark: true, points: 0, scale: 1.0, orientation: None }",
+    ),
+]
+DARK_SCHEME_OPS_MARKERS = ("dark: true, points: 0, scale: 1.0, orientation: None",)
 
 
 # ---- Engine debug hooks: WASM instance tracking + eval/Function capture ----
@@ -3470,6 +3478,8 @@ SOURCE_PATCHES = [
     ("crates/obscura-browser/src/context.rs", AUX_CONTEXT_MARKERS, AUX_CONTEXT_PATCHES),
     ("crates/obscura-browser/src/page.rs", AUX_PAGE_MARKERS, AUX_PAGE_PATCHES),
     ("crates/obscura-js/src/indexed_db.rs", IDB_USAGE_MARKERS, IDB_USAGE_PATCHES),
+    ("crates/obscura-js/js/bootstrap.js", DARK_SCHEME_JS_MARKERS, DARK_SCHEME_JS_PATCHES),
+    ("crates/obscura-js/src/ops.rs", DARK_SCHEME_OPS_MARKERS, DARK_SCHEME_OPS_PATCHES),
     ("crates/obscura-js/js/bootstrap.js", HOOKS_JS_MARKERS, HOOKS_JS_PATCHES),
     ("crates/obscura-js/src/runtime.rs", HOOKS_RUNTIME_MARKERS, HOOKS_RUNTIME_PATCHES),
 ]

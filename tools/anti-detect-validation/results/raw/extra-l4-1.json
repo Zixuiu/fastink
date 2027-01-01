@@ -1,0 +1,38 @@
+{
+ "arm": "l4",
+ "pages": {
+  "turnstile_bypassso": {
+   "url": "https://bypass.so/demo/cloudflare-turnstile",
+   "ok": true,
+   "metrics": {
+    "token_len": 21,
+    "clicked": 0,
+    "title": "Cloudflare Turnstile demo · bypass.so",
+    "body_head": "bypass.so\nDocs\nPricing\nSign in\nGet API Key\nHome\n/\nDemo\n/\nCloudflare Turnstile\nCAPTCHA DEMO\nCloudflare Turnstile demo\n\nSolve the widget below, then verify the token - the exact flow your automation wou",
+    "frames": [
+     "https://bypass.so/demo/cloudflare-turnstile",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/al6hz/1x00000000000000000000AA/auto/fbE/new/normal?lang=auto"
+    ]
+   },
+   "excerpt": "bypass.so\nDocs\nPricing\nSign in\nGet API Key\nHome\n/\nDemo\n/\nCloudflare Turnstile\nCAPTCHA DEMO\nCloudflare Turnstile demo\n\nSolve the widget below, then verify the token - the exact flow your automation would follow with the TurnstileTaskProxyless task type.\n\nLive widget\n\nWidget solved - token filled. Verify it below.\n\nToken (cf-turnstile-response)\nVerify captcha\nReset\nHow to solve Cloudflare Turnstile\n",
+   "elapsed_ms": 21296
+  },
+  "turnstile_halit": {
+   "url": "https://projects.halit.org/nest-cloudflare-turnstile/demo/",
+   "ok": true,
+   "metrics": {
+    "token_len": 21,
+    "clicked": 0,
+    "title": "Cloudflare Turnstile Demo: Try the Live Widget",
+    "body_head": "Skip to content\nCloudflare Turnstile\nfor NestJS\nSearch\nK\nMain Navigation\nGuide\nOptions\nDemo\nBlog\nChangelog\nGet started\nSidebar Navigation\nGuide\n\nGet started\n\nFrontend frameworks\n\nOptions\n\nError handli",
+    "frames": [
+     "https://projects.halit.org/nest-cloudflare-turnstile/demo/",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/kfdyj/1x00000000000000000000AA/auto/fbE/new/normal?lang=auto"
+    ]
+   },
+   "excerpt": "Skip to content\nCloudflare Turnstile\nfor NestJS\nSearch\nK\nMain Navigation\nGuide\nOptions\nDemo\nBlog\nChangelog\nGet started\nSidebar Navigation\nGuide\n\nGet started\n\nFrontend frameworks\n\nOptions\n\nError handling\n\nTesting\n\nAdvanced usage\n\nMigrating\n\nFrom 0.0.x to 1.0\n\nFrom reCAPTCHA\n\nMore\n\nLive demo\n\nBlog\n\nCloudflare Turnstile demo: pass, fail or click\n\nThis is the real Cloudflare Turnstile widget, running ",
+   "elapsed_ms": 20970
+  }
+ },
+ "run": 1
+}
