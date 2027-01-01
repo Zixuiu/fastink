@@ -1,0 +1,132 @@
+# 引擎升级与回滚 Runbook（永久机）
+
+永久机 77bafd8cc1db 上的 FastInk 8793 用的是 `/opt/obscura/obscura` 这个 Obscura 引擎二进制。
+升级以前是手工下载 Release 资产、备份、替换、重启、看 `/stats`；现在固定成 `scripts/deploy-engine.sh`。
+本文写清什么时候换、怎么换、怎么确认新引擎生效、以及怎么回滚。
+
+## 什么时候该换
+
+要换引擎只在下面几种情况，其它时候保持现状：
+
+- 有一个新的 GitHub Release tag，资产里有对应的 `obscura-linux-x64-<sha 前 8 位>`，且 Release 说明写明了内核改动。
+- 当前引擎出现回归（`/stats` 里 `browser.engine` 不是 `obscura`、`blocked` 暴涨、`failed` 持续增长），需要用旧版本或新版本替换。
+- 用户明确要求换成某个 tag 的引擎。
+
+不要换的情况：没有新 tag、只改了脚本或文档、Release 资产和当前引擎 sha256 一样（等于没升级）。
+
+## 前置条件
+
+- 机器：永久机 77bafd8cc1db，**只做下载、替换、重启，不做编译**。编译一律在临时机。
+- 服务：FastInk 8793（`/root/oc/restart-fastink.sh`）；`/opt/obscura/obscura` 是 8793 与 8794 共用引擎，脚本只停 8793 的进程组。
+- 凭据：脚本默认用 `/root/.config/ck-git/github.com.token` 走 Release/API（经 0600 的 curl 配置传，不进命令行、不打印）。
+- 磁盘余量：资产约 85 MB，下载临时目录 `/tmp/deploy-engine.*` 退出时自动清理。
+
+## 怎么换
+
+### 1. 先 dry-run（必做）
+
+```sh
+cd /root/.capy/worktrees/<工作区>/repo   # 或者任意一份 fastink 仓库
+scripts/deploy-engine.sh --release-tag v0.1.0 --asset obscura-linux-x64-c2d4454c --dry-run
+```
+
+dry-run 只做这几件事，绝不会动 `/opt/obscura`，也不会重启服务：
+
+1. 下载资产到 `/tmp/deploy-engine.*`；
+2. 算 sha256 并对照 Release 的 `SHA256SUMS`（有该资产的行就按行比）、Release 资产的 GitHub digest、以及资产名里自带的 sha256 前缀；
+3. 检查是不是 ELF 可执行文件；
+4. 打印正式执行时的四步计划（备份路径、替换命令、重启命令、轮询与回滚参数）。
+
+dry-run 通过（退出码 0，输出 `sha256 OK` 和 `ELF header OK`）才继续。校验失败会直接报 `ERROR` 并退出 1。
+
+### 2. 正式执行
+
+```sh
+scripts/deploy-engine.sh --release-tag v0.1.0 --asset obscura-linux-x64-c2d4454c
+```
+
+也可以直接给 URL（`--url https://github.com/Zixuiu/fastink/releases/download/v0.1.0/obscura-linux-x64-c2d4454c`），
+或额外用 `--sha256 <64 位 hex>` 把期望哈希钉死，不走网络校验。
+
+脚本按顺序做：
+
+| 步骤 | 动作 |
+| --- | --- |
+| 1 | 下载资产到 `/tmp/deploy-engine.*/`，校验 sha256 与 ELF |
+| 2 | `cp -p /opt/obscura/obscura /opt/obscura/obscura.bak-<月日-时分>`，并核对备份哈希 |
+| 3 | `install -m 0755 <下载文件> /opt/obscura/obscura.new`，`sync` 后 `mv -f` 原子替换 |
+| 4 | 停掉 8793 的进程组（按端口找监听进程再杀整组），再 `GITHUB_USER= GITHUB_PASS= GITHUB_CODE= bash /root/oc/restart-fastink.sh` |
+| 5 | 每 2 秒轮询 `http://127.0.0.1:8793/stats`，直到 HTTP 200；默认超时 90 秒（`--timeout` 可调） |
+
+`restart-fastink.sh` 开头有「8793 已在监听就直接退出」的保护，所以脚本必须先停掉 8793 的进程组，
+不然重启会静默跳过、跑的还是老引擎。
+
+### 3. 确认新引擎生效
+
+升级成功的输出里应该同时看到：
+
+```
+[deploy] stats 200 at http://127.0.0.1:8793/stats (browser.engine obscura requests=0 launches=0)
+[deploy] deployed engine sha256: <新 sha256> (matches downloaded asset)
+[deploy] DONE: engine upgraded; rollback copy at /opt/obscura/obscura.bak-<月日-时分>
+```
+
+再人工核对一遍：
+
+```sh
+sha256sum /opt/obscura/obscura              # 应等于 Release 资产 sha256（即资产名里那 8 位前缀开头的完整哈希）
+curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -40
+ps -eo pid,args | grep 'camoufox-replay worker' | grep -- '--obscura-executable'
+```
+
+看 `/stats` 这几处：
+
+- `browser.engine` 必须是 `obscura`（不是 `camoufox`）。
+- `browser.launches`、`requests` 归零（说明服务真的重启了，计数器是新进程的）。
+- 请求一次真实 URL 后，`l3_engine` 上涨、`blocked`/`failed` 不异常。
+- `l3_browser.engine` 也应是 `obscura`，`l4_camoufox` 在没走 L4 时保持 0 增长。
+- 进程参数里 worker 带 `--obscura-executable /opt/obscura/obscura`，说明换的就是这个文件。
+
+## 怎么回滚
+
+### 自动回滚
+
+第 5 步轮询超时（90 秒内 `/stats` 不返回 200），脚本会自己回滚，退出码不为 0：
+
+1. 把 `/opt/obscura/obscura.bak-<日期>` 经 `.rollback` 临时文件原子换回 `/opt/obscura/obscura`；
+2. 再停 8793 进程组并用同样的方式重启；
+3. 打印 `ROLLBACK OK`（退出码 2）或 `ROLLBACK FAILED`（退出码 3，需要人工介入）。
+
+退出码含义：`0` 升级成功，`1` 下载/校验/参数等前置失败（没动线上），`2` 已回滚且服务恢复，`3` 回滚后仍不健康。
+
+### 手工回滚
+
+脚本不在或想换回任意旧备份时：
+
+```sh
+ls -l /opt/obscura/obscura.bak-*
+install -m 0755 /opt/obscura/obscura.bak-<日期> /opt/obscura/obscura.rollback
+mv -f /opt/obscura/obscura.rollback /opt/obscura/obscura
+sha256sum /opt/obscura/obscura
+pkill -TERM -f 'camoufox-replay --port 8793' || true
+GITHUB_USER= GITHUB_PASS= GITHUB_CODE= bash /root/oc/restart-fastink.sh
+curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://127.0.0.1:8793/stats
+```
+
+更保险，用进程组整组停（8793 的 runuser / 主进程 / worker 同组，8794 是另一组）：
+
+```sh
+PID=$(ss -ltnp | awk '$4 ~ /:8793$/ {print $0}' | grep -o 'pid=[0-9]*' | cut -d= -f2)
+PGID=$(ps -o pgid= -p "$PID" | tr -d ' ')
+kill -TERM -- "-$PGID"
+```
+
+回滚后同样按上一节的 `/stats` 检查项确认服务恢复，并核对 `sha256sum` 等于备份文件。
+
+## 注意
+
+- 不要跳过 dry-run 直接替换；不要用 `curl | bash` 之类的在线执行方式。
+- 不要动 `/opt/obscura` 下的其它文件（`obscura-worker`、历史 `.bak-*`），脚本只写 `obscura`、`obscura.new`、`obscura.rollback` 和新的 `obscura.bak-<日期>`。
+- 脚本用 `/tmp/deploy-engine.lock` 加锁，同一时间只允许一个部署在跑。
+- `SHA256SUMS` 里列的是包内路径（如 `bin/obscura`），v0.1.0 的 loose 资产 `obscura-linux-x64-*` 不在其中，所以脚本同时用 Release 资产 digest 与文件名自带的 sha256 前缀做交叉校验；用 `fastink-linux-x64.tar.gz` 装机时则直接按 `SHA256SUMS` 校验。
+- 升级完成后，如果服务异常但没有触发超时（例如 `browser.engine` 不对），直接手工回滚。

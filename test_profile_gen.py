@@ -53,6 +53,35 @@ class PolicyTierTests(unittest.TestCase):
             identity = profile_gen.profile_to_identity(profile)
             profile_gen.validate_identity(identity, profile=profile)
 
+    def test_wire_identity_comes_from_one_generation(self):
+        import re
+
+        for policy in profile_gen.POLICIES:
+            for seed in range(1, 11):
+                base = profile_gen.generate_profile(seed=seed, policy=policy)
+                for major in (145, 146, 147):
+                    profile = profile_gen.reclaim_chrome_major(base, major)
+                    profile_gen.validate_profile(profile)
+                    identity = profile_gen.chrome_wire_identity(profile)
+                    self.assertEqual(identity["chrome_major"], major)
+                    self.assertEqual(identity["user_agent"], profile["ua"])
+                    self.assertIn(f"Chrome/{major}.0.0.0 Safari/537.36", identity["user_agent"])
+                    brands = re.findall(r'"([^"]+)";v="([^"]+)"', identity["sec_ch_ua"])
+                    self.assertEqual(
+                        brands,
+                        [(entry["brand"], entry["version"]) for entry in profile_gen._brand_entries(major)],
+                    )
+                    for brand, version in brands:
+                        if brand in ("Chromium", "Google Chrome"):
+                            self.assertEqual(version, str(major))
+                    self.assertEqual(identity["tls"]["emulation_profile"], f"Chrome{major}")
+                    self.assertEqual(identity["tls"]["ja4"], profile_gen.CHROME_WIRE_JA4)
+                    self.assertEqual(
+                        identity["sec_ch_ua_full_version_list"],
+                        profile["ua_client_hints"]["Sec-CH-UA-Full-Version-List"],
+                    )
+                    self.assertEqual(identity["http2"]["pseudo_order"], ("method", "authority", "scheme", "path"))
+
 
 class WebGLIdentityTests(unittest.TestCase):
     def test_default_profiles_claim_software_rendering(self):

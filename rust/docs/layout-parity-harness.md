@@ -109,3 +109,47 @@ python3 tools/layout_diff.py --obscura-cdp http://127.0.0.1:9222 \
 
 未在永久机上跑「Chromium vs 真 Obscura」的完整对拍（永久机禁止编译、也不该起重型浏览器）；
 需要在临时机上用 `--obscura-bin` 或 `--obscura-cdp` 复跑一次，得到第一份真实差异清单。
+
+## 2027-01-01 实测：Chromium vs Obscura（临时机 cd11）
+
+跑法（临时机，playwright chromium 当参照，`obscura serve` 当被测）：
+
+```
+python3 tools/layout_diff.py --obscura-bin /root/obscura/target/release-dist/obscura \
+  --out /tmp/layout-out            # 20 个 fixture 全跑，约 45–100s
+```
+
+第一版要先把 fixture 的 `file://` 打开权限放给 Obscura（`--allow-file-access`，脚本里已自动加），
+否则 20 页全 ERROR；`add_style_tag` 在 Obscura 上会因执行上下文重建而失败（3s 超时后跳过，fixture 本身就没有动画）。
+
+差异清单（修前 / 修后）：
+
+| 指标 | 修前 | 修后 |
+| --- | ---: | ---: |
+| 失败页数（>2px 或元素缺失） | 20 / 20 | 5 / 20 |
+| 最大像素误差 | 727px | 259px |
+| 超阈值元素-属性对 | 47 | 19 |
+| categorical 样式差异 | 589 | 8 |
+
+修前每条页面都挂在 `body` 上：`offsetWidth/Height`、`scrollWidth/Height` 被当成视口尺寸（800 而非内容高度），
+行内元素 `offsetWidth/Height` 恒为 0，`word-spacing` 串成空字符串，`min-width/height` 串成 `auto`，
+`font-family` 默认值少了 `Times New Roman` 引号，表格单元格串成 `block`、`<li>` 串成 `block` 等。
+
+修复都在 `rust/obscura-kernel/layout_patch.py`（幂等，`build.sh --patch` 会一起打）：
+
+- JS（bootstrap.js）：视口尺寸 quirk 只归 `documentElement`（`body` 用自身盒子）；行内元素 `offsetWidth/Height` 回落到
+  `getBoundingClientRect`；`<br>`/`<wbr>` 例外；默认 `font-family` 串成 `"Times New Roman"`。
+- CSSOM 序列化（paint.rs / style.rs）：`word-spacing`、`gap` 简写、`min-width/height` 的 used 值（flex/grid item 仍是 `auto`）、
+  `table-cell`/`list-item`/`option` 的 display 串、`flex-direction`/`align-items` 在表格内部 flex 中间层上还原成初始值、
+  transform matrix 6 位小数、`font-family` 引号、`vertical-align` 关键词。
+- UA 默认（style.rs / dom.rs）：`<th>` 居中；`img/select/textarea` 的 overflow（`clip`/`auto`）；`<option>` 的 UA 盒子（display block、nowrap、gap 7px、min 24px）；
+  checkbox/radio 的 13×13 边框盒、0 padding、透明背景、黑边框与 Chromium 的四边 margin（radio 下边 0、左边 5）。
+- 形状化行内片段（inline.rs）：给 `<br>` 断行记号登记零宽 owner box，`<br>` 才有 Chrome 那样的零宽矩形。
+
+仍未对齐的 5 页（都是更深的布局算法差距，不是 CSSOM 上报）：
+
+- `09-float-clear`：浮动块与 clear 的纵向位置差 14px，p 的 scrollWidth 把浮动的行外内容算进去了（259px）。
+- `11-transform-2d`：元素自身 transform 的包围盒没有计入它自己的 scrollWidth/scrollHeight（旋转 25° 那格差 37px）。
+- `13-form-controls`：`<input size=20>` 的内在宽度公式与 Blink 的平均字符宽度算法差 16px；inline-block 控件的行盒基线（行高 19 vs 16、按钮 y 差 7px）。
+- `18-inline-block`：inline-block 的 baseline 对齐（line box 基线）差 13px。
+- `20-viewport-units`：相对初始包含块定位的绝对定位元素被算进 body 的滚动尺寸（800 vs 622）。

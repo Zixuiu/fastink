@@ -65,7 +65,7 @@ impl Backend {
     /// derived from the cgroup v2 (or system) memory limit.
     pub fn slot_bytes(self) -> u64 {
         match self {
-            Backend::Fastink => 90 * 1024 * 1024,
+            Backend::Fastink => 110 * 1024 * 1024,
         }
     }
 }
@@ -230,7 +230,7 @@ const LOCALES: [(&str, &str, &[&str]); 15] = [
     ("ru-RU", "Europe/Moscow", &["ru-RU", "ru"]),
 ];
 
-const CHROME_VERSIONS: [u32; 4] = [143, 144, 145, 146];
+const CHROME_VERSIONS: [u32; 5] = [143, 144, 145, 146, 147];
 const HARDWARE_CONCURRENCY: [u32; 6] = [4, 6, 8, 8, 12, 16];
 const DEVICE_MEMORY: [u32; 3] = [4, 8, 8];
 
@@ -713,13 +713,14 @@ mod tests {
 
     #[test]
     fn slot_limit_caps_by_memory() {
-        // 90 MiB per instance.
+        // 110 MiB per instance: the README peak gate, so a slot never
+        // oversubscribes the cgroup budget.
         assert_eq!(slot_limit(None, None), 4);
         assert_eq!(slot_limit(Some(8), None), 8);
-        // 1 GiB / 90 MiB fits eleven instances.
+        // 1 GiB / 110 MiB fits nine instances.
         assert_eq!(slot_limit(Some(8), Some(1024 * 1024 * 1024)), 8);
-        assert_eq!(slot_limit(Some(32), Some(1024 * 1024 * 1024)), 11);
-        assert_eq!(slot_limit(Some(32), Some(600 * 1024 * 1024)), 6);
+        assert_eq!(slot_limit(Some(32), Some(1024 * 1024 * 1024)), 9);
+        assert_eq!(slot_limit(Some(32), Some(600 * 1024 * 1024)), 5);
         // Never zero slots.
         assert_eq!(slot_limit(Some(4), Some(1024)), 1);
     }

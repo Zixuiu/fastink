@@ -45,7 +45,7 @@ __all__ = [
 ]
 
 
-CHROME_VERSIONS = ((143, 12), (144, 22), (145, 34), (146, 32))
+CHROME_VERSIONS = ((143, 10), (144, 18), (145, 28), (146, 26), (147, 18))
 OS_WEIGHTS = (("windows", 68), ("macos", 20), ("linux", 12))
 DEVICE_MEMORY = ((4, 35), (8, 65))
 DO_NOT_TRACK = ((None, 88), ("1", 10), ("0", 2))
@@ -99,6 +99,20 @@ CHROME_MIME_TYPES = (
 GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"]
 GREASE_VERSIONS = ["8", "99", "24"]
 BRAND_PERMUTATIONS = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)]
+
+# The wire side of one profile (TLS ClientHello + HTTP/2 SETTINGS): every Chrome
+# major we claim maps to the matching wreq emulation profile (Chrome132..148 all
+# send the same ClientHello / SETTINGS as real Chrome 143-147). These values are
+# the Chrome baseline in rust/docs/network-fingerprint-alignment.md and are
+# asserted against fixtures/tls/chrome-<major>.bin by tools/tls_acceptance.py.
+CHROME_WIRE_JA4 = "t13d1516h2_8daaf6152771_d8a2da3f94cd"
+CHROME_WIRE_HTTP2 = {
+    "settings": "1:65536;2:0;4:6291456;6:262144",
+    "window_update": 15663105,
+    "pseudo_order": ("method", "authority", "scheme", "path"),
+    "akamai": "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p",
+    "headers_priority_weight": 256,
+}
 
 # WebGL surface reported by Chrome 156 on the SwiftShader (software) backend,
 # measured on Linux with `chromium --headless=new --use-angle=swiftshader
@@ -525,6 +539,89 @@ def _fonts_for(os_name, locale):
     return list(OS_FONTS[os_name]) + list(LOCALE_FONTS.get(os_name, {}).get(locale, []))
 
 
+def _wire_claim(spec, os_name, major, build, patch):
+    """UA string + full Sec-CH-UA-* client hints for one Chrome claim.
+
+    Both sides are generated here, from the same `major`, so the UA and the
+    client hints can never disagree. `generate_profile` and
+    `reclaim_chrome_major` are the only callers.
+    """
+    ua = spec["ua"].format(version=major)
+    brands = _brand_entries(major)
+    full_version = f"{major}.0.{build}.{patch}"
+    full_versions = [
+        full_version if entry["brand"] in ("Chromium", "Google Chrome") else f"{entry['version']}.0.0.0"
+        for entry in brands
+    ]
+    hints = {
+        "Sec-CH-UA": _brand_list(brands, [entry["version"] for entry in brands]),
+        "Sec-CH-UA-Mobile": "?0",
+        "Sec-CH-UA-Platform": f'"{spec["ua_platform"]}"',
+        "Sec-CH-UA-Full-Version": f'"{full_version}"',
+        "Sec-CH-UA-Full-Version-List": _brand_list(brands, full_versions),
+        "Sec-CH-UA-Model": '""',
+        "Sec-CH-UA-Form-Factors": '"Desktop"',
+    }
+    if os_name == "windows":
+        hints["Sec-CH-UA-WoW64"] = "?0"
+    return ua, hints, brands, full_version
+
+
+def chrome_wire_identity(profile):
+    """One generation of every wire claim a profile makes.
+
+    The UA, the Client Hints (low- and high-entropy), the TLS ClientHello and
+    the HTTP/2 profile are produced together here and are never read from
+    separate tables: TLS/HTTP2 follow the same Chrome major the UA claims.
+    """
+    validate_profile(profile)
+    major = _ua_major(profile["ua"])
+    hints = profile["ua_client_hints"]
+    low = ("Sec-CH-UA", "Sec-CH-UA-Mobile", "Sec-CH-UA-Platform")
+    return {
+        "chrome_major": major,
+        "user_agent": profile["ua"],
+        "tls": {
+            "emulation_profile": f"Chrome{major}",
+            "ja4": CHROME_WIRE_JA4,
+            "alpn": ["h2", "http/1.1"],
+        },
+        "http2": dict(CHROME_WIRE_HTTP2),
+        "client_hints": {
+            "low_entropy": {key: hints[key] for key in low},
+            "high_entropy": {key: value for key, value in hints.items() if key not in low},
+        },
+        "sec_ch_ua": hints["Sec-CH-UA"],
+        "sec_ch_ua_mobile": hints["Sec-CH-UA-Mobile"],
+        "sec_ch_ua_platform": hints["Sec-CH-UA-Platform"],
+        "sec_ch_ua_platform_version": hints["Sec-CH-UA-Platform-Version"],
+        "sec_ch_ua_full_version": hints["Sec-CH-UA-Full-Version"],
+        "sec_ch_ua_full_version_list": hints["Sec-CH-UA-Full-Version-List"],
+    }
+
+
+def reclaim_chrome_major(profile, major):
+    """Return a copy of `profile` that claims another Chrome major.
+
+    The UA and every `ua_client_hints` entry are regenerated together by
+    `_wire_claim`; nothing is patched field by field.
+    """
+    validate_profile(profile)
+    if major not in [version for version, _ in CHROME_VERSIONS]:
+        raise ValueError(f"unsupported Chrome major {major}")
+    spec = OS_SPECS[profile["os"]]
+    full_version = _strip_quotes(profile["ua_client_hints"]["Sec-CH-UA-Full-Version"])
+    parts = full_version.split(".")
+    build, patch = int(parts[2]), int(parts[3])
+    ua, wire_hints, _, _ = _wire_claim(spec, profile["os"], major, build, patch)
+    hints = dict(profile["ua_client_hints"])
+    hints.update(wire_hints)
+    out = dict(profile)
+    out["ua"] = ua
+    out["ua_client_hints"] = hints
+    return out
+
+
 def webgl_identity(mode, vendor, renderer):
     """The WebGL identity a profile exposes for one mode.
 
@@ -563,6 +660,7 @@ def generate_profile(seed=None, os_name=None, policy="economy", webgl=None):
         webgl = "software"
     if webgl not in WEBGL_MODES:
         raise ValueError(f"Unknown WebGL mode {webgl!r}; expected one of {list(WEBGL_MODES)}")
+
     rng = random.Random(seed if seed is not None else secrets.randbits(64))
     enterprise = policy == "stealth"
     if os_name is None:

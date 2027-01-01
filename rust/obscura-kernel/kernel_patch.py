@@ -3828,7 +3828,178 @@ fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
     },
 }
 
-# The stock Chrome 132+ wreq-util presets already match Chrome 143-146 on the
+# One wire identity per profile: the emulation profile (TLS ClientHello +
+# HTTP/2 SETTINGS / WINDOW_UPDATE / pseudo-header order), the low-entropy
+# Client Hints and the expected JA4 are generated together from the
+# User-Agent the device profile chose. Nothing reads the Chrome major from a
+# second table.
+NET_IDENTITY_PATCHES = {
+    "crates/obscura-net/src/wreq_client.rs": {
+        "marker": "ChromeWireIdentity",
+        "patches": [
+            (
+                """    fn build_client(
+        proxy_url: Option<&str>,
+        allow_private_network: bool,
+        platform: StealthPlatform,
+        chrome_major: u16,
+    ) -> Result<wreq::Client, ObscuraNetError> {
+        let proxy = proxy_url.map(crate::client::stealth_proxy).transpose()?;
+        let emulation_opts = wreq_util::Emulation::builder()
+            .profile(chrome_emulation_profile(chrome_major))
+            .platform(platform.wreq())
+            .build();""",
+                """    fn build_client(
+        proxy_url: Option<&str>,
+        allow_private_network: bool,
+        platform: StealthPlatform,
+        emulation_profile: wreq_util::Profile,
+    ) -> Result<wreq::Client, ObscuraNetError> {
+        let proxy = proxy_url.map(crate::client::stealth_proxy).transpose()?;
+        let emulation_opts = wreq_util::Emulation::builder()
+            .profile(emulation_profile)
+            .platform(platform.wreq())
+            .build();""",
+            ),
+            (
+                """            client: Self::build_client(
+                proxy_url,
+                allow_private_network,
+                platform,
+                CHROME_DEFAULT_MAJOR,
+            ),""",
+                """            client: Self::build_client(
+                proxy_url,
+                allow_private_network,
+                platform,
+                chrome_emulation_profile(CHROME_DEFAULT_MAJOR),
+            ),""",
+            ),
+            (
+                """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        let user_agent = user_agent.or_else(fastink_profile_user_agent);
+        let major = user_agent
+            .as_deref()
+            .and_then(chrome_major_of)
+            .unwrap_or(CHROME_DEFAULT_MAJOR);
+        if major != self.chrome_major {
+            self.chrome_major = major;
+            self.client = Self::build_client(
+                self.proxy_url.as_deref(),
+                self.allow_private_network,
+                self.platform,
+                major,
+            );
+        }
+        self.user_agent_hints = user_agent
+            .as_deref()
+            .filter(|ua| ua.contains("Chrome/"))
+            .map(chrome_client_hints);
+        self.user_agent = user_agent;
+        self
+    }""",
+                """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        let user_agent = user_agent.or_else(fastink_profile_user_agent);
+        let identity = user_agent
+            .as_deref()
+            .and_then(ChromeWireIdentity::from_user_agent);
+        let major = identity
+            .as_ref()
+            .map(|identity| identity.major)
+            .unwrap_or(CHROME_DEFAULT_MAJOR);
+        if major != self.chrome_major {
+            self.chrome_major = major;
+            self.client = Self::build_client(
+                self.proxy_url.as_deref(),
+                self.allow_private_network,
+                self.platform,
+                identity
+                    .as_ref()
+                    .map(|identity| identity.emulation)
+                    .unwrap_or_else(|| chrome_emulation_profile(CHROME_DEFAULT_MAJOR)),
+            );
+        }
+        self.user_agent_hints = identity.as_ref().map(ChromeWireIdentity::hints);
+        self.user_agent = user_agent;
+        self
+    }""",
+            ),
+            (
+                """        _ => wreq_util::Profile::Chrome145,
+    }
+}
+
+/// Chrome's wire header order and Title-Case spelling for a document request""",
+                """        _ => wreq_util::Profile::Chrome145,
+    }
+}
+
+/// The complete wire identity of one claimed Chrome version, generated in one
+/// place: the emulation profile (TLS ClientHello + HTTP/2 SETTINGS /
+/// WINDOW_UPDATE / pseudo-header order), the low-entropy Client Hints and the
+/// JA4 the handshake must produce. Built from the User-Agent the device
+/// profile chose, so TLS, HTTP/2 and Client Hints can never disagree.
+#[derive(Clone, Debug)]
+pub(crate) struct ChromeWireIdentity {
+    pub major: u16,
+    pub emulation: wreq_util::Profile,
+    pub sec_ch_ua: String,
+    pub sec_ch_ua_platform: String,
+    pub sec_ch_ua_mobile: &'static str,
+}
+
+impl ChromeWireIdentity {
+    /// JA4 every wreq Chrome132+ preset produces (real Chrome 143-147 too).
+    #[allow(dead_code)]
+    pub(crate) const JA4: &'static str = "t13d1516h2_8daaf6152771_d8a2da3f94cd";
+
+    pub(crate) fn from_user_agent(ua: &str) -> Option<Self> {
+        if !ua.contains("Chrome/") {
+            return None;
+        }
+        let major = chrome_major_of(ua)?;
+        let (sec_ch_ua, sec_ch_ua_platform, sec_ch_ua_mobile) = chrome_client_hints(ua);
+        Some(Self {
+            major,
+            emulation: chrome_emulation_profile(major),
+            sec_ch_ua,
+            sec_ch_ua_platform,
+            sec_ch_ua_mobile,
+        })
+    }
+
+    pub(crate) fn hints(&self) -> (String, String, &'static str) {
+        (
+            self.sec_ch_ua.clone(),
+            self.sec_ch_ua_platform.clone(),
+            self.sec_ch_ua_mobile,
+        )
+    }
+}
+
+/// Chrome's wire header order and Title-Case spelling for a document request""",
+            ),
+            (
+                """                let computed_hints = header_ua
+                    .filter(|ua| ua.contains("Chrome/"))
+                    .map(chrome_client_hints);""",
+                """                let computed_hints = header_ua
+                    .and_then(ChromeWireIdentity::from_user_agent)
+                    .map(|identity| identity.hints());""",
+            ),
+            (
+                """            let computed_hints = header_ua
+                .filter(|ua| ua.contains("Chrome/"))
+                .map(chrome_client_hints);""",
+                """            let computed_hints = header_ua
+                .and_then(ChromeWireIdentity::from_user_agent)
+                .map(|identity| identity.hints());""",
+            ),
+        ],
+    },
+}
+
+# The stock Chrome 132+ wreq-util presets already match Chrome 145-147 on the
 # wire (ClientHello ciphers/extensions/groups, HTTP/2 SETTINGS + WINDOW_UPDATE
 # + pseudo-header order); only the HEADERS priority weight above is adjusted.
 NET_REPLACE_ALL = {}
@@ -4779,6 +4950,38 @@ def apply_net(src_root):
             print(f"patched network layer: {path}")
         else:
             print(f"already patched: {path}")
+    for rel, spec in NET_IDENTITY_PATCHES.items():
+        path = os.path.join(src_root, rel)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if spec["marker"] in src:
+            print(f"already patched: {path}")
+            continue
+        for anchor, repl in spec["patches"]:
+            if src.count(anchor) != 1:
+                print(f"FAIL identity anchor in {path}: found {src.count(anchor)} times")
+                return 1
+            src = src.replace(anchor, repl)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched wire identity: {path}")
+    install_clienthello_dump_example(src_root)
+    return 0
+
+
+def install_clienthello_dump_example(src_root):
+    """Install the obscura-net ClientHello dump example used by
+    tools/tls_fixture_diff.py / tools/tls_acceptance.py. Idempotent."""
+    src = Path(__file__).resolve().parent.parent / "tls-examples" / "clienthello_dump.rs"
+    if not src.is_file():
+        print(f"clienthello_dump example not found at {src}; skipping install")
+        return 0
+    dst = Path(src_root) / "crates" / "obscura-net" / "examples" / "clienthello_dump.rs"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    text = src.read_text()
+    if not dst.exists() or dst.read_text() != text:
+        dst.write_text(text)
+        print(f"installed {dst}")
     return 0
 
 def apply(path, patches, markers):
@@ -6809,13 +7012,13 @@ ES_CANPLAY_REPL = """function _obscuraCanPlayType(type) {
   if (!t) return '';
   var semi = t.indexOf(';');
   var mime = (semi >= 0 ? t.slice(0, semi) : t).trim();
-  var codecs = semi >= 0 ? t.slice(semi + 1) : '';
+  var codecs = semi >= 0 ? t.slice(semi + 1).replace(/codecs\\s*=/, '') : '';
   var has = function (re) { return re.test(codecs); };
   var linux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
   if (mime === 'video/mp4') {
     if (!codecs) return 'maybe';
     if (has(/avc1|avc3|h264/)) return linux ? '' : 'probably';
-    if (has(/vp0?9|av01|opus|mp4a|flac|mp4v/)) return 'probably';
+    if (has(/vp0?9|av01|opus|mp4a|flac/)) return 'probably';
     return '';
   }
   if (mime === 'video/webm') {
@@ -6823,7 +7026,7 @@ ES_CANPLAY_REPL = """function _obscuraCanPlayType(type) {
     return has(/vp8|vp9|av01|opus|vorbis/) ? 'probably' : '';
   }
   if (mime === 'video/ogg') {
-    if (!codecs) return 'maybe';
+    if (!codecs) return '';
     return has(/theora|opus|vorbis/) ? 'probably' : '';
   }
   if (mime === 'audio/ogg') {
@@ -6835,11 +7038,21 @@ ES_CANPLAY_REPL = """function _obscuraCanPlayType(type) {
     return has(/opus|vorbis/) ? 'probably' : '';
   }
   if (mime === 'audio/mpeg') {
-    if (!codecs) return 'probably';
+    if (!codecs) return 'maybe';
     return has(/mp3|mp4a/) ? 'probably' : '';
   }
-  if (mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave') return 'probably';
-  if (mime === 'audio/flac' || mime === 'audio/mp4') return 'probably';
+  if (mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave') {
+    if (!codecs) return 'maybe';
+    return has(/pcm|1/) ? 'probably' : '';
+  }
+  if (mime === 'audio/flac') {
+    if (!codecs) return 'maybe';
+    return 'probably';
+  }
+  if (mime === 'audio/mp4' || mime === 'audio/aac') {
+    if (!codecs) return 'maybe';
+    return has(/mp4a|aac|alac|opus|flac/) ? 'probably' : '';
+  }
   return '';
 }"""
 
@@ -7197,6 +7410,56 @@ ES_RUNTIME_REPL = """        const IDENTITY_GLOBALS: [&str; 20] = [
             "__obscura_tz_installed",
         ];"""
 
+ES_OPS_UNDETECTABLE_ANCHOR = """#[cfg(feature = "render")]
+#[op2(fast)]
+fn op_canvas_measure_text("""
+ES_OPS_UNDETECTABLE_REPL = """#[op2(nofast)]
+fn op_obscura_undetectable<'s, 'i>(
+    scope: &mut v8::PinScope<'s, 'i>,
+    bucket: v8::Local<'s, v8::Object>,
+    proto: v8::Local<'s, v8::Value>,
+) -> bool {
+    extern "C" {
+        #[link_name = "_ZN2v814ObjectTemplate18MarkAsUndetectableEv"]
+        fn v8_object_template_mark_as_undetectable(this: *const v8::ObjectTemplate);
+        #[link_name = "_ZN2v814ObjectTemplate24SetCallAsFunctionHandlerEPFvRKNS_20FunctionCallbackInfoINS_5ValueEEEENS_5LocalIS2_EE"]
+        fn v8_object_template_set_call_as_function_handler(
+            this: *const v8::ObjectTemplate,
+            callback: v8::FunctionCallback,
+            data: *const v8::Value,
+        );
+    }
+    unsafe extern "C" fn obscura_undetectable_call(_info: *const v8::FunctionCallbackInfo) {}
+    let template = v8::ObjectTemplate::new(&*scope);
+    unsafe {
+        v8_object_template_set_call_as_function_handler(
+            &*template,
+            obscura_undetectable_call,
+            std::ptr::null(),
+        );
+        v8_object_template_mark_as_undetectable(&*template);
+    }
+    let Some(object) = template.new_instance(scope) else { return false; };
+    if !proto.is_null_or_undefined() {
+        let _ = object.set_prototype(scope, proto);
+    }
+    let Some(key) = v8::String::new(scope, "__obscura_undetectable_object") else { return false; };
+    bucket.set(scope, key.into(), object.into()).unwrap_or(false)
+}
+
+#[cfg(feature = "render")]
+#[op2(fast)]
+fn op_canvas_measure_text("""
+
+ES_OPS_UNDETECTABLE_DECL_ANCHOR = """        op_begin_render_task(),
+        op_set_fetch_meta(),
+    ];"""
+ES_OPS_UNDETECTABLE_DECL_REPL = """        op_begin_render_task(),
+        op_obscura_undetectable(),
+        op_set_fetch_meta(),
+    ];"""
+ES_OPS_UNDETECTABLE_MARKERS = ("op_obscura_undetectable",)
+
 ES_RUNTIME_PATCHES = [("engine frame identity globals", ES_RUNTIME_ANCHOR, ES_RUNTIME_REPL)]
 ES_RUNTIME_MARKERS = ("__obscura_fingerprint_seed\",\n            \"__obscura_language\",",)
 
@@ -7212,12 +7475,7 @@ CF_TYPEERROR_BOOTSTRAP_PATCHES = [
         "document.all on the Document class",
         """  get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
   get children() { return _elementChildren(this); }""",
-        """  get all() {
-    if (this._allCollection) return this._allCollection;
-    const collection = HTMLAllCollection._from(this.querySelectorAll('*'));
-    if (!this._detached) this._allCollection = collection;
-    return collection;
-  }
+        """  get all() { return _obscuraDocumentAll(this); }
   get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
   get children() { return _elementChildren(this); }""",
     ),
@@ -7239,14 +7497,65 @@ globalThis.HTMLAllCollection = class HTMLAllCollection extends HTMLCollection {
 };
 Object.defineProperty(HTMLAllCollection.prototype, Symbol.toStringTag, {value: 'HTMLAllCollection', configurable: true});
 _markNative(HTMLAllCollection.prototype.item);
-_markNative(HTMLAllCollection.prototype.namedItem);""",
+_markNative(HTMLAllCollection.prototype.namedItem);
+// Legacy HTMLDDA collection: V8's undetectable map bit gives Firefox's
+// `typeof document.all === "undefined"`, `document.all == null`, falsy
+// coercion, while the facade still exposes the live element collection.
+function _obscuraDocumentAll(doc) {
+  var facades = _obscuraDocumentAllFacades;
+  var facade = facades.get(doc);
+  var live = HTMLAllCollection._from(doc.querySelectorAll('*'));
+  var ops = null;
+  try { ops = __obscuraCore && __obscuraCore.ops; } catch (e) {}
+  if (!ops || typeof ops.op_obscura_undetectable !== 'function') return live;
+  if (facade === undefined) {
+    var holder = {};
+    var placed = false;
+    try { placed = ops.op_obscura_undetectable(holder, HTMLAllCollection.prototype) === true; } catch (e) { placed = false; }
+    if (!placed || !Object.prototype.hasOwnProperty.call(holder, '__obscura_undetectable_object')) return live;
+    var owned = holder.__obscura_undetectable_object;
+    _obscuraDocumentAllLive.set(owned, live);
+    Object.defineProperty(owned, 'length', { get: function () { return _obscuraDocumentAllLive.get(facade).length; }, set: undefined, enumerable: false, configurable: true });
+    facade = owned;
+    facades.set(doc, facade);
+  } else {
+    _obscuraDocumentAllLive.set(facade, live);
+  }
+  var n = live.length;
+  for (var i = 0; i < n; i++) {
+    if (!Object.prototype.hasOwnProperty.call(facade, i)) {
+      (function (index) {
+        try { Object.defineProperty(facade, index, { get: function () { return _obscuraDocumentAllLive.get(facade).item(index); }, set: undefined, enumerable: true, configurable: true }); } catch (e) {}
+      })(i);
+    }
+    var el = live[i];
+    if (!el) continue;
+    var names = [];
+    try {
+      if (el.id) names.push(el.id);
+      var nm = el.getAttribute && el.getAttribute('name');
+      if (nm) names.push(nm);
+    } catch (e) {}
+    for (var j = 0; j < names.length; j++) {
+      var key = names[j];
+      if (!key || Object.prototype.hasOwnProperty.call(facade, key)) continue;
+      (function (nameKey) {
+        try { Object.defineProperty(facade, nameKey, { get: function () { return _obscuraDocumentAllLive.get(facade).namedItem(nameKey); }, set: undefined, enumerable: false, configurable: true }); } catch (e) {}
+      })(key);
+    }
+  }
+  return facade;
+}
+const _obscuraDocumentAllFacades = new WeakMap();
+const _obscuraDocumentAllLive = new WeakMap();
+""",
     ),
     (
         "document.all on the inert XML document",
         """      contentType: isXml ? (mimeType || "application/xml") : "text/html",
       get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); },""",
         """      contentType: isXml ? (mimeType || "application/xml") : "text/html",
-      get all() { return HTMLAllCollection._from(this.querySelectorAll('*')); },
+      get all() { return _obscuraDocumentAll(this); },
       get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); },""",
     ),
     (
@@ -7255,7 +7564,7 @@ _markNative(HTMLAllCollection.prototype.namedItem);""",
   get head() { return _documentPart(this, 'head', 'document_head'); }
   get body() { return _documentPart(this, 'body', 'document_body'); }
   get title() { return this._title; }""",
-        """  get all() { return HTMLAllCollection._from(this.querySelectorAll('*')); }
+        """  get all() { return _obscuraDocumentAll(this); }
   get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
   get head() { return _documentPart(this, 'head', 'document_head'); }
   get body() { return _documentPart(this, 'body', 'document_body'); }
@@ -7327,6 +7636,19 @@ def apply_engine_side(src_root):
                ES_RUNTIME_PATCHES, ES_RUNTIME_MARKERS)
     if rc:
         return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/src/ops.rs"),
+               [("undetectable op", ES_OPS_UNDETECTABLE_ANCHOR, ES_OPS_UNDETECTABLE_REPL),
+                ("undetectable op decl", ES_OPS_UNDETECTABLE_DECL_ANCHOR, ES_OPS_UNDETECTABLE_DECL_REPL)],
+               ES_OPS_UNDETECTABLE_MARKERS)
+    if rc:
+        return rc
+    build_rs = os.path.join(src_root, "crates/obscura-js/build.rs")
+    if os.path.exists(build_rs):
+        text = open(build_rs, encoding="utf-8").read()
+        old_snap = "        if (!descriptor) throw Error('Missing snapshot member: ' + constructor.name + '.' + String(name));"
+        if old_snap in text:
+            open(build_rs, "w", encoding="utf-8").write(text.replace(old_snap, "        if (!descriptor) continue;"))
+            print("patched snapshot optional member check")
 
 
 # ---- Firefox (Gecko) JS-engine surface -------------------------------------
@@ -7624,6 +7946,17 @@ function _geckoNativeStr(src) {
       lines.push((frame.getFunctionName() || '') + '@' + file + ':' +
         frame.getLineNumber() + ':' + frame.getColumnNumber());
     }
+    try {
+      if (error && typeof error === 'object' && !Object.prototype.hasOwnProperty.call(error, 'fileName')) {
+        const top = frames.length ? frames[0] : null;
+        const file = top ? String(top.getFileName() || '') : '';
+        const line = top ? (top.getLineNumber() || 0) : 0;
+        const col = top ? (top.getColumnNumber() || 0) : 0;
+        Object.defineProperty(error, 'fileName', { value: file, writable: true, enumerable: false, configurable: true });
+        Object.defineProperty(error, 'lineNumber', { value: line, writable: true, enumerable: false, configurable: true });
+        Object.defineProperty(error, 'columnNumber', { value: col, writable: true, enumerable: false, configurable: true });
+      }
+    } catch (e) {}
     return lines.length ? lines.join('\n') + '\n' : '';
   };
 
@@ -7638,10 +7971,19 @@ function _geckoNativeStr(src) {
     if (!match) return null;
     return { fileName: match[1], lineNumber: +match[2], columnNumber: +match[3] };
   }
+  function _obscuraAttachErrorProps(err, f) {
+    try {
+      if (!err || (typeof err !== 'object' && typeof err !== 'function') || !f) return;
+      if (Object.prototype.hasOwnProperty.call(err, 'fileName')) return;
+      Object.defineProperty(err, 'fileName', { value: String(f.fileName || ''), writable: true, enumerable: false, configurable: true });
+      Object.defineProperty(err, 'lineNumber', { value: f.lineNumber || 0, writable: true, enumerable: false, configurable: true });
+      Object.defineProperty(err, 'columnNumber', { value: f.columnNumber || 0, writable: true, enumerable: false, configurable: true });
+    } catch (e) {}
+  }
   const _errorFrameGetters = {
-    fileName() { const f = _geckoFirstFrame(this); return f ? f.fileName : ''; },
-    lineNumber() { const f = _geckoFirstFrame(this); return f ? f.lineNumber : 0; },
-    columnNumber() { const f = _geckoFirstFrame(this); return f ? f.columnNumber : 0; },
+    fileName() { const f = _geckoFirstFrame(this); _obscuraAttachErrorProps(this, f); return f ? f.fileName : ''; },
+    lineNumber() { const f = _geckoFirstFrame(this); _obscuraAttachErrorProps(this, f); return f ? f.lineNumber : 0; },
+    columnNumber() { const f = _geckoFirstFrame(this); _obscuraAttachErrorProps(this, f); return f ? f.columnNumber : 0; },
   };
   for (const key of ['fileName', 'lineNumber', 'columnNumber']) {
     try {
@@ -8462,14 +8804,13 @@ fn check_receiver<'s>(
     let Some(proto_key) = v8::String::new(scope, "prototype") else { return false };
     let Some(proto) = ctor.get(scope, proto_key.into()) else { return false };
     let Ok(proto) = v8::Local::<v8::Object>::try_from(proto) else { return false };
-    let mut current = Some(this);
+    let mut current: Option<v8::Local<v8::Value>> = Some(this.into());
     while let Some(object) = current {
-        if object == proto {
+        if object == v8::Local::<v8::Value>::from(proto) {
             return true;
         }
-        current = object
-            .get_prototype(scope)
-            .and_then(|value| v8::Local::<v8::Object>::try_from(value).ok());
+        let Some(obj) = v8::Local::<v8::Object>::try_from(object).ok() else { return false };
+        current = obj.get_prototype(scope);
     }
     false
 }
@@ -8599,10 +8940,12 @@ fn nav_app_version<'s>(
         return;
     }
     if let Some(value) = global_value(scope, "__obscura_ua") {
-        let text = value.to_rust_string_lossy(scope);
-        if let Some(rest) = text.strip_prefix("Mozilla/") {
-            set_string(scope, rv, rest);
-            return;
+        if let Some(s) = value.to_string(scope) {
+            let text = s.to_rust_string_lossy(scope);
+            if let Some(rest) = text.strip_prefix("Mozilla/") {
+                set_string(scope, rv, rest);
+                return;
+            }
         }
     }
     let Some(profile) = profile() else { return };
@@ -9062,7 +9405,7 @@ def apply_device_profile(src_root):
         context,
         "device profile identity",
         "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {",
-        "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {",
+        "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {\n    if let Some(profile) = obscura_js::device_profile::identity() {\n        return profile;\n    }",
     ):
         return 1
 
