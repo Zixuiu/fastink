@@ -6492,6 +6492,16 @@ JS_ENGINE_MARKERS = ("_geckoNativeStr",)
 
 JS_ENGINE_BOOTSTRAP_PATCHES = [
     (
+        "init-time Gecko surface fixer",
+        """  _obscuraFamilySurface();
+
+  const timing = {};""",
+        """  _obscuraFamilySurface();
+  _obscuraGeckoSurface();
+
+  const timing = {};""",
+    ),
+    (
         "navigator.language/languages on Navigator.prototype",
         """      Object.defineProperty(globalThis.navigator, 'language', {
         get: _markNative(function () { return _obscuraIdentityLocale().locale; }), configurable: true, enumerable: true
@@ -6509,7 +6519,7 @@ JS_ENGINE_BOOTSTRAP_PATCHES = [
     (
         "navigator.doNotTrack on Navigator.prototype",
         """  try { Object.defineProperty(nav, 'doNotTrack', { value: 'unspecified', enumerable: true, configurable: true, writable: false }); } catch (e) {}""",
-        """  try { Object.defineProperty(proto, 'doNotTrack', { get: _markNative({ doNotTrack() { return null; } }.doNotTrack), set: undefined, enumerable: true, configurable: true }); } catch (e) {}""",
+        """  try { Object.defineProperty(proto, 'doNotTrack', { get: _markNative({ doNotTrack() { return 'unspecified'; } }.doNotTrack), set: undefined, enumerable: true, configurable: true }); } catch (e) {}""",
     ),
     (
         "performance.memory is Blink-only",
@@ -6678,6 +6688,30 @@ JS_ENGINE_BLOCK = r"""
  * (Gecko). The block below also gives Error the SpiderMonkey stack shape and
  * the Navigator / CanvasRenderingContext2D prototype members Firefox has.
  */
+/* Runs at page init, once the identity globals are in place: drops the Blink
+ * and secure-context-only Navigator members Firefox does not expose and makes
+ * the window's own properties non-enumerable, as Firefox's are. */
+function _obscuraGeckoSurface() {
+  if (!_obscuraIsFirefox()) return;
+  const nav = globalThis.navigator;
+  const proto = globalThis.Navigator && globalThis.Navigator.prototype;
+  if (proto) {
+    const drop = ['deviceMemory', 'userAgentData', 'connection', 'getBattery', 'keyboard', 'serial', 'requestMIDIAccess'];
+    if (!globalThis.isSecureContext) {
+      drop.push('mediaDevices', 'clipboard', 'credentials', 'storage', 'serviceWorker', 'locks', 'wakeLock', 'share', 'canShare');
+    }
+    for (const name of drop) {
+      try { delete proto[name]; } catch (e) {}
+      try { delete nav[name]; } catch (e) {}
+    }
+  }
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    const desc = Object.getOwnPropertyDescriptor(globalThis, name);
+    if (!desc || !desc.enumerable || !desc.configurable) continue;
+    try { Object.defineProperty(globalThis, name, { ...desc, enumerable: false }); } catch (e) {}
+  }
+}
+
 /* device-width / device-height / device-aspect-ratio read the screen, not the
  * viewport; Firefox answers them from the simulated screen. */
 function _mediaDeviceDimension(name) {
@@ -6885,12 +6919,13 @@ function _geckoNativeStr(src) {
       try {
         if (desc.get || desc.set) {
           Object.defineProperty(proto, key, { get: desc.get, set: desc.set, enumerable: true, configurable: true });
+        } else if (typeof desc.value === 'function') {
+          // Methods stay data properties, like Firefox's WebIDL operations.
+          Object.defineProperty(proto, key, { value: desc.value, writable: true, enumerable: true, configurable: true });
         } else {
-          let current = desc.value;
+          const current = desc.value;
           const getter = _markNative({ [key]() { return current; } }[key]);
-          const setter = desc.writable === false ? undefined
-            : _markNative({ [key](value) { current = value; } }[key]);
-          Object.defineProperty(proto, key, { get: getter, set: setter, enumerable: true, configurable: true });
+          Object.defineProperty(proto, key, { get: getter, set: undefined, enumerable: true, configurable: true });
         }
         delete nav[key];
       } catch (e) {}
@@ -6935,21 +6970,6 @@ function _geckoNativeStr(src) {
     defineMethod('requestMediaKeySystemAccess', function () {
       return Promise.reject(new DOMException('Key system is not supported', 'NotSupportedError'));
     });
-    if (firefox()) {
-      // Blink-only and secure-context-only Navigator members do not exist on
-      // Firefox's Navigator.prototype: measured on Firefox 159.
-      const blinkOnly = ['deviceMemory', 'userAgentData', 'connection', 'getBattery', 'keyboard', 'serial', 'requestMIDIAccess'];
-      for (const name of blinkOnly) {
-        try { delete proto[name]; } catch (e) {}
-        try { delete nav[name]; } catch (e) {}
-      }
-      if (!G.isSecureContext) {
-        for (const name of ['mediaDevices', 'clipboard', 'credentials', 'storage', 'serviceWorker', 'locks', 'wakeLock', 'share', 'canShare']) {
-          try { delete proto[name]; } catch (e) {}
-          try { delete nav[name]; } catch (e) {}
-        }
-      }
-    }
   })();
 
   /* ---- CanvasRenderingContext2D.prototype: Firefox member list ---- */
