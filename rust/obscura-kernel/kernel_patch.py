@@ -9542,7 +9542,9 @@ pub fn install(scope: &mut v8::PinScope<'_, '_>) {
 """
 
 DEVICE_PROFILE_OPS_OP = """#[op2(nofast)]
-fn op_install_device_profile(scope: &mut v8::PinScope) {
+fn op_install_device_profile(scope: &mut v8::PinScope, realm: v8::Local<v8::Object>) {
+    let Some(context) = realm.get_creation_context(scope) else { return };
+    let scope = &mut v8::ContextScope::new(scope, context);
     crate::device_profile::install(scope);
 }
 
@@ -9962,11 +9964,18 @@ class Screen {
         print("patched Screen class snapshot placeholders in bootstrap.js")
 
     old_init = "  if (globalThis.__obscura_stealth) _obscuraInstallTimezone();"
-    new_init = """  try { __obscuraCore.ops.op_install_device_profile(); } catch (e) {}
+    new_init = """  try { __obscuraCore.ops.op_install_device_profile(globalThis); } catch (e) {}
   if (globalThis.__obscura_stealth && !globalThis.__obscura_native_profile) _obscuraInstallTimezone();"""
     if old_init in text:
         text = text.replace(old_init, new_init, 1)
         print("patched __obscura_init native bindings in bootstrap.js")
+
+    old_media_init = '  globalThis.__obscura_update_media_preferences("init");'
+    new_media_init = ('  try { __obscuraCore.ops.op_install_device_profile(globalThis); } catch (e) {}\n'
+                      + old_media_init)
+    if old_media_init in text and new_media_init not in text:
+        text = text.replace(old_media_init, new_media_init, 1)
+        print("patched device profile install before media preferences in bootstrap.js")
 
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
