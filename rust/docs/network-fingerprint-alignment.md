@@ -108,6 +108,11 @@ BrowserLeaks Canvas 26498 字节。
 | `crates/obscura-browser/src/page.rs` | 解析器取的 `<script src>` 改走 stealth 客户端（与样式表一致），不再漏 Chrome UA |
 | `crates/obscura-cdp/src/dispatch.rs` | `Debugger.enable` 仍接受，其它有状态的 Debugger 方法改为显式报错（见下） |
 
+### 这一层还剩的限制
+
+- 发头时还不知道协议，按 scheme 近似：`http://` 视为 HTTP/1.1（`Connection` + 显式 `Host`），`https://` 视为 HTTP/2（`te: trailers`）。
+  HTTPS 站点若降级到 HTTP/1.1（不支持 ALPN h2），会缺 `Connection`、`Host` 落到末尾，`te` 也多发了。
+
 ### 实测（临时机 ae685b55b550，`--stealth` 默认 Windows 身份，release-dist）
 
 - `tls.peet.ws/api/all`（HTTPS，HTTP/2）：JA3 `9d42e90b0225e779f03141ddcd699df2`，JA4 `t13d1517h2_8daaf6152771_3cbfd9057e0d`，

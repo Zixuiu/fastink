@@ -6444,7 +6444,26 @@ def apply_webgl2(src_root):
     rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"), WEBGL2_BOOTSTRAP_PATCHES, WEBGL2_BOOTSTRAP_MARKERS)
     if rc:
         return rc
-    return apply(os.path.join(src_root, "crates/obscura-js/js/webgl.js"), WEBGL2_WEBGL_PATCHES, WEBGL2_MARKERS)
+    path = os.path.join(src_root, "crates/obscura-js/js/webgl.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if any(marker in src for marker in WEBGL2_MARKERS):
+        print(f"already patched: {path}")
+        return 0
+    for name, anchor, repl in WEBGL2_WEBGL_PATCHES:
+        # The identity patch already rewrites one of these anchors with the
+        # same replacement; skip anything that is already in place.
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched {name} in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    return 0
 
 
 if __name__ == "__main__":
