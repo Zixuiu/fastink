@@ -8369,7 +8369,16 @@ BOOTSTRAP_TAIL_ANCHOR = '''    G.MediaSource = MediaSource;
 })();
 '''
 
+NODE_CTOR_ANCHOR = """  constructor(nid) { Object.defineProperty(this, '_nid', { value: nid, writable: true, enumerable: false, configurable: true }); }"""
+NODE_CTOR_REPL = """  constructor(nid) { super(); Object.defineProperty(this, '_nid', { value: nid, writable: true, enumerable: false, configurable: true }); }"""
+
 ENGINE_E_PATCHES_2 = [
+    (
+        "crates/obscura-js/js/bootstrap.js",
+        "Node constructor super",
+        NODE_CTOR_ANCHOR,
+        NODE_CTOR_REPL,
+    ),
     (
         "crates/obscura-render/src/paint.rs",
         "svg text getBBox",
@@ -8519,10 +8528,10 @@ WEBRTC_STUN_JS = '''        var bodies = info.candidates.slice();
             var _urls = this._config.iceServers[_si] && this._config.iceServers[_si].urls;
             if (typeof _urls === 'string') _urls = [_urls];
             for (var _ui = 0; _urls && _ui < _urls.length; _ui++) {
-              var _m = /^stuns?:\\/*([^:\\/]+):(\\d+)/i.exec(String(_urls[_ui]));
+              var _m = /^stuns?:\\/*([^:\\/]+)(?::(\\d+))?/i.exec(String(_urls[_ui]));
               if (!_m) continue;
               var _mapped = '';
-              try { _mapped = __obscuraCore.ops.op_webrtc_stun(_m[1], parseInt(_m[2], 10)); } catch (e) {}
+              try { _mapped = __obscuraCore.ops.op_webrtc_stun(_m[1], parseInt(_m[2] || '3478', 10)); } catch (e) {}
               var _sep = _mapped.lastIndexOf(':');
               if (_mapped && _sep > 0) {
                 bodies.push('2 1 UDP 1677721599 ' + _mapped.slice(0, _sep) + ' ' + _mapped.slice(_sep + 1) +
