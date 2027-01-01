@@ -153,3 +153,38 @@ python3 tools/layout_diff.py --obscura-bin /root/obscura/target/release-dist/obs
 - `13-form-controls`：`<input size=20>` 的内在宽度公式与 Blink 的平均字符宽度算法差 16px；inline-block 控件的行盒基线（行高 19 vs 16、按钮 y 差 7px）。
 - `18-inline-block`：inline-block 的 baseline 对齐（line box 基线）差 13px。
 - `20-viewport-units`：相对初始包含块定位的绝对定位元素被算进 body 的滚动尺寸（800 vs 622）。
+
+## 2027-01-01 第二轮：剩余 5 页的根因（临时机 cd11，同一天）
+
+第二轮把这 5 页的算法差距修掉，**20 / 20 全 PASS**：
+
+| 指标 | 第一轮后 | 第二轮后 |
+| --- | ---: | ---: |
+| 失败页数（>2px 或元素缺失） | 5 / 20 | 0 / 20 |
+| 最大像素误差 | 259px | 2.0px |
+| 超阈值元素-属性对 | 19 | 0 |
+| categorical 样式差异 | 8 | 8（06/13/17 页的颜色与字体串，不影响几何） |
+
+改动仍然全部落在 `rust/obscura-kernel/layout_patch.py`（新增 round-2 段，带独立 marker
+`__OBSCURA_LAYOUT_PARITY_R2__` / `_BASELINE` / `_SPACE`，在已打过第一轮的源码上可增量打、可重复跑）：
+
+- **滚动溢出改成各盒自身坐标系**（dom.rs `scroll_tree`）：`overflow_bounds` 存的是「该盒自身坐标」下的
+  并集，子盒贡献按 `inverse(本盒累积 transform) ∘ 子盒累积 transform` 换回本盒坐标；元素自身的
+  rotate / skew / scale 不再撑大自己的 `scrollWidth` / `scrollHeight`（11-transform-2d）。
+- **绝对定位后代只在包含块内计入滚动溢出**：`position:absolute` 的盒子若包含块在本盒之外（典型是相对初始
+  包含块的 `bottom:0` 条），不再计入 body 的 `scrollHeight`，但仍计入文档根（20-viewport-units）。
+- **浮动行宽双计**（inline.rs `scrolling_bounds`）：绕排浮动的行，`first.x` 与 `run.line_w` 都带浮动缩进，
+  宽度改从字形左缘量起（09-float-clear 的 p scrollWidth 759→500）。
+- **clear 的 clearance 位置**（vendor/taffy block.rs）：clearance 要跟前一个兄弟折叠后的 margin 一起取
+  「假想边框位置」与「浮动底部」的最大值，原实现把 margin 叠在浮动底部之上，多出 1em（09-float-clear 的 14px）。
+- **`<input size=N>` 的内在宽度**（inline.rs `text_input_width`）：改成 Blink 的
+  `ceil(size × 平均字符宽 + gutter)` 公式（比例字体 0.5816em/字符 + 2.775em，等宽 0.603em + 0.697em），
+  14px sans-serif 的 `size=20` 由 186 → 202 内容宽（含边距 216 对齐 Chromium）。
+- **原子行内盒的基线对齐**（dom.rs `align_atomic_baselines`）：给每个原子盒算出「基线以上/以下」量
+  （有文字的 inline-block 与表单控件用内部行盒基线、replaced/空盒用下外边距边、`vertical-align: middle`
+  用 盒高/2 ± x-height/2、`top`/`text-top` 挂行顶），再统一按该行的最大 ascent/descent 补 margin，
+  一次解决 13-form-controls 的多控件 label 与 18-inline-block 的 middle/baseline 对齐。
+  taffy style 里的是作者声明的 content box，算边框盒时要把 padding/border 补回来。
+- **行内原子后面的文本节点保留前导空格**（dom.rs `build_shaped_word_leaves`）：折行后的文本节点首字符若是
+  空格，会被分成一个纯空白 token 并被丢掉；当它前面还有行内盒时，把这个分隔空格的宽度补到首个可见词上
+  （18-inline-block 的 4.39px）。
