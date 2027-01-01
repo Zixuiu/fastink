@@ -2,28 +2,20 @@
   "schema_version": 1,
   "kind": "loop-record",
   "date": "2027-01-01",
-  "generated_at": "2027-01-01T20:47:28Z",
+  "generated_at": "2027-01-01T21:11:19Z",
   "policy": "economy",
   "engine": {
     "name": "fastink-engine",
-    "commit": "9cc01754a9dd72b0128887a47989b4b8da3780b7"
+    "commit": "55fa073b5e8cc03d81b2fe2be741ab738115ed7c"
   },
   "chrome_fixture": {
-    "verdict": "warn",
+    "verdict": "pass",
     "version": "159.0.8154.112",
     "major": 159,
-    "expected_version": null,
-    "expected_major": null,
-    "tls_verified": false,
-    "drift_fields": [
-      "version",
-      "major",
-      "ua",
-      "client_hints.sec-ch-ua",
-      "client_hints.sec-ch-ua-mobile",
-      "client_hints.sec-ch-ua-platform",
-      "client_hints.sec-ch-ua-full-version-list"
-    ]
+    "expected_version": "159.0.8154.112",
+    "expected_major": 159,
+    "tls_verified": true,
+    "drift_fields": []
   },
   "detection_sites": {},
   "antibot_sites": {},

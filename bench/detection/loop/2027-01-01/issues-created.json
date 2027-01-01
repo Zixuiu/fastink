@@ -1,15 +1,6 @@
 {
   "date": "2027-01-01",
   "created": [],
-  "skipped": [
-    {
-      "fingerprint": "chrome-stable:tls-unverified",
-      "number": 66
-    },
-    {
-      "fingerprint": "chrome-stable:version-drift",
-      "number": 67
-    }
-  ],
+  "skipped": [],
   "previous": []
 }
