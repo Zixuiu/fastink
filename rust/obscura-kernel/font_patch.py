@@ -240,7 +240,7 @@ fn text_may_need_cjk(text: &str) -> bool {
 fn font_family_lookup_candidates(name: &str) -> Vec<String> {
     let normalized = name.trim().trim_matches(|c| c == '"' || c == '\'')
         .trim().to_ascii_lowercase();
-    let mut out: Vec<String> = Vec::new();
+    let mut out = vec![normalized.clone()];
     let mut push = |s: &str| {
         let s = s.to_string();
         if !out.contains(&s) { out.push(s); }
@@ -253,21 +253,8 @@ fn font_family_lookup_candidates(name: &str) -> Vec<String> {
         "arial" => push("liberation sans"),
         "times new roman" => push("liberation serif"),
         "courier new" => push("liberation mono"),
-        // Windows families resolve to their metric-compatible counterparts when
-        // those are installed (Carlito/Gelasio/Selawik/Caladea), so layout
-        // widths (offsetWidth, Range rects) match the Windows face instead of
-        // every family collapsing to Liberation Sans.
-        "calibri" => { push("carlito"); push("liberation sans"); }
-        "cambria" => { push("caladea"); push("liberation serif"); }
-        "georgia" => { push("gelasio"); push("liberation serif"); }
-        "segoe ui" => { push("selawik"); push("liberation sans"); }
-        "verdana" => { push("dejavu sans"); push("liberation sans"); }
-        "tahoma" => { push("dejavu sans"); push("liberation sans"); }
-        "trebuchet ms" => { push("dejavu sans"); push("liberation sans"); }
-        "comic sans ms" => { push("comic neue"); push("liberation sans"); }
         _ => {}
     }
-    push(&normalized);
     if let Some(family) = bundled_family_for_css_token(&normalized) {
         push(&family.to_ascii_lowercase());
     }

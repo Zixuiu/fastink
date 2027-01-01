@@ -27,7 +27,7 @@
 | 判定 | 只看页面自己的输出：creepjs 的 `chromium:` 标志与 `% headless`；browserleaks canvas 是否给出 32 位十六进制签名；browserleaks webgl 是否给出 Renderer；bot.sannysoft 表格 passed/failed 行数；Turnstile 页 `cf-turnstile-response` 是否非空；Cloudflare 整页是否还停在质询页（`_cf_chl_opt` / 多语言质询文案 / Ray ID） |
 | 交互 | Turnstile 页会在 challenge iframe 或组件坐标上点一次复选框（最多 3 次），不注入、不伪造 token |
 
-脚本与原始数据：`tools/anti-detect-validation/`（`results/raw/` 下 37 个 JSON）。
+脚本与原始数据：`tools/anti-detect-validation/`（`results/raw/` 下 39 个 JSON）。
 
 ## 结果总表
 
@@ -130,6 +130,21 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
    这一条大幅削弱了把 0 通过归因于指纹的可能，反过来也说明本轮数据不能证明「换指纹就能过 Cloudflare」。
 2. **FastInk L3 的伪装层确实在 sannysoft 这类表层检测上起了作用**：18 过 / 12 挂 → L3 29 过 / 2 挂；
    但 creepjs 的引擎特征（chromium: true）仍然没变，原装 Chromium headless 100% 也同样是 true。
+
+### 8. 上界对照：有界面的 Chromium（Xvfb 上的非无头 Chromium，2 轮）
+
+为了确认「无头」本身是不是 0 通过的原因，在 Xvfb :99 上再跑两轮非无头的原装 Chromium（Playwright，无任何反检测配置）：
+
+| 页面 | 结果 |
+| --- | --- |
+| 两个 Turnstile 测试 key 页 | 2/2 通过 |
+| nopecha 真实组件 / solvegate 真实 sitekey | 0/2 / 0/2 |
+| 两个 Cloudflare 整页质询 | 0/2 / 0/2 |
+| creepjs | 0/2（chromium: true，% headless 33，% like headless 50） |
+| bot.sannysoft | 29 过 / 2 挂（WebDriver (New)、WebGL Renderer） |
+| browserleaks webgl | 2/2 |
+
+非无头的原装 Chromium 在真实质询上同样 0 通过——这把「0 通过」更明确地指向本机出口 IP 的环境，而不是 FastInk / Camoufox 或无头本身。creepjs 仍然判 chromium: true（Playwright 驱动的 Chromium 有自动化特征）。
 
 ## 推论：「叠加还是打折」
 
