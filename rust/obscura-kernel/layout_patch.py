@@ -104,7 +104,8 @@ B_METRICS_NEW = """          const box = {
           };
           // An inline box has no block box to measure, but CSSOM View still
           // reports its bounding border box for offsetWidth/offsetHeight.
-          if (box.offsetWidth === 0 && box.offsetHeight === 0) {
+          if (box.offsetWidth === 0 && box.offsetHeight === 0
+              && this.tagName !== 'BR' && this.tagName !== 'WBR') {
             const geometry = this._renderBoxGeometry();
             if (geometry && (geometry.width > 0 || geometry.height > 0)) {
               box.offsetWidth = Math.round(Math.max(0, geometry.width));
