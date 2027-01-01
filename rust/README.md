@@ -71,7 +71,7 @@ python3 -B test_integration.py ./target/debug/camoufox-replay \
 
 ## 性能验收
 
-渲染延迟（static/dynamic 串行 p50/p95/p99、并发 4/8 档位、`/stats` 增量）统一按 [docs/perf-standard.md](docs/perf-standard.md) 测量，Windows 与 Linux 共用同一套参数和 JSON 输出；同进程多连接并行渲染的评估与实现见 [docs/multi-context-concurrency.md](docs/multi-context-concurrency.md)：
+渲染延迟（static/dynamic 串行 p50/p95/p99、并发 4/8 档位、`/stats` 增量）统一按 [docs/perf-standard.md](docs/perf-standard.md) 测量，Windows 与 Linux 共用同一套参数和 JSON 输出；同进程多连接并行渲染的评估与实现见 [docs/multi-context-concurrency.md](docs/multi-context-concurrency.md)；并发衰减与多 context 并行质疑的复核（同一 URL 单飞排队、Rust worker 槽位修复、跨 URL 并发实测）见 [docs/concurrency-claims-review.md](docs/concurrency-claims-review.md)：
 
 ```sh
 python3 -B bench_render.py ./target/release/camoufox-replay --engine obscura --json /tmp/linux-bench.json

@@ -213,11 +213,7 @@ impl Runtime {
             cdp: Some(launched.cdps.clone()),
             cdp_free: Mutex::new(free),
             bidi: None,
-            context_limit: if self.kind == Kind::Obscura {
-                Some(1)
-            } else {
-                None
-            },
+            context_limit: None,
             cdp_launched: Mutex::new(Some(launched)),
             firefox_launched: Mutex::new(None),
         };
