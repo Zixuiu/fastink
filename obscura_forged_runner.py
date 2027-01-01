@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 import psutil
 
-import device_profile
+import fingerprint
 
 
 # Old-space cap is configurable so low-memory deployments can tighten it without
@@ -146,16 +146,16 @@ class ObscuraForgedRunner:
     async def new_context(self, *, identity=None, proxy=None, **kwargs):
         identity = identity if identity is not None else self.identity
         if identity is None:
-            identity = device_profile.generate_identity()
+            identity = fingerprint.generate_identity()
         proxy = proxy if proxy is not None else self.proxy
         browser = self.browsers[self.next_browser % len(self.browsers)]
         self.next_browser += 1
-        options = device_profile.context_options(identity)
+        options = fingerprint.context_options(identity)
         if proxy is not None:
             options["proxy"] = proxy
         options.update(kwargs)
         context = await browser.new_context(**options)
-        await context.add_init_script(device_profile.init_script(identity))
+        await context.add_init_script(fingerprint.init_script(identity))
         return context
 
     def is_connected(self):

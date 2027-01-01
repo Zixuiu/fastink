@@ -576,7 +576,12 @@ async def resource_guard(runtime, context, origin, inspect, allow_challenge=Fals
             await socket.close()
 
     try:
-        await context.route_web_socket("**/*", guard_socket)
+        try:
+            await context.route_web_socket("**/*", guard_socket)
+        except PlaywrightError:
+            # Camoufox contexts run under world isolation, where Playwright cannot mock
+            # WebSockets; the route would do nothing, so the guard is skipped there.
+            pass
         await context.route("**/*", guard_request)
         yield context
     finally:
@@ -993,6 +998,7 @@ async def handle(runtime, origin, reference, pool, request):
     except TimeoutError:
         send({"id": request["id"], "status": 504, "body": {"error": "Render timed out"}})
     except Exception as error:
+        import traceback; traceback.print_exc()
         name = type(error).__name__
         if target["kind"] == "fixture":
             message = str(error).splitlines()
