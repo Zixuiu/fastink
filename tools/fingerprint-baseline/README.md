@@ -1,5 +1,7 @@
 # 指纹 / 性能指标基线（可复跑）
 
+> **口径说明**：本文是历史记录，写于单二进制单引擎合入之前。文中的「Camoufox」/「Obscura」是当时并排跑的对照臂（用来量差距和抄算法与分布数据），不是现在的交付物。现在的 fastink 只有一个可执行文件 `fastink-engine`、一个引擎；`policy=economy|stealth` 是同一引擎的两档 profile 难度（`economy` 普通消费者设备 / `stealth` 企业无 GPU、软件渲染的高匿名设备），不是两个后端。
+
 用公开的浏览器指纹检测项目给 FastInk 的两个引擎（Obscura、Camoufox）打一把尺子，
 后面「轻量化」「伪装」两个板块改完都用这里同一套脚本复测。
 
@@ -21,16 +23,14 @@
 ## 跑
 
 ```sh
-# 一次跑全（Obscura 裸 / Obscura --stealth / Camoufox），默认 5 轮
-OBSCURA=/root/obscura-base \
-CAMOUFOX=/path/to/camoufox-bin \
+# 一次跑全（fastink-engine 裸 / --stealth），默认 5 轮
+OBSCURA=/path/to/fastink-engine \
 RUNS=5 ./run-all.sh
 
 # 单跑某个引擎（--fingerprint-seed 固定身份种子，用于复测 Canvas 同种子稳定/跨种子不同）
 python3 run_baseline.py --engine obscura --binary /root/obscura-base --runs 5 --public --out results/obscura-bare.json
 python3 run_baseline.py --engine obscura --binary /root/obscura-base --stealth --runs 2 --public --fingerprint-seed 123 --out results/obscura-stealth-seed123.json
 python3 run_baseline.py --engine obscura --binary /root/obscura-base --stealth --runs 5 --public --out results/obscura-stealth.json
-python3 run_baseline.py --engine camoufox --binary /path/to/camoufox-bin --runs 5 --public --out results/camoufox.json
 
 # 不加 --public 只跑本地探针（约 1 秒 / 轮）
 ```
@@ -39,9 +39,8 @@ python3 run_baseline.py --engine camoufox --binary /path/to/camoufox-bin --runs 
 `--extra "..."` 可以把任意引擎参数原样透传进去；`--fingerprint-seed <整数>` 会为每次运行设置
 `OBSCURA_FINGERPRINT_SEED` 并写进结果 JSON，`run-all.sh` 里用环境变量 `SEED=<整数>` 传入。
 
-Camoufox 用的是官方 release 里的 `camoufox-bin`（`--headless --remote-debugging-port`）。
-裸进程不注入 `CAMOU_CONFIG`，所以这里的数字是「未配置伪装」的 Camoufox 基线；
-如果是走 Playwright + camoufox 包（会生成 `CAMOU_CONFIG`），数字会不同，需要另行用同一脚本复测。
+单引擎之后只剩 `--engine obscura`（同一个 `fastink-engine`，`--stealth` 是一档更难的 profile）。
+Camoufox 对照臂已随单二进制规范移除。
 
 ## 输出
 

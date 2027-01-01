@@ -1,4 +1,5 @@
-//! Launch and attach to a CDP-capable browser: Obscura or a Chromium binary.
+//! Launch and attach to a CDP-capable browser: fastink-engine (Obscura) or,
+//! for benchmark/recording reference only, a Chromium binary.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -13,8 +14,8 @@ use super::cdp::Cdp;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Obscura,
+    /// Benchmark/recording reference only; never a runtime backend.
     Chromium,
-    Camoufox,
 }
 
 pub struct TempDir(pub PathBuf);

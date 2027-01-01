@@ -1,5 +1,9 @@
 # Obscura 伪装层（Camoufox 风格）与对照记录
 
+> **口径说明**：本文是历史记录，写于单二进制单引擎合入之前。文中的「Camoufox」/「Obscura」是当时并排跑的对照臂（用来量差距和抄算法与分布数据），不是现在的交付物。现在的 fastink 只有一个可执行文件 `fastink-engine`、一个引擎；`policy=economy|stealth` 是同一引擎的两档 profile 难度（`economy` 普通消费者设备 / `stealth` 企业无 GPU、软件渲染的高匿名设备），不是两个后端。
+
+> 本轮交付不再以 Camoufox 进程存在为前提，Camoufox 只贡献 profile 分布数据。
+
 本文记录 FastInk 给 Obscura 加的伪装能力：先梳理 Camoufox/Camoucat 的伪装实现，再列出 Obscura 已有和缺的部分、FastInk 这一层补了什么，以及实测对比与开销。
 
 ## 开关

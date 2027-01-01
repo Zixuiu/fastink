@@ -22,7 +22,7 @@ sequenceDiagram
 
 ## 三条不可违反的原则
 
-1. **不自动升级，不自动换挡。** 后端在进程启动时由 `--policy` 选定：`policy=economy` → Obscura-Forged，`policy=stealth` → Camoufox。请求、会话、重试都不改变后端；渲染失败就返回失败（502/504/422/409），不会换另一个后端再试。请求里的 `policy` 参数只能和启动值一致，否则 400。
+1. **不自动升级，不自动换挡。** 只有一个引擎（单二进制 `fastink-engine`）；`--policy economy|stealth` 选的是 profile 难度档：`economy` = 普通消费者设备，`stealth` = 企业无 GPU / 软件渲染的高匿名设备。请求、会话、重试都不改变档位；渲染失败就返回失败（502/504/422/409），不会换另一个引擎再试。请求里的 `policy` 参数只能和启动值一致，否则 400。
 2. **身份自洽。** 一个会话 = 一套指纹 + 一个代理 + 一个 cookie jar + 一个后端实例。会话内每次请求都复用同一套身份（`session_id` 与 `identity_hash` 不变）；会话之间不共享 cookie、不交叉身份。
 3. **失败如实报错，不换层。** 唯一的自动反应是「烧毁会话」：遇到挑战页 / 403 / 429 / 422 时把当前会话标记 burned 并丢掉，下一次请求用同一个后端、新身份重建会话；本次请求原样返回错误且 `challenge_detected=true`。连续 3 次被质询（中间没有成功渲染）就返回 `409 {"error": "BLOCKED_CHALLENGE"}`，让调用方自己决定要不要换 policy；worker 自己返回的 409 与四个契约字段会原样透传，不会转成 500。
 
@@ -42,7 +42,7 @@ sequenceDiagram
 
 ## 并发模型
 
-worker 槽位有两个独立配置：`--obscura-workers=N`（每槽预留 80 MiB）、`--camoufox-workers=M`（每槽预留 220 MiB），默认都是 4。启动时用 `session::slot_limit(backend, requested, memory_limit_bytes())` 按 cgroup v2 内存上限（无 cgroup 时用 `/proc/meminfo`）裁到能承受的槽位数；`memory_limit_bytes()` 读取进程 cgroup 的 `memory.max`。
+worker 槽位由 `--workers=N` 配置（每槽预留 110 MiB，即一个槽位一个引擎进程，进程里只有一个 V8 isolate），默认 4。启动时用 `session::slot_limit(backend, requested, memory_limit_bytes())` 按 cgroup v2 内存上限（无 cgroup 时用 `/proc/meminfo`）裁到能承受的槽位数；`memory_limit_bytes()` 读取进程 cgroup 的 `memory.max`。
 
 ## 接口
 

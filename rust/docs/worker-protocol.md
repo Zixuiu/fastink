@@ -1,5 +1,7 @@
 # Browser worker protocol and the Rust worker
 
+> **Scope note**: this document is a historical record from before the single-binary, single-engine consolidation. "Camoufox" / "Obscura" below are comparison arms we measured against, not shipped pieces: FastInk ships one binary (`fastink-engine`) and one engine, and `policy=economy|stealth` are two profile difficulty tiers of that same engine.
+
 The replay service never drives a browser in-process. Every browser tier (Obscura and
 Camoufox) spawns a **worker subprocess** and talks to it over private stdin/stdout
 pipes. This document pins down that contract, the lifecycle each worker owns,
@@ -243,7 +245,7 @@ camoufox build only answers BiDi commands and emits no BiDi events:
 ```sh
 # policy=economy → fixed Obscura (default)
 ./camoufox-replay --port 8795 --policy economy --obscura-executable /path/to/obscura
-# policy=stealth → fixed Camoufox
+# policy=stealth (a profile tier of the same engine, historically the Camoufox arm)
 ./camoufox-replay --port 8798 --policy stealth --camoufox-executable /path/to/camoucat
 ```
 

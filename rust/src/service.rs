@@ -208,13 +208,16 @@ impl Service {
         })
     }
 
-    /// Attach the four contract fields, keeping values the renderer already
+    /// Attach the contract fields, keeping values the renderer already
     /// reported (for example a worker-side BLOCKED_CHALLENGE reply).
     fn stamp(&self, body: &mut Value, session: &Session, challenge_detected: bool) {
         if let Some(fields) = body.as_object_mut() {
             fields
                 .entry("backend_used".to_owned())
                 .or_insert_with(|| json!(session.backend.as_str()));
+            fields
+                .entry("policy".to_owned())
+                .or_insert_with(|| json!(self.policy().as_str()));
             fields
                 .entry("session_id".to_owned())
                 .or_insert_with(|| json!(session.id));
@@ -948,6 +951,7 @@ mod tests {
             policy,
             ttl,
             Vec::new(),
+            Vec::new(),
             Box::new(move |_seed| {
                 Ok(Arc::clone(&engine) as Arc<dyn crate::browser::Engine>)
             }),
@@ -1210,15 +1214,14 @@ mod tests {
             )
             .await;
         assert_eq!(reply.0, StatusCode::BAD_GATEWAY);
-        assert_eq!(reply.1["backend_used"], "obscura");
+        assert_eq!(reply.1["backend_used"], "fastink-engine");
         let stats = report(&service, None).await;
-        assert_eq!(stats["backend"], "obscura");
-        assert_eq!(stats["obscura_renders"], 1);
-        assert_eq!(stats["camoufox_renders"], 0);
+        assert_eq!(stats["backend"], "fastink-engine");
+        assert_eq!(stats["engine_renders"], 1);
     }
 
     #[tokio::test]
-    async fn stealth_policy_reports_camoufox_backend() {
+    async fn stealth_policy_reports_the_same_engine() {
         let origin = spawn(Router::new().route("/page", get(html_page))).await;
         let engine = MockEngine::new(None, None);
         let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
@@ -1229,7 +1232,7 @@ mod tests {
             )
             .await;
         assert_eq!(reply.0, StatusCode::OK);
-        assert_eq!(reply.1["backend_used"], "camoufox");
+        assert_eq!(reply.1["backend_used"], "fastink-engine");
         assert!(reply.1["session_id"].as_str().is_some());
         assert_eq!(reply.1["identity_hash"].as_str().unwrap().len(), 64);
         assert!(reply.1.get("main_sha256").is_none());
@@ -1287,7 +1290,7 @@ mod tests {
             )
             .await;
         assert_eq!(second.0, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(second.1["backend_used"], "camoufox");
+        assert_eq!(second.1["backend_used"], "fastink-engine");
         let second_session = second.1["session_id"].as_str().unwrap().to_owned();
         assert_eq!(second_session, first_session);
         let third = service
@@ -1298,7 +1301,7 @@ mod tests {
             .await;
         assert_eq!(third.0, StatusCode::OK);
         assert_ne!(third.1["session_id"].as_str().unwrap(), first_session);
-        assert_eq!(third.1["backend_used"], "camoufox");
+        assert_eq!(third.1["backend_used"], "fastink-engine");
         assert_ne!(
             third.1["identity_hash"].as_str().unwrap(),
             first.1["identity_hash"].as_str().unwrap()
@@ -1412,7 +1415,7 @@ mod tests {
         let response = client.get(url).send().await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
-        assert_eq!(body["backend_used"], "obscura");
+        assert_eq!(body["backend_used"], "fastink-engine");
         assert!(body["session_id"].as_str().is_some());
 
         let url = reqwest::Url::parse_with_params(
@@ -1485,7 +1488,7 @@ mod tests {
                 .await;
             assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
             assert_eq!(reply.1["challenge_detected"], true);
-            assert_eq!(reply.1["backend_used"], "camoufox");
+            assert_eq!(reply.1["backend_used"], "fastink-engine");
         }
         let blocked = service
             .tracked(
@@ -1496,7 +1499,7 @@ mod tests {
         assert_eq!(blocked.0, StatusCode::CONFLICT);
         assert_eq!(blocked.1["error"], "BLOCKED_CHALLENGE");
         assert_eq!(blocked.1["challenge_detected"], true);
-        assert_eq!(blocked.1["backend_used"], "camoufox");
+        assert_eq!(blocked.1["backend_used"], "fastink-engine");
         assert_eq!(service.sessions.consecutive_burns(), 3);
         let clean = service
             .tracked(
@@ -1517,7 +1520,7 @@ mod tests {
             StatusCode::CONFLICT,
             json!({
                 "error": "BLOCKED_CHALLENGE",
-                "backend_used": "camoufox",
+                "backend_used": "fastink-engine",
                 "session_id": "worker-session",
                 "identity_hash": "worker-hash",
                 "challenge_detected": true,
@@ -1541,6 +1544,6 @@ mod tests {
         assert_eq!(reply.1["session_id"], "worker-session");
         assert_eq!(reply.1["identity_hash"], "worker-hash");
         assert_eq!(reply.1["challenge_detected"], true);
-        assert_eq!(reply.1["backend_used"], "camoufox");
+        assert_eq!(reply.1["backend_used"], "fastink-engine");
     }
 }

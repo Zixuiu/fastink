@@ -1,5 +1,7 @@
 # 反检测效果独立验证：FastInk Obscura / FastInk Camoufox / Camoufox 单独（2027-01-01）
 
+> **口径说明**：本文是历史记录，写于单二进制单引擎合入之前。文中的「Camoufox」/「Obscura」是当时并排跑的对照臂（用来量差距和抄算法与分布数据），不是现在的交付物。现在的 fastink 只有一个可执行文件 `fastink-engine`、一个引擎；`policy=economy|stealth` 是同一引擎的两档 profile 难度（`economy` 普通消费者设备 / `stealth` 企业无 GPU、软件渲染的高匿名设备），不是两个后端。
+
 用同一批公开检测页和 Cloudflare Turnstile 页面，把 FastInk 的两条引擎路径和「Camoufox 单独跑」各跑多轮，
 统计通过率与指纹得分。目的只有一个：回答伪装层「叠加还是打折」。
 
@@ -165,7 +167,7 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
    spoof 身份轮换，而 Obscura 的引擎特征仍然被 creepjs 判成 Chromium。
 3. **Obscura 的伪装层对「必须过得去」的页面没有帮助**：真实 sitekey Turnstile 和 Cloudflare 整页质询上，
    Obscura 与 Camoufox 都是 0 通过；只有必过测试 key 页 Obscura 能拿到 token。
-4. **FastInk 切换到 `policy=stealth`（Camoufox）后能多过的页面只有「Obscura 过不去但 Camoufox 能过」的那类**：调用方换 policy 后重建会话即可，服务内部不换后端：
+4. **当时 `policy=stealth` 挂在 Camoufox 对照臂上时，能多过的页面只有「Obscura 过不去但 Camoufox 能过」的那类**：调用方换 policy 后重建会话即可，服务内部不换引擎（这条口径已被单引擎规格替代：现在 `policy` 只是 profile 难度档）：
    本轮里这类页面仅 creepjs（Obscura `chromium: true` → Camoufox `false`），其余页面 Obscura/Camoufox 结果相同。
 
 ## 测试方法局限（必须读）
@@ -190,15 +192,10 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
 ## 复跑
 
 ```sh
-cd tools/anti-detect-validation
-export CAMOUCAT_BIN=/root/.cache/camoucat/browsers/official/159.0-beta.54-120c0be0/camoucat-bin
-# 三档臂名照 bench.py 的 --arm choices 填：Obscura 路径 / Camoufox 路径 / Camoufox 单独
-for arm in "$ARM_OBSCURA" "$ARM_CAMOUFOX_PATH" "$ARM_CAMOUFOX_STANDALONE"; do for i in 1 2 3 4 5; do
-  python3 bench.py --arm "$arm" --run "$i" --out "results/run-$arm-$i.json"
+# 单引擎之后：两档臂 economy / stealth 都走同一个 fastink-engine 的 /render
+for arm in economy stealth; do for i in 1 2 3 4 5; do
+  python3 bench.py --arm "$arm" --base-url http://127.0.0.1:8792 --run "$i" --out "results/run-$arm-$i.json"
 done; done
-python3 summarize.py results
-# 单页复测（主机慢时）
-python3 creepjs_probe.py --arm "$ARM_OBSCURA" --run 1 --out results/creep-1.json
-python3 canvas_probe.py --arm "$ARM_CAMOUFOX_PATH" --run 1 --out results/canvas-1.json
-python3 identity_probe.py "$ARM_OBSCURA" > results/identity-obscura.json
 ```
+
+旧的 `summarize.py`、`creepjs_probe.py`、`canvas_probe.py`、`identity_probe.py` 等直接起 Camoufox/Playwright 进程的探针已随单引擎规范删除；`bench.py` 每次跑完自己打印汇总表。

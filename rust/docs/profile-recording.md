@@ -57,7 +57,7 @@ cfsolve 只支持 Safari 与 Chromium/Chrome 类型的 profile，**不支持 Fir
 ## 3. 启动 cfsolve 解题
 
 ```sh
-./target/release/camoufox-replay --port 8792 \
+./target/release/fastink-engine --port 8792 \
   --cfsolve-bin /path/to/challenge \
   --cfsolve-profiles /var/lib/fastink/cfsolve/profiles \
   --cfsolve-timeout-seconds 45 \
@@ -116,4 +116,4 @@ cfsolve 只支持 Safari 与 Chromium/Chrome 类型的 profile，**不支持 Fir
 
 - 每次 challenge 调用使用独立临时目录 `/tmp/fastink-cfsolve-<pid>-<seq>`，结束（包含超时、失败）后立即删除，运行时不保留下载目录。
 - `challenge` 以 `kill_on_drop` 方式启动，超时后子进程被杀掉，内核回收其内存。
-- cfsolve 不处理需要登录、需要 JavaScript 渲染或非 Cloudflare 的防护；这些情况直接交给当前 policy 对应的渲染器（`policy=economy` → Obscura，`policy=stealth` → Camoufox），服务内部不换后端。
+- cfsolve 不处理需要登录、需要 JavaScript 渲染或非 Cloudflare 的防护；这些情况直接交给引擎渲染；`policy` 只决定 profile 难度档（`economy` 普通消费者设备 / `stealth` 企业无 GPU 软件渲染设备），服务内部不换引擎。

@@ -8,12 +8,9 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
-use super::aria_js;
-use super::bidi::Bidi;
 use super::cdp::Cdp;
 use super::engine::{self, Kind, Launched};
 use super::error::WorkerError;
-use super::firefox::{BidiPage, Firefox};
 use super::guard::{self, Counters, Guard, Origin};
 use super::js;
 use super::page::{header, NavResponse, Page, PageContext};
@@ -29,42 +26,22 @@ pub struct Settings {
     pub restart_contexts: usize,
     pub restart_seconds: u64,
     pub obscura_executable: Option<PathBuf>,
-    pub camoufox_executable: Option<PathBuf>,
+    /// Benchmark/recording reference only.
     pub chromium_executable: Option<PathBuf>,
     pub obscura_stealth: bool,
     pub spoof: Option<String>,
-    pub mode: Option<String>,
 }
 
 pub struct Instance {
     pub pid: u32,
     pub kind: Kind,
-    pub context_limit: Option<usize>,
-    cdp: Option<Vec<Cdp>>,
-    cdp_free: Mutex<Vec<usize>>,
-    bidi: Option<Arc<Bidi>>,
+    cdp: Cdp,
     cdp_launched: Mutex<Option<Launched>>,
-    firefox_launched: Mutex<Option<Firefox>>,
 }
 
 impl Instance {
-    fn cdp_at(&self, slot: usize) -> Cdp {
-        let cdps = self.cdp.as_ref().expect("cdp instance");
-        cdps.get(slot)
-            .or_else(|| cdps.first())
-            .expect("cdp connection")
-            .clone()
-    }
-
-    async fn borrow_cdp(&self) -> usize {
-        self.cdp_free.lock().await.pop().unwrap_or(0)
-    }
-
-    async fn return_cdp(&self, slot: usize) {
-        let mut free = self.cdp_free.lock().await;
-        if !free.contains(&slot) {
-            free.push(slot);
-        }
+    fn cdp(&self) -> Cdp {
+        self.cdp.clone()
     }
 
     fn rss(&self) -> u64 {
@@ -75,17 +52,11 @@ impl Instance {
         if let Some(launched) = self.cdp_launched.lock().await.take() {
             launched.close().await;
         }
-        if let Some(firefox) = self.firefox_launched.lock().await.take() {
-            firefox.close().await;
-        }
     }
 
     async fn alive(&self) -> bool {
         if let Some(launched) = self.cdp_launched.lock().await.as_mut() {
             return launched.alive();
-        }
-        if let Some(firefox) = self.firefox_launched.lock().await.as_mut() {
-            return firefox.alive();
         }
         false
     }
@@ -107,14 +78,33 @@ impl Default for PoolState {
     }
 }
 
-struct Inner {
+/// One worker slot owns one engine process: a single V8 isolate, capped by
+/// the per-slot memory budget instead of sharing a process across isolates.
+struct Slot {
     instance: Option<Arc<Instance>>,
-    active: usize,
-    recycling: bool,
-    closing: bool,
+    busy: bool,
     last_idle: Instant,
     launched_at: Option<Instant>,
     contexts_closed: u64,
+}
+
+impl Slot {
+    fn new() -> Self {
+        Self {
+            instance: None,
+            busy: false,
+            last_idle: Instant::now(),
+            launched_at: None,
+            contexts_closed: 0,
+        }
+    }
+}
+
+struct Inner {
+    slots: Vec<Slot>,
+    active: usize,
+    recycling: bool,
+    closing: bool,
     launches: u64,
     idle_closures: u64,
     rss_closures: u64,
@@ -136,27 +126,24 @@ impl Runtime {
     pub fn new(settings: Settings) -> Result<Arc<Runtime>, String> {
         let (kind, executable) = if let Some(executable) = &settings.obscura_executable {
             (Kind::Obscura, executable.clone())
-        } else if let Some(executable) = &settings.camoufox_executable {
-            (Kind::Camoufox, executable.clone())
         } else if let Some(executable) = &settings.chromium_executable {
+            // Benchmark/recording reference only.
             (Kind::Chromium, executable.clone())
         } else if let Some(executable) = engine::find_chromium() {
             (Kind::Chromium, executable)
         } else {
-            return Err("No obscura, camoufox or chromium executable configured".into());
+            return Err("No fastink-engine (obscura) executable configured".into());
         };
+        let slots = (0..settings.contexts.max(1)).map(|_| Slot::new()).collect();
         Ok(Arc::new(Runtime {
             settings,
             kind,
             executable,
             inner: Mutex::new(Inner {
-                instance: None,
+                slots,
                 active: 0,
                 recycling: false,
                 closing: false,
-                last_idle: Instant::now(),
-                launched_at: None,
-                contexts_closed: 0,
                 launches: 0,
                 idle_closures: 0,
                 rss_closures: 0,
@@ -171,7 +158,7 @@ impl Runtime {
 
     async fn apply_spoof(&self, page: &Page) {
         let session_identity = std::env::var_os("FASTINK_IDENTITY").is_some();
-        if self.settings.spoof.as_deref() != Some("camoufox") && !session_identity {
+        if self.settings.spoof.as_deref() != Some("identity") && !session_identity {
             return;
         }
         if let Err(error) = super::spoof::install(page).await {
@@ -184,89 +171,84 @@ impl Runtime {
             eprintln!("Browser worker failed to launch: {error}");
             WorkerError::Failure("RuntimeError".into())
         };
-        if self.kind == Kind::Camoufox {
-            let firefox = Firefox::launch(&self.executable).await.map_err(failure)?;
-            let pid = firefox.pid;
-            let bidi = Bidi::connect(firefox.port).await.map_err(failure)?;
-            return Ok(Arc::new(Instance {
-                pid,
-                kind: self.kind,
-                context_limit: Some(self.settings.contexts.max(1)),
-                cdp: None,
-                cdp_free: Mutex::new(Vec::new()),
-                bidi: Some(Arc::new(bidi)),
-                cdp_launched: Mutex::new(None),
-                firefox_launched: Mutex::new(Some(firefox)),
-            }));
-        }
-        let connections = self.settings.contexts.max(1);
         let launched = match self.kind {
-            Kind::Obscura => {
-                Launched::launch_obscura(&self.executable, connections, self.settings.obscura_stealth)
-                    .await
-            }
-            _ => Launched::launch_chromium(&self.executable).await,
+            Kind::Obscura => Launched::launch_obscura(&self.executable, 1, self.settings.obscura_stealth)
+                .await,
+            // Benchmark/recording reference only.
+            Kind::Chromium => Launched::launch_chromium(&self.executable).await,
         }
         .map_err(failure)?;
-        let free: Vec<usize> = (0..launched.cdps.len()).collect();
+        let cdp = launched
+            .cdps
+            .first()
+            .cloned()
+            .ok_or_else(|| failure("engine opened no CDP connection".into()))?;
         let instance = Instance {
             pid: launched.pid,
             kind: self.kind,
-            cdp: Some(launched.cdps.clone()),
-            cdp_free: Mutex::new(free),
-            bidi: None,
-            context_limit: None,
+            cdp,
             cdp_launched: Mutex::new(Some(launched)),
-            firefox_launched: Mutex::new(None),
         };
         Ok(Arc::new(instance))
     }
 
     fn sample(&self, inner: &mut Inner) {
-        let Some(instance) = inner.instance.as_ref() else {
+        let mut total = 0u64;
+        let mut per_slot = Vec::new();
+        for slot in &inner.slots {
+            let rss = slot.instance.as_ref().map_or(0, |instance| instance.rss());
+            per_slot.push(rss);
+            total += rss;
+        }
+        if total == 0 {
             inner.last_rss = None;
             return;
-        };
-        let rss = instance.rss();
-        if rss == 0 {
-            return;
         }
-        inner.last_rss = Some(rss);
-        if rss > inner.peak_rss {
-            inner.peak_rss = rss;
+        inner.last_rss = Some(total);
+        if total > inner.peak_rss {
+            inner.peak_rss = total;
         }
-        if rss >= self.settings.rss_mib * 1024 * 1024 {
+        if per_slot
+            .iter()
+            .any(|rss| *rss >= self.settings.rss_mib * 1024 * 1024)
+        {
             inner.recycling = true;
         }
     }
 
-    fn should_restart(settings: &Settings, inner: &Inner, now: Instant) -> bool {
-        if inner.instance.is_none() {
+    fn should_restart(settings: &Settings, slot: &Slot, now: Instant) -> bool {
+        if slot.instance.is_none() {
             return false;
         }
-        if settings.restart_contexts > 0 && inner.contexts_closed >= settings.restart_contexts as u64
+        if settings.restart_contexts > 0 && slot.contexts_closed >= settings.restart_contexts as u64
         {
             return true;
         }
         settings.restart_seconds > 0
-            && inner
+            && slot
                 .launched_at
                 .is_some_and(|launched| now.duration_since(launched).as_secs() >= settings.restart_seconds)
     }
 
-    async fn stop(&self, inner: &mut Inner) {
-        let instance = inner.instance.take();
-        inner.pools = Vec::new();
-        inner.recycling = false;
-        inner.last_rss = None;
-        inner.launched_at = None;
-        inner.contexts_closed = 0;
+    async fn stop_slot(&self, inner: &mut Inner, index: usize) {
+        let instance = inner.slots[index].instance.take();
+        let slot = &mut inner.slots[index];
+        slot.busy = false;
+        slot.last_idle = Instant::now();
+        slot.launched_at = None;
+        slot.contexts_closed = 0;
+        inner.pools.retain(|pool| pool.instance_pid != instance.as_ref().map(|i| i.pid));
         if let Some(instance) = instance {
             instance.close().await;
         }
+        if inner.slots.iter().all(|slot| slot.instance.is_none()) {
+            inner.recycling = false;
+            inner.last_rss = None;
+            inner.pools.clear();
+        }
     }
 
-    pub async fn acquire(self: &Arc<Self>) -> Result<Arc<Instance>, WorkerError> {
+    pub async fn acquire(self: &Arc<Self>) -> Result<(usize, Arc<Instance>), WorkerError> {
         loop {
             {
                 let mut inner = self.inner.lock().await;
@@ -274,30 +256,35 @@ impl Runtime {
                     return Err(WorkerError::Failure("RuntimeError".into()));
                 }
                 if !inner.recycling {
-                    let limit = match inner.instance.as_ref().and_then(|instance| instance.context_limit) {
-                        Some(limit) => limit.min(self.settings.contexts),
-                        None => self.settings.contexts,
-                    };
-                    if inner.active < limit {
-                        if let Some(instance) = inner.instance.clone() {
-                            if !instance.alive().await {
-                                if inner.active > 0 {
-                                    return Err(WorkerError::Failure("RuntimeError".into()));
-                                }
-                                self.stop(&mut inner).await;
+                    if let Some(index) = inner.slots.iter().position(|slot| !slot.busy) {
+                        let alive = match inner.slots[index].instance.clone() {
+                            Some(instance) => instance.alive().await,
+                            None => true,
+                        };
+                        if !alive {
+                            if inner.active > 0 {
+                                return Err(WorkerError::Failure("RuntimeError".into()));
                             }
+                            self.stop_slot(&mut inner, index).await;
                         }
-                        if inner.instance.is_none() {
+                        if inner.slots[index].instance.is_none() {
                             let instance = self.spawn_instance().await?;
-                            inner.instance = Some(instance);
+                            let slot = &mut inner.slots[index];
+                            slot.instance = Some(Arc::clone(&instance));
+                            slot.launched_at = Some(Instant::now());
+                            slot.contexts_closed = 0;
                             inner.launches += 1;
-                            inner.contexts_closed = 0;
-                            inner.launched_at = Some(Instant::now());
-                            inner.pools = Vec::new();
-                            self.sample(&mut inner);
                         }
+                        inner.slots[index].busy = true;
                         inner.active += 1;
-                        return Ok(Arc::clone(inner.instance.as_ref().expect("instance launched")));
+                        self.sample(&mut inner);
+                        let instance = Arc::clone(
+                            inner.slots[index]
+                                .instance
+                                .as_ref()
+                                .expect("instance launched"),
+                        );
+                        return Ok((index, instance));
                     }
                 }
             }
@@ -305,19 +292,37 @@ impl Runtime {
         }
     }
 
-    pub async fn release(&self) {
+    pub async fn release(&self, index: usize) {
         let mut inner = self.inner.lock().await;
+        if let Some(slot) = inner.slots.get_mut(index) {
+            slot.busy = false;
+            slot.last_idle = Instant::now();
+        }
         inner.active = inner.active.saturating_sub(1);
         self.sample(&mut inner);
-        if inner.active == 0 {
-            inner.last_idle = Instant::now();
-            if inner.recycling {
-                inner.rss_closures += 1;
-                self.stop(&mut inner).await;
-            } else if Self::should_restart(&self.settings, &inner, Instant::now()) {
-                inner.restart_closures += 1;
-                self.stop(&mut inner).await;
+        if inner.active > 0 {
+            return;
+        }
+        let now = Instant::now();
+        let recycling = inner.recycling;
+        let mut stopped = Vec::new();
+        for (index, slot) in inner.slots.iter().enumerate() {
+            if slot.instance.is_none() {
+                continue;
             }
+            if recycling {
+                stopped.push((index, true));
+            } else if Self::should_restart(&self.settings, slot, now) {
+                stopped.push((index, false));
+            }
+        }
+        for (index, recycled) in stopped {
+            if recycled {
+                inner.rss_closures += 1;
+            } else {
+                inner.restart_closures += 1;
+            }
+            self.stop_slot(&mut inner, index).await;
         }
     }
 
@@ -325,22 +330,36 @@ impl Runtime {
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
             let mut inner = self.inner.lock().await;
-            if inner.instance.is_none() {
+            if inner.slots.iter().all(|slot| slot.instance.is_none()) {
                 continue;
             }
             self.sample(&mut inner);
             if inner.active > 0 {
                 continue;
             }
-            if inner.recycling {
-                inner.rss_closures += 1;
-                self.stop(&mut inner).await;
-            } else if Self::should_restart(&self.settings, &inner, Instant::now()) {
-                inner.restart_closures += 1;
-                self.stop(&mut inner).await;
-            } else if inner.last_idle.elapsed().as_secs_f64() >= self.settings.idle_seconds as f64 {
-                inner.idle_closures += 1;
-                self.stop(&mut inner).await;
+            let now = Instant::now();
+            let recycling = inner.recycling;
+            let idle_seconds = self.settings.idle_seconds as f64;
+            let mut stopped = Vec::new();
+            for (index, slot) in inner.slots.iter().enumerate() {
+                if slot.instance.is_none() {
+                    continue;
+                }
+                if recycling {
+                    stopped.push((index, 1));
+                } else if Self::should_restart(&self.settings, slot, now) {
+                    stopped.push((index, 2));
+                } else if slot.last_idle.elapsed().as_secs_f64() >= idle_seconds {
+                    stopped.push((index, 3));
+                }
+            }
+            for (index, reason) in stopped {
+                match reason {
+                    1 => inner.rss_closures += 1,
+                    2 => inner.restart_closures += 1,
+                    _ => inner.idle_closures += 1,
+                }
+                self.stop_slot(&mut inner, index).await;
             }
         }
     }
@@ -349,7 +368,10 @@ impl Runtime {
         let inner = self.inner.lock().await;
         let mut map = Map::new();
         map.insert("launches".into(), json!(inner.launches));
-        map.insert("running".into(), json!(inner.instance.is_some()));
+        map.insert(
+            "running".into(),
+            json!(inner.slots.iter().any(|slot| slot.instance.is_some())),
+        );
         map.insert("active_contexts".into(), json!(inner.active));
         map.insert(
             "process_tree_rss_bytes".into(),
@@ -364,8 +386,8 @@ impl Runtime {
     }
 
     pub async fn warmup(self: &Arc<Self>) -> Result<(), WorkerError> {
-        let _instance = self.acquire().await?;
-        self.release().await;
+        let (index, _instance) = self.acquire().await?;
+        self.release(index).await;
         Ok(())
     }
 
@@ -377,31 +399,32 @@ impl Runtime {
             tokio::time::sleep(Duration::from_millis(20)).await;
             inner = self.inner.lock().await;
         }
-        self.stop(&mut inner).await;
+        for index in 0..inner.slots.len() {
+            if inner.slots[index].instance.is_some() {
+                self.stop_slot(&mut inner, index).await;
+            }
+        }
     }
 
-    async fn note_closed_context(&self) {
+    async fn note_closed_context(&self, index: usize) {
         let mut inner = self.inner.lock().await;
-        inner.contexts_closed += 1;
+        if let Some(slot) = inner.slots.get_mut(index) {
+            slot.contexts_closed += 1;
+        }
     }
 
     pub async fn render_fixture(self: &Arc<Self>, fixture: &str) -> Result<Value, WorkerError> {
         let origin_url = format!("http://127.0.0.1:{}", self.settings.fixture_port);
         let url = format!("{origin_url}/{fixture}");
         let origin = Origin::parse(&origin_url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
-        let instance = self.acquire().await?;
-        let slot = instance.borrow_cdp().await;
+        let (index, instance) = self.acquire().await?;
+        let cdp = instance.cdp();
         let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
-            match self.kind {
-                Kind::Chromium => self.fixture_pool_render(&instance, slot, &url, &origin).await,
-                Kind::Obscura => self.fixture_pool_render(&instance, slot, &url, &origin).await,
-                Kind::Camoufox => self.fixture_bidi_render(&instance, &url).await,
-            }
+            self.fixture_pool_render(&instance, index, &cdp, &url, &origin).await
         })
         .await;
-        instance.return_cdp(slot).await;
-        self.note_closed_context().await;
-        self.release().await;
+        self.note_closed_context(index).await;
+        self.release(index).await;
         match outcome {
             Ok(result) => result,
             Err(_) => Err(WorkerError::Timeout),
@@ -412,10 +435,10 @@ impl Runtime {
         self: &Arc<Self>,
         instance: &Arc<Instance>,
         slot: usize,
+        cdp: &Cdp,
         url: &str,
         origin: &Origin,
     ) -> Result<Value, WorkerError> {
-        let cdp = instance.cdp_at(slot);
         let mut borrowed = None;
         {
             let mut inner = self.inner.lock().await;
@@ -434,7 +457,7 @@ impl Runtime {
                 borrowed = Some(entry);
             }
             if borrowed.is_none() && pool.context.is_none() {
-                let context = PageContext::new(&cdp).await?;
+                let context = PageContext::new(cdp).await?;
                 pool.context = Some(context);
             }
         }
@@ -460,7 +483,7 @@ impl Runtime {
                 (page, 0, guard)
             }
         };
-        match fixture_snapshot(&TargetPage::Cdp(page.clone()), url).await {
+        match fixture_snapshot(&TargetPage::cdp(page.clone()), url).await {
             Ok(value) => {
                 let uses = uses + 1;
                 if uses >= PAGE_RENDERS {
@@ -487,68 +510,11 @@ impl Runtime {
         }
     }
 
-    async fn fixture_oneshot_render(
-        self: &Arc<Self>,
-        instance: &Arc<Instance>,
-        slot: usize,
-        url: &str,
-        origin: &Origin,
-    ) -> Result<Value, WorkerError> {
-        let cdp = instance.cdp_at(slot);
-        let context = PageContext::new(&cdp).await?;
-        let outcome = async {
-            let page = context.new_page().await?;
-            self.apply_spoof(&page).await;
-            let guard = guard::install(&page, origin, false, false, Arc::clone(&self.counters))
-                .await
-                .ok();
-            let outcome = fixture_snapshot(&TargetPage::Cdp(page.clone()), url).await;
-            if let Some(guard) = guard {
-                guard.stop(&page).await;
-            }
-            page.close().await;
-            outcome
-        }
-        .await;
-        context.close().await;
-        outcome
-    }
-
-    async fn fixture_bidi_render(
-        self: &Arc<Self>,
-        instance: &Arc<Instance>,
-        url: &str,
-    ) -> Result<Value, WorkerError> {
-        let bidi = Arc::clone(instance.bidi.as_ref().expect("bidi instance"));
-        let page = BidiPage::open(bidi)
-            .await
-            .map_err(|error| {
-                eprintln!("camoufox page open failed: {error}");
-                WorkerError::Failure("Error".into())
-            })?;
-        let handle = TargetPage::Bidi(page.clone());
-        let outcome = fixture_snapshot(&handle, url).await;
-        handle.close().await;
-        outcome
-    }
-
     pub async fn render_target(self: &Arc<Self>, request: &TargetRequest) -> Result<Value, WorkerError> {
         let origin = Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
-        let instance = self.acquire().await?;
+        let (index, instance) = self.acquire().await?;
+        let cdp = instance.cdp();
         let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
-            if self.kind == Kind::Camoufox {
-                let bidi = Arc::clone(instance.bidi.as_ref().expect("bidi instance"));
-                let page = BidiPage::open(bidi).await.map_err(|error| {
-                    eprintln!("camoufox page open failed: {error}");
-                    WorkerError::Failure("Error".into())
-                })?;
-                let handle = TargetPage::Bidi(page.clone());
-                let outcome = target_render(&handle, request, false, &self.counters).await;
-                handle.close().await;
-                return outcome;
-            }
-            let slot = instance.borrow_cdp().await;
-            let cdp = instance.cdp_at(slot);
             let context = PageContext::new(&cdp).await?;
             let outcome = async {
                 let page = context.new_page().await?;
@@ -562,7 +528,7 @@ impl Runtime {
                 )
                 .await
                 .ok();
-                let handle = TargetPage::Cdp(page.clone());
+                let handle = TargetPage::cdp(page.clone());
                 let outcome =
                     target_render(&handle, request, self.kind == Kind::Obscura, &self.counters).await;
                 if let Some(guard) = guard {
@@ -573,12 +539,11 @@ impl Runtime {
             }
             .await;
             context.close().await;
-            instance.return_cdp(slot).await;
             outcome
         })
         .await;
-        self.note_closed_context().await;
-        self.release().await;
+        self.note_closed_context(index).await;
+        self.release(index).await;
         match outcome {
             Ok(result) => result,
             Err(_) => Err(WorkerError::Timeout),
@@ -595,199 +560,77 @@ pub struct TargetRequest {
     pub trace: bool,
 }
 
-/// A renderable page backed either by a CDP session or a WebDriver BiDi context.
+/// A renderable page backed by one CDP session.
 #[derive(Clone)]
-pub enum TargetPage {
-    Cdp(Page),
-    Bidi(BidiPage),
+pub struct TargetPage {
+    page: Page,
 }
 
 impl TargetPage {
+    pub fn cdp(page: Page) -> Self {
+        Self { page }
+    }
+
     pub async fn evaluate(&self, expression: &str) -> Result<Value, String> {
-        match self {
-            TargetPage::Cdp(page) => page.evaluate(expression).await,
-            TargetPage::Bidi(page) => page.bidi.evaluate(&page.context, expression).await,
-        }
+        self.page.evaluate(expression).await
     }
 
     pub async fn trace_snapshot(&self) -> Value {
-        match self {
-            TargetPage::Cdp(page) => {
-                let targets = page
-                    .targets()
-                    .await
-                    .into_iter()
-                    .map(|target| {
-                        json!({
-                            "target_id": target.target_id,
-                            "type": target.target_type,
-                            "url": target.target_url,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let requests = page
-                    .attributed_requests()
-                    .await
-                    .into_iter()
-                    .map(|request| {
-                        json!({
-                            "url": request.url,
-                            "method": request.method,
-                            "resource_type": request.resource_type,
-                            "frame_id": request.frame_id,
-                            "target": {
-                                "id": request.target_id,
-                                "type": request.target_type,
-                                "url": request.target_url,
-                            },
-                            "script_url": request.script_url,
-                            "initiator": request.initiator,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                json!({"targets": targets, "requests": requests})
-            }
-            TargetPage::Bidi(_) => json!({"targets": [], "requests": []}),
-        }
+        let targets = self
+            .page
+            .targets()
+            .await
+            .into_iter()
+            .map(|target| {
+                json!({
+                    "target_id": target.target_id,
+                    "type": target.target_type,
+                    "url": target.target_url,
+                })
+            })
+            .collect::<Vec<_>>();
+        let requests = self
+            .page
+            .attributed_requests()
+            .await
+            .into_iter()
+            .map(|request| {
+                json!({
+                    "url": request.url,
+                    "method": request.method,
+                    "resource_type": request.resource_type,
+                    "frame_id": request.frame_id,
+                    "target": {
+                        "id": request.target_id,
+                        "type": request.target_type,
+                        "url": request.target_url,
+                    },
+                    "script_url": request.script_url,
+                    "initiator": request.initiator,
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({"targets": targets, "requests": requests})
     }
 
     pub async fn goto(&self, url: &str, timeout: Duration) -> Result<NavResponse, WorkerError> {
-        match self {
-            TargetPage::Cdp(page) => page.goto(url, timeout).await,
-            TargetPage::Bidi(page) => {
-                let result = tokio::time::timeout(
-                    timeout,
-                    page.bidi.call_timeout(
-                        "browsingContext.navigate",
-                        json!({"context": page.context, "url": url, "wait": "complete"}),
-                        timeout,
-                    ),
-                )
-                .await;
-                match result {
-                    Err(_) => return Err(WorkerError::Failure("TimeoutError".into())),
-                    Ok(Err(error)) => {
-                        if error.to_lowercase().contains("timed out") {
-                            return Err(WorkerError::Failure("TimeoutError".into()));
-                        }
-                        return Err(WorkerError::Failure("Error".into()));
-                    }
-                    Ok(Ok(_)) => {}
-                }
-                let status = self
-                    .evaluate(js::NAVIGATION_STATUS)
-                    .await
-                    .ok()
-                    .and_then(|value| value.as_u64())
-                    .filter(|code| *code > 0)
-                    .unwrap_or(200) as u16;
-                let content_type = self
-                    .evaluate("document.contentType || ''")
-                    .await
-                    .ok()
-                    .and_then(|value| value.as_str().map(String::from))
-                    .unwrap_or_default();
-                let body = self
-                    .evaluate(js::DOCUMENT_HTML)
-                    .await
-                    .ok()
-                    .and_then(|value| value.as_str().map(|text| text.as_bytes().to_vec()));
-                let mut headers = std::collections::HashMap::new();
-                if !content_type.is_empty() {
-                    headers.insert("content-type".to_string(), content_type);
-                }
-                Ok(NavResponse {
-                    status,
-                    headers,
-                    body,
-                    url: url.to_string(),
-                })
-            }
-        }
+        self.page.goto(url, timeout).await
     }
 
     pub async fn aria_snapshot(&self) -> Result<String, WorkerError> {
-        match self {
-            TargetPage::Cdp(page) => page.aria_snapshot().await,
-            TargetPage::Bidi(page) => page
-                .bidi
-                .evaluate(&page.context, aria_js::ARIA_SNAPSHOT)
-                .await
-                .map(|value| value.as_str().unwrap_or("").to_string())
-                .map_err(|_| WorkerError::Failure("Error".into())),
-        }
+        self.page.aria_snapshot().await
     }
 
     pub async fn refs(&self) -> Result<Value, WorkerError> {
-        match self {
-            TargetPage::Cdp(page) => page.refs().await,
-            TargetPage::Bidi(page) => {
-                let entries = page
-                    .bidi
-                    .evaluate(&page.context, js::REFS)
-                    .await
-                    .map_err(|_| WorkerError::Failure("Error".into()))?;
-                let mut map = Map::new();
-                for (index, entry) in entries.as_array().into_iter().flatten().enumerate() {
-                    map.insert(
-                        format!("e{}", index + 1),
-                        json!({
-                            "role": entry.get("role").cloned().unwrap_or(Value::Null),
-                            "name": entry.get("name").cloned().unwrap_or(Value::Null),
-                        }),
-                    );
-                }
-                Ok(Value::Object(map))
-            }
-        }
+        self.page.refs().await
     }
 
     pub async fn click_challenge_frame(&self) -> bool {
-        let page = match self {
-            TargetPage::Cdp(page) => return page.click_challenge_frame().await,
-            TargetPage::Bidi(page) => page,
-        };
-        let Ok(tree) = page
-            .bidi
-            .call(
-                "browsingContext.getTree",
-                json!({"root": page.context, "maxDepth": 1}),
-            )
-            .await
-        else {
-            return false;
-        };
-        let Some(children) = tree
-            .pointer("/contexts/0/children")
-            .and_then(Value::as_array)
-        else {
-            return false;
-        };
-        for child in children {
-            let url = child.get("url").and_then(Value::as_str).unwrap_or("");
-            if url.contains("challenges.cloudflare.com") {
-                if let Some(context) = child.get("context").and_then(Value::as_str) {
-                    let _ = page
-                        .bidi
-                        .evaluate(
-                            context,
-                            &js::click_any(
-                                "input[type=\"checkbox\"], [role=\"checkbox\"], button, label",
-                            ),
-                        )
-                        .await;
-                    return true;
-                }
-            }
-        }
-        false
+        self.page.click_challenge_frame().await
     }
 
     pub async fn close(&self) {
-        match self {
-            TargetPage::Cdp(page) => page.close().await,
-            TargetPage::Bidi(page) => page.close().await,
-        }
+        self.page.close().await
     }
 }
 
