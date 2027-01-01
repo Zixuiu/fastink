@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "kind": "loop-record",
+  "date": "2027-01-01",
+  "generated_at": "2027-01-01T20:46:35Z",
+  "policy": "economy",
+  "engine": {
+    "name": "fastink-engine",
+    "commit": "9cc01754a9dd72b0128887a47989b4b8da3780b7"
+  },
+  "chrome_fixture": {
+    "verdict": "warn",
+    "version": "159.0.8154.112",
+    "major": 159,
+    "expected_version": null,
+    "expected_major": null,
+    "tls_verified": false,
+    "drift_fields": [
+      "version",
+      "major",
+      "ua",
+      "client_hints.sec-ch-ua",
+      "client_hints.sec-ch-ua-mobile",
+      "client_hints.sec-ch-ua-platform",
+      "client_hints.sec-ch-ua-full-version-list"
+    ]
+  },
+  "detection_sites": {},
+  "antibot_sites": {},
+  "checks": {
+    "v8": null,
+    "layout": null,
+    "memory": null
+  },
+  "skipped": [
+    {
+      "tool": "v8-economy",
+      "reason": "GitHub runner 上没有 fastink-engine / Obscura 二进制：设置仓库变量 FASTINK_BASE_URL 或用 workflow_dispatch 传 base_url 即可开启"
+    },
+    {
+      "tool": "v8-stealth",
+      "reason": "GitHub runner 上没有 fastink-engine / Obscura 二进制：设置仓库变量 FASTINK_BASE_URL 或用 workflow_dispatch 传 base_url 即可开启"
+    },
+    {
+      "tool": "benchmark-economy",
+      "reason": "GitHub runner 上没有 fastink-engine / Obscura 二进制：设置仓库变量 FASTINK_BASE_URL 或用 workflow_dispatch 传 base_url 即可开启"
+    },
+    {
+      "tool": "benchmark-stealth",
+      "reason": "GitHub runner 上没有 fastink-engine / Obscura 二进制：设置仓库变量 FASTINK_BASE_URL 或用 workflow_dispatch 传 base_url 即可开启"
+    },
+    {
+      "tool": "layout-diff",
+      "reason": "需要 Chromium + Obscura CDP（tools/layout_diff.py），GitHub runner 不提供；在带引擎的临时机上跑，输出放到 raw/layout-diff.json"
+    },
+    {
+      "tool": "fingerprint-baseline",
+      "reason": "需要本机 fastink-engine 二进制（tools/fingerprint-baseline/run_baseline.py），GitHub runner 不提供"
+    },
+    {
+      "tool": "memory-gate",
+      "reason": "需要本机 fastink-engine 二进制（tools/fingerprint-baseline/memory_gate.py），GitHub runner 不提供"
+    }
+  ]
+}

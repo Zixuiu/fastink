@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "kind": "red-items",
+  "date": "2027-01-01",
+  "generated_at": "2027-01-01T20:46:35Z",
+  "commit": "9cc01754a9dd72b0128887a47989b4b8da3780b7",
+  "total": 2,
+  "by_severity": {
+    "fail": 0,
+    "warn": 2
+  },
+  "items": [
+    {
+      "fingerprint": "chrome-stable:tls-unverified",
+      "tool": "tools/ai-loop/chrome_fixture.py",
+      "severity": "warn",
+      "title": "新 Chrome 大版本的 TLS 指纹未实测",
+      "what": "Chrome 159 不在已实测版本 None 里，JA4 需要重新实测",
+      "policies": [],
+      "details": [
+        {
+          "policy": null,
+          "major": 159,
+          "tls": {
+            "verified": false
+          }
+        }
+      ],
+      "issue_title": "[ai-detect] chrome-stable:tls-unverified — 新 Chrome 大版本的 TLS 指纹未实测"
+    },
+    {
+      "fingerprint": "chrome-stable:version-drift",
+      "tool": "tools/ai-loop/chrome_fixture.py",
+      "severity": "warn",
+      "title": "Chrome Stable 身份已变化，需要对齐 UA / Client Hints",
+      "what": "仓库 fixture 是 None，最新 Stable 是 159.0.8154.112",
+      "policies": [],
+      "details": [
+        {
+          "policy": null,
+          "expected": null,
+          "observed": "159.0.8154.112",
+          "fields": [
+            "version",
+            "major",
+            "ua",
+            "client_hints.sec-ch-ua",
+            "client_hints.sec-ch-ua-mobile",
+            "client_hints.sec-ch-ua-platform",
+            "client_hints.sec-ch-ua-full-version-list"
+          ]
+        }
+      ],
+      "issue_title": "[ai-detect] chrome-stable:version-drift — Chrome Stable 身份已变化，需要对齐 UA / Client Hints"
+    }
+  ]
+}
