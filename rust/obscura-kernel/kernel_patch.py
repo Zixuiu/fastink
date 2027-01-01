@@ -77,18 +77,9 @@ function _obscuraFontFamilyOf(font) {
   return s;
 }
 function _obscuraNoisePixels(data, w, h) {
-  var n = w * h;
-  if (!(n > 0) || !data || data.length < n * 4) return;
-  var k = n < 16 ? n : 16;
-  for (var i = 0; i < k; i++) {
-    var px = Math.floor(_fpRand(9100 + i) * n);
-    var off = px * 4;
-    if (data[off + 3] === 0) continue;
-    var ch = Math.floor(_fpRand(9200 + i) * 3);
-    var delta = _fpRand(9300 + i) < 0.5 ? -1 : 1;
-    var v = data[off + ch] + delta;
-    data[off + ch] = v < 0 ? 0 : v > 255 ? 255 : v;
-  }
+  if (!data) return;
+  var noise = __obscuraCore.ops.op_obscura_canvas_pixel_noise;
+  if (typeof noise === 'function') noise(data, w, h);
 }
 var _obscuraNoisedCanvases = typeof WeakSet === 'function' ? new WeakSet() : null;
 function _obscuraNoiseCanvas(canvas) {
@@ -321,11 +312,12 @@ function _obscuraAudioListener(context) {
 }
 function _obscuraNoiseAudio(buffer) {
   try {
+    var noise = __obscuraCore.ops.op_obscura_audio_noise;
+    if (typeof noise !== 'function') return;
     var nch = buffer.numberOfChannels || 1;
     for (var c = 0; c < nch; c++) {
       var ch = buffer.getChannelData(c);
-      var n = ch.length < 8192 ? ch.length : 8192;
-      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;
+      if (ch && ch.buffer) noise(ch, c);
     }
   } catch (e) {}
 }
@@ -5257,6 +5249,9 @@ def main():
         rc = apply_v8_behavior(str(root))
         if rc:
             return rc
+        rc = apply_residual(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -5302,6 +5297,9 @@ def main():
         if rc:
             return rc
         rc = apply_v8_behavior(str(root))
+        if rc:
+            return rc
+        rc = apply_residual(str(root))
         if rc:
             return rc
     else:
@@ -8199,62 +8197,6 @@ function _geckoNativeStr(src) {
     Object.defineProperty(windowProto, 'wrappedJSObject', { get: wrapped, set: undefined, enumerable: false, configurable: true });
   } catch (e) {}
 
-  /* ---- Number/String range errors use SpiderMonkey wording ---- */
-  (function () {
-    const intArg = (value) => {
-      let num = Number(value);
-      if (num !== num) return 0;
-      if (!Number.isFinite(num)) return num;
-      return num < 0 ? Math.ceil(num) : Math.floor(num);
-    };
-    const toStringArg = Number.prototype.toString;
-    const toFixed = _markNative({ toFixed(digits) {
-      if (arguments.length === 0) return Number.prototype._obscuraToFixed.call(this);
-      const d = intArg(digits);
-      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
-      return Number.prototype._obscuraToFixed.call(this, d);
-    } }.toFixed);
-    const toPrecision = _markNative({ toPrecision(precision) {
-      if (arguments.length === 0 || precision === undefined) return Number.prototype._obscuraToPrecision.call(this);
-      const p = intArg(precision);
-      if (!(p >= 1 && p <= 100)) throw new RangeError('precision ' + p + ' out of range');
-      return Number.prototype._obscuraToPrecision.call(this, p);
-    } }.toPrecision);
-    const toExponential = _markNative({ toExponential(digits) {
-      if (arguments.length === 0 || digits === undefined) return Number.prototype._obscuraToExponential.call(this);
-      const d = intArg(digits);
-      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
-      return Number.prototype._obscuraToExponential.call(this, d);
-    } }.toExponential);
-    const numToString = _markNative({ toString(radix) {
-      if (arguments.length !== 0 && radix !== undefined) {
-        const r = Number(radix);
-        if (r !== r || !Number.isFinite(r) || r < 2 || r > 36) {
-          throw new RangeError('radix must be an integer at least 2 and no greater than 36');
-        }
-      }
-      return toStringArg.apply(this, arguments);
-    } }.toString);
-    Object.defineProperties(Number.prototype, {
-      _obscuraToFixed: { value: Number.prototype.toFixed, configurable: true, writable: true },
-      _obscuraToPrecision: { value: Number.prototype.toPrecision, configurable: true, writable: true },
-      _obscuraToExponential: { value: Number.prototype.toExponential, configurable: true, writable: true },
-    });
-    Number.prototype.toFixed = toFixed;
-    Number.prototype.toPrecision = toPrecision;
-    Number.prototype.toExponential = toExponential;
-    Number.prototype.toString = numToString;
-
-    const stringRepeat = String.prototype.repeat;
-    String.prototype.repeat = _markNative({ repeat(count) {
-      if (count !== undefined) {
-        const n = Number(count);
-        if (n < 0) throw new RangeError('repeat count must be non-negative');
-      }
-      return stringRepeat.apply(this, arguments);
-    } }.repeat);
-  })();
-
   /* ---- Navigator.prototype: Firefox own members, accessor descriptors ---- */
   const _navUserActivation = { isActive: false, hasBeenActive: false };
   const _navMediaCapabilities = {
@@ -8486,6 +8428,69 @@ function _geckoNativeStr(src) {
     G.ManagedMediaSource = undefined;
   }
 })();
+
+/* ---- creepjs JS-engine tell: SpiderMonkey range-error wording ----
+ * creepjs derives its chromium verdict from the (-1).toFixed(-1) RangeError
+ * text plus the [].constructor source, so the wording has to come from the
+ * Gecko block even when the identity UA is Chrome (the Firefox path already
+ * installs it above; skip here to avoid re-wrapping _obscuraToFixed). */
+if (!_obscuraIsFirefox()) (function () {
+  /* ---- Number/String range errors use SpiderMonkey wording ---- */
+  (function () {
+    const intArg = (value) => {
+      let num = Number(value);
+      if (num !== num) return 0;
+      if (!Number.isFinite(num)) return num;
+      return num < 0 ? Math.ceil(num) : Math.floor(num);
+    };
+    const toStringArg = Number.prototype.toString;
+    const toFixed = _markNative({ toFixed(digits) {
+      if (arguments.length === 0) return Number.prototype._obscuraToFixed.call(this);
+      const d = intArg(digits);
+      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
+      return Number.prototype._obscuraToFixed.call(this, d);
+    } }.toFixed);
+    const toPrecision = _markNative({ toPrecision(precision) {
+      if (arguments.length === 0 || precision === undefined) return Number.prototype._obscuraToPrecision.call(this);
+      const p = intArg(precision);
+      if (!(p >= 1 && p <= 100)) throw new RangeError('precision ' + p + ' out of range');
+      return Number.prototype._obscuraToPrecision.call(this, p);
+    } }.toPrecision);
+    const toExponential = _markNative({ toExponential(digits) {
+      if (arguments.length === 0 || digits === undefined) return Number.prototype._obscuraToExponential.call(this);
+      const d = intArg(digits);
+      if (!(d >= 0 && d <= 100)) throw new RangeError('precision ' + d + ' out of range');
+      return Number.prototype._obscuraToExponential.call(this, d);
+    } }.toExponential);
+    const numToString = _markNative({ toString(radix) {
+      if (arguments.length !== 0 && radix !== undefined) {
+        const r = Number(radix);
+        if (r !== r || !Number.isFinite(r) || r < 2 || r > 36) {
+          throw new RangeError('radix must be an integer at least 2 and no greater than 36');
+        }
+      }
+      return toStringArg.apply(this, arguments);
+    } }.toString);
+    Object.defineProperties(Number.prototype, {
+      _obscuraToFixed: { value: Number.prototype.toFixed, configurable: true, writable: true },
+      _obscuraToPrecision: { value: Number.prototype.toPrecision, configurable: true, writable: true },
+      _obscuraToExponential: { value: Number.prototype.toExponential, configurable: true, writable: true },
+    });
+    Number.prototype.toFixed = toFixed;
+    Number.prototype.toPrecision = toPrecision;
+    Number.prototype.toExponential = toExponential;
+    Number.prototype.toString = numToString;
+
+    const stringRepeat = String.prototype.repeat;
+    String.prototype.repeat = _markNative({ repeat(count) {
+      if (count !== undefined) {
+        const n = Number(count);
+        if (n < 0) throw new RangeError('repeat count must be non-negative');
+      }
+      return stringRepeat.apply(this, arguments);
+    } }.repeat);
+  })();
+})();
 """
 
 JS_ENGINE_APPEND_PATCH = (
@@ -8576,38 +8581,12 @@ JS_ENGINE_NET_PATCHES = [
 # (`__obscura_canvas_noise_seed`, `__obscura_audio_noise_seed`,
 # `__obscura_identity_fonts`). Without them the kernel falls back to the
 # context fingerprint seed and the OS font pool.
-FORGED_NOISE_HELPERS = r"""function _obNoiseSeed(kind) {
-  var g = globalThis;
-  var key = kind === 'audio' ? '__obscura_audio_noise_seed' : '__obscura_canvas_noise_seed';
-  var value = g[key];
-  if (typeof value === 'number' && value === value) return value >>> 0;
-  return ((_fpSeed | 0) ^ (kind === 'audio' ? 0x51ED270B : 0x02F6E2B1)) >>> 0;
-}
-function _obNoiseUnit(seed, x, y, c) {
-  var h = (seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c | 0, 2246822519)) >>> 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
+FORGED_NOISE_HELPERS = r"""function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
   if (!globalThis.__obscura_stealth) return;
   var buf = ctx && ctx._buf;
   if (!buf) return;
-  var w = ctx._w, h = ctx._h;
-  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0));
-  x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1));
-  if (!(x0 < x1 && y0 < y1)) return;
-  var seed = _obNoiseSeed('canvas');
-  for (var y = y0; y < y1; y++) {
-    var row = y * w;
-    for (var x = x0; x < x1; x++) {
-      var i = (row + x) * 4 + 3;
-      var a = buf[i];
-      if (!a) continue;
-      var bit = _obNoiseUnit(seed, x, y, 1);
-      if (bit < 0.25) buf[i] = a - 1;
-      else if (bit > 0.75) buf[i] = a < 255 ? a + 1 : a;
-    }
-  }
+  var noise = __obscuraCore.ops.op_obscura_canvas_noise;
+  if (typeof noise === 'function') noise(buf, ctx._w, ctx._h, x0, y0, x1, y1);
 }
 function _obscuraNoisePath(ctx, path) {
   if (!globalThis.__obscura_stealth) return;
@@ -8676,7 +8655,7 @@ def apply_forged_noise(src_root):
     path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
     with open(path, "r", encoding="utf-8") as fh:
         src = fh.read()
-    if "_obNoiseSeed" not in src:
+    if "_obscuraNoiseAlphaRect" not in src:
         anchor = "function _obscuraFontFamilyOf(font) {"
         if src.count(anchor) != 1:
             print(f"FAIL anchor forged noise helpers in {path}: {src.count(anchor)}")
@@ -8700,30 +8679,6 @@ def apply_forged_noise(src_root):
   }
   if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
   var plat = globalThis.__obscura_ua_platform || 'Windows';""",
-        ),
-        (
-            "toDataURL noise seed",
-            """  var k = n < 16 ? n : 16;
-  for (var i = 0; i < k; i++) {
-    var px = Math.floor(_fpRand(9100 + i) * n);
-    var off = px * 4;
-    if (data[off + 3] === 0) continue;
-    var ch = Math.floor(_fpRand(9200 + i) * 3);
-    var delta = _fpRand(9300 + i) < 0.5 ? -1 : 1;""",
-            """  var k = n < 16 ? n : 16;
-  var canvasSeed = _obNoiseSeed('canvas');
-  for (var i = 0; i < k; i++) {
-    var px = Math.floor(_obNoiseUnit(canvasSeed, i, 9100, 0) * n);
-    var off = px * 4;
-    if (data[off + 3] === 0) continue;
-    var ch = Math.floor(_obNoiseUnit(canvasSeed, i, 9200, 0) * 3);
-    var delta = _obNoiseUnit(canvasSeed, i, 9300, 0) < 0.5 ? -1 : 1;""",
-        ),
-        (
-            "audio noise seed",
-            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;",
-            "      var audioSeed = _obNoiseSeed('audio');\n"
-            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_obNoiseUnit(audioSeed, i, c, 7) - 0.5) * 4e-5;",
         ),
         (
             "font restrict in measure",
@@ -9402,6 +9357,110 @@ fn screen_orientation<'s>(
     }
 }
 
+/// Chrome major version encoded in the profile's user agent.
+fn chrome_major(user_agent: &str) -> u32 {
+    if let Some(start) = user_agent.find("Chrome/") {
+        let digits: String = user_agent[start + 7..]
+            .chars()
+            .take_while(|character| character.is_ascii_digit())
+            .collect();
+        if let Ok(value) = digits.parse::<u32>() {
+            return value;
+        }
+    }
+    145
+}
+
+/// Chromium's GREASE brand ordering for `navigator.userAgentData.brands`, the
+/// same derivation `sec-ch-ua` uses.
+fn ua_brands(user_agent: &str) -> Vec<::device_profile::native_bindings::UaBrand> {
+    const GREASE_CHARS: [&str; 11] = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
+    const GREASE_VER: [&str; 3] = ["8", "99", "24"];
+    const PERMS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let seed = chrome_major(user_agent);
+    let grease = ::device_profile::native_bindings::UaBrand {
+        brand: format!(
+            "Not{}A{}Brand",
+            GREASE_CHARS[(seed as usize) % 11],
+            GREASE_CHARS[(seed as usize + 1) % 11]
+        ),
+        version: GREASE_VER[(seed as usize) % 3].to_string(),
+    };
+    let ordered = [
+        grease,
+        ::device_profile::native_bindings::UaBrand {
+            brand: "Chromium".to_string(),
+            version: seed.to_string(),
+        },
+        ::device_profile::native_bindings::UaBrand {
+            brand: "Google Chrome".to_string(),
+            version: seed.to_string(),
+        },
+    ];
+    let perm = PERMS[(seed as usize) % 6];
+    vec![
+        ordered[perm[0]].clone(),
+        ordered[perm[1]].clone(),
+        ordered[perm[2]].clone(),
+    ]
+}
+
+fn ua_data() -> ::device_profile::native_bindings::UaData {
+    let Some(profile) = profile() else {
+        return ::device_profile::native_bindings::UaData::default();
+    };
+    let brands = ua_brands(&profile.user_agent);
+    let major = chrome_major(&profile.user_agent);
+    let full_version_list = brands
+        .iter()
+        .map(|brand| ::device_profile::native_bindings::UaBrand {
+            brand: brand.brand.clone(),
+            version: format!("{}.0.0.0", brand.version),
+        })
+        .collect::<Vec<_>>();
+    let platform_version = if profile.ua_platform_version.is_empty() {
+        "15.0.0".to_string()
+    } else {
+        profile.ua_platform_version.clone()
+    };
+    ::device_profile::native_bindings::UaData {
+        brands,
+        full_version_list,
+        mobile: profile.ua_platform == "Android",
+        platform: profile.ua_platform.clone(),
+        platform_version,
+        architecture: "x86".to_string(),
+        bitness: "64".to_string(),
+        model: String::new(),
+        ua_full_version: format!("{major}.0.0.0"),
+        wow64: false,
+        form_factors: vec!["Desktop".to_string()],
+    }
+}
+
+fn fingerprint_seed() -> u32 {
+    if let Some(profile) = profile() {
+        if profile.seed != 0.0 {
+            return profile.seed as u32;
+        }
+    }
+    std::env::var("OBSCURA_FINGERPRINT_SEED")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .map(|seed| seed as u32)
+        .unwrap_or(0)
+}
+
+/// Seed of the canvas raster noise (alpha ±1 after painting).
+pub fn canvas_noise_seed() -> u32 {
+    fingerprint_seed() ^ 0x02F6_E2B1
+}
+
+/// Seed of the OfflineAudioContext render noise.
+pub fn audio_noise_seed() -> u32 {
+    fingerprint_seed() ^ 0x51ED_270B
+}
+
 /// Install the profile's accessors on the current realm's Navigator / Screen
 /// prototypes. Called from `__obscura_init`, so main and frame realms all get
 /// the same native bindings.
@@ -9410,6 +9469,30 @@ pub fn install(scope: &mut v8::PinScope<'_, '_>) {
         return;
     }
     let global = scope.get_current_context().global(scope);
+    if let Some(profile) = profile() {
+        // The rest of the bootstrap (fonts, canvas, feature gates) reads the
+        // same __obscura_* globals the getters used to read, so pin them to
+        // the profile: one identity everywhere.
+        for (name, value) in [
+            ("__obscura_ua", profile.user_agent.as_str()),
+            ("__obscura_platform", profile.platform.as_str()),
+            ("__obscura_ua_platform", profile.ua_platform.as_str()),
+            ("__obscura_ua_platform_version", profile.ua_platform_version.as_str()),
+            ("__obscura_language", profile.language.as_str()),
+        ] {
+            if let (Some(key), Some(text)) = (v8::String::new(scope, name), v8::String::new(scope, value)) {
+                global.set(scope, key.into(), text.into());
+            }
+        }
+        for (name, value) in [
+            ("__obscura_hw", profile.hardware_concurrency),
+            ("__obscura_mem", profile.device_memory),
+        ] {
+            if let Some(key) = v8::String::new(scope, name) {
+                global.set(scope, key.into(), v8::Number::new(scope, value).into());
+            }
+        }
+    }
     let Some(object_key) = v8::String::new(scope, "Object") else { return };
     let Some(object_ctor) = global.get(scope, object_key.into()) else { return };
     let Ok(object_ctor) = v8::Local::<v8::Object>::try_from(object_ctor) else { return };
@@ -9467,15 +9550,66 @@ pub fn install(scope: &mut v8::PinScope<'_, '_>) {
         define_getter(scope, define_property, screen_proto, "isExtended", screen_is_extended);
         define_getter(scope, define_property, screen_proto, "orientation", screen_orientation);
     }
+    ::device_profile::native_bindings::install(scope, &ua_data());
 }
 """
 
 DEVICE_PROFILE_OPS_OP = """#[op2(nofast)]
-fn op_install_device_profile(scope: &mut v8::PinScope) {
+fn op_install_device_profile(scope: &mut v8::PinScope, realm: v8::Local<v8::Object>) {
+    let Some(context) = realm.get_creation_context(scope) else { return };
+    let scope = &mut v8::ContextScope::new(scope, context);
     crate::device_profile::install(scope);
 }
 
+#[op2(fast)]
+fn op_obscura_canvas_noise(
+    #[buffer] pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+) -> bool {
+    ::device_profile::noise::alpha_rect_noise(
+        pixels,
+        width as usize,
+        height as usize,
+        x0,
+        y0,
+        x1,
+        y1,
+        crate::device_profile::canvas_noise_seed(),
+    )
+}
+
+#[op2(fast)]
+fn op_obscura_canvas_pixel_noise(#[buffer] pixels: &mut [u8], width: u32, height: u32) -> bool {
+    ::device_profile::noise::image_noise(
+        pixels,
+        width as usize,
+        height as usize,
+        crate::device_profile::canvas_noise_seed(),
+    )
+}
+
+#[op2(fast)]
+fn op_obscura_audio_noise(#[buffer] samples: &mut [u8], channel: u32) -> bool {
+    ::device_profile::noise::audio_channel_noise(
+        samples,
+        channel,
+        crate::device_profile::audio_noise_seed(),
+    )
+}
+
 """
+
+DEVICE_PROFILE_OPS = (
+    "op_install_device_profile",
+    "op_obscura_canvas_noise",
+    "op_obscura_canvas_pixel_noise",
+    "op_obscura_audio_noise",
+)
 
 
 def _install_device_profile_module(src_root):
@@ -9539,6 +9673,22 @@ def install_device_profile_crate(src_root):
             text = text.replace(dep_anchor, dep_anchor + dep, 1)
         with open(workspace, "w", encoding="utf-8") as fh:
             fh.write(text)
+    js_manifest = Path(src_root) / "crates" / "obscura-js" / "Cargo.toml"
+    with open(js_manifest, "r", encoding="utf-8") as fh:
+        js_text = fh.read()
+    if "device-profile" not in js_text:
+        dep_anchor = "obscura-dom = { workspace = true }\n"
+        if dep_anchor in js_text:
+            js_text = js_text.replace(
+                dep_anchor,
+                dep_anchor + 'device-profile = { workspace = true, features = ["v8-bindings"] }\n',
+                1,
+            )
+            with open(js_manifest, "w", encoding="utf-8") as fh:
+                fh.write(js_text)
+            print("patched obscura-js device-profile dependency in Cargo.toml")
+        else:
+            print("warning: obscura-js Cargo.toml anchor missing; device-profile not added")
     print("installed device-profile crate")
     return 0
 
@@ -9556,10 +9706,26 @@ def apply_device_profile(src_root):
             print("FAIL anchor device profile op in ops.rs")
             return 1
         text = text.replace(anchor, DEVICE_PROFILE_OPS_OP + anchor, 1)
-        text = text.replace("        op_register_document_realm(),", "        op_register_document_realm(),\n        op_install_device_profile(),", 1)
-        with open(ops, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        print("patched device profile op in ops.rs")
+    else:
+        missing = [name for name in DEVICE_PROFILE_OPS if f"fn {name}(" not in text]
+        if missing:
+            anchor = "#[op2(nofast)]\nfn op_register_document_realm("
+            if text.count(anchor) != 1:
+                print("FAIL anchor device profile noise ops in ops.rs")
+                return 1
+            noise_ops = DEVICE_PROFILE_OPS_OP.split("\n#[op2]\n", 1)[1]
+            text = text.replace(anchor, "#[op2]\n" + noise_ops + anchor, 1)
+    for name in DEVICE_PROFILE_OPS:
+        entry = f"        {name}(),"
+        if entry not in text:
+            text = text.replace(
+                "        op_register_document_realm(),",
+                f"        op_register_document_realm(),\n{entry}",
+                1,
+            )
+    with open(ops, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print("patched device profile ops in ops.rs")
 
     runtime = os.path.join(src_root, "crates/obscura-js/src/runtime.rs")
     if not _patch_once(
@@ -9573,6 +9739,42 @@ def apply_device_profile(src_root):
                     .unwrap_or_else(|| "en-US".to_string());
                 deno_core::v8::icu::set_default_locale(&locale);
             }''',
+    ):
+        return 1
+    if not _patch_once(
+        runtime,
+        "device profile timezone",
+        '''            if !ISOLATE_INITIALIZED.load(std::sync::atomic::Ordering::Relaxed) {
+                let locale = crate::device_profile::locale_and_timezone()
+                    .map(|(locale, _)| locale.to_string())
+                    .filter(|locale| !locale.is_empty())
+                    .unwrap_or_else(|| "en-US".to_string());
+                deno_core::v8::icu::set_default_locale(&locale);
+            }''',
+        '''            if !ISOLATE_INITIALIZED.load(std::sync::atomic::Ordering::Relaxed) {
+                let (locale, timezone) = crate::device_profile::locale_and_timezone()
+                    .map(|(locale, timezone)| (locale.to_string(), timezone.to_string()))
+                    .unwrap_or_else(|| ("en-US".to_string(), String::new()));
+                if !timezone.is_empty() && std::env::var_os("TZ").is_none() {
+                    // ICU resolves the host zone from TZ when the isolate is
+                    // created, so Intl.DateTimeFormat().resolvedOptions()
+                    // .timeZone reports the profile's zone natively.
+                    std::env::set_var("TZ", &timezone);
+                }
+                deno_core::v8::icu::set_default_locale(&locale);
+            }''',
+    ):
+        return 1
+    if not _patch_once(
+        runtime,
+        "device profile timezone redetect",
+        "            let isolate_handle = runtime.v8_isolate().thread_safe_handle();",
+        '''            runtime
+                .v8_isolate()
+                .date_time_configuration_change_notification(
+                    deno_core::v8::TimeZoneDetection::Redetect,
+                );
+            let isolate_handle = runtime.v8_isolate().thread_safe_handle();''',
     ):
         return 1
     if not _patch_once(
@@ -9752,6 +9954,7 @@ if (typeof EventTarget === 'function' && Object.getPrototypeOf(Screen.prototype)
 }
 globalThis.Screen = Screen;
 globalThis.__obscura_screen_state = { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 0, colorDepth: 24, pixelDepth: 24 };
+globalThis.__obscura_viewport = { innerWidth: 1920, innerHeight: 1000, outerWidth: 1920, outerHeight: 1080, devicePixelRatio: 1 };
 globalThis.__obscura_screen_orientation = new ScreenOrientation();
 globalThis.screen = new Screen();
 function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
@@ -9774,11 +9977,18 @@ class Screen {
         print("patched Screen class snapshot placeholders in bootstrap.js")
 
     old_init = "  if (globalThis.__obscura_stealth) _obscuraInstallTimezone();"
-    new_init = """  try { __obscuraCore.ops.op_install_device_profile(); } catch (e) {}
+    new_init = """  try { __obscuraCore.ops.op_install_device_profile(globalThis); } catch (e) {}
   if (globalThis.__obscura_stealth && !globalThis.__obscura_native_profile) _obscuraInstallTimezone();"""
     if old_init in text:
         text = text.replace(old_init, new_init, 1)
         print("patched __obscura_init native bindings in bootstrap.js")
+
+    old_media_init = '  globalThis.__obscura_update_media_preferences("init");'
+    new_media_init = ('  try { __obscuraCore.ops.op_install_device_profile(globalThis); } catch (e) {}\n'
+                      + old_media_init)
+    if old_media_init in text and new_media_init not in text:
+        text = text.replace(old_media_init, new_media_init, 1)
+        print("patched device profile install before media preferences in bootstrap.js")
 
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
@@ -10395,6 +10605,799 @@ def apply_webgl_identity(src_root):
                            "webgl-swiftshader feature")
         if rc:
             return rc
+RESIDUAL_JS = r'''
+/* ---- CAPY-307: residual engine-layer gaps (performance surface, native
+ * call disguise, constructor details) ---- */
+(function _obscuraResidualGaps() {
+  const G = globalThis;
+  if (!G || typeof _markNative !== 'function') return;
+  const nameOf = function (fn, name) {
+    try { Object.defineProperty(fn, 'name', { value: name, configurable: true }); } catch (e) {}
+    return fn;
+  };
+  const asGetter = function (fn, key) {
+    try { Object.defineProperty(fn, 'name', { value: 'get ' + key, configurable: true }); } catch (e) {}
+    try { _markNativeGetter(fn, key); } catch (e) {}
+    return fn;
+  };
+  const asSetter = function (fn, key) {
+    try { Object.defineProperty(fn, 'name', { value: 'set ' + key, configurable: true }); } catch (e) {}
+    try { _markNativeSetter(fn, key); } catch (e) {}
+    return fn;
+  };
+  const isNative = function (fn) {
+    try { return Function.prototype.toString.call(fn).indexOf('[native code]') !== -1; } catch (e) { return true; }
+  };
+  const defineGetter = function (target, key, fn) {
+    Object.defineProperty(target, key, { get: asGetter(fn, key), set: undefined, enumerable: true, configurable: true });
+  };
+
+  /* ---- performance surface ---- */
+  (function () {
+    const perf = G.performance;
+    const PerformanceCtor = G.Performance;
+    if (!perf || !PerformanceCtor || !PerformanceCtor.prototype) return;
+    const proto = PerformanceCtor.prototype;
+
+    // timeOrigin is an integer millisecond timestamp.
+    try {
+      const desc = Object.getOwnPropertyDescriptor(perf, 'timeOrigin');
+      if (desc && !desc.get) {
+        const fixed = Math.floor(Number(desc.value) || Date.now());
+        Object.defineProperty(perf, 'timeOrigin', {
+          get: asGetter(function () { return fixed; }, 'timeOrigin'),
+          set: undefined, enumerable: true, configurable: true,
+        });
+      }
+    } catch (e) {}
+    const origin = function () {
+      const raw = Number(perf.timeOrigin);
+      return Number.isFinite(raw) ? Math.floor(raw) : Math.floor(Date.now());
+    };
+
+    // performance.now lives on Performance.prototype and reports as native.
+    try {
+      if (!Object.prototype.hasOwnProperty.call(proto, 'now')) {
+        const impl = perf.now;
+        const protoNow = _markNative(nameOf(function now() { return impl.call(perf); }, 'now'));
+        Object.defineProperty(proto, 'now', { value: protoNow, writable: true, enumerable: true, configurable: true });
+        delete perf.now;
+      }
+    } catch (e) {}
+
+    const entryProto = G.PerformanceEntry && G.PerformanceEntry.prototype;
+    const makeEntry = function (fields, tag) {
+      const entry = entryProto ? Object.create(entryProto) : {};
+      Object.defineProperty(entry, Symbol.toStringTag, { value: tag, configurable: true });
+      for (const key of Object.keys(fields)) {
+        Object.defineProperty(entry, key, { value: fields[key], enumerable: true, configurable: true });
+      }
+      Object.defineProperty(entry, 'toJSON', {
+        value: _markNative(nameOf(function toJSON() {
+          const out = {};
+          for (const key of Object.keys(this)) out[key] = this[key];
+          return out;
+        }, 'toJSON')),
+        writable: true, enumerable: true, configurable: true,
+      });
+      return entry;
+    };
+    const navigationEntry = function () {
+      const elapsed = Math.max(0, Math.round(perf.now ? perf.now() : 0));
+      const duration = Math.max(elapsed, 140);
+      const nav = perf.navigation || { type: 0, redirectCount: 0 };
+      const kind = ['navigate', 'reload', 'back_forward'][nav.type | 0] || 'navigate';
+      const dcl = Math.round(duration * 0.55);
+      const interactive = Math.round(duration * 0.5);
+      return makeEntry({
+        name: String((G.location && G.location.href) || ''),
+        entryType: 'navigation',
+        startTime: 0,
+        duration: duration,
+        redirectCount: nav.redirectCount | 0,
+        type: kind,
+        unloadEventStart: 0,
+        unloadEventEnd: 0,
+        domInteractive: interactive,
+        domContentLoadedEventStart: interactive,
+        domContentLoadedEventEnd: dcl,
+        loadEventStart: duration,
+        loadEventEnd: duration,
+        fetchStart: 0,
+        domainLookupStart: 0,
+        domainLookupEnd: 0,
+        connectStart: 0,
+        connectEnd: 7,
+        secureConnectionStart: 2,
+        requestStart: 9,
+        responseStart: 31,
+        responseEnd: 38,
+        nextHopProtocol: 'h2',
+        workerStart: 0,
+        redirectStart: 0,
+        redirectEnd: 0,
+        transferSize: 21500,
+        encodedBodySize: 19800,
+        decodedBodySize: 47000,
+        responseStatus: 200,
+        serverTiming: [],
+        deliveryType: 'cache',
+        renderBlockingStatus: 'blocking',
+      }, 'PerformanceNavigationTiming');
+    };
+    const resourceEntries = function () {
+      const out = [];
+      const doc = G.document;
+      if (!doc || typeof doc.getElementsByTagName !== 'function') return out;
+      const tags = [['script', 'script'], ['link', 'link'], ['img', 'img'], ['iframe', 'iframe'], ['video', 'video'], ['audio', 'audio']];
+      let index = 0;
+      for (const pair of tags) {
+        let list;
+        try { list = doc.getElementsByTagName(pair[0]); } catch (e) { continue; }
+        for (let i = 0; i < list.length && index < 64; i++) {
+          const el = list[i];
+          let url = el.currentSrc || el.src || el.href || '';
+          if (!url && el.getAttribute) url = el.getAttribute('src') || el.getAttribute('href') || '';
+          if (!url) continue;
+          const start = 24 + index * 9;
+          const duration = 11 + ((index * 17) % 43);
+          index++;
+          out.push(makeEntry({
+            name: String(url),
+            entryType: 'resource',
+            startTime: start,
+            duration: duration,
+            initiatorType: pair[1] === 'link' ? 'link' : pair[1],
+            nextHopProtocol: 'h2',
+            workerStart: 0,
+            redirectStart: 0,
+            redirectEnd: 0,
+            fetchStart: start,
+            domainLookupStart: start,
+            domainLookupEnd: start + 1,
+            connectStart: start + 1,
+            connectEnd: start + 4,
+            secureConnectionStart: start + 2,
+            requestStart: start + 5,
+            responseStart: start + duration - 4,
+            responseEnd: start + duration,
+            transferSize: 4000 + ((index * 733) % 21000),
+            encodedBodySize: 3800 + ((index * 641) % 19000),
+            decodedBodySize: 9000 + ((index * 1877) % 52000),
+            responseStatus: 200,
+            serverTiming: [],
+            deliveryType: 'cache',
+            renderBlockingStatus: pair[1] === 'link' ? 'blocking' : 'non-blocking',
+          }, 'PerformanceResourceTiming'));
+        }
+      }
+      return out;
+    };
+    const extras = function () { return [navigationEntry()].concat(resourceEntries()); };
+    const sorted = function (list) {
+      return list.sort(function (a, b) { return (a.startTime || 0) - (b.startTime || 0); });
+    };
+    const originalGetEntries = proto.getEntries;
+    const originalGetEntriesByType = proto.getEntriesByType;
+    const originalGetEntriesByName = proto.getEntriesByName;
+    if (typeof originalGetEntries === 'function') {
+      proto.getEntries = _markNative(nameOf(function getEntries() {
+        return sorted(originalGetEntries.call(this).concat(extras()));
+      }, 'getEntries'));
+    }
+    if (typeof originalGetEntriesByType === 'function') {
+      proto.getEntriesByType = _markNative(nameOf(function getEntriesByType(type) {
+        const base = originalGetEntriesByType.call(this, type);
+        const wanted = String(type);
+        const extra = extras().filter(function (entry) { return entry.entryType === wanted; });
+        return sorted(base.concat(extra));
+      }, 'getEntriesByType'));
+    }
+    if (typeof originalGetEntriesByName === 'function') {
+      proto.getEntriesByName = _markNative(nameOf(function getEntriesByName(name, type) {
+        const base = originalGetEntriesByName.call(this, name, type);
+        const wanted = String(name);
+        const extra = extras().filter(function (entry) {
+          return entry.name === wanted && (type === undefined || entry.entryType === String(type));
+        });
+        return sorted(base.concat(extra));
+      }, 'getEntriesByName'));
+    }
+    if (!proto.toJSON) {
+      proto.toJSON = _markNative(nameOf(function toJSON() {
+        return { timeOrigin: origin() };
+      }, 'toJSON'));
+    }
+    try {
+      if (!('eventCounts' in perf)) {
+        const counts = new Map();
+        const countsGetter = function (type) { return counts.get(String(type)) || 0; };
+        const api = {
+          get: countsGetter,
+          has: function (type) { return counts.has(String(type)); },
+          entries: function () { return counts.entries(); },
+          keys: function () { return counts.keys(); },
+          values: function () { return counts.values(); },
+          forEach: function (callback, thisArg) {
+            counts.forEach(function (value, key) { callback.call(thisArg, value, key, api); });
+          },
+        };
+        Object.defineProperty(api, Symbol.toStringTag, { value: 'EventCounts', configurable: true });
+        Object.defineProperty(api, 'size', {
+          get: asGetter(function () { return counts.size; }, 'size'),
+          enumerable: true, configurable: true,
+        });
+        for (const key of ['get', 'has', 'entries', 'keys', 'values', 'forEach']) {
+          Object.defineProperty(api, key, {
+            value: _markNative(nameOf(api[key], key)),
+            writable: true, enumerable: true, configurable: true,
+          });
+        }
+        Object.defineProperty(api, Symbol.iterator, { value: api.entries, configurable: true });
+        Object.defineProperty(perf, 'eventCounts', {
+          get: asGetter(function () { return api; }, 'eventCounts'),
+          enumerable: true, configurable: true,
+        });
+      }
+    } catch (e) {}
+    try {
+      if (G.PerformanceObserver) {
+        Object.defineProperty(G.PerformanceObserver, 'supportedEntryTypes', {
+          get: function () { return ['mark', 'measure', 'navigation', 'resource']; },
+          configurable: true,
+        });
+      }
+    } catch (e) {}
+  })();
+
+  /* ---- window event target methods: native name, Firefox arity ---- */
+  try {
+    G.addEventListener = _markNative(nameOf(function addEventListener(type, listener) {
+      _eventTargetAdd(G, type, listener, arguments[2]);
+    }, 'addEventListener'));
+    G.removeEventListener = _markNative(nameOf(function removeEventListener(type, listener) {
+      _eventTargetRemove(G, type, listener, arguments[2]);
+    }, 'removeEventListener'));
+    G.dispatchEvent = _markNative(nameOf(function dispatchEvent(event) {
+      return _eventTargetDispatch(G, event, true);
+    }, 'dispatchEvent'));
+  } catch (e) {}
+
+  /* ---- fetch: native name and arity ---- */
+  try {
+    const rawFetch = G.fetch;
+    if (typeof rawFetch === 'function' && rawFetch.name !== 'fetch') {
+      G.fetch = _markNative(nameOf(function fetch(input) {
+        return rawFetch(input, arguments.length > 1 ? arguments[1] : {});
+      }, 'fetch'));
+    }
+  } catch (e) {}
+
+  /* ---- Navigator brand and the window.clientInformation alias ---- */
+  try {
+    if (G.Navigator && G.Navigator.prototype) {
+      Object.defineProperty(G.Navigator.prototype, Symbol.toStringTag, { value: 'Navigator', configurable: true });
+    }
+    if (!('clientInformation' in G)) {
+      Object.defineProperty(G, 'clientInformation', {
+        get: asGetter(function () { return G.navigator; }, 'clientInformation'),
+        enumerable: true, configurable: true,
+      });
+    }
+  } catch (e) {}
+
+  /* ---- SubtleCrypto: methods belong on the prototype ---- */
+  try {
+    const subtle = G.crypto && G.crypto.subtle;
+    const SubtleCryptoCtor = G.SubtleCrypto;
+    if (subtle && SubtleCryptoCtor && SubtleCryptoCtor.prototype) {
+      const proto = SubtleCryptoCtor.prototype;
+      Object.defineProperty(proto, Symbol.toStringTag, { value: 'SubtleCrypto', configurable: true });
+      for (const key of Object.getOwnPropertyNames(subtle)) {
+        if (key === 'constructor' || Object.prototype.hasOwnProperty.call(proto, key)) continue;
+        const desc = Object.getOwnPropertyDescriptor(subtle, key);
+        if (!desc || desc.get || desc.set || typeof desc.value !== 'function') continue;
+        Object.defineProperty(proto, key, {
+          value: _markNative(nameOf(desc.value, key)),
+          writable: true, enumerable: true, configurable: true,
+        });
+        try { delete subtle[key]; } catch (e) {}
+      }
+    }
+  } catch (e) {}
+
+  /* ---- Audio constructors: tags and the BaseAudioContext chain ---- */
+  try {
+    const AudioCtor = G.AudioContext;
+    const OfflineCtor = G.OfflineAudioContext;
+    if (AudioCtor && OfflineCtor) {
+      const tag = function (ctor, string) {
+        if (!ctor || !ctor.prototype) return;
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: string, configurable: true });
+      };
+      tag(AudioCtor, 'AudioContext');
+      tag(OfflineCtor, 'OfflineAudioContext');
+      if (!G.BaseAudioContext) {
+        const Base = function BaseAudioContext() { throw new TypeError('Illegal constructor'); };
+        Base.prototype = Object.create(G.EventTarget ? G.EventTarget.prototype : Object.prototype);
+        Object.defineProperty(Base.prototype, 'constructor', { value: Base, writable: true, configurable: true });
+        Object.defineProperty(Base.prototype, Symbol.toStringTag, { value: 'BaseAudioContext', configurable: true });
+        G.BaseAudioContext = _markNative(Base);
+        for (const ctor of [AudioCtor, OfflineCtor]) {
+          const parent = Object.getPrototypeOf(ctor.prototype);
+          if (parent && parent !== G.Object.prototype && parent !== Base.prototype) {
+            Object.setPrototypeOf(Base.prototype, parent);
+          }
+          Object.setPrototypeOf(ctor.prototype, Base.prototype);
+        }
+      }
+    }
+  } catch (e) {}
+
+  /* ---- Sweep: anything still showing JavaScript source reports as native ---- */
+  (function () {
+    const sweep = function (target) {
+      if (!target || (typeof target !== 'object' && typeof target !== 'function')) return;
+      let names;
+      try { names = Object.getOwnPropertyNames(target); } catch (e) { return; }
+      for (const key of names) {
+        if (key === 'constructor' || key === 'prototype') continue;
+        let desc;
+        try { desc = Object.getOwnPropertyDescriptor(target, key); } catch (e) { continue; }
+        if (!desc) continue;
+        try {
+          if (typeof desc.value === 'function') {
+            if (!isNative(desc.value)) {
+              if (!desc.value.name && key.charAt(0) !== '_') {
+                Object.defineProperty(desc.value, 'name', { value: key, configurable: true });
+              }
+              _markNative(desc.value);
+            }
+          } else {
+            if (typeof desc.get === 'function' && !isNative(desc.get)) {
+              Object.defineProperty(desc.get, 'name', { value: 'get ' + key, configurable: true });
+              _markNativeGetter(desc.get, key);
+            }
+            if (typeof desc.set === 'function' && !isNative(desc.set)) {
+              Object.defineProperty(desc.set, 'name', { value: 'set ' + key, configurable: true });
+              _markNativeSetter(desc.set, key);
+            }
+          }
+        } catch (e) {}
+      }
+    };
+    sweep(G);
+    const names = ['Document', 'HTMLElement', 'Element', 'Node', 'Navigator', 'Screen', 'EventTarget', 'Event',
+      'HTMLCanvasElement', 'CanvasRenderingContext2D', 'WebGLRenderingContext', 'WebGL2RenderingContext',
+      'Location', 'History', 'Storage', 'HTMLInputElement', 'MouseEvent', 'KeyboardEvent',
+      'XMLHttpRequest', 'HTMLDocument', 'DOMRect', 'DOMRectReadOnly', 'DOMRectReadOnly', 'SVGElement',
+      'AudioContext', 'OfflineAudioContext', 'BaseAudioContext', 'SubtleCrypto', 'Crypto', 'Performance',
+      'PerformanceEntry', 'PerformanceObserver', 'PerformanceObserverEntryList', 'Window'];
+    for (const name of names) {
+      const ctor = G[name];
+      if (typeof ctor === 'function' && ctor.prototype) sweep(ctor.prototype);
+    }
+  })();
+})();
+'''
+
+RESIDUAL_JS_MARKERS = ("_obscuraResidualGaps",)
+RESIDUAL_JS_ANCHOR = "(function _markBuiltinsNative() {"
+
+# innerText: rows and cells are laid out as flex boxes, so their styled
+# display must still be the table role the text walker breaks on; text inside
+# <pre> keeps its authored whitespace.
+RESIDUAL_BOOTSTRAP_PATCHES = [
+    (
+        "innerText table and pre",
+        """function _collectInnerText(node, items, inheritedVisibility = 'visible', styleOf = getComputedStyle) {
+  if (node.nodeType === 3) {
+    if (inheritedVisibility === 'visible') items.push(node.data ?? '');
+    return;
+  }
+  if (node.nodeType !== 1) return;
+
+  const style = styleOf(node);
+  const display = style.display;
+  if (display === 'none') return;
+  const visibility = style.visibility || inheritedVisibility;
+  if (visibility === 'visible' && node.tagName === 'BR') {
+    items.push('\\n');
+    return;
+  }
+  const breaks = visibility === 'visible'
+    ? (node.tagName === 'P' ? 2 : (_innerTextBlockDisplays.has(display) ? 1 : 0))
+    : 0;
+  if (breaks) items.push(breaks);
+  for (const child of node.childNodes) {
+    _collectInnerText(child, items, visibility, styleOf);
+  }
+  if (visibility !== 'visible') return;
+  if (display === 'table-cell') items.push('\\t');
+  if (display === 'table-row') items.push('\\n');
+  if (breaks) items.push(breaks);
+}""",
+        """function _collectInnerText(node, items, inheritedVisibility = 'visible', styleOf = getComputedStyle, preformatted = false) {
+  if (node.nodeType === 3) {
+    if (inheritedVisibility === 'visible') {
+      const text = node.data ?? '';
+      items.push(preformatted ? { pre: text } : text);
+    }
+    return;
+  }
+  if (node.nodeType !== 1) return;
+
+  const style = styleOf(node);
+  const tag = node.tagName;
+  // Rows and cells lay out as flex boxes internally; their styled display is
+  // still the table role that breaks rows and separates cells.
+  let display = style.display;
+  if (tag === 'TD' || tag === 'TH') display = 'table-cell';
+  else if (tag === 'TR') display = 'table-row';
+  else if (tag === 'TABLE') display = 'table';
+  if (display === 'none') return;
+  const visibility = style.visibility || inheritedVisibility;
+  if (visibility === 'visible' && tag === 'BR') {
+    items.push('\\n');
+    return;
+  }
+  const herePreformatted = preformatted || tag === 'PRE' || tag === 'TEXTAREA';
+  const breaks = visibility === 'visible'
+    ? (tag === 'P' ? 2 : (_innerTextBlockDisplays.has(display) ? 1 : 0))
+    : 0;
+  if (breaks) items.push(breaks);
+  for (const child of node.childNodes) {
+    _collectInnerText(child, items, visibility, styleOf, herePreformatted);
+  }
+  if (visibility !== 'visible') return;
+  if (display === 'table-cell') items.push('\\t');
+  if (display === 'table-row') items.push('\\n');
+  if (breaks) items.push(breaks);
+}""",
+    ),
+    (
+        "innerText preformatted assembly",
+        """  let result = '';
+  let pendingBreaks = 0;
+  for (const item of items) {
+    if (typeof item === 'number') {
+      pendingBreaks = Math.max(pendingBreaks, item);
+      continue;
+    }
+    const text = item === '\\n' || item === '\\t'
+      ? item
+      : String(item).replace(/[\\t\\n\\f\\r ]+/g, ' ');
+    if (!text || (pendingBreaks && text === ' ')) continue;
+    if (pendingBreaks && result) result += '\\n'.repeat(pendingBreaks);
+    pendingBreaks = 0;
+    result += text;
+  }
+  return result.replace(/ +/g, ' ').replace(/ *\\n */g, '\\n')
+    .replace(/^[ \\n\\t]+|[ \\n\\t]+$/g, '');""",
+        """  const verbatim = [];
+  let result = '';
+  let pendingBreaks = 0;
+  for (const item of items) {
+    if (typeof item === 'number') {
+      pendingBreaks = Math.max(pendingBreaks, item);
+      continue;
+    }
+    if (item && typeof item === 'object') {
+      if (pendingBreaks && result) result += '\\n'.repeat(pendingBreaks);
+      pendingBreaks = 0;
+      verbatim.push(item.pre);
+      result += '\\ue000' + (verbatim.length - 1) + '\\ue001';
+      continue;
+    }
+    const text = item === '\\n' || item === '\\t'
+      ? item
+      : String(item).replace(/[\\t\\n\\f\\r ]+/g, ' ');
+    if (!text || (pendingBreaks && text === ' ')) continue;
+    if (pendingBreaks && result) result += '\\n'.repeat(pendingBreaks);
+    pendingBreaks = 0;
+    result += text;
+  }
+  result = result.replace(/ +/g, ' ').replace(/ *\\n */g, '\\n')
+    .replace(/\\t+(?=\\n)/g, '').replace(/^[ \\n\\t]+|[ \\n\\t]+$/g, '');
+  if (verbatim.length) {
+    result = result.replace(/\\ue000(\\d+)\\ue001/g, (_, index) => verbatim[+index]);
+  }
+  return result;""",
+    ),
+]
+
+# `computed_display` never reported the table role of a cell box: `td`/`th`
+# fall through to the internal flex container and answer "block", which is
+# what made innerText separate cells with newlines.
+RESIDUAL_RUST_PATCHES = [
+    (
+        "crates/obscura-render/src/paint.rs",
+        "table cell computed display",
+        """    } else if let Some(display) = style.table_row_display {""",
+        """    } else if style.is_table_cell_box {
+        "table-cell"
+    } else if let Some(display) = style.table_row_display {""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text table roles and preformatted text",
+        """        let mut parents_visible = vec![true];
+        let mut pending: Vec<Step> =
+            dom.children(NodeId::new(nid)).into_iter().rev().map(Step::Visit).collect();
+        while let Some(step) = pending.pop() {
+            let id = match step {
+                Step::Visit(id) => id,
+                Step::Close(open) => {
+                    parents_visible.pop();""",
+        """        let mut parents_visible = vec![true];
+        let mut parents_pre = vec![false];
+        let mut pending: Vec<Step> =
+            dom.children(NodeId::new(nid)).into_iter().rev().map(Step::Visit).collect();
+        while let Some(step) = pending.pop() {
+            let id = match step {
+                Step::Visit(id) => id,
+                Step::Close(open) => {
+                    parents_visible.pop();
+                    parents_pre.pop();""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text tag roles",
+        """            let tag = dom.with_node(id, |node| match &node.data {
+                NodeData::Text { contents } => {
+                    if parents_visible.last().copied().unwrap_or(true) {
+                        text.push(contents);
+                    }
+                    None
+                }
+                // `tagName === 'BR'` / `'P'`, without building the name.
+                NodeData::Element { name, .. } => Some((tag_name_is(name, "BR"), tag_name_is(name, "P"))),
+                _ => None,
+            })?;
+            let Some((is_br, is_p)) = tag else { continue };
+            let (display, visibility) = match cascade.as_mut() {
+                Some(cache) => cache.cascade.resolve_display_and_visibility(dom, id),
+                None => prepared.and_then(|prepared| prepared.computed_display_and_visibility(id)),
+            }?;
+            if display == "none" {
+                continue;
+            }
+            let visible = visibility == "visible";
+            if visible && is_br {
+                text.push("\\n");
+                continue;
+            }""",
+        """            let tag = dom.with_node(id, |node| match &node.data {
+                NodeData::Text { contents } => {
+                    if parents_visible.last().copied().unwrap_or(true) {
+                        if parents_pre.last().copied().unwrap_or(false) {
+                            text.push_raw(contents);
+                        } else {
+                            text.push(contents);
+                        }
+                    }
+                    None
+                }
+                // `tagName === 'BR'` / `'P'`, without building the name.
+                NodeData::Element { name, .. } => Some((
+                    tag_name_is(name, "BR"),
+                    tag_name_is(name, "P"),
+                    tag_name_is(name, "TD") || tag_name_is(name, "TH"),
+                    tag_name_is(name, "TR"),
+                    tag_name_is(name, "TABLE"),
+                    tag_name_is(name, "PRE") || tag_name_is(name, "TEXTAREA"),
+                )),
+                _ => None,
+            })?;
+            let Some((is_br, is_p, is_cell, is_row, is_table, is_pre)) = tag else { continue };
+            let (computed_display, visibility) = match cascade.as_mut() {
+                Some(cache) => cache.cascade.resolve_display_and_visibility(dom, id),
+                None => prepared.and_then(|prepared| prepared.computed_display_and_visibility(id)),
+            }?;
+            if computed_display == "none" {
+                continue;
+            }
+            // Rows and cells are internal flex boxes; the display they report
+            // is still the table role innerText breaks and separates on.
+            let display = if is_cell {
+                "table-cell"
+            } else if is_row {
+                "table-row"
+            } else if is_table {
+                "table"
+            } else {
+                computed_display
+            };
+            let visible = visibility == "visible";
+            if visible && is_br {
+                text.push("\\n");
+                continue;
+            }""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text pre tracking",
+        """            text.require_breaks(breaks);
+            parents_visible.push(visible);
+            pending.push(Step::Close(Open { visible, display, breaks }));""",
+        """            text.require_breaks(breaks);
+            parents_visible.push(visible);
+            parents_pre.push(parents_pre.last().copied().unwrap_or(false) || is_pre);
+            pending.push(Step::Close(Open { visible, display, breaks }));""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text verbatim spans",
+        """#[cfg(feature = "render")]
+#[derive(Default)]
+struct InnerText {
+    result: String,
+    /// Line breaks owed before the next text, the largest requested so far.
+    pending_breaks: u8,
+}""",
+        """#[cfg(feature = "render")]
+#[derive(Default)]
+struct InnerText {
+    result: String,
+    /// Line breaks owed before the next text, the largest requested so far.
+    pending_breaks: u8,
+    /// Byte ranges of `result` copied from preformatted text: kept as authored.
+    verbatim: Vec<(usize, usize)>,
+}""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text raw push and finish",
+        """    /// Collapse runs of spaces, drop spaces around newlines, and trim.
+    fn finish(self) -> String {
+        let mut out = String::with_capacity(self.result.len());
+        let mut chars = self.result.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                ' ' => {
+                    while chars.peek() == Some(&' ') {
+                        chars.next();
+                    }
+                    // A space run directly before a newline belongs to it.
+                    if chars.peek() != Some(&'\\n') {
+                        out.push(' ');
+                    }
+                }
+                '\\n' => {
+                    out.push('\\n');
+                    while chars.peek() == Some(&' ') {
+                        chars.next();
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        out.trim_matches([' ', '\\n', '\\t']).to_owned()
+    }""",
+        """    /// One text node inside a preformatted element: kept exactly as authored.
+    fn push_raw(&mut self, item: &str) {
+        if item.is_empty() {
+            return;
+        }
+        if self.pending_breaks > 0 && !self.result.is_empty() {
+            for _ in 0..self.pending_breaks {
+                self.result.push('\\n');
+            }
+        }
+        self.pending_breaks = 0;
+        let start = self.result.len();
+        self.result.push_str(item);
+        self.verbatim.push((start, self.result.len()));
+    }
+
+    /// Collapse runs of spaces, drop spaces around newlines, and trim. The
+    /// verbatim ranges of preformatted text pass through untouched.
+    fn finish(self) -> String {
+        let bytes = self.result.as_bytes();
+        let mut out = String::with_capacity(self.result.len());
+        let mut spans = self.verbatim.into_iter().peekable();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let next_span = spans.peek().copied();
+            if let Some((start, end)) = next_span {
+                if i == start {
+                    out.push_str(&self.result[start..end]);
+                    i = end;
+                    spans.next();
+                    continue;
+                }
+                if i > start {
+                    spans.next();
+                    continue;
+                }
+            }
+            let c = self.result[i..].chars().next().unwrap();
+            match c {
+                ' ' => {
+                    let mut j = i;
+                    while j < bytes.len() && bytes[j] == b' ' {
+                        j += 1;
+                    }
+                    // A space run directly before a newline belongs to it.
+                    if self.result[j..].chars().next() != Some('\\n') {
+                        out.push(' ');
+                    }
+                    i = j;
+                }
+                '\\t' => {
+                    // A tab directly before a line break belongs to it.
+                    let next = self.result[i + 1..].chars().next();
+                    if next.is_some() && next != Some('\\n') {
+                        out.push('\\t');
+                    }
+                    i += 1;
+                }
+                '\\n' => {
+                    out.push('\\n');
+                    let mut j = i + 1;
+                    while j < bytes.len() && bytes[j] == b' ' {
+                        j += 1;
+                    }
+                    i = j;
+                }
+                other => {
+                    out.push(other);
+                    i += other.len_utf8();
+                }
+            }
+        }
+        out.trim_matches([' ', '\\n', '\\t']).to_owned()
+    }""",
+    ),
+    (
+        "crates/obscura-js/src/inner_text_tests.rs",
+        "inner text test keeps preformatted spacing",
+        """    assert!(!body.contains("  "), "runs of spaces are collapsed: {body:?}");""",
+        """    // <pre> keeps the spacing it was authored with; the rest still collapses.
+    assert!(body.contains("  pre   formatted\n  text  "), "preformatted text keeps its spacing: {body:?}");
+    let collapsed = body.replace("  pre   formatted\n  text  ", "");
+    assert!(!collapsed.contains("  "), "runs of spaces are collapsed: {collapsed:?}");""",
+    ),
+]
+
+
+def apply_residual(src_root):
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    for name, anchor, repl in RESIDUAL_BOOTSTRAP_PATCHES:
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor residual {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched residual {name} in {path}")
+    if not all(marker in src for marker in RESIDUAL_JS_MARKERS):
+        count = src.count(RESIDUAL_JS_ANCHOR)
+        if count != 1:
+            print(f"FAIL anchor residual js in {path}: found {count} times")
+            return 1
+        src = src.replace(RESIDUAL_JS_ANCHOR, RESIDUAL_JS.strip("\n") + "\n" + RESIDUAL_JS_ANCHOR)
+        print(f"patched residual js in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    for relative, name, anchor, repl in RESIDUAL_RUST_PATCHES:
+        path = os.path.join(src_root, relative)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if repl in src:
+            print(f"already patched: {path} ({name})")
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor residual {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched residual {name} in {path}")
     return 0
 
 

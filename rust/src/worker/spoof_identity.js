@@ -169,6 +169,7 @@
     }
   }
 
+  if (!g.__obscura_native_profile) {
   /* ---- navigator ---- */
   var nav = g.navigator;
   if (nav) {
@@ -346,6 +347,8 @@
   }, 'toTimeString');
   try { Object.defineProperty(Date.prototype, 'toTimeString', { value: timeToString, configurable: true, writable: true }); } catch (e) {}
 
+  }
+  if (!g.__obscura_native_profile) {
   /* ---- canvas noise ---- */
   function hashUnit(seed, x, y, c) {
     var h = (seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c | 0, 2246822519)) >>> 0;
@@ -407,6 +410,7 @@
     try { Object.defineProperty(g.HTMLCanvasElement.prototype, 'toDataURL', { value: noisyToDataURL, configurable: true, writable: true }); } catch (e) {}
   }
 
+  }
   /* ---- WebGL ---- */
   var glMeta = new WeakMap();
   var glOverrides = null;
@@ -821,6 +825,7 @@
   [g.BaseAudioContext, g.OfflineAudioContext, g.webkitOfflineAudioContext, g.AudioContext, g.webkitAudioContext]
     .forEach(function (ctor) { if (ctor && ctor.prototype) installCompressor(ctor.prototype); });
 
+  if (!g.__obscura_native_profile) {
   /* ---- audio noise ---- */
   var OAC = g.OfflineAudioContext || g.webkitOfflineAudioContext;
   if (OAC && OAC.prototype.startRendering) {
@@ -840,6 +845,7 @@
     try { Object.defineProperty(OAC.prototype, 'startRendering', { value: noisyStart, configurable: true, writable: true }); } catch (e) {}
   }
 
+  }
   /* ---- fonts ---- */
   var GENERIC_FONT_FAMILIES = {
     'serif': 1, 'sans-serif': 1, 'monospace': 1, 'cursive': 1, 'fantasy': 1,
