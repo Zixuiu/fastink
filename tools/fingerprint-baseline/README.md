@@ -1,6 +1,6 @@
 # 指纹 / 性能指标基线（可复跑）
 
-用公开的浏览器指纹检测项目给 FastInk 的两个引擎（L3 Obscura、L4 Camoufox）打一把尺子，
+用公开的浏览器指纹检测项目给 FastInk 的两个引擎（Obscura、Camoufox）打一把尺子，
 后面「轻量化」「伪装」两个板块改完都用这里同一套脚本复测。
 
 只用 Python 3 标准库：不装 pip 包、不装 Playwright、不需要 Node，临时机 8 GB 也能跑。

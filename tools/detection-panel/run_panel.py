@@ -188,9 +188,9 @@ async def run_sites(args, endpoint):
         browser = await driver.chromium.connect_over_cdp(endpoint, timeout=5000)
         context = await browser.new_context()
         if args.spoof:
-            import camoufox_spoof
-            identity = camoufox_spoof.generate_identity()
-            await context.add_init_script(camoufox_spoof.init_script(identity))
+            import fingerprint
+            identity = fingerprint.generate_identity()
+            await context.add_init_script(fingerprint.init_script(identity))
         if args.bootstrap:
             await context.add_init_script(Path(args.bootstrap).read_text())
         for name in args.sites:
@@ -245,7 +245,7 @@ def main():
     ap.add_argument("--cdp", default=None, help="connect to an existing CDP endpoint instead of launching")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--no-stealth", action="store_true")
-    ap.add_argument("--spoof", action="store_true", help="inject camoufox_spoof bootstrap into the context")
+    ap.add_argument("--spoof", action="store_true", help="inject the fingerprint bootstrap into the context")
     ap.add_argument("--bootstrap", default=None, help="extra init script file")
     ap.add_argument("--platform", default="linux")
     ap.add_argument("--storage", default="/root/.capy/work/detection-panel/profile")

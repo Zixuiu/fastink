@@ -20,7 +20,7 @@ import browser_runtime as br  # noqa: E402
 
 
 async def main(binary: str, wait_s: float) -> int:
-    launched = await br.launch(obscura_executable=binary, obscura_stealth=True, spoof="camoufox")
+    launched = await br.launch("fast", executable=binary)
     errors = []
     try:
         ctx = await launched.new_context(service_workers="block")

@@ -7,7 +7,7 @@
 
 结论先说：
 
-- ② 的数字属实，来自我们自己的 `README.md` 2026-12-31 03:35 UTC 基线（云电脑 1.25 核、`--worker rust`、`--l3-contexts` 默认 1）。但根因是三层排队叠加，而不是「Obscura 并发不行」：同一 URL 被 L0 的 single-flight 串行化（设计如此）、Rust worker 把 Obscura 的活跃槽位写死成 1（本轮已修）、1.25 核 CPU 上限（渲染是 CPU 型任务）。
+- ② 的数字属实，来自我们自己的 `README.md` 2026-12-31 03:35 UTC 基线（云电脑 1.25 核、`--worker rust`、`--l3-contexts` 默认 1）。但根因是三层排队叠加，而不是「Obscura 并发不行」：同一 URL 被 缓存的 single-flight 串行化（设计如此）、Rust worker 把 Obscura 的活跃槽位写死成 1（本轮已修）、1.25 核 CPU 上限（渲染是 CPU 型任务）。
 - ③ 的机制陈述正确：一条 CDP 连接就是一个 OS 线程 + 自己的 V8 isolate，同一连接上多个 `BrowserContext` 确实串行。但这不是「不了」的硬限制：FastInk 用一个 Obscura 进程开 `--l3-contexts N` 条连接（`--max-connections N`）、每槽位一个 context，实测跨 URL 并发 4 并发比修复前快约 3.9 倍、8 并发快约 3.2 倍。上限是连接数/槽位数和 CPU 核数，不是 context 数。
 
 ## 测试环境
@@ -34,7 +34,7 @@
 要点：
 
 - 绝对值比 2026-12-31 基线高（这台宿主 load ~100、只有 1.5 核，同一批跑下来抖动也大），但形状一致：并发 4 的 p50 ÷ 串行 p50 = 753.7 / 178.4 ≈ 4.2，与质疑引用的 98.3 / 23.6 ≈ 4.2 完全重合，是线性排队。
-- 吞吐不随 `l3-contexts` 变化（3–5 rps 打平）：同一 URL 的并发请求不是并行渲染，而是在 L0 的 single-flight 上排队——`service.rs` 的 `resolve()` 里 `flight.acquire(key)` 包住了整段浏览器渲染，同 key 只有一个领跑者，其余等待后重查缓存（`l0_cache.rs` `Flight`）。这是有意设计（相同 URL 不重复打上游、不重复渲染），所以 `bench_render.py` 的并发档位量到的是排队时长，不是并发能力。
+- 吞吐不随 `l3-contexts` 变化（3–5 rps 打平）：同一 URL 的并发请求不是并行渲染，而是在 缓存的 single-flight 上排队——`service.rs` 的 `resolve()` 里 `flight.acquire(key)` 包住了整段浏览器渲染，同 key 只有一个领跑者，其余等待后重查缓存（`l0_cache.rs` `Flight`）。这是有意设计（相同 URL 不重复打上游、不重复渲染）：**single-flight 是去重，不是并发**，所以旧 `bench_render.py` 的并发档位量到的是排队时长，不是并发能力；新版基准改为三组数，见 [benchmark.md](benchmark.md)。
 - 结论：② 的衰减是「单 URL 串行排队 + CPU 打满」的必然结果。要在并发下变快，先分清是单 URL 还是多 URL。跨 URL 并发见第 2 节。
 
 ## 2. 本轮修复：Rust worker 的 Obscura 槽位锁 + 跨 URL 并发实测
@@ -85,7 +85,7 @@
 
 ## 4. 适用场景建议
 
-- 同一目标 URL 被并发请求：single-flight 会让它们排队，调大 `--l3-contexts` 也没用；靠 L0 缓存（默认 30 s TTL，命中 p50 ~1 ms）或调用方去重。基准里的并发档位只反映排队延迟。
+- 同一目标 URL 被并发请求：single-flight 会让它们排队，调大 `--l3-contexts` 也没用；靠 缓存（默认 30 s TTL，命中 p50 ~1 ms）或调用方去重。基准里的并发档位只反映排队延迟。
 - 多个不同 URL 并发：`--worker rust` 下把 `--l3-contexts` 设成 `min(CPU 核数, 4)`（现默认值），核多可以到 8；超过核数不会再快。1.25 核的小机器 1 槽即可。
 - 要不要多连接：要，每条并发槽位一条 CDP 连接（现成机制，`--max-connections = --l3-contexts`），额外内存 ~4–8 MB/连接。
 - 要不要多进程：不需要（同进程多连接已能并行）；只有 CPU 核数不够时才加机器或多进程。
@@ -103,7 +103,7 @@ python3 -B bench_concurrency.py ./target/release/camoufox-replay --engine obscur
   --service-arg=--worker --service-arg=rust --service-arg=--obscura-stealth \
   --service-arg=--spoof --service-arg=camoufox --out /tmp/conc
 
-# B. 跨 URL 并发（绕过 L0 single-flight）
+# B. 跨 URL 并发（绕过 缓存 single-flight）
 python3 -B bench_targets_concurrency.py ./target/release/camoufox-replay \
   --obscura-executable /path/to/obscura --contexts 4 --concurrency 1,2,4,8 --kind sleep
 

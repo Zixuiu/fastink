@@ -51,8 +51,8 @@ JS = r'''(() => {
 })()'''
 
 async def measure(kind, binary):
-    kwargs = {'obscura_executable': binary} if kind == 'obscura' else {'camoufox_executable': binary}
-    browser = await browser_runtime.launch(**kwargs)
+    mode = "fast" if kind == 'obscura' else "stealth"
+    browser = await browser_runtime.launch(mode, executable=binary)
     try:
         context = await browser.new_context()
         page = await context.new_page()

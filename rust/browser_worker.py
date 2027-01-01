@@ -19,6 +19,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from browser_runtime import BrowserRuntime, launch
 from mvp import AccessUnavailable, FIXTURES, ReplayService, Reply
+from session import BLOCKED_CHALLENGE, BlockedChallenge, SessionManager
 
 TOKEN_FIELD_SELECTOR = (
     'input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"], '
@@ -480,7 +481,7 @@ async def wait_challenge_clear(page, timeout_seconds=10.0):
 @asynccontextmanager
 async def resource_guard(runtime, context, origin, inspect, allow_challenge=False, allow_images=False):
     request_context = None
-    if runtime.instance is not None and runtime.instance.obscura is not None:
+    if runtime.instance is not None and runtime.instance.policy == "economy":
         request_context = await runtime.instance.driver.request.new_context()
 
     async def abort(route, reason):
@@ -548,6 +549,7 @@ async def resource_guard(runtime, context, origin, inspect, allow_challenge=Fals
                     and resource == "document"
                     and await inspect(response)
                 ):
+                    runtime.burn_session("challenge")
                     await route.fulfill(
                         status=response.status,
                         headers={"cf-mitigated": "challenge"},
@@ -574,7 +576,12 @@ async def resource_guard(runtime, context, origin, inspect, allow_challenge=Fals
             await socket.close()
 
     try:
-        await context.route_web_socket("**/*", guard_socket)
+        try:
+            await context.route_web_socket("**/*", guard_socket)
+        except PlaywrightError:
+            # Camoufox contexts run under world isolation, where Playwright cannot mock
+            # WebSockets; the route would do nothing, so the guard is skipped there.
+            pass
         await context.route("**/*", guard_request)
         yield context
     finally:
@@ -750,10 +757,9 @@ async def render(runtime, url, main_selector=None, token=None, actions=None, all
     parts = urlsplit(url)
     origin = (parts.scheme, parts.netloc)
     target = main_selector is not None
-    is_camoufox = getattr(runtime, "camoufox", False)
     inspector = (
         inspect_document
-        if target and token is None and not is_camoufox
+        if target and token is None and runtime.policy == "economy"
         else None
     )
     async with runtime.context(origin, inspect_document=inspector) as context:
@@ -770,19 +776,21 @@ async def render(runtime, url, main_selector=None, token=None, actions=None, all
                 raise ValueError("Missing navigation response")
             if target:
                 if token is None and await response.header_value("cf-mitigated") == "challenge":
+                    runtime.burn_session("challenge")
                     raise AccessUnavailable("The origin denied access")
                 content_type = await response.header_value("content-type")
                 if not content_type or content_type.split(";", 1)[0].strip().lower() != "text/html":
                     raise ValueError("Expected an HTML document")
             elif Reply(response.status, "", await response.body()).blocked:
+                runtime.burn_session("challenge")
                 raise AccessUnavailable("The fixture denied access during navigation")
             if response.status != 200:
+                runtime.observe(status=response.status)
                 raise ValueError(f"Navigation returned HTTP {response.status}")
             if target and token is not None:
                 await inject_token(page, token)
             elif target:
-                obscura = getattr(runtime.instance, "obscura", None) is not None
-                if obscura:
+                if runtime.policy == "economy":
                     # Obscura cannot solve Turnstile; only give the widget its
                     # short window when the page really rendered one.
                     fields = await page.evaluate(TURNSTILE_TOKEN_JS)
@@ -795,13 +803,10 @@ async def render(runtime, url, main_selector=None, token=None, actions=None, all
                 else:
                     await solve_turnstile(page, 40.0)
                 if await page.evaluate(CHALLENGE_REMAINING_JS):
-                    if is_camoufox:
+                    if runtime.policy == "stealth":
                         await wait_challenge_clear(page, 12.0)
                     if await page.evaluate(CHALLENGE_REMAINING_JS):
-                        if obscura:
-                            # The CDP engine cannot pass Turnstile: escalate to L4
-                            # through the gateway-timeout path.
-                            raise TimeoutError
+                        runtime.burn_session("challenge")
                         raise AccessUnavailable("The origin denied access")
             if target and actions:
                 await run_actions(page, actions)
@@ -846,14 +851,18 @@ class FixturePool:
         parts = urlsplit(origin)
         self.origin = (parts.scheme, parts.netloc)
         self.instance = None
+        self.generation = None
         self.channels = []
         self.available = None
+        self.limit = 1
         self.lock = asyncio.Lock()
 
     async def channel(self, instance):
         async with self.lock:
-            if self.instance is not instance:
+            generation = self.runtime.sessions.generation if self.runtime.sessions is not None else None
+            if self.instance is not instance or self.generation != generation:
                 self.instance = instance
+                self.generation = generation
                 self.channels = []
                 self.available = asyncio.Queue()
                 limit = self.runtime.contexts
@@ -863,8 +872,9 @@ class FixturePool:
             if not self.available.empty():
                 return self.available.get_nowait()
             if len(self.channels) < self.limit:
+                session = self.runtime.sessions.current() if self.runtime.sessions is not None else None
                 context = await instance.new_context(
-                    service_workers="block", no_viewport=instance.no_viewport
+                    session=session, service_workers="block", no_viewport=instance.no_viewport
                 )
                 guard = resource_guard(self.runtime, context, self.origin, None)
                 await guard.__aenter__()
@@ -924,6 +934,14 @@ async def report(runtime):
 
 async def handle(runtime, origin, reference, pool, request):
     target = request["target"]
+    requested = request.get("policy")
+    if requested is not None and requested != runtime.policy:
+        send({
+            "id": request["id"],
+            "status": 400,
+            "body": {"error": f"Worker runs policy {runtime.policy}, request asked for {requested}"},
+        })
+        return
     try:
         if target["kind"] == "warmup":
             if pool is not None:
@@ -938,6 +956,8 @@ async def handle(runtime, origin, reference, pool, request):
             })
             return
         if target["kind"] == "target":
+            if runtime.sessions is not None and runtime.sessions.needs_warmup():
+                await asyncio.wait_for(runtime.warmup(target["url"]), 40)
             operation = render(
                 runtime,
                 target["url"],
@@ -958,12 +978,27 @@ async def handle(runtime, origin, reference, pool, request):
             else:
                 operation = render(runtime, url)
         result = await asyncio.wait_for(operation, 50)
+        session = runtime.sessions.session if runtime.sessions is not None else None
+        challenge = bool(session is not None and session.burned is not None)
+        if session is not None and isinstance(result, dict):
+            result = {**result, **session.result_fields(challenge_detected=challenge)}
         send({"id": request["id"], "status": 200, "body": result, "stats": stats(runtime)})
+    except BlockedChallenge as error:
+        session = runtime.sessions.session if runtime.sessions is not None else None
+        body = {"error": BLOCKED_CHALLENGE, "code": BLOCKED_CHALLENGE}
+        if session is not None:
+            body.update(session.result_fields(challenge_detected=True))
+        send({"id": request["id"], "status": 409, "body": body, "stats": stats(runtime)})
     except AccessUnavailable as error:
-        send({"id": request["id"], "status": 422, "body": {"error": str(error)}})
+        session = runtime.sessions.session if runtime.sessions is not None else None
+        body = {"error": str(error)}
+        if session is not None:
+            body.update(session.result_fields(challenge_detected=True))
+        send({"id": request["id"], "status": 422, "body": body, "stats": stats(runtime)})
     except TimeoutError:
         send({"id": request["id"], "status": 504, "body": {"error": "Render timed out"}})
     except Exception as error:
+        import traceback; traceback.print_exc()
         name = type(error).__name__
         if target["kind"] == "fixture":
             message = str(error).splitlines()
@@ -973,21 +1008,21 @@ async def handle(runtime, origin, reference, pool, request):
 
 
 async def main(args):
+    policy = args.policy
+    if policy is None:
+        policy = "stealth" if args.camoufox_executable is not None else "economy"
+    executable = args.camoufox_executable if policy == "stealth" else args.obscura_executable
+    sessions = SessionManager(policy)
     runtime = BrowserRuntime(
-        lambda: launch(
-            args.camoufox_executable,
-            obscura_executable=args.obscura_executable,
-            obscura_stealth=args.obscura_stealth,
-            spoof=None if args.spoof == "none" else args.spoof,
-            connections=args.contexts,
-        ),
+        lambda: launch(policy, executable=executable, connections=args.contexts),
         idle=args.idle_seconds,
         limit=args.rss_mib * 1024**2,
         poll=0.25,
         contexts=args.contexts,
         restart_contexts=args.restart_contexts,
         restart_seconds=args.restart_seconds,
-        camoufox=args.camoufox_executable is not None,
+        sessions=sessions,
+        policy=policy,
     )
     origin = f"http://127.0.0.1:{args.fixture_port}"
     reference = ReplayService(origin, runtime, {}) if args.reference else None
@@ -996,9 +1031,7 @@ async def main(args):
         status_task = asyncio.create_task(report(runtime))
         active = set()
 
-        worker_idle = args.worker_idle_seconds or (
-            60 if args.camoufox_executable is not None else 0
-        )
+        worker_idle = args.worker_idle_seconds or (60 if policy == "stealth" else 0)
 
         async def exit_when_idle():
             idle_since = None
@@ -1039,10 +1072,12 @@ if __name__ == "__main__":
     parser.add_argument("--restart-contexts", type=int, default=0)
     parser.add_argument("--restart-seconds", type=float, default=0)
     parser.add_argument("--worker-idle-seconds", type=float, default=0)
+    parser.add_argument("--policy", choices=("economy", "stealth"), default=None)
     engines = parser.add_mutually_exclusive_group()
     engines.add_argument("--camoufox-executable", type=Path)
     engines.add_argument("--obscura-executable", type=Path)
-    parser.add_argument("--obscura-stealth", action="store_true")
-    parser.add_argument("--spoof", choices=("none", "camoufox"), default="none")
+    # Accepted for older callers; the session identity is always applied.
+    parser.add_argument("--obscura-stealth", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--spoof", choices=("none", "camoufox"), default="camoufox", help=argparse.SUPPRESS)
     parser.add_argument("--reference", action="store_true")
     asyncio.run(main(parser.parse_args()))

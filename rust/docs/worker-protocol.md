@@ -1,7 +1,7 @@
 # Browser worker protocol and the Rust worker
 
-The replay service never drives a browser in-process. Every browser tier (L3 and
-L4) spawns a **worker subprocess** and talks to it over private stdin/stdout
+The replay service never drives a browser in-process. Every browser tier (Obscura and
+Camoufox) spawns a **worker subprocess** and talks to it over private stdin/stdout
 pipes. This document pins down that contract, the lifecycle each worker owns,
 and how the optional Rust worker (`--worker rust`) maps onto it.
 
@@ -63,7 +63,7 @@ style escaping is accepted).
 * `fixture` — render a built-in fixture (`static`, `changed`, `dynamic`,
   `denied`, `challenge`, `busy`); unknown names return 502 `ValueError`.
 * `target` — render an authorized target URL. Optional fields: `token` (an
-  L2-solved Turnstile token to inject), `actions` (post-token form actions),
+  cfsolve-solved Turnstile token to inject), `actions` (post-token form actions),
   `allow_images` (allow same-origin images).
 
 `actions` entries are the same schema as `targets.json`:
@@ -88,11 +88,11 @@ The service sends at most `contexts` jobs concurrently and tracks a monotonic
 | --- | --- | --- |
 | 200 | Render succeeded (or warmup). Includes a `stats` snapshot. | `snapshot`, `refs`, and for targets `main_sha256` (may be `null`). |
 | 422 | The origin denied access, a challenge stayed unsolved, or a token could not be injected / `value_env` was missing. | `{"error": "<message>"}` |
-| 504 | The whole render exceeded 50 s, a warmup exceeded 40 s, or an Obscura target could not clear Turnstile (escalation signal to L4). | `{"error": "Render timed out"}` |
+| 504 | The whole render exceeded 50 s, a warmup exceeded 40 s, or an Obscura target could not clear Turnstile. | `{"error": "Render timed out"}` |
 | 502 | Any other failure; `error` is the Python exception class name (`ValueError`, `Error`, `TimeoutError`, `RuntimeError`). | `{"error": "<ClassName>"}` |
 
-The service treats 502/504 on an L3 target as "escalate to L4", and 422 as a
-refusal that L2 may retry once with a token.
+The service treats 502/504 on an Obscura target as a render failure, and 422 as a
+refusal that cfsolve may retry once with a token.
 
 ### Unsolicited stats
 
@@ -153,7 +153,7 @@ with its own counters (`append_history`).
    reject if a challenge marker remains.
 5. Without a token: wait for an embedded Turnstile widget to issue a token
    (2 s on Obscura, 40 s on Camoufox), dismissing consent banners and clicking
-   the widget. If the challenge remains, Obscura returns 504 (escalate to L4)
+   the widget. If the challenge remains, Obscura returns 504
    and Camoufox returns 422.
 6. Run `actions` in order (fill / click / wait_selector / wait_ms).
 7. Snapshot + refs as above; an empty snapshot is `ValueError`.
@@ -199,7 +199,7 @@ protocol-compatible reimplementation in `rust/src/worker/`.
 | stdio protocol, status codes, stats cadence | yes | yes |
 | Obscura (CDP) fixtures and targets | yes | yes |
 | Chromium (CDP) fixtures and targets | yes | yes |
-| Camoufox / Firefox (L4) fixtures and targets | yes (Juggler) | yes (WebDriver BiDi; fixtures/targets, token injection, actions, Turnstile polling) |
+| Camoufox / Firefox (Camoufox) fixtures and targets | yes (Juggler) | yes (WebDriver BiDi; fixtures/targets, token injection, actions, Turnstile polling) |
 | Slot limiting, idle/RSS/restart recycle, warmup | yes | yes |
 | Fixture page reuse (4 renders per page) | yes | yes (Chromium); Obscura and Camoufox use one-shot contexts |
 | Request guard | yes | CDP engines: Fetch interception at request **and response** stages (trackers, cross-origin, images/media/fonts, binary URL/Accept, 3xx redirects, binary/large response content types, challenge document bodies); Camoufox/BiDi: **not applied** (camoufox's BiDi emits no events) |
@@ -218,7 +218,7 @@ render, and the in-page `aria_js.rs` snapshot mirrors the Playwright YAML format
 camoufox build only answers BiDi commands and emits no BiDi events:
 
 * request interception (tracker/origin/image/binary blocking) is skipped on the
-  Rust Camoufox path, so `blocked_*` counters stay at 0 for L4;
+  Rust Camoufox path, so `blocked_*` counters stay at 0 for Camoufox;
 * the `cf-mitigated` response header is not visible; challenge detection relies
   on DOM markers (title/body text, unsolved token fields) and `performance`
   navigation status;
@@ -228,11 +228,11 @@ camoufox build only answers BiDi commands and emits no BiDi events:
 ### Switching and rollback
 
 ```sh
-# L3 on the Rust worker, independent port, Python L4 unchanged
+# Obscura on the Rust worker, independent port, Python Camoufox unchanged
 ./camoufox-replay --port 8795 --worker rust --obscura-executable /path/to/obscura
 # or, without Obscura
 FASTINK_CHROMIUM_EXECUTABLE=/path/to/chrome ./camoufox-replay --port 8795 --worker rust --engine chromium
-# L4 Camoufox on the Rust worker (BiDi)
+# Camoufox on the Rust worker (BiDi)
 ./camoufox-replay --port 8798 --worker rust --engine camoufox --camoufox-executable /path/to/camoucat
 ```
 
@@ -242,7 +242,7 @@ The default stays `--worker python`; flipping the flag back is the rollback.
 
 1. **Camoufox request guard (BiDi)**: camoufox's BiDi endpoint emits no events,
    so interception/blocking cannot be wired up over BiDi; the Python worker
-   (Juggler + Playwright routing) remains the reference for guarded L4 renders.
+   (Juggler + Playwright routing) remains the reference for guarded Camoufox renders.
    `CAMOU_CONFIG_1` (fingerprint env) is inherited if the service exports it.
 2. **Linux build**: the Rust worker is validated on Windows (Chromium CDP and
    Camoufox BiDi); a Linux binary still has to be built before the cloud

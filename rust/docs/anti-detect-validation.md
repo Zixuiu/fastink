@@ -1,13 +1,13 @@
-# 反检测效果独立验证：FastInk L3 / FastInk L4 / Camoufox 单独（2027-01-01）
+# 反检测效果独立验证：FastInk Obscura / FastInk Camoufox / Camoufox 单独（2027-01-01）
 
 用同一批公开检测页和 Cloudflare Turnstile 页面，把 FastInk 的两条引擎路径和「Camoufox 单独跑」各跑多轮，
 统计通过率与指纹得分。目的只有一个：回答伪装层「叠加还是打折」。
 
 一句话结论：
 
-- **FastInk L4 和 Camoufox 单独的结果完全一致**（逐页通过/失败相同、creepjs 分值一致），
-  L4 那层没有打折，也没有额外加分——它就是 Camoufox（`os=linux`、`geoip=False`、排除 UBO）。
-- **FastInk L3（Obscura + `--stealth` + 每 context 身份伪装）在页面级证据上仍是「Chromium 引擎」**：
+- **FastInk Camoufox 和 Camoufox 单独的结果完全一致**（逐页通过/失败相同、creepjs 分值一致），
+  Camoufox 那层没有打折，也没有额外加分——它就是 Camoufox（`os=linux`、`geoip=False`、排除 UBO）。
+- **FastInk Obscura（Obscura + `--stealth` + 每 context 身份伪装）在页面级证据上仍是「Chromium 引擎」**：
   creepjs 两次成功读数都判 `chromium: true`；两个 Cloudflare 整页质询 0/5；
   但 2 个 Turnstile **测试 key** 页 5/5 拿到 token，browserleaks canvas/webgl 与 bot.sannysoft 的常规项也过。
 - **真实 sitekey（SolveGate）与两个 Cloudflare 整页质询，三条路径都是 0 通过**——这是本轮最硬的结论，
@@ -20,10 +20,10 @@
 | 机器 | 临时机 `9ec3a8bd7188`（x86_64 Debian 13，容器 cgroup 配额 **1.5 核**，宿主机 load 80–100，与其它线程共享） |
 | 出口 IP | `89.38.99.219`（临时机 9ec3a8bd7188 的出口；单一 IP，全程无代理轮换。incolumitas 页把它识别成 WorldStream B.V. / AS49981 / 荷兰 Naaldwijk） |
 | 时间 | 2027-01-01 16:33–17:30 UTC |
-| FastInk L3 | FastInk v0.1.0 release 的 `bin/obscura`（sha256 `0febdb22…5ea2`）+ `--stealth` + `spoof="camoufox"`（每 context 随机自洽身份，`browser_runtime.launch`，与 `camoufox-replay --obscura-stealth --spoof camoufox` 的 L3 worker 同一条路径） |
-| FastInk L4 | `camoucat-bin` 159.0-beta.54（sha256 `9fb97577…56cd`），`browser_runtime.launch(camoufox_executable=…)`：`AsyncNewBrowser(os="linux", geoip=False, exclude_addons=[UBO], headless=True)` + `AsyncNewContext(os="linux")`，即 `--enable-l4` 时服务的路径 |
+| FastInk Obscura | FastInk v0.1.0 release 的 `bin/obscura`（sha256 `0febdb22…5ea2`）+ `--stealth` + `spoof="camoufox"`（每 context 随机自洽身份，`browser_runtime.launch`，与 `camoufox-replay --obscura-stealth --spoof camoufox` 的 Obscura worker 同一条路径） |
+| FastInk Camoufox | `camoucat-bin` 159.0-beta.54（sha256 `9fb97577…56cd`），`browser_runtime.launch(camoufox_executable=…)`：`AsyncNewBrowser(os="linux", geoip=False, exclude_addons=[UBO], headless=True)` + `AsyncNewContext(os="linux")`，即 `--enable-l4` 时服务的路径 |
 | Camoufox 单独 | `camoufox` 0.5.11 / camoucore 0.10.0：`AsyncNewBrowser(headless=True, geoip=True)` + `browser.new_context()`，默认配置 |
-| 轮数 | L3 ×5；L4 ×3；Camoufox ×3（每轮新进程/新 context，新身份；高负载下减到 3 轮） |
+| 轮数 | Obscura ×5；Camoufox ×3；Camoufox ×3（每轮新进程/新 context，新身份；高负载下减到 3 轮） |
 | 判定 | 只看页面自己的输出：creepjs 的 `chromium:` 标志与 `% headless`；browserleaks canvas 是否给出 32 位十六进制签名；browserleaks webgl 是否给出 Renderer；bot.sannysoft 表格 passed/failed 行数；Turnstile 页 `cf-turnstile-response` 是否非空；Cloudflare 整页是否还停在质询页（`_cf_chl_opt` / 多语言质询文案 / Ray ID） |
 | 交互 | Turnstile 页会在 challenge iframe 或组件坐标上点一次复选框（最多 3 次），不注入、不伪造 token |
 
@@ -33,7 +33,7 @@
 
 每格是该路径的「通过轮数 / 总轮数」。
 
-| 页面 | FastInk L3 | FastInk L4 | Camoufox 单独 |
+| 页面 | FastInk Obscura | FastInk Camoufox | Camoufox 单独 |
 | --- | --- | --- | --- |
 | demo.turnstile.workers.dev（测试 key） | 5/5 | 3/3 | 3/3 |
 | captcha-test.pages.dev（测试 key） | 5/5 | 3/3 | 3/3 |
@@ -52,8 +52,8 @@
 
 ### 1. Turnstile 测试 key 页（必过 key）
 
-四个测试 key 页面（demo.turnstile.workers.dev、captcha-test.pages.dev、bypass.so、projects.halit.org）三条路径全部 100%，对照臂也全过。L3 拿到 token 的轮次里组件是自动通过的（`clicked=0`，无需点击）；
-L4 / Camoufox 同样。耗时受主机 load 影响，L3 约 2.5–3.7 s，L4 / Camoufox 约 10–25 s。
+四个测试 key 页面（demo.turnstile.workers.dev、captcha-test.pages.dev、bypass.so、projects.halit.org）三条路径全部 100%，对照臂也全过。Obscura 拿到 token 的轮次里组件是自动通过的（`clicked=0`，无需点击）；
+Camoufox / Camoufox 同样。耗时受主机 load 影响，Obscura 约 2.5–3.7 s，Camoufox / Camoufox 约 10–25 s。
 这两页的 token 是 `XXXX.DUMMY.TOKEN.XXXX` 占位值，只能说明「客户端能跑完 Turnstile 校验流程」，不能说明真实站点会放行。
 
 ### 2. 真实 sitekey 与整页质询
@@ -65,50 +65,50 @@ L4 / Camoufox 同样。耗时受主机 load 影响，L3 约 2.5–3.7 s，L4 / C
   每轮都停在质询页（`_cf_chl_opt` 为真，标题随身份语言变化为 `Just a moment...` / `请稍候…` / `Nur einen Moment…` / `しばらくお待ちください...`）。
   没有一轮拿到 `cf_clearance`。
 
-这三类页面上 L3 与 L4 / Camoufox **没有差别**——都过不去。也就是说 FastInk 的 L4 回退并没有把整页质询补上，
-只是把「停在质询页」的原因从「L3 引擎给不出 token」换成了「Camoufox 也拿不到 token」。
+这三类页面上 Obscura 与 Camoufox **没有差别**——都过不去。也就是说换成 Camoufox 并没有把整页质询补上，
+只是把「停在质询页」的原因从「Obscura 引擎给不出 token」换成了「Camoufox 也拿不到 token」。
 
 ### 3. creepjs
 
 | 路径 | `chromium` | % headless | % like headless | % stealth | FP ID（每轮） |
 | --- | --- | --- | --- | --- | --- |
-| FastInk L3 | **true**（读到的 2 轮都是） | 33 | 6 | 40 | `518714e278bc3d30`（两轮相同） |
-| FastInk L4 | false | 0 | 13 | 0 | `e58929c8009302b8` / `1ba8c0966c57d35e`（每轮不同） |
+| FastInk Obscura | **true**（读到的 2 轮都是） | 33 | 6 | 40 | `518714e278bc3d30`（两轮相同） |
+| FastInk Camoufox | false | 0 | 13 | 0 | `e58929c8009302b8` / `1ba8c0966c57d35e`（每轮不同） |
 | Camoufox 单独 | false | 0 | 19 | 0 | 每轮不同（3 轮 3 个） |
 
-- L3 的 5 轮里有 3 轮在 120 s 内没等到 creepjs 算完（`FP ID: Computing...`），另 2 轮都判 `chromium: true`。
+- Obscura 的 5 轮里有 3 轮在 120 s 内没等到 creepjs 算完（`FP ID: Computing...`），另 2 轮都判 `chromium: true`。
   这是引擎层（V8/Blink 语义）的问题，和 CAPY-274 / CAPY-275 的差距清单一致，伪装层补不掉。
-- L4 的 1 轮失败是主机负载导致的等待超时（45 s 预算内 `FP ID` 还是 Computing），不是被识别。
+- Camoufox 的 1 轮失败是主机负载导致的等待超时（45 s 预算内 `FP ID` 还是 Computing），不是被识别。
 - 身份确实在轮换（见 `identity-l3.json`：同一路径连开 5 个 context，UA / 时区 / 语言 / 屏幕 / 核心数各不同），
-  但 L3 的 creepjs FP ID 两次读数完全相同 `518714e278bc3d30`，说明轮换的是表层身份、不是引擎特征。
-- L4 与 Camoufox 单独在 creepjs 上的分值完全一致（`chromium: false`，`% headless: 0`），
+  但 Obscura 的 creepjs FP ID 两次读数完全相同 `518714e278bc3d30`，说明轮换的是表层身份、不是引擎特征。
+- Camoufox 与 Camoufox 单独在 creepjs 上的分值完全一致（`chromium: false`，`% headless: 0`），
   差别只有 `% like headless` 13 vs 19（随机身份差异范围内，样本 3 轮）。
 
 ### 4. browserleaks
 
-- **canvas**：三条路径都有 32 位十六进制签名（L3 小写、Firefox 路径大写——第一版探针只匹配小写，
-  导致 L4 / Camoufox 被误记为失败，改用不区分大小写后重测，结果见总表与 `results/raw/canvas-*.json`）。
+- **canvas**：三条路径都有 32 位十六进制签名（Obscura 小写、Firefox 路径大写——第一版探针只匹配小写，
+  导致 Camoufox / Camoufox 被误记为失败，改用不区分大小写后重测，结果见总表与 `results/raw/canvas-*.json`）。
   签名每轮不同，唯一性 100%。
-- **webgl**：L3 5/5 给出 Renderer/Vendor；L4 / Camoufox 各 2/3，另 1 轮是 45 s 等待预算内页面没渲染完（主机 load 导致），
+- **webgl**：Obscura 5/5 给出 Renderer/Vendor；Camoufox / Camoufox 各 2/3，另 1 轮是 45 s 等待预算内页面没渲染完（主机 load 导致），
   不是被拦。三条路径都能拿到 WebGL 渲染器字符串。
 
 ### 5. bot.sannysoft.com
 
 | 路径 | 通过 / 失败 / 告警（行数） | 失败项 |
 | --- | --- | --- |
-| FastInk L3 | 29 / 2 / 0 | `Broken Image Dimensions`、`CHR_BATTERY` |
-| FastInk L4 | 30 / 1 / 0 | `Chrome (New)` |
+| FastInk Obscura | 29 / 2 / 0 | `Broken Image Dimensions`、`CHR_BATTERY` |
+| FastInk Camoufox | 30 / 1 / 0 | `Chrome (New)` |
 | Camoufox 单独 | 30 / 1 / 0 | `Chrome (New)` |
 
-L3 是「假 Chrome」，能过 `window.chrome` 那行，但挂在图片尺寸与电池；
-L4 / Camoufox 是真 Firefox，`Chrome (New)` 那行天然为假（Firefox 没有 `window.chrome`），
+Obscura 是「假 Chrome」，能过 `window.chrome` 那行，但挂在图片尺寸与电池；
+Camoufox / Camoufox 是真 Firefox，`Chrome (New)` 那行天然为假（Firefox 没有 `window.chrome`），
 其余全过。三个路径的 WebDriver、插件、语言、权限、Canvas 哈希等常规项都通过。
 
 ### 6. 身份轮换
 
-`identity-l3.json`：L3 连开 5 个 context，UA（Chrome/143、145，Windows 与 Linux）、时区（Moscow / Toronto / Paris / Madrid）、
+`identity-l3.json`：Obscura 连开 5 个 context，UA（Chrome/143、145，Windows 与 Linux）、时区（Moscow / Toronto / Paris / Madrid）、
 语言（ru-RU / en-CA / fr-FR / es-ES）、屏幕（1920×1080、2560×1440，DPR 1/1.25）、核心数（6/8/16）都不同，
-说明 `camoufox_spoof` 在 L3 上确实每次换一套身份；但同一批身份在 creepjs 上仍判 `chromium: true`。
+说明 `camoufox_spoof` 在 Obscura 上确实每次换一套身份；但同一批身份在 creepjs 上仍判 `chromium: true`。
 
 ### 7. 对照：未改装的 Playwright Chromium（2 轮，headless）
 
@@ -128,7 +128,7 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
 
 1. **所有「真实质询 0 通过」的结果并非 FastInk / Camoufox 独有**——原装 headless Chromium 在同一出口 IP 上同样全挂。
    这一条大幅削弱了把 0 通过归因于指纹的可能，反过来也说明本轮数据不能证明「换指纹就能过 Cloudflare」。
-2. **FastInk L3 的伪装层确实在 sannysoft 这类表层检测上起了作用**：18 过 / 12 挂 → L3 29 过 / 2 挂；
+2. **FastInk Obscura 的伪装层确实在 sannysoft 这类表层检测上起了作用**：18 过 / 12 挂 → Obscura 29 过 / 2 挂；
    但 creepjs 的引擎特征（chromium: true）仍然没变，原装 Chromium headless 100% 也同样是 true。
 
 ### 8. 上界对照：有界面的 Chromium（Xvfb 上的非无头 Chromium，2 轮）
@@ -149,24 +149,24 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
 ### 9. 更严格的检测页：bot.incolumitas.com 与 pixelscan.net
 
 - **bot.incolumitas.com** 的老测试组（intoli + fpscanner 共 27 项）：
-  FastInk L3 是 **25 OK / 2 FAIL**（挂 fpscanner.WEBDRIVER、fpscanner.CHR_BATTERY）；
+  FastInk Obscura 是 **25 OK / 2 FAIL**（挂 fpscanner.WEBDRIVER、fpscanner.CHR_BATTERY）；
   原装 headless Chromium 是 **15 OK / 11 FAIL / 1 WARN**（挂 intoli.userAgent/webDriver/webDriverAdvanced/pluginsLength/pluginArray、HEADCHR_UA/HEADCHR_CHROME_OBJ/HEADCHR_PERMISSIONS/HEADCHR_PLUGINS/HEADCHR_IFRAME、CHR_MEMORY 等）。
-  这再次说明 L3 的伪装层在表层检测上确实把裸 Chromium 的 11 项失败压到 2 项。
+  这再次说明 Obscura 的伪装层在表层检测上确实把裸 Chromium 的 11 项失败压到 2 项。
 - **Camoufox 单独**（90 秒等待）：同组 27 项 **26 OK / 1 FAIL**（挂 intoli.webDriverAdvanced）。
-- **FastInk L4**（90 秒等待重跑）：同组 27 项 **26 OK / 1 FAIL**（同样挂 intoli.webDriverAdvanced），与 Camoufox 单独完全一致。
+- **FastInk Camoufox**（90 秒等待重跑）：同组 27 项 **26 OK / 1 FAIL**（同样挂 intoli.webDriverAdvanced），与 Camoufox 单独完全一致。
 - **pixelscan.net/fingerprint-check**：四条路径都停在 “Collecting Data…”（正文 2.5 KB），没有给出任何结论，记为未完成。
 
 ## 推论：「叠加还是打折」
 
-1. **L4 没有打折**：FastInk 的 L4 路径（Camoufox + `os=linux` + `geoip=False` + 排除 UBO）在 10 个页面上的
+1. **Camoufox 没有打折**：FastInk 的 Camoufox 路径（Camoufox + `os=linux` + `geoip=False` + 排除 UBO）在 10 个页面上的
    通过/失败与「Camoufox 单独」逐页相同（差异只出现在因主机负载造成的超时轮次）。
-2. **L4 也没有额外加分**：把 Camoufox 包进 FastInk 不改变任何页面结果；
-   所以「FastInk 把 Camoufox 的伪装嫁接到 Obscura 上」这句话里的伪装，在回合制结果上只体现在 L3 的
-   spoof 身份轮换，而 L3 的引擎特征仍然被 creepjs 判成 Chromium。
-3. **L3 的伪装层对「必须过得去」的页面没有帮助**：真实 sitekey Turnstile 和 Cloudflare 整页质询上，
-   L3 与 L4 都是 0 通过；只有必过测试 key 页 L3 能拿到 token。
-4. **FastInk 产品路径（`--enable-l4`）在实测里能多过的页面只有「L3 过不去但 Camoufox 能过」的那类**：
-   本轮里这类页面仅 creepjs（L3 `chromium: true` → L4 `false`），其余页面 L3/L4 结果相同。
+2. **Camoufox 也没有额外加分**：把 Camoufox 包进 FastInk 不改变任何页面结果；
+   所以「FastInk 把 Camoufox 的伪装嫁接到 Obscura 上」这句话里的伪装，在回合制结果上只体现在 Obscura 的
+   spoof 身份轮换，而 Obscura 的引擎特征仍然被 creepjs 判成 Chromium。
+3. **Obscura 的伪装层对「必须过得去」的页面没有帮助**：真实 sitekey Turnstile 和 Cloudflare 整页质询上，
+   Obscura 与 Camoufox 都是 0 通过；只有必过测试 key 页 Obscura 能拿到 token。
+4. **FastInk 产品路径（`--enable-l4`）在实测里能多过的页面只有「Obscura 过不去但 Camoufox 能过」的那类**：
+   本轮里这类页面仅 creepjs（Obscura `chromium: true` → Camoufox `false`），其余页面 Obscura/Camoufox 结果相同。
 
 ## 测试方法局限（必须读）
 

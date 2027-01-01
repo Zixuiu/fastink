@@ -1,6 +1,6 @@
 # 2026-12-30 FastInk 收口说明（F1–F6）
 
-基线：`d4a3b78`（CAPY-129：动态页热 context 复用、预热保温、闲置 L4 worker 退出）
+基线：`d4a3b78`（CAPY-129：动态页热 context 复用、预热保温、闲置 Camoufox worker 退出）
 当前 main：`9cf11d8`
 
 ## 本轮合并的 PR / commit
@@ -8,9 +8,9 @@
 | PR | 主要 commit | 内容 |
 | --- | --- | --- |
 | #2 | `46bbbff` | `session.py`：暴露可被脚本接管的 Chromium CDP 会话，`browser_runtime.launch` 支持可选 `cdp_port`。 |
-| #4 | `a1cc45a` | `--spoof camoufox`：L3 Obscura 按 context 生成自洽身份（UA/Client Hints、屏幕、时区语言、字体、语音、媒体设备、Canvas/音频噪声）；`--obscura-stealth` 启动 stealth 引擎。 |
-| #4 轨迹 | `05b47fb` | L3 无 Turnstile 组件时不再空等 1 秒；L4 收紧同意弹窗与 Turnstile 点击/轮询节奏。 |
-| #5 | `b47cd31`、`9a3b3d4` | `rust/obscura-kernel/` 内核补丁：按身份种子扰动 Canvas（`getImageData`/`toDataURL`/`toBlob`）、音频离线渲染、时区语言、字体探测、语音列表和 WebGL 最小面；L3 stealth 进程注入随机 `OBSCURA_FINGERPRINT_SEED`。 |
+| #4 | `a1cc45a` | `--spoof camoufox`：Obscura 按 context 生成自洽身份（UA/Client Hints、屏幕、时区语言、字体、语音、媒体设备、Canvas/音频噪声）；`--obscura-stealth` 启动 stealth 引擎。 |
+| #4 轨迹 | `05b47fb` | Obscura 无 Turnstile 组件时不再空等 1 秒；Camoufox 收紧同意弹窗与 Turnstile 点击/轮询节奏。 |
+| #5 | `b47cd31`、`9a3b3d4` | `rust/obscura-kernel/` 内核补丁：按身份种子扰动 Canvas（`getImageData`/`toDataURL`/`toBlob`）、音频离线渲染、时区语言、字体探测、语音列表和 WebGL 最小面；Obscura stealth 进程注入随机 `OBSCURA_FINGERPRINT_SEED`。 |
 | #6 | `ed8374b` | `rust/docs/fingerprint-baseline.md` 与 `tools/fingerprint-baseline/`：Obscura 裸跑、`--stealth`、Camoufox 三引擎指纹/内存/启动基线及复现探针。 |
 | #7 | `2cf1259` | Obscura 默认加 `--v8-flags`（限制堆并优化体积）；README 记录 release-dist 轻量化基线（二进制 -37.7%，峰值 RSS 42.7 MB）。 |
 | #8 | `f9219db` | 固定 Canvas 噪声种子并重测，补记到指纹基线文档与基线工具。 |
@@ -22,9 +22,9 @@
 
 ## 改动主线
 
-- 身份伪装：从 L3 Python 层（`camoufox_spoof.py`）扩展到 Obscura 内核层（`rust/obscura-kernel/kernel_patch.py`），并补全字体、WebGL、音频与原生 getter 外观。
-- 轻量化：Obscura V8 堆上限与 release-dist 构建参数落到 `browser_runtime.py`，L3/L4 维持惰性启动、热复用和空闲回收。
-- 稳定性：L3 去掉了无组件时的空等，L4 Turnstile 点击改为更快节奏；`session.py` 提供可脚本驱动的 CDP 会话。
+- 身份伪装：从 Obscura Python 层（`camoufox_spoof.py`）扩展到 Obscura 内核层（`rust/obscura-kernel/kernel_patch.py`），并补全字体、WebGL、音频与原生 getter 外观。
+- 轻量化：Obscura V8 堆上限与 release-dist 构建参数落到 `browser_runtime.py`，Obscura/Camoufox 维持惰性启动、热复用和空闲回收。
+- 稳定性：Obscura 去掉了无组件时的空等，Camoufox Turnstile 点击改为更快节奏；`session.py` 提供可脚本驱动的 CDP 会话。
 - 测量与文档：统一性能标准（`perf-standard.md`）、三引擎指纹基线（`fingerprint-baseline.md`）、本轮收口说明。
 
 ## 验证（截至 `9cf11d8`）
@@ -35,7 +35,7 @@
   - `test_integration.py`（Chromium）：通过（RC=0）。
 - 真实目标（8793/8795，Linux）：
   - `/render/dynamic`：200，约 1.2 s（负载较高时 2.7 s）。
-  - `/render/pirten-login`：504 `Render timed out`（约 54–70 s）；日志显示 L4 已加载 `free.pirten.com/login` 与 Turnstile 资源，但点击循环至 42 s 仍未拿到 token。同一时间旧脚本（8793）与最新 main 脚本（8795）结果一致，属于当前出口 IP/站点的 Turnstile 外部失败，不是本轮代码报错；需要换出口或等风控恢复后复测。
+  - `/render/pirten-login`：504 `Render timed out`（约 54–70 s）；日志显示 Camoufox 已加载 `free.pirten.com/login` 与 Turnstile 资源，但点击循环至 42 s 仍未拿到 token。同一时间旧脚本（8793）与最新 main 脚本（8795）结果一致，属于当前出口 IP/站点的 Turnstile 外部失败，不是本轮代码报错；需要换出口或等风控恢复后复测。
 
 ## 尚未合入 / 边界
 

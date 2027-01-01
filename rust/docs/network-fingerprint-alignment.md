@@ -75,7 +75,7 @@ BrowserLeaks Canvas 26498 字节。
 - HEADERS 优先级权重 42 vs 22（见上）。
 - ~~非导航子资源（XHR/fetch/图片）的默认头模板里会带上导航用的 `upgrade-insecure-requests` / `sec-fetch-user`~~
   已在第二轮修掉，见下文。
-- L1 快速 HTTP 路径（不经过浏览器）仍用 reqwest/rustls，不在本次浏览器伪装范围内。
+- HTTP 直取快速 HTTP 路径（不经过浏览器）仍用 reqwest/rustls，不在本次浏览器伪装范围内。
 - ~~HTTP/1.1 头顺序未采样~~ 第二轮已按 Firefox/Camoufox 实测对齐（见下）。
 - 页面内其余 Chrome 风格痕迹（WebGL 字符串、插件表等）属其他线程范围。
 - 云电脑 `/opt/obscura/obscura` 在 01:00 被其他线程更新过，本轮没有覆盖部署；需要用本补丁重编后按部署流程上线。
