@@ -13,7 +13,7 @@ import bench
 async def main():
     from playwright.async_api import async_playwright
     driver = await async_playwright().start()
-    browser = await driver.chromium.launch(headless=True)
+    import os; browser = await driver.chromium.launch(headless=(os.environ.get("CONTROL_HEADFUL") != "1"))
     out = {"arm": "control", "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "pages": {}}
     ctx = await browser.new_context()
     page = await ctx.new_page()
