@@ -81,3 +81,10 @@ python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
 - 每次测量在共享宿主上跑，时间类指标有噪声；内存（峰值 / 稳态）不受影响，但宿主同时跑别的重活会略微抬高数字。
 - 门线只覆盖引擎进程树；FastInk 服务自身（Python worker + Playwright 驱动）的内存看 `/stats`，不在 `memory_gate.py` 里。
 - `--public` 依赖公网站点时快时慢；`--from-json` 可以离线对已有结果做判定。
+
+## 2027-01-01 阶段 7：峰值来源与压低结果
+
+- 峰值大头是**每个 V8 isolate 的固定开销**（约 35–40 MiB），不是一个页面堆出来的：同一个引擎进程挂 4 条 CDP 连接（旧模型）时，四页并发实测峰值 222.5 MiB / 稳态 176.9 MiB；单连接时同样页面只有 100–110 MiB。
+- 所以 worker 改成**一个槽位一个引擎进程（单 V8 isolate）**：`--obscura-workers` 仍然按 cgroup 内存自动裁，但每个槽位预留 110 MiB（`session::Backend::slot_bytes`，原来 90 MiB）。
+- 引擎侧另加 `rust/obscura-kernel/memory_patch.py`（幂等，`build.sh --patch` 自动应用）：V8 keepalive 线程栈 8 MiB → 2 MiB，`RenderResourceCache` 每文档上限 64 MiB → 16 MiB。
+- 复跑：`python3 rust/memory_pss.py --profiles 10 --pages <5 个页面>`（每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 Pss，没装 smem 时标来源 `smaps_rollup`）。10 个 profile 实测稳态 68.8–120.5 MiB（95 分位 120.5）、峰值 69.2–131.1 MiB（95 分位 131.1）；最重的是 CreepJS。峰值没有压进 110 MiB，README 的线如实写成「稳态 60–110 / 峰值 ≤180」。

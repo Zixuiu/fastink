@@ -114,7 +114,7 @@ def one_run(args, name: str, targets_path: Path | None, fixture_port: int | None
         args.binary,
         "--port", str(port),
         "--policy", args.policy,
-        "--workers", str(args.workers),
+        "--obscura-workers", str(args.workers),
         "--no-prewarm",
     ]
     if targets_path is not None:
@@ -122,7 +122,7 @@ def one_run(args, name: str, targets_path: Path | None, fixture_port: int | None
     if args.obscura_executable:
         command += ["--obscura-executable", args.obscura_executable]
     if args.engine_stealth:
-        command += ["--engine-stealth"]
+        command += ["--obscura-stealth"]
     log = open(args.log_file, "a") if args.log_file else subprocess.DEVNULL
     process = subprocess.Popen(command, stdout=log, stderr=log)
     sampler = Sampler(process.pid)
