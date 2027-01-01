@@ -12,6 +12,9 @@
 
 pub mod dataset;
 pub mod ffi;
+pub mod noise;
+#[cfg(feature = "v8-bindings")]
+pub mod native_bindings;
 
 use std::collections::BTreeMap;
 

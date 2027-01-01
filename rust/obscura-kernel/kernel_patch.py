@@ -77,18 +77,9 @@ function _obscuraFontFamilyOf(font) {
   return s;
 }
 function _obscuraNoisePixels(data, w, h) {
-  var n = w * h;
-  if (!(n > 0) || !data || data.length < n * 4) return;
-  var k = n < 16 ? n : 16;
-  for (var i = 0; i < k; i++) {
-    var px = Math.floor(_fpRand(9100 + i) * n);
-    var off = px * 4;
-    if (data[off + 3] === 0) continue;
-    var ch = Math.floor(_fpRand(9200 + i) * 3);
-    var delta = _fpRand(9300 + i) < 0.5 ? -1 : 1;
-    var v = data[off + ch] + delta;
-    data[off + ch] = v < 0 ? 0 : v > 255 ? 255 : v;
-  }
+  if (!data) return;
+  var noise = __obscuraCore.ops.op_obscura_canvas_pixel_noise;
+  if (typeof noise === 'function') noise(data, w, h);
 }
 var _obscuraNoisedCanvases = typeof WeakSet === 'function' ? new WeakSet() : null;
 function _obscuraNoiseCanvas(canvas) {
@@ -321,11 +312,12 @@ function _obscuraAudioListener(context) {
 }
 function _obscuraNoiseAudio(buffer) {
   try {
+    var noise = __obscuraCore.ops.op_obscura_audio_noise;
+    if (typeof noise !== 'function') return;
     var nch = buffer.numberOfChannels || 1;
     for (var c = 0; c < nch; c++) {
       var ch = buffer.getChannelData(c);
-      var n = ch.length < 8192 ? ch.length : 8192;
-      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;
+      if (ch && ch.buffer) noise(ch, c);
     }
   } catch (e) {}
 }
@@ -8576,38 +8568,12 @@ JS_ENGINE_NET_PATCHES = [
 # (`__obscura_canvas_noise_seed`, `__obscura_audio_noise_seed`,
 # `__obscura_identity_fonts`). Without them the kernel falls back to the
 # context fingerprint seed and the OS font pool.
-FORGED_NOISE_HELPERS = r"""function _obNoiseSeed(kind) {
-  var g = globalThis;
-  var key = kind === 'audio' ? '__obscura_audio_noise_seed' : '__obscura_canvas_noise_seed';
-  var value = g[key];
-  if (typeof value === 'number' && value === value) return value >>> 0;
-  return ((_fpSeed | 0) ^ (kind === 'audio' ? 0x51ED270B : 0x02F6E2B1)) >>> 0;
-}
-function _obNoiseUnit(seed, x, y, c) {
-  var h = (seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c | 0, 2246822519)) >>> 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
+FORGED_NOISE_HELPERS = r"""function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
   if (!globalThis.__obscura_stealth) return;
   var buf = ctx && ctx._buf;
   if (!buf) return;
-  var w = ctx._w, h = ctx._h;
-  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0));
-  x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1));
-  if (!(x0 < x1 && y0 < y1)) return;
-  var seed = _obNoiseSeed('canvas');
-  for (var y = y0; y < y1; y++) {
-    var row = y * w;
-    for (var x = x0; x < x1; x++) {
-      var i = (row + x) * 4 + 3;
-      var a = buf[i];
-      if (!a) continue;
-      var bit = _obNoiseUnit(seed, x, y, 1);
-      if (bit < 0.25) buf[i] = a - 1;
-      else if (bit > 0.75) buf[i] = a < 255 ? a + 1 : a;
-    }
-  }
+  var noise = __obscuraCore.ops.op_obscura_canvas_noise;
+  if (typeof noise === 'function') noise(buf, ctx._w, ctx._h, x0, y0, x1, y1);
 }
 function _obscuraNoisePath(ctx, path) {
   if (!globalThis.__obscura_stealth) return;
@@ -8676,7 +8642,7 @@ def apply_forged_noise(src_root):
     path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
     with open(path, "r", encoding="utf-8") as fh:
         src = fh.read()
-    if "_obNoiseSeed" not in src:
+    if "_obscuraNoiseAlphaRect" not in src:
         anchor = "function _obscuraFontFamilyOf(font) {"
         if src.count(anchor) != 1:
             print(f"FAIL anchor forged noise helpers in {path}: {src.count(anchor)}")
@@ -8700,30 +8666,6 @@ def apply_forged_noise(src_root):
   }
   if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
   var plat = globalThis.__obscura_ua_platform || 'Windows';""",
-        ),
-        (
-            "toDataURL noise seed",
-            """  var k = n < 16 ? n : 16;
-  for (var i = 0; i < k; i++) {
-    var px = Math.floor(_fpRand(9100 + i) * n);
-    var off = px * 4;
-    if (data[off + 3] === 0) continue;
-    var ch = Math.floor(_fpRand(9200 + i) * 3);
-    var delta = _fpRand(9300 + i) < 0.5 ? -1 : 1;""",
-            """  var k = n < 16 ? n : 16;
-  var canvasSeed = _obNoiseSeed('canvas');
-  for (var i = 0; i < k; i++) {
-    var px = Math.floor(_obNoiseUnit(canvasSeed, i, 9100, 0) * n);
-    var off = px * 4;
-    if (data[off + 3] === 0) continue;
-    var ch = Math.floor(_obNoiseUnit(canvasSeed, i, 9200, 0) * 3);
-    var delta = _obNoiseUnit(canvasSeed, i, 9300, 0) < 0.5 ? -1 : 1;""",
-        ),
-        (
-            "audio noise seed",
-            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;",
-            "      var audioSeed = _obNoiseSeed('audio');\n"
-            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_obNoiseUnit(audioSeed, i, c, 7) - 0.5) * 4e-5;",
         ),
         (
             "font restrict in measure",
@@ -9402,6 +9344,110 @@ fn screen_orientation<'s>(
     }
 }
 
+/// Chrome major version encoded in the profile's user agent.
+fn chrome_major(user_agent: &str) -> u32 {
+    if let Some(start) = user_agent.find("Chrome/") {
+        let digits: String = user_agent[start + 7..]
+            .chars()
+            .take_while(|character| character.is_ascii_digit())
+            .collect();
+        if let Ok(value) = digits.parse::<u32>() {
+            return value;
+        }
+    }
+    145
+}
+
+/// Chromium's GREASE brand ordering for `navigator.userAgentData.brands`, the
+/// same derivation `sec-ch-ua` uses.
+fn ua_brands(user_agent: &str) -> Vec<::device_profile::native_bindings::UaBrand> {
+    const GREASE_CHARS: [&str; 11] = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
+    const GREASE_VER: [&str; 3] = ["8", "99", "24"];
+    const PERMS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let seed = chrome_major(user_agent);
+    let grease = ::device_profile::native_bindings::UaBrand {
+        brand: format!(
+            "Not{}A{}Brand",
+            GREASE_CHARS[(seed as usize) % 11],
+            GREASE_CHARS[(seed as usize + 1) % 11]
+        ),
+        version: GREASE_VER[(seed as usize) % 3].to_string(),
+    };
+    let ordered = [
+        grease,
+        ::device_profile::native_bindings::UaBrand {
+            brand: "Chromium".to_string(),
+            version: seed.to_string(),
+        },
+        ::device_profile::native_bindings::UaBrand {
+            brand: "Google Chrome".to_string(),
+            version: seed.to_string(),
+        },
+    ];
+    let perm = PERMS[(seed as usize) % 6];
+    vec![
+        ordered[perm[0]].clone(),
+        ordered[perm[1]].clone(),
+        ordered[perm[2]].clone(),
+    ]
+}
+
+fn ua_data() -> ::device_profile::native_bindings::UaData {
+    let Some(profile) = profile() else {
+        return ::device_profile::native_bindings::UaData::default();
+    };
+    let brands = ua_brands(&profile.user_agent);
+    let major = chrome_major(&profile.user_agent);
+    let full_version_list = brands
+        .iter()
+        .map(|brand| ::device_profile::native_bindings::UaBrand {
+            brand: brand.brand.clone(),
+            version: format!("{}.0.0.0", brand.version),
+        })
+        .collect::<Vec<_>>();
+    let platform_version = if profile.ua_platform_version.is_empty() {
+        "15.0.0".to_string()
+    } else {
+        profile.ua_platform_version.clone()
+    };
+    ::device_profile::native_bindings::UaData {
+        brands,
+        full_version_list,
+        mobile: profile.ua_platform == "Android",
+        platform: profile.ua_platform.clone(),
+        platform_version,
+        architecture: "x86".to_string(),
+        bitness: "64".to_string(),
+        model: String::new(),
+        ua_full_version: format!("{major}.0.0.0"),
+        wow64: false,
+        form_factors: vec!["Desktop".to_string()],
+    }
+}
+
+fn fingerprint_seed() -> u32 {
+    if let Some(profile) = profile() {
+        if profile.seed != 0.0 {
+            return profile.seed as u32;
+        }
+    }
+    std::env::var("OBSCURA_FINGERPRINT_SEED")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .map(|seed| seed as u32)
+        .unwrap_or(0)
+}
+
+/// Seed of the canvas raster noise (alpha ±1 after painting).
+pub fn canvas_noise_seed() -> u32 {
+    fingerprint_seed() ^ 0x02F6_E2B1
+}
+
+/// Seed of the OfflineAudioContext render noise.
+pub fn audio_noise_seed() -> u32 {
+    fingerprint_seed() ^ 0x51ED_270B
+}
+
 /// Install the profile's accessors on the current realm's Navigator / Screen
 /// prototypes. Called from `__obscura_init`, so main and frame realms all get
 /// the same native bindings.
@@ -9410,6 +9456,30 @@ pub fn install(scope: &mut v8::PinScope<'_, '_>) {
         return;
     }
     let global = scope.get_current_context().global(scope);
+    if let Some(profile) = profile() {
+        // The rest of the bootstrap (fonts, canvas, feature gates) reads the
+        // same __obscura_* globals the getters used to read, so pin them to
+        // the profile: one identity everywhere.
+        for (name, value) in [
+            ("__obscura_ua", profile.user_agent.as_str()),
+            ("__obscura_platform", profile.platform.as_str()),
+            ("__obscura_ua_platform", profile.ua_platform.as_str()),
+            ("__obscura_ua_platform_version", profile.ua_platform_version.as_str()),
+            ("__obscura_language", profile.language.as_str()),
+        ] {
+            if let (Some(key), Some(text)) = (v8::String::new(scope, name), v8::String::new(scope, value)) {
+                global.set(scope, key.into(), text.into());
+            }
+        }
+        for (name, value) in [
+            ("__obscura_hw", profile.hardware_concurrency),
+            ("__obscura_mem", profile.device_memory),
+        ] {
+            if let Some(key) = v8::String::new(scope, name) {
+                global.set(scope, key.into(), v8::Number::new(scope, value).into());
+            }
+        }
+    }
     let Some(object_key) = v8::String::new(scope, "Object") else { return };
     let Some(object_ctor) = global.get(scope, object_key.into()) else { return };
     let Ok(object_ctor) = v8::Local::<v8::Object>::try_from(object_ctor) else { return };
@@ -9467,6 +9537,7 @@ pub fn install(scope: &mut v8::PinScope<'_, '_>) {
         define_getter(scope, define_property, screen_proto, "isExtended", screen_is_extended);
         define_getter(scope, define_property, screen_proto, "orientation", screen_orientation);
     }
+    ::device_profile::native_bindings::install(scope, &ua_data());
 }
 """
 
@@ -9475,7 +9546,55 @@ fn op_install_device_profile(scope: &mut v8::PinScope) {
     crate::device_profile::install(scope);
 }
 
+#[op2(fast)]
+fn op_obscura_canvas_noise(
+    #[buffer] pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+) -> bool {
+    ::device_profile::noise::alpha_rect_noise(
+        pixels,
+        width as usize,
+        height as usize,
+        x0,
+        y0,
+        x1,
+        y1,
+        crate::device_profile::canvas_noise_seed(),
+    )
+}
+
+#[op2(fast)]
+fn op_obscura_canvas_pixel_noise(#[buffer] pixels: &mut [u8], width: u32, height: u32) -> bool {
+    ::device_profile::noise::image_noise(
+        pixels,
+        width as usize,
+        height as usize,
+        crate::device_profile::canvas_noise_seed(),
+    )
+}
+
+#[op2(fast)]
+fn op_obscura_audio_noise(#[buffer] samples: &mut [u8], channel: u32) -> bool {
+    ::device_profile::noise::audio_channel_noise(
+        samples,
+        channel,
+        crate::device_profile::audio_noise_seed(),
+    )
+}
+
 """
+
+DEVICE_PROFILE_OPS = (
+    "op_install_device_profile",
+    "op_obscura_canvas_noise",
+    "op_obscura_canvas_pixel_noise",
+    "op_obscura_audio_noise",
+)
 
 
 def _install_device_profile_module(src_root):
@@ -9539,6 +9658,22 @@ def install_device_profile_crate(src_root):
             text = text.replace(dep_anchor, dep_anchor + dep, 1)
         with open(workspace, "w", encoding="utf-8") as fh:
             fh.write(text)
+    js_manifest = Path(src_root) / "crates" / "obscura-js" / "Cargo.toml"
+    with open(js_manifest, "r", encoding="utf-8") as fh:
+        js_text = fh.read()
+    if "device-profile" not in js_text:
+        dep_anchor = "obscura-dom = { workspace = true }\n"
+        if dep_anchor in js_text:
+            js_text = js_text.replace(
+                dep_anchor,
+                dep_anchor + 'device-profile = { workspace = true, features = ["v8-bindings"] }\n',
+                1,
+            )
+            with open(js_manifest, "w", encoding="utf-8") as fh:
+                fh.write(js_text)
+            print("patched obscura-js device-profile dependency in Cargo.toml")
+        else:
+            print("warning: obscura-js Cargo.toml anchor missing; device-profile not added")
     print("installed device-profile crate")
     return 0
 
@@ -9556,10 +9691,26 @@ def apply_device_profile(src_root):
             print("FAIL anchor device profile op in ops.rs")
             return 1
         text = text.replace(anchor, DEVICE_PROFILE_OPS_OP + anchor, 1)
-        text = text.replace("        op_register_document_realm(),", "        op_register_document_realm(),\n        op_install_device_profile(),", 1)
-        with open(ops, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        print("patched device profile op in ops.rs")
+    else:
+        missing = [name for name in DEVICE_PROFILE_OPS if f"fn {name}(" not in text]
+        if missing:
+            anchor = "#[op2(nofast)]\nfn op_register_document_realm("
+            if text.count(anchor) != 1:
+                print("FAIL anchor device profile noise ops in ops.rs")
+                return 1
+            noise_ops = DEVICE_PROFILE_OPS_OP.split("\n#[op2]\n", 1)[1]
+            text = text.replace(anchor, "#[op2]\n" + noise_ops + anchor, 1)
+    for name in DEVICE_PROFILE_OPS:
+        entry = f"        {name}(),"
+        if entry not in text:
+            text = text.replace(
+                "        op_register_document_realm(),",
+                f"        op_register_document_realm(),\n{entry}",
+                1,
+            )
+    with open(ops, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print("patched device profile ops in ops.rs")
 
     runtime = os.path.join(src_root, "crates/obscura-js/src/runtime.rs")
     if not _patch_once(
@@ -9573,6 +9724,42 @@ def apply_device_profile(src_root):
                     .unwrap_or_else(|| "en-US".to_string());
                 deno_core::v8::icu::set_default_locale(&locale);
             }''',
+    ):
+        return 1
+    if not _patch_once(
+        runtime,
+        "device profile timezone",
+        '''            if !ISOLATE_INITIALIZED.load(std::sync::atomic::Ordering::Relaxed) {
+                let locale = crate::device_profile::locale_and_timezone()
+                    .map(|(locale, _)| locale.to_string())
+                    .filter(|locale| !locale.is_empty())
+                    .unwrap_or_else(|| "en-US".to_string());
+                deno_core::v8::icu::set_default_locale(&locale);
+            }''',
+        '''            if !ISOLATE_INITIALIZED.load(std::sync::atomic::Ordering::Relaxed) {
+                let (locale, timezone) = crate::device_profile::locale_and_timezone()
+                    .map(|(locale, timezone)| (locale.to_string(), timezone.to_string()))
+                    .unwrap_or_else(|| ("en-US".to_string(), String::new()));
+                if !timezone.is_empty() && std::env::var_os("TZ").is_none() {
+                    // ICU resolves the host zone from TZ when the isolate is
+                    // created, so Intl.DateTimeFormat().resolvedOptions()
+                    // .timeZone reports the profile's zone natively.
+                    std::env::set_var("TZ", &timezone);
+                }
+                deno_core::v8::icu::set_default_locale(&locale);
+            }''',
+    ):
+        return 1
+    if not _patch_once(
+        runtime,
+        "device profile timezone redetect",
+        "            let isolate_handle = runtime.v8_isolate().thread_safe_handle();",
+        '''            runtime
+                .v8_isolate()
+                .date_time_configuration_change_notification(
+                    deno_core::v8::TimeZoneDetection::Redetect,
+                );
+            let isolate_handle = runtime.v8_isolate().thread_safe_handle();''',
     ):
         return 1
     if not _patch_once(
@@ -9752,6 +9939,7 @@ if (typeof EventTarget === 'function' && Object.getPrototypeOf(Screen.prototype)
 }
 globalThis.Screen = Screen;
 globalThis.__obscura_screen_state = { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 0, colorDepth: 24, pixelDepth: 24 };
+globalThis.__obscura_viewport = { innerWidth: 1920, innerHeight: 1000, outerWidth: 1920, outerHeight: 1080, devicePixelRatio: 1 };
 globalThis.__obscura_screen_orientation = new ScreenOrientation();
 globalThis.screen = new Screen();
 function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {

@@ -326,6 +326,11 @@ impl Browser {
             command.env("FASTINK_IDENTITY", override_json);
             command.env("FASTINK_IDENTITY_SEED", identity.seed.to_string());
             command.env("OBSCURA_FINGERPRINT_SEED", identity.seed.to_string());
+            // The engine installs the same profile as native V8 getters
+            // (navigator / screen / window / Intl), so the page reads one
+            // device description instead of a JS spoof layer.
+            command.env("FASTINK_DEVICE_PROFILE", identity.device_profile_json());
+            command.env("TZ", &identity.timezone);
         }
         if let Some(proxy) = &config.proxy {
             command.env("FASTINK_PROXY", proxy);

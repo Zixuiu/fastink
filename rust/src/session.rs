@@ -342,6 +342,61 @@ impl Identity {
         format!("{:x}", Sha256::digest(serialized))
     }
 
+    /// Device profile JSON the engine reads from `FASTINK_DEVICE_PROFILE`: the
+    /// same identity, shaped as the native navigator / screen / window / Intl
+    /// getters (see `kernel_patch.apply_device_profile`).
+    pub fn device_profile_json(&self) -> String {
+        let app_version = self
+            .user_agent
+            .strip_prefix("Mozilla/")
+            .unwrap_or(&self.user_agent)
+            .to_string();
+        let platform_id = match self.os.as_str() {
+            "macos" => "MacIntel",
+            "linux" => "Linux x86_64",
+            _ => "Win32",
+        };
+        let avail_height = self.screen_height.saturating_sub(40);
+        json!({
+            "userAgent": self.user_agent,
+            "appVersion": app_version,
+            "appName": "Netscape",
+            "appCodeName": "Mozilla",
+            "platform": platform_id,
+            "product": "Gecko",
+            "productSub": "20030107",
+            "vendor": "Google Inc.",
+            "vendorSub": "",
+            "language": self.locale,
+            "languages": self.languages,
+            "hardwareConcurrency": self.hardware_concurrency,
+            "deviceMemory": self.device_memory,
+            "maxTouchPoints": 0,
+            "webdriver": false,
+            "cookieEnabled": true,
+            "onLine": true,
+            "pdfViewerEnabled": true,
+            "doNotTrack": serde_json::Value::Null,
+            "uaPlatform": self.ua_platform,
+            "uaPlatformVersion": self.ua_platform_version,
+            "locale": self.locale,
+            "timezone": self.timezone,
+            "screen": {
+                "width": self.screen_width,
+                "height": self.screen_height,
+                "availWidth": self.screen_width,
+                "availHeight": avail_height,
+                "availLeft": 0,
+                "availTop": 0,
+                "colorDepth": 24,
+                "pixelDepth": 24,
+                "dpr": self.dpr,
+            },
+            "fingerprintSeed": self.seed as f64,
+        })
+        .to_string()
+    }
+
     /// Identity values handed to the worker so the page reads them verbatim.
     pub fn worker_override(&self) -> Value {
         json!({
