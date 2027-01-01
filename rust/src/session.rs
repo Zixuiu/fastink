@@ -230,7 +230,7 @@ const LOCALES: [(&str, &str, &[&str]); 15] = [
     ("ru-RU", "Europe/Moscow", &["ru-RU", "ru"]),
 ];
 
-const CHROME_VERSIONS: [u32; 4] = [143, 144, 145, 146];
+const CHROME_VERSIONS: [u32; 5] = [143, 144, 145, 146, 147];
 const HARDWARE_CONCURRENCY: [u32; 6] = [4, 6, 8, 8, 12, 16];
 const DEVICE_MEMORY: [u32; 3] = [4, 8, 8];
 

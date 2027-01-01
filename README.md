@@ -13,7 +13,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 两档同一个引擎、同一份二进制，区别只在 profile 分布及随之推出的身份（UA/TLS/Client Hints、屏幕、字体、WebGL 渲染器与噪声种子）。启动时由 `--policy` 定档，运行期间不换档、不换引擎、不换身份。
 
-使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，安全问题上报告见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
+使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，安全问题上报告见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)，第三方数据与代码的来源、许可证见 [NOTICE.md](NOTICE.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
 ## 验收线
 

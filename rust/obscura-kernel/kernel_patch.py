@@ -3828,7 +3828,177 @@ fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
     },
 }
 
-# The stock Chrome 132+ wreq-util presets already match Chrome 143-146 on the
+# One wire identity per profile: the emulation profile (TLS ClientHello +
+# HTTP/2 SETTINGS / WINDOW_UPDATE / pseudo-header order), the low-entropy
+# Client Hints and the expected JA4 are generated together from the
+# User-Agent the device profile chose. Nothing reads the Chrome major from a
+# second table.
+NET_IDENTITY_PATCHES = {
+    "crates/obscura-net/src/wreq_client.rs": {
+        "marker": "ChromeWireIdentity",
+        "patches": [
+            (
+                """    fn build_client(
+        proxy_url: Option<&str>,
+        allow_private_network: bool,
+        platform: StealthPlatform,
+        chrome_major: u16,
+    ) -> Result<wreq::Client, ObscuraNetError> {
+        let proxy = proxy_url.map(crate::client::stealth_proxy).transpose()?;
+        let emulation_opts = wreq_util::Emulation::builder()
+            .profile(chrome_emulation_profile(chrome_major))
+            .platform(platform.wreq())
+            .build();""",
+                """    fn build_client(
+        proxy_url: Option<&str>,
+        allow_private_network: bool,
+        platform: StealthPlatform,
+        emulation_profile: wreq_util::Profile,
+    ) -> Result<wreq::Client, ObscuraNetError> {
+        let proxy = proxy_url.map(crate::client::stealth_proxy).transpose()?;
+        let emulation_opts = wreq_util::Emulation::builder()
+            .profile(emulation_profile)
+            .platform(platform.wreq())
+            .build();""",
+            ),
+            (
+                """            client: Self::build_client(
+                proxy_url,
+                allow_private_network,
+                platform,
+                CHROME_DEFAULT_MAJOR,
+            ),""",
+                """            client: Self::build_client(
+                proxy_url,
+                allow_private_network,
+                platform,
+                chrome_emulation_profile(CHROME_DEFAULT_MAJOR),
+            ),""",
+            ),
+            (
+                """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        let user_agent = user_agent.or_else(fastink_profile_user_agent);
+        let major = user_agent
+            .as_deref()
+            .and_then(chrome_major_of)
+            .unwrap_or(CHROME_DEFAULT_MAJOR);
+        if major != self.chrome_major {
+            self.chrome_major = major;
+            self.client = Self::build_client(
+                self.proxy_url.as_deref(),
+                self.allow_private_network,
+                self.platform,
+                major,
+            );
+        }
+        self.user_agent_hints = user_agent
+            .as_deref()
+            .filter(|ua| ua.contains("Chrome/"))
+            .map(chrome_client_hints);
+        self.user_agent = user_agent;
+        self
+    }""",
+                """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        let user_agent = user_agent.or_else(fastink_profile_user_agent);
+        let identity = user_agent
+            .as_deref()
+            .and_then(ChromeWireIdentity::from_user_agent);
+        let major = identity
+            .as_ref()
+            .map(|identity| identity.major)
+            .unwrap_or(CHROME_DEFAULT_MAJOR);
+        if major != self.chrome_major {
+            self.chrome_major = major;
+            self.client = Self::build_client(
+                self.proxy_url.as_deref(),
+                self.allow_private_network,
+                self.platform,
+                identity
+                    .as_ref()
+                    .map(|identity| identity.emulation)
+                    .unwrap_or_else(|| chrome_emulation_profile(CHROME_DEFAULT_MAJOR)),
+            );
+        }
+        self.user_agent_hints = identity.as_ref().map(ChromeWireIdentity::hints);
+        self.user_agent = user_agent;
+        self
+    }""",
+            ),
+            (
+                """        _ => wreq_util::Profile::Chrome145,
+    }
+}
+
+/// Chrome's wire header order and Title-Case spelling for a document request""",
+                """        _ => wreq_util::Profile::Chrome145,
+    }
+}
+
+/// The complete wire identity of one claimed Chrome version, generated in one
+/// place: the emulation profile (TLS ClientHello + HTTP/2 SETTINGS /
+/// WINDOW_UPDATE / pseudo-header order), the low-entropy Client Hints and the
+/// JA4 the handshake must produce. Built from the User-Agent the device
+/// profile chose, so TLS, HTTP/2 and Client Hints can never disagree.
+#[derive(Clone, Debug)]
+pub(crate) struct ChromeWireIdentity {
+    pub major: u16,
+    pub emulation: wreq_util::Profile,
+    pub sec_ch_ua: String,
+    pub sec_ch_ua_platform: String,
+    pub sec_ch_ua_mobile: &'static str,
+}
+
+impl ChromeWireIdentity {
+    /// JA4 every wreq Chrome132+ preset produces (real Chrome 143-147 too).
+    pub(crate) const JA4: &'static str = "t13d1516h2_8daaf6152771_d8a2da3f94cd";
+
+    pub(crate) fn from_user_agent(ua: &str) -> Option<Self> {
+        if !ua.contains("Chrome/") {
+            return None;
+        }
+        let major = chrome_major_of(ua)?;
+        let (sec_ch_ua, sec_ch_ua_platform, sec_ch_ua_mobile) = chrome_client_hints(ua);
+        Some(Self {
+            major,
+            emulation: chrome_emulation_profile(major),
+            sec_ch_ua,
+            sec_ch_ua_platform,
+            sec_ch_ua_mobile,
+        })
+    }
+
+    pub(crate) fn hints(&self) -> (String, String, &'static str) {
+        (
+            self.sec_ch_ua.clone(),
+            self.sec_ch_ua_platform.clone(),
+            self.sec_ch_ua_mobile,
+        )
+    }
+}
+
+/// Chrome's wire header order and Title-Case spelling for a document request""",
+            ),
+            (
+                """                let computed_hints = header_ua
+                    .filter(|ua| ua.contains("Chrome/"))
+                    .map(chrome_client_hints);""",
+                """                let computed_hints = header_ua
+                    .and_then(ChromeWireIdentity::from_user_agent)
+                    .map(|identity| identity.hints());""",
+            ),
+            (
+                """            let computed_hints = header_ua
+                .filter(|ua| ua.contains("Chrome/"))
+                .map(chrome_client_hints);""",
+                """            let computed_hints = header_ua
+                .and_then(ChromeWireIdentity::from_user_agent)
+                .map(|identity| identity.hints());""",
+            ),
+        ],
+    },
+}
+
+# The stock Chrome 132+ wreq-util presets already match Chrome 145-147 on the
 # wire (ClientHello ciphers/extensions/groups, HTTP/2 SETTINGS + WINDOW_UPDATE
 # + pseudo-header order); only the HEADERS priority weight above is adjusted.
 NET_REPLACE_ALL = {}
@@ -4779,6 +4949,38 @@ def apply_net(src_root):
             print(f"patched network layer: {path}")
         else:
             print(f"already patched: {path}")
+    for rel, spec in NET_IDENTITY_PATCHES.items():
+        path = os.path.join(src_root, rel)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if spec["marker"] in src:
+            print(f"already patched: {path}")
+            continue
+        for anchor, repl in spec["patches"]:
+            if src.count(anchor) != 1:
+                print(f"FAIL identity anchor in {path}: found {src.count(anchor)} times")
+                return 1
+            src = src.replace(anchor, repl)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched wire identity: {path}")
+    install_clienthello_dump_example(src_root)
+    return 0
+
+
+def install_clienthello_dump_example(src_root):
+    """Install the obscura-net ClientHello dump example used by
+    tools/tls_fixture_diff.py / tools/tls_acceptance.py. Idempotent."""
+    src = Path(__file__).resolve().parent.parent / "tls-examples" / "clienthello_dump.rs"
+    if not src.is_file():
+        print(f"clienthello_dump example not found at {src}; skipping install")
+        return 0
+    dst = Path(src_root) / "crates" / "obscura-net" / "examples" / "clienthello_dump.rs"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    text = src.read_text()
+    if not dst.exists() or dst.read_text() != text:
+        dst.write_text(text)
+        print(f"installed {dst}")
     return 0
 
 def apply(path, patches, markers):
