@@ -92,7 +92,7 @@ def evaluate(metrics: dict, peak_limit: float, steady_limit: float, history: dic
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--engine", choices=["obscura", "camoufox"], default="obscura")
+    parser.add_argument("--engine", choices=["obscura"], default="obscura")
     parser.add_argument("--stealth", action="store_true", help="obscura: pass --stealth")
     parser.add_argument("--binary", default="", help="engine binary (required unless --from-json is used)")
     parser.add_argument("--runs", type=int, default=5)

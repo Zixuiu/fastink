@@ -2,15 +2,15 @@
 
 入口统一为 `/render?url=...&policy=economy|stealth`，返回 JSON 必含 `backend_used` / `session_id` / `identity_hash` / `challenge_detected`。Rust 侧的路由与 Cache 由另一条线程负责；本文记录 Python 侧的接口，供 Rust 侧对接。
 
-## 模块划分
+## 模块划分（Python 侧只留胶水，三个入口）
 
 | 模块 | 职责 | 不做什么 |
 | --- | --- | --- |
-| `device_profile.py` | `generate_identity(seed=None, os_name=None)` 从同一 OS profile 一次抽整套设备身份；`validate_identity(identity)` 校验不串档；`context_options` / `init_script` 应用身份 | 不启动浏览器；`fingerprint.py` 仅保留为兼容转出 |
-| `obscura_forged_runner.py` | `ObscuraForgedRunner.launch(driver, executable, stealth=True, connections=N, identity=..., proxy=...)` 启动 `fastink-engine` 引擎、连 CDP、开 context | 只跑这一个引擎，不换引擎 |
-| `session.py` | `Session`（身份 + 代理 + cookie jar + TTL + burned 标记 + 热身标记）与 `SessionManager`（单一会话、到期/烧毁整体重建、连续 3 次烧毁返回 `BLOCKED_CHALLENGE`） | 不启动浏览器，不换后端 |
-| `browser_runtime.py` | `launch(policy, executable=..., connections=...)` 选且只选一个后端；`BrowserRuntime(sessions=SessionManager)` 管理进程生命周期、并发槽位、把会话身份/代理/cookie 注入 context；`runtime.warmup(url)` 热身 | 不做跨后端回退 |
+| `profile_gen.py` | `generate(seed=None) -> profile dict`（`generate_profile(seed=, os_name=, policy=)` 的公开入口）一次抽一整套自洽设备档案；`validate_profile` / `profile_to_identity` / `validate_identity` 校验不串档。CLI：`--seed`、`--os`、`--policy`、`--json`、`--out` | 不启动浏览器、不联网 |
 | `extract.py` | `html_to_text(html)` / `html_to_markdown(html)` / `extract(html)` 纯离线把 HTML 变成正文与 Markdown | 不联网、不启动浏览器 |
+| `bench.py` | 反检测基准入口：转发到 `tools/anti-detect-validation/bench.py`，对 fastink-engine 的 `/render` 跑 CreepJS / BrowserScan / bot.sannysoft / FingerprintJS 与 Turnstile、Cloudflare demo，写 JSON 报告并打印汇总表 | 不启动任何浏览器进程，只发 HTTP 请求 |
+
+`camoufox_spoof.py`（70 KB 巨石）、`camoufox_runner.py`、`obscura_runner.py`、`session.py`、`device_profile.py`、`fingerprint.py`、`browser_runtime.py` 已在单二进制单引擎改造中删除；Python 侧不再有任何起 Firefox/Camoufox/Playwright 进程的代码。
 
 ## 策略映射
 
@@ -39,9 +39,9 @@
 - 连续 3 次 burned：`SessionManager` 抛出 `BlockedChallenge`（`code = "BLOCKED_CHALLENGE"`），worker 返回 409，body 为 `{"error": "BLOCKED_CHALLENGE", "code": "BLOCKED_CHALLENGE", ...}`；调用方自己换 `policy`，引擎不偷偷换挡。一次干净的响应会把连续计数清零。
 - 代理：`FASTINK_SESSION_PROXIES`（逗号分隔，或单个 `FASTINK_PROXY`），格式 `http://user:pass@host:port`；不配置则直连。
 
-## worker 协议（`rust/browser_worker.py`）
+## worker 协议（Python worker 已删除，字段语义仍适用于 `/render`）
 
-1. 启动参数：`--policy {economy,stealth}` 选 profile 难度档，两档走同一个引擎（单二进制 `fastink-engine`）。
+1. 策略参数：`--policy {economy,stealth}` 选 profile 难度档，两档走同一个引擎（单二进制 `fastink-engine`）；Python 侧的 `rust/browser_worker.py` 与 `rust/worker_http.py` 已随单引擎改造删除。
 2. 请求字段 `"policy": "economy" | "stealth"` 必须与启动策略一致，不一致直接返回 400。
 3. 目标渲染前 worker 会自动调用一次 `runtime.warmup(url)`（每个新会话一次）。
 4. 响应 `stats` 里 `session` 字段给出当前会话快照：`policy`、`backend`、`session_id`、`identity_hash`、`generation`、`rebuilds`、`consecutive_burns`、`blocked`、`ttl_seconds`、`burned`、`warmed`、`rebuild_reason`、`proxy`、`cookies`、`os`、`chrome_major`、`timezone`、`locale`。
