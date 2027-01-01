@@ -11,7 +11,7 @@
 | 峰值 RSS | `run_baseline.py` 进程树 RSS，0.25 s 采样，5 轮里的**最大值** | ≤ 250 MiB |
 | 稳态 RSS | 探针页算完后读取的进程树 RSS（`rss_after_probe_mb`），5 轮里的**最大值** | ≤ 100 MiB |
 
-- 只卡 Obscura Obscura（默认引擎）。Camoufox Camoufox（Camoucat 159）是对照组，峰值 1.5 GiB 级、不进门线。
+- 只卡 Obscura（默认引擎）。Camoufox（Camoucat 159）是对照组，峰值 1.5 GiB 级、不进门线。
 - 历史基线放在 `tools/fingerprint-baseline/results/memory-baseline.json`（2026-12-30 种子修复版
   release-dist：裸跑 172.8 / 69.3 MiB，`--stealth` 169.2 / 71.5 MiB），每次跑完自动给差值。
 - 门线口径沿用 `rust/docs/fingerprint-baseline.md` 的 2026-12-30 判定（当时峰值 < 200 MiB / 稳态 < 80 MiB），
@@ -50,15 +50,15 @@ python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
 | 大头 | 现状 | 能做的 | 状态 |
 | --- | --- | --- | --- |
 | V8 老生代堆上限（`--max-old-space-size`） | 生产 `browser_runtime.py` 和内核补丁默认都是 1024 MiB；公开页面峰值的大头 | 上限降到 256 MiB（年轻代仍 1 MiB + `--optimize-for-size`），可用环境变量 `FASTINK_OBSCURA_V8_FLAGS` 覆盖 | **已做**：`browser_runtime.py`、`rust/obscura-kernel/kernel_patch.py`；实测峰值 −12.2 / 稳态 −9.7 MiB，页面 5/5 正常 |
-| L0 结果缓存 | 只按 256 条淘汰，没有字节上限，大页面 JSON 会一直堆到 256 条 | 加字节上限，默认 16 MiB，先淘汰最旧的条目；CLI 可调 `--cache-max-mib`；`/stats.cache` 增加 `max_bytes` | **已做**：`l0_cache.rs`、`service.rs`、`main.rs` |
+| 结果缓存 | 只按 256 条淘汰，没有字节上限，大页面 JSON 会一直堆到 256 条 | 加字节上限，默认 16 MiB，先淘汰最旧的条目；CLI 可调 `--cache-max-mib`；`/stats.cache` 增加 `max_bytes` | **已做**：`l0_cache.rs`、`service.rs`、`main.rs` |
 | 字体表 | 身份字体表是按种子从 12–16 个名字里抽的子集，结果缓存在 `_obscuraFontsCache`（同种子只算一次）；实际字体文件在 worker 里默认按 `font` 资源拦截（`blocked_fonts`） | 保持「按需生成 + 按种子缓存」，不要把整张系统字体表加载进 JS 或每次 `fonts.check` 重算 | 现状 OK（约百字节级，不是大头） |
-| Worker 进程（Python + Playwright node 驱动） | FastInk 走 `browser_worker.py` 时固定带一个 Python worker + node 驱动，这部分不在 `run_baseline` 的引擎数字里，但是线上服务固定开销 | 复用：一个 tier 只拉一个 worker（已是）；按需：Camoufox 不开（`（已移除）` 默认关）就不起 worker；后续可考虑 Obscura 直连 CDP 去掉 node 驱动 | 部分已做（Camoufox 默认关）；直连 CDP 留作后续 |
+| Worker 进程（Python + Playwright node 驱动） | FastInk 走 `browser_worker.py` 时固定带一个 Python worker + node 驱动，这部分不在 `run_baseline` 的引擎数字里，但是线上服务固定开销 | 复用：一个 tier 只拉一个 worker（已是）；按需：Camoufox 不开（`--enable-l4` 默认关）就不起 worker；后续可考虑 Obscura 直连 CDP 去掉 node 驱动 | 部分已做（Camoufox 默认关）；直连 CDP 留作后续 |
 | Context 池（`FixturePool`） | 每个并发槽保留一个热 context + 一个热 page（每个 page 4 次后重建），上限 = `min(contexts, context_limit)`，1.25 核机器是 1；空闲 120 s 整浏览器回收 | 低内存部署用 `--worker-slots 1`；保持「一槽一 context」不预热多余 context；`--idle-seconds` 调小让空闲更快回收 | 现状 OK；可配 `--worker-slots` / `--idle-seconds` |
-| Camoufox Camoufox 预热 | 启用 Camoufox 时服务启动会异步预热一个 Camoufox；在 8793 旧二进制上观察到 Camoufox 进程树 163 MiB、峰值 432 MiB、`backend_peak_rss_mb` 1168 MiB | Camoufox 默认不开；低内存部署加 `--no-prewarm` 或只在 Obscura 失败时再拉起；Camoufox 自身用 `--backend-memory-mib` / `--l4-restart-*` 回收 | 建议（配置层面） |
+| Camoufox 预热 | 启用 Camoufox 时服务启动会异步预热一个 Camoufox；在 8793 旧二进制上观察到 Camoufox 进程树 163 MiB、峰值 432 MiB、`backend_peak_rss_mb` 1168 MiB | Camoufox 默认不开；低内存部署加 `--no-prewarm` 或只在 Obscura 失败时再拉起；Camoufox 自身用 `--backend-memory-mib` / `--l4-restart-*` 回收 | 建议（配置层面） |
 | WebGL / 新功能 | 新增能力在页面内分配对象，峰值跟页面内容走 | 每次加功能先跑一遍 `memory_gate.py`，再合并 | 流程 |
 
 小结：功能补齐没有破坏水位（两条门线余量 > 50 MiB / 25 MiB）；把 V8 堆上限从 1024 降到 256 MiB 是当前
-最大的一笔可做减项（峰值 −12 MiB），L0 缓存补了 16 MiB 字节上限防止长期运行后慢慢涨。
+最大的一笔可做减项（峰值 −12 MiB），缓存补了 16 MiB 字节上限防止长期运行后慢慢涨。
 
 ## 超标时怎么发现
 
@@ -69,7 +69,7 @@ python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
    - `browser.rss_closures`：`--rss-mib`（默认 256 MiB）回收阈值被触发的次数，持续增加说明某个引擎实例在涨；
    - `browser.cgroup_oom_kills`：cgroup 内存上限打死过进程，> 0 说明已经撞墙；
    - `backend_peak_rss_mb` / `browser.*`：Camoufox 兜底的内存，超了就用 `--backend-memory-mib` / 周期重启兜住；
-   - `cache.approx_bytes` 与 `cache.max_bytes`：L0 缓存占用，接近上限说明字节上限在生效。
+   - `cache.approx_bytes` 与 `cache.max_bytes`：缓存占用，接近上限说明字节上限在生效。
 3. **宿主 / 容器**：`free -m`、cgroup `memory.current`、`/root/oc/disk-guard.sh` 的状态；
    容器 OOM 会直接重启进程（`browser.cgroup_oom_kills` 也记一次）。
 4. 每次改功能或换引擎版本后，把新数字补进 `rust/docs/fingerprint-baseline.md` 和本页的基准表；

@@ -8,7 +8,7 @@
 | PR | 主要 commit | 内容 |
 | --- | --- | --- |
 | #2 | `46bbbff` | `session.py`：暴露可被脚本接管的 Chromium CDP 会话，`browser_runtime.launch` 支持可选 `cdp_port`。 |
-| #4 | `a1cc45a` | `--spoof camoufox`：Obscura Obscura 按 context 生成自洽身份（UA/Client Hints、屏幕、时区语言、字体、语音、媒体设备、Canvas/音频噪声）；`--obscura-stealth` 启动 stealth 引擎。 |
+| #4 | `a1cc45a` | `--spoof camoufox`：Obscura 按 context 生成自洽身份（UA/Client Hints、屏幕、时区语言、字体、语音、媒体设备、Canvas/音频噪声）；`--obscura-stealth` 启动 stealth 引擎。 |
 | #4 轨迹 | `05b47fb` | Obscura 无 Turnstile 组件时不再空等 1 秒；Camoufox 收紧同意弹窗与 Turnstile 点击/轮询节奏。 |
 | #5 | `b47cd31`、`9a3b3d4` | `rust/obscura-kernel/` 内核补丁：按身份种子扰动 Canvas（`getImageData`/`toDataURL`/`toBlob`）、音频离线渲染、时区语言、字体探测、语音列表和 WebGL 最小面；Obscura stealth 进程注入随机 `OBSCURA_FINGERPRINT_SEED`。 |
 | #6 | `ed8374b` | `rust/docs/fingerprint-baseline.md` 与 `tools/fingerprint-baseline/`：Obscura 裸跑、`--stealth`、Camoufox 三引擎指纹/内存/启动基线及复现探针。 |

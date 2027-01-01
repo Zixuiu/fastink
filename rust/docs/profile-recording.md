@@ -1,6 +1,6 @@
 # cfsolve profile 录制、轮换与重录 SOP
 
-L2 用 cfsolve 的 `challenge` 二进制以子进程方式解 Cloudflare challenge 页（换取 `cf_clearance`）和 Turnstile（换取一次性 token）。它只覆盖 Cloudflare；DataDome、Kasada、PerimeterX、Incapsula 等仍直接落到 Obscura。
+cfsolve 用 `challenge` 二进制以子进程方式解 Cloudflare challenge 页（换取 `cf_clearance`）和 Turnstile（换取一次性 token）。它只覆盖 Cloudflare；DataDome、Kasada、PerimeterX、Incapsula 等仍直接落到 Obscura。
 
 cfsolve 的 profile 是**消耗品**：Cloudflare 会逐步淘汰旧指纹，且 `cf_clearance` 与录制时的出口 IP、User-Agent 绑定。因此 profile 需要按下面的流程定期重录。
 
@@ -54,7 +54,7 @@ cfsolve 只支持 Safari 与 Chromium/Chrome 类型的 profile，**不支持 Fir
    成功时 stdout 会输出 `cf_clearance=...`（challenge 页）或 Turnstile token。目录参数必须不存在或为空，重跑前先清理 `/tmp/cfsolve-check`。
 5. 同一出口 IP 建议至少录制 2 份不同 profile，服务会按轮询顺序使用。
 
-## 3. 启动 L2
+## 3. 启动 cfsolve 解题
 
 ```sh
 ./target/release/camoufox-replay --port 8792 \
@@ -67,8 +67,8 @@ cfsolve 只支持 Safari 与 Chromium/Chrome 类型的 profile，**不支持 Fir
 
 工作方式：
 
-- L1 返回 Cloudflare 挑战页时调用 `challenge`，超时 45 秒；子进程退出后内存立即释放。
-- 成功清除后同时拿回 cookie 与 profile 的 `User-Agent`，用同一出口 IP 重试 L1 一次。
+- HTTP 直取返回 Cloudflare 挑战页时调用 `challenge`，超时 45 秒；子进程退出后内存立即释放。
+- 成功清除后同时拿回 cookie 与 profile 的 `User-Agent`，用同一出口 IP 重试一次 HTTP 直取。
 - `cf_clearance` 按 `(host, 出口 IP)` 缓存（默认 1200 秒），下一次请求直接带上。出口 IP 通过 UDP 路由探测本机源地址得到。
 - Turnstile token 不缓存，只在当次重试时以 `cf-turnstile-response` 请求头携带。
 - `solver` 并发默认 2，可调；profile 目录里所有有效 `.json` 轮询使用。
@@ -77,7 +77,7 @@ cfsolve 只支持 Safari 与 Chromium/Chrome 类型的 profile，**不支持 Fir
 
 - 一个 profile 只在录制它的出口 IP 上使用；换出口 IP 必须重录，不能复用。
 - 多份 profile 放在同一目录即可自动轮换（按文件名排序后轮询）。某份 profile 连续失败达到 `--cfsolve-unsolved-limit` 会被标记停用，不再参与轮询；其余仍可正常使用。
-- 如果所有 profile 都被停用，L2 直接返回未解决并降级到 Obscura，不阻塞请求。
+- 如果所有 profile 都被停用，cfsolve 直接返回未解决并换层到 Obscura，不阻塞请求。
 
 ## 5. 何时重录
 
@@ -116,4 +116,4 @@ cfsolve 只支持 Safari 与 Chromium/Chrome 类型的 profile，**不支持 Fir
 
 - 每次 challenge 调用使用独立临时目录 `/tmp/fastink-cfsolve-<pid>-<seq>`，结束（包含超时、失败）后立即删除，运行时不保留下载目录。
 - `challenge` 以 `kill_on_drop` 方式启动，超时后子进程被杀掉，内核回收其内存。
-- L2 不处理需要登录、需要 JavaScript 渲染或非 Cloudflare 的防护；这些情况继续降级到 Obscura/Camoufox。
+- cfsolve 不处理需要登录、需要 JavaScript 渲染或非 Cloudflare 的防护；这些情况继续换层到 Obscura/Camoufox。

@@ -1,6 +1,6 @@
 # 浏览器指纹 / 性能指标基线（2026-12-30，复测版）
 
-用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：Obscura Obscura（裸跑与 `--stealth`）和 Camoufox Camoufox。
+用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：Obscura（裸跑与 `--stealth`）和 Camoufox。
 本页把首轮基线、种子修复 / Canvas 种子两轮复测，以及 2026-12-30 晚在云电脑上用部署版 Obscura 0.3.0 做的门线复测放在一起。
 
 - 内存门线与复跑脚本：`rust/docs/memory-gate.md`（`tools/fingerprint-baseline/memory_gate.py`，峰值 ≤ 250 MiB、稳态 ≤ 100 MiB）。
@@ -74,7 +74,7 @@
 - Obscura 峰值 189.0→171.9 MiB（裸）/ 192.2→173.5 MiB（stealth），稳态 74.4→64.6 / 77.7→67.7 MiB。
 - 公开页面（CreepJS / FingerprintJS）仍然把峰值从 ~65 MiB 推到 ~172 MiB，说明峰值主要跟页面内容走，不是引擎固定开销。
 - Camoufox 对照组的内存从峰值 853.5 涨到 1509.8 MiB、稳态 704.0 涨到 1162.9 MiB，是 Camoucat 159 版本的变化，不是 FastInk 改走；
-  Camoufox 兜底 + 周期重启（`--restart-seconds` / `--l4-restart-memory-mib`）的定位不变。
+  Camoufox 兜底 + 周期重启（`--l4-restart-seconds` / `--l4-restart-memory-mib`）的定位不变。
 
 ### 2. 启动耗时：引擎本身 <50 ms，但共享宿主上抖
 
@@ -104,7 +104,7 @@
 
 ## 第一轮基线（2026-12-30 上午）与种子修复 / Canvas 种子复测
 
-用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：Obscura Obscura（裸跑与 `--stealth`）和 Camoufox Camoufox。
+用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：Obscura（裸跑与 `--stealth`）和 Camoufox。
 后续「轻量化」「伪装」两个板块改完，都用同一套脚本复测，对比本页数字。
 
 - 测试脚本与复跑方式：`tools/fingerprint-baseline/README.md`
@@ -192,7 +192,7 @@ context 换一份；显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一�
 - Obscura 峰值 RSS 189–195 MiB、结束后 74–78 MiB、启动 37 ms；Camoufox 峰值 854–861 MiB、结束后 704 MiB、启动 3.8 s。
 - 峰值比约 4.5 倍，结束后常驻比约 9 倍，启动慢约 100 倍，同机房冷启动 Camoufox 一次就吃掉 0.85 GB。
 - 公开页面（CreepJS / FingerprintJS）会把 Obscura 峰值从 74 MiB 推到 ~190 MiB，说明峰值主要由页面内容决定，不是引擎固定开销。
-- 这组数字支持「Obscura Obscura 当默认、Camoufox Camoufox 只做兜底」的分工，以及 Camoufox 周期性重启（`--restart-contexts` / `--restart-seconds`）的必要性。
+- 这组数字支持「Obscura 当默认、Camoufox 只做兜底」的分工，以及 Camoufox 周期性重启（`--l4-restart-contexts` / `--l4-restart-seconds`）的必要性。
 
 #### 5. 已知限制
 

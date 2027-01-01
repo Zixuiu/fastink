@@ -1,22 +1,22 @@
-"""Per-context Camoufox-style fingerprint spoofing for the L3 browser engine.
+"""Generate one coherent desktop browser fingerprint per session.
 
-Every browser context gets one coherent, randomized desktop identity (Chrome
-User-Agent, Client Hints, platform, screen, window, timezone, locale, fonts,
-GPU, speech voices, media devices) plus deterministic canvas and audio noise
-derived from a per-context seed. The identity is applied through Playwright
-context options and a document-start init script, so the engine itself is not
-rebuilt.
+Every field of an identity (OS, User-Agent, Client Hints, screen, window,
+timezone, locale, fonts, WebGL vendor/renderer, hardwareConcurrency,
+deviceMemory, speech voices, media devices, canvas/audio noise seeds) is drawn
+together from one profile with one RNG, so no attribute can contradict
+another. Runners apply the identity through Playwright context options and a
+document-start init script; this module never launches anything.
 
 The property set follows what Camoufox/Camoucat exposes through its
 fingerprint config (MIT licensed, github.com/daijro/camoufox); the generator
-and the init script here are written from scratch for FastInk's CDP engines.
+and the init script here are written from scratch for FastInk's engines.
 """
 
 import json
 import random
 import secrets
 
-__all__ = ["generate_identity", "context_options", "init_script"]
+__all__ = ["generate_identity", "validate_identity", "context_options", "init_script"]
 
 
 CHROME_VERSIONS = (143, 144, 145, 146)
@@ -301,6 +301,61 @@ def generate_identity(seed=None, os_name=None):
         "canvas_seed": rng.getrandbits(31),
         "audio_seed": rng.getrandbits(31),
     }
+    return identity
+
+
+def validate_identity(identity):
+    """Raise ValueError if any field contradicts the identity's OS profile."""
+    problems = []
+    os_name = identity.get("os")
+    profile = OS_PROFILES.get(os_name)
+    if profile is None:
+        raise ValueError(f"unknown OS profile {os_name!r}")
+    major = identity.get("chrome_major")
+    if major not in CHROME_VERSIONS:
+        problems.append(f"chrome_major {major!r} outside {CHROME_VERSIONS}")
+    if identity.get("user_agent") != profile["ua"].format(version=major):
+        problems.append("user_agent does not match OS profile and Chrome version")
+    if identity.get("app_version") != identity.get("user_agent", "")[len("Mozilla/"):]:
+        problems.append("app_version does not derive from user_agent")
+    for field, key in (("platform", "platform"), ("ua_platform", "ua_platform"),
+                       ("ua_platform_version", "ua_platform_version")):
+        if identity.get(field) != profile[key]:
+            problems.append(f"{field} does not match OS profile")
+    if identity.get("brands") != _brands(major):
+        problems.append("client hint brands do not match Chrome version")
+    for entry in identity.get("full_version_list", []):
+        if not entry["version"].startswith(f"{major}."):
+            problems.append("full_version_list does not match Chrome version")
+    screen = identity.get("screen", {})
+    if (screen.get("width"), screen.get("height"), screen.get("avail_height"), screen.get("dpr")) not in SCREENS[os_name]:
+        problems.append("screen does not belong to the OS profile")
+    window = identity.get("window", {})
+    if not (0 < window.get("inner_width", 0) <= screen.get("width", 0)
+            and 0 < window.get("inner_height", 0) <= screen.get("height", 0)):
+        problems.append("window does not fit the screen")
+    locale_pair = (identity.get("locale"), identity.get("timezone"), identity.get("languages"))
+    if locale_pair not in LOCALE_PROFILES:
+        problems.append("locale/timezone/languages are not a known pair")
+    webgl = identity.get("webgl", {})
+    if (webgl.get("vendor"), webgl.get("renderer")) not in GPU_POOLS[os_name]:
+        problems.append("WebGL vendor/renderer does not belong to the OS profile")
+    fonts = identity.get("fonts", [])
+    if not fonts or not set(fonts) <= set(FONT_POOLS[os_name]):
+        problems.append("font list leaves the OS profile")
+    if identity.get("voices") != VOICES[os_name]:
+        problems.append("speech voices do not belong to the OS profile")
+    if identity.get("media_devices") != MEDIA_DEVICES[os_name]:
+        problems.append("media devices do not belong to the OS profile")
+    if identity.get("hardware_concurrency") not in HARDWARE_CONCURRENCY:
+        problems.append("hardware_concurrency outside pool")
+    if identity.get("device_memory") not in DEVICE_MEMORY:
+        problems.append("device_memory outside pool")
+    for seed_field in ("canvas_seed", "audio_seed"):
+        if not isinstance(identity.get(seed_field), int):
+            problems.append(f"missing {seed_field}")
+    if problems:
+        raise ValueError("incoherent identity: " + "; ".join(problems))
     return identity
 
 

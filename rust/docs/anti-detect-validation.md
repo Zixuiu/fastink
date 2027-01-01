@@ -21,7 +21,7 @@
 | 出口 IP | `89.38.99.219`（临时机 9ec3a8bd7188 的出口；单一 IP，全程无代理轮换。incolumitas 页把它识别成 WorldStream B.V. / AS49981 / 荷兰 Naaldwijk） |
 | 时间 | 2027-01-01 16:33–17:30 UTC |
 | FastInk Obscura | FastInk v0.1.0 release 的 `bin/obscura`（sha256 `0febdb22…5ea2`）+ `--stealth` + `spoof="camoufox"`（每 context 随机自洽身份，`browser_runtime.launch`，与 `camoufox-replay --obscura-stealth --spoof camoufox` 的 Obscura worker 同一条路径） |
-| FastInk Camoufox | `camoucat-bin` 159.0-beta.54（sha256 `9fb97577…56cd`），`browser_runtime.launch(camoufox_executable=…)`：`AsyncNewBrowser(os="linux", geoip=False, exclude_addons=[UBO], headless=True)` + `AsyncNewContext(os="linux")`，即 `（已移除）` 时服务的路径 |
+| FastInk Camoufox | `camoucat-bin` 159.0-beta.54（sha256 `9fb97577…56cd`），`browser_runtime.launch(camoufox_executable=…)`：`AsyncNewBrowser(os="linux", geoip=False, exclude_addons=[UBO], headless=True)` + `AsyncNewContext(os="linux")`，即 `--enable-l4` 时服务的路径 |
 | Camoufox 单独 | `camoufox` 0.5.11 / camoucore 0.10.0：`AsyncNewBrowser(headless=True, geoip=True)` + `browser.new_context()`，默认配置 |
 | 轮数 | Obscura ×5；Camoufox ×3；Camoufox ×3（每轮新进程/新 context，新身份；高负载下减到 3 轮） |
 | 判定 | 只看页面自己的输出：creepjs 的 `chromium:` 标志与 `% headless`；browserleaks canvas 是否给出 32 位十六进制签名；browserleaks webgl 是否给出 Renderer；bot.sannysoft 表格 passed/failed 行数；Turnstile 页 `cf-turnstile-response` 是否非空；Cloudflare 整页是否还停在质询页（`_cf_chl_opt` / 多语言质询文案 / Ray ID） |
@@ -65,7 +65,7 @@ Camoufox / Camoufox 同样。耗时受主机 load 影响，Obscura 约 2.5–3.7
   每轮都停在质询页（`_cf_chl_opt` 为真，标题随身份语言变化为 `Just a moment...` / `请稍候…` / `Nur einen Moment…` / `しばらくお待ちください...`）。
   没有一轮拿到 `cf_clearance`。
 
-这三类页面上 Obscura 与 Camoufox / Camoufox **没有差别**——都过不去。也就是说 FastInk 的 Camoufox 改走并没有把整页质询补上，
+这三类页面上 Obscura 与 Camoufox **没有差别**——都过不去。也就是说换成 Camoufox 并没有把整页质询补上，
 只是把「停在质询页」的原因从「Obscura 引擎给不出 token」换成了「Camoufox 也拿不到 token」。
 
 ### 3. creepjs
@@ -165,7 +165,7 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
    spoof 身份轮换，而 Obscura 的引擎特征仍然被 creepjs 判成 Chromium。
 3. **Obscura 的伪装层对「必须过得去」的页面没有帮助**：真实 sitekey Turnstile 和 Cloudflare 整页质询上，
    Obscura 与 Camoufox 都是 0 通过；只有必过测试 key 页 Obscura 能拿到 token。
-4. **FastInk 产品路径（`（已移除）`）在实测里能多过的页面只有「Obscura 过不去但 Camoufox 能过」的那类**：
+4. **FastInk 产品路径（`--enable-l4`）在实测里能多过的页面只有「Obscura 过不去但 Camoufox 能过」的那类**：
    本轮里这类页面仅 creepjs（Obscura `chromium: true` → Camoufox `false`），其余页面 Obscura/Camoufox 结果相同。
 
 ## 测试方法局限（必须读）

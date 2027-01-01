@@ -26,7 +26,7 @@
 
 带 200 ms 固定响应延迟时，四条连接把网络等待真正重叠起来；单连接上的 4 个 context 仍然被同一条渲染线程串行化。四条连接只比单连接多约 4–5 MB RSS。
 
-### 服务级 bench（2026-12-30 23:23 UTC，云电脑 x86_64，4 vCPU cgroup，Obscura=Obscura，`--routes dynamic`）
+### 服务级 bench（2026-12-30 23:23 UTC，云电脑 x86_64，4 vCPU cgroup，引擎=Obscura，`--routes dynamic`）
 
 命令见下方「复现」，仅跑 `/render/dynamic`（串行 20 次、并发 4×12、8×16）：
 

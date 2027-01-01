@@ -55,7 +55,7 @@
 1. **保留一个真实浏览器通道做整页质询**（推荐）：Camoufox 不再用 Camoufox，换成 Chromium（`--headless=new` 或有头 + Xvfb，Playwright 驱动）。FastInk 的 `browser_worker.py` 里 Camoufox 本来就靠 Playwright 协议走，切换引擎改动小；整页质询依赖真实浏览器的渲染与 API 面，这是目前最稳的路。
 2. **外部 token 服务**：用 Capsolver/2Captcha 之类拿 Turnstile token 后走 `inject_token` 已有路径；稳定性看服务，成本另计。
 3. **等上游**：向 h4ckf0r0day/obscura 反馈缺的 Web API / Turnstile 行为差异；短期不现实。
-4. **换目标分开处理**：无整页质询的目标继续 Obscura Obscura（如今已有真实 GPU 字符串 + 更完整假 WebGL），只有带整页质询的授权目标走 Camoufox 真实浏览器。
+4. **换目标分开处理**：无整页质询的目标继续 Obscura（如今已有真实 GPU 字符串 + 更完整假 WebGL），只有带整页质询的授权目标走 Camoufox 真实浏览器。
 
 ## 复现命令
 

@@ -63,7 +63,7 @@ style escaping is accepted).
 * `fixture` — render a built-in fixture (`static`, `changed`, `dynamic`,
   `denied`, `challenge`, `busy`); unknown names return 502 `ValueError`.
 * `target` — render an authorized target URL. Optional fields: `token` (an
-  L2-solved Turnstile token to inject), `actions` (post-token form actions),
+  cfsolve-solved Turnstile token to inject), `actions` (post-token form actions),
   `allow_images` (allow same-origin images).
 
 `actions` entries are the same schema as `targets.json`:
@@ -88,11 +88,11 @@ The service sends at most `contexts` jobs concurrently and tracks a monotonic
 | --- | --- | --- |
 | 200 | Render succeeded (or warmup). Includes a `stats` snapshot. | `snapshot`, `refs`, and for targets `main_sha256` (may be `null`). |
 | 422 | The origin denied access, a challenge stayed unsolved, or a token could not be injected / `value_env` was missing. | `{"error": "<message>"}` |
-| 504 | The whole render exceeded 50 s, a warmup exceeded 40 s, or an Obscura target could not clear Turnstile (swapion signal to Camoufox). | `{"error": "Render timed out"}` |
+| 504 | The whole render exceeded 50 s, a warmup exceeded 40 s, or an Obscura target could not clear Turnstile. | `{"error": "Render timed out"}` |
 | 502 | Any other failure; `error` is the Python exception class name (`ValueError`, `Error`, `TimeoutError`, `RuntimeError`). | `{"error": "<ClassName>"}` |
 
-The service treats 502/504 on an Obscura target as "swape to Camoufox", and 422 as a
-refusal that L2 may retry once with a token.
+The service treats 502/504 on an Obscura target as a render failure, and 422 as a
+refusal that cfsolve may retry once with a token.
 
 ### Unsolicited stats
 
@@ -153,7 +153,7 @@ with its own counters (`append_history`).
    reject if a challenge marker remains.
 5. Without a token: wait for an embedded Turnstile widget to issue a token
    (2 s on Obscura, 40 s on Camoufox), dismissing consent banners and clicking
-   the widget. If the challenge remains, Obscura returns 504 (swape to Camoufox)
+   the widget. If the challenge remains, Obscura returns 504
    and Camoufox returns 422.
 6. Run `actions` in order (fill / click / wait_selector / wait_ms).
 7. Snapshot + refs as above; an empty snapshot is `ValueError`.
@@ -232,7 +232,7 @@ camoufox build only answers BiDi commands and emits no BiDi events:
 ./camoufox-replay --port 8795 --worker rust --obscura-executable /path/to/obscura
 # or, without Obscura
 FASTINK_CHROMIUM_EXECUTABLE=/path/to/chrome ./camoufox-replay --port 8795 --worker rust --engine chromium
-# Camoufox Camoufox on the Rust worker (BiDi)
+# Camoufox on the Rust worker (BiDi)
 ./camoufox-replay --port 8798 --worker rust --engine camoufox --camoufox-executable /path/to/camoucat
 ```
 

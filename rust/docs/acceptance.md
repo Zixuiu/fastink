@@ -27,10 +27,10 @@ RSS 采样在 Linux 读取 `/proc/*/status`，在 Windows 改用 ToolHelp 进程
 
 ## 文档对齐备注
 
-- L0 为容量 256 的进程内 LRU 缓存，键包含 URL、Accept、Accept-Language 和出口 IP，TTL 默认 30 秒；过期后用 ETag/Last-Modified 条件请求刷新。当前缓存锁不提供跨请求 single-flight。
-- 静态提取 使用 `rquickjs`（QuickJS 绑定），不是 veri；每次转换独立上下文、16 MiB 内存上限、约 100 ms 时限。
+- 缓存 为容量 256 的进程内 LRU 缓存，键包含 URL、Accept、Accept-Language 和出口 IP，TTL 默认 30 秒；过期后用 ETag/Last-Modified 条件请求刷新。当前缓存锁不提供跨请求 single-flight。
+- JS 转换 使用 `rquickjs`（QuickJS 绑定），不是 veri；每次转换独立上下文、16 MiB 内存上限、约 100 ms 时限。
 - Windows 上 cgroup v2 参数会被拒绝；Camoufox 每 worker 使用 Job Object 内存上限。
 
 ## Windows RSS 复测（2026-12-30，端口 8801）
 
-`/render/static` 5 次全部 200（首次 1.58 ms，之后约 10 ms 的 L0 命中）；`/render/dynamic` 5 次全部 200（冷启动 1327.6 ms，之后 70–267 ms）。`/stats`：`requests=10`、`l0_cache=4`、`l1_http=1`、`legacy_chromium_requests=5`、`browser_hits=5`、`avg_rss_mb=188.92`、`peak_rss_mb=299.15`、`peak_rss_with_l4_mb=299.15`、`camoufox_share=0.0`，`browser.engine=chromium`、`launches=1`、`context_limit=4`。授权目标的浏览器渲染结果（200）会写回 L0，同一目标连续两次请求实测只触发 1 次浏览器请求、第 2 次计入 `l0_cache`。
+`/render/static` 5 次全部 200（首次 1.58 ms，之后约 10 ms 的缓存命中）；`/render/dynamic` 5 次全部 200（冷启动 1327.6 ms，之后 70–267 ms）。`/stats`：`requests=10`、`l0_cache=4`、`l1_http=1`、`legacy_chromium_requests=5`、`browser_hits=5`、`avg_rss_mb=188.92`、`peak_rss_mb=299.15`、`peak_rss_with_l4_mb=299.15`、`camoufox_share=0.0`，`browser.engine=chromium`、`launches=1`、`context_limit=4`。授权目标的浏览器渲染结果（200）会写回缓存，同一目标连续两次请求实测只触发 1 次浏览器请求、第 2 次计入 `l0_cache`。
