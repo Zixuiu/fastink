@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "note": "ai-detect-loop 的判定门线。检测页的 5 个站点口径与 rust/docs/benchmark.md 一致；反爬站名沿用 rust/bench_sites.json。",
+  "creepjs": {"lies_max": 5},
+  "antibot": {
+    "cloudflare_turnstile": {"label": "Cloudflare Turnstile demo", "min_pass_rate": 0.6},
+    "kasada": {"label": "Kasada demo", "min_pass_rate": 0.5},
+    "datadome": {"label": "DataDome demo", "min_pass_rate": 0.5},
+    "recaptcha_v3": {"label": "reCAPTCHA v3 demo", "min_pass_rate": 0.6},
+    "control": {"label": "普通站对照", "min_pass_rate": 0.95},
+    "turnstile_workers_dev": {"label": "Turnstile demo (anti-detect-validation)", "min_pass_rate": 0.6},
+    "turnstile_captcha_test": {"label": "Turnstile captcha-test", "min_pass_rate": 0.6},
+    "turnstile_nopecha": {"label": "Turnstile nopecha", "min_pass_rate": 0.6},
+    "turnstile_solvegate": {"label": "Turnstile solvegate", "min_pass_rate": 0.6},
+    "cf_nopecha": {"label": "Cloudflare nopecha", "min_pass_rate": 0.6},
+    "cf_scrapingcourse": {"label": "Cloudflare scrapingcourse", "min_pass_rate": 0.6}
+  }
+}

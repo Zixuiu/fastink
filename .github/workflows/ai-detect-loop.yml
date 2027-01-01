@@ -1,0 +1,271 @@
+name: ai-detect-loop
+
+# 阶段 8 的 AI 检测闭环第一步：每 6 小时拉一次最新 Chrome Stable 身份 + 跑检测脚本，
+# 把红项汇总成 JSON 并自动建 issue（标签 auto-detect-regression，同一指纹不重复建）。
+# 全绿时把结果推到 ai-detect/results 分支并开一个 PR 给人审；不做自动合并。
+# 说明文档：rust/docs/ai-loop.md
+#
+# 落盘位置：
+#   bench/detection/results/<policy>/<seed>/<site>.json  seed × site 逐份结果（见 bench/detection/README.md）
+#   bench/detection/loop/<date>/...                      本次闭环记录 + 原始输出 + 红项 + 跳步原因
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "FastInk 服务地址（如 http://host:8793），留空则用仓库变量 FASTINK_BASE_URL"
+        required: false
+        default: ""
+      profiles:
+        description: "每站 profile（seed）数"
+        required: false
+        default: "2"
+      antibot_runs:
+        description: "每反爬站跑几次"
+        required: false
+        default: "3"
+      antibot_bench:
+        description: "额外跑 tools/anti-detect-validation/bench.py（耗时较长）"
+        required: false
+        default: "false"
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: ai-detect-loop
+  cancel-in-progress: false
+
+env:
+  RESULT_BRANCH: ai-detect/results
+  ISSUE_LABEL: auto-detect-regression
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 解析本次运行上下文
+        id: ctx
+        env:
+          INPUT_BASE_URL: ${{ inputs.base_url }}
+          VAR_BASE_URL: ${{ vars.FASTINK_BASE_URL }}
+        run: |
+          set -euo pipefail
+          date="$(date -u +%F)"
+          results="bench/detection/loop/${date}"
+          mkdir -p "${results}/raw"
+          base="${INPUT_BASE_URL:-${VAR_BASE_URL:-}}"
+          {
+            echo "date=${date}"
+            echo "results_dir=${results}"
+            echo "base_url=${base}"
+          } >> "$GITHUB_OUTPUT"
+          echo "date=${date} base_url=${base:-<none>}"
+
+      # ---------------------------------------------------------------- 1) Chrome Stable fixture
+      - name: 拉最新 Chrome Stable 的 UA / Client Hints / TLS fixture
+        continue-on-error: true
+        env:
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -uo pipefail
+          note_skip() { printf '{"tool":"%s","reason":"%s"}\n' "$1" "$2" >> "${RESULTS}/skipped.jsonl"; }
+          if python3 tools/ai-loop/chrome_fixture.py \
+              --out "${RESULTS}/raw/chrome-stable.json" \
+              --compare bench/detection/fixtures/chrome-stable.json; then
+            echo "chrome fixture ok"
+          else
+            rc=$?
+            note_skip "chrome-fixture" "fetch latest Chrome Stable failed (exit ${rc})"
+          fi
+
+      # ---------------------------------------------------------------- 2) 检测工具
+      - name: v8 行为探针（v8_behavior_probe）
+        if: steps.ctx.outputs.base_url != ''
+        continue-on-error: true
+        env:
+          BASE_URL: ${{ steps.ctx.outputs.base_url }}
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -uo pipefail
+          note_skip() { printf '{"tool":"%s","reason":"%s"}\n' "$1" "$2" >> "${RESULTS}/skipped.jsonl"; }
+          for policy in economy stealth; do
+            out="${RESULTS}/raw/v8-${policy}.json"
+            python3 tools/v8_behavior_probe.py --base-url "$BASE_URL" --policy "$policy" \
+              --timeout 90 --json "$out" > "${RUNNER_TEMP}/v8-${policy}.log" 2>&1 || true
+            tail -3 "${RUNNER_TEMP}/v8-${policy}.log" || true
+            if [ ! -f "$out" ]; then
+              note_skip "v8-${policy}" "v8_behavior_probe produced no json (endpoint unreachable or harness error)"
+            fi
+          done
+
+      - name: 检测站 + 反爬站（rust/benchmark.py detection,antibot）
+        if: steps.ctx.outputs.base_url != ''
+        continue-on-error: true
+        env:
+          BASE_URL: ${{ steps.ctx.outputs.base_url }}
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+          PROFILES: ${{ inputs.profiles || '2' }}
+          ANTIBOT_RUNS: ${{ inputs.antibot_runs || '3' }}
+        run: |
+          set -uo pipefail
+          note_skip() { printf '{"tool":"%s","reason":"%s"}\n' "$1" "$2" >> "${RESULTS}/skipped.jsonl"; }
+          for policy in economy stealth; do
+            out="${RESULTS}/raw/benchmark-${policy}.json"
+            python3 rust/benchmark.py --base-url "$BASE_URL" --policy "$policy" \
+              --group detection,antibot --profiles "$PROFILES" --antibot-runs "$ANTIBOT_RUNS" \
+              --settle-ms 6000 --stability-runs 1 \
+              --benchmark-dir "${RUNNER_TEMP}/benchmark-${policy}" --out "$out" \
+              > "${RUNNER_TEMP}/benchmark-${policy}.log" 2>&1 || true
+            tail -5 "${RUNNER_TEMP}/benchmark-${policy}.log" || true
+            if [ ! -f "$out" ]; then
+              note_skip "benchmark-${policy}" "rust/benchmark.py produced no json (policy=${policy})"
+            fi
+          done
+
+      - name: 反爬 bench（tools/anti-detect-validation/bench.py，可选）
+        if: steps.ctx.outputs.base_url != '' && inputs.antibot_bench == 'true'
+        continue-on-error: true
+        env:
+          BASE_URL: ${{ steps.ctx.outputs.base_url }}
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -uo pipefail
+          for arm in economy stealth; do
+            python3 tools/anti-detect-validation/bench.py --arm "$arm" --base-url "$BASE_URL" \
+              --runs 1 --run 1 --out "${RESULTS}/raw/antibot-${arm}-1.json" \
+              > "${RUNNER_TEMP}/antibot-${arm}.log" 2>&1 || true
+            tail -3 "${RUNNER_TEMP}/antibot-${arm}.log" || true
+          done
+
+      - name: 注明跳过的步骤（无服务地址）
+        if: steps.ctx.outputs.base_url == ''
+        env:
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -euo pipefail
+          note_skip() { printf '{"tool":"%s","reason":"%s"}\n' "$1" "$2" >> "${RESULTS}/skipped.jsonl"; }
+          reason="GitHub runner 上没有 fastink-engine / Obscura 二进制：设置仓库变量 FASTINK_BASE_URL 或用 workflow_dispatch 传 base_url 即可开启"
+          note_skip "v8-economy" "$reason"
+          note_skip "v8-stealth" "$reason"
+          note_skip "benchmark-economy" "$reason"
+          note_skip "benchmark-stealth" "$reason"
+
+      - name: 注明跳过的步骤（需要本机引擎 / CDP）
+        env:
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -euo pipefail
+          note_skip() { printf '{"tool":"%s","reason":"%s"}\n' "$1" "$2" >> "${RESULTS}/skipped.jsonl"; }
+          note_skip "layout-diff" "需要 Chromium + Obscura CDP（tools/layout_diff.py），GitHub runner 不提供；在带引擎的临时机上跑，输出放到 raw/layout-diff.json"
+          note_skip "fingerprint-baseline" "需要本机 fastink-engine 二进制（tools/fingerprint-baseline/run_baseline.py），GitHub runner 不提供"
+          note_skip "memory-gate" "需要本机 fastink-engine 二进制（tools/fingerprint-baseline/memory_gate.py），GitHub runner 不提供"
+
+      # ---------------------------------------------------------------- 3) 汇总 + 建 issue
+      - name: 汇总红项（写 seed × site 结果 + 闭环记录）
+        id: agg
+        env:
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+          DATE: ${{ steps.ctx.outputs.date }}
+        run: |
+          set -euo pipefail
+          python3 tools/ai-loop/aggregate.py --dir "${RESULTS}" --date "${DATE}" \
+            --detection-root bench/detection --commit "${GITHUB_SHA}" \
+            --gates bench/detection/gates.json \
+            --fixture bench/detection/fixtures/chrome-stable.json | tee "${RUNNER_TEMP}/aggregate.out"
+          total="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["total"])' "${RESULTS}/red-items.json")"
+          echo "red_total=${total}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## ai-detect-loop ${DATE}"
+            echo ""
+            echo '```'
+            cat "${RUNNER_TEMP}/aggregate.out"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 为红项建 issue（同一指纹不重复）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -euo pipefail
+          python3 tools/ai-loop/file_issues.py --red "${RESULTS}/red-items.json" \
+            --label "${ISSUE_LABEL}" --repo "${GITHUB_REPOSITORY}"
+
+      - name: 上传本次检测产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-detect-${{ steps.ctx.outputs.date }}
+          path: |
+            ${{ steps.ctx.outputs.results_dir }}
+            bench/detection/results
+          if-no-files-found: warn
+          retention-days: 30
+
+      # ---------------------------------------------------------------- 4) 结果落到结果分支
+      - name: 提交结果到 ai-detect/results 分支
+        id: push
+        env:
+          DATE: ${{ steps.ctx.outputs.date }}
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -euo pipefail
+          git config user.name "ai-detect-loop"
+          git config user.email "ai-detect-loop@users.noreply.github.com"
+          work="${RUNNER_TEMP}/results-branch"
+          if git ls-remote --exit-code --heads origin "${RESULT_BRANCH}" > /dev/null 2>&1; then
+            git fetch -q origin "${RESULT_BRANCH}"
+            git worktree add -q -B "${RESULT_BRANCH}" "$work" "origin/${RESULT_BRANCH}"
+          else
+            git worktree add -q -B "${RESULT_BRANCH}" "$work" origin/main
+          fi
+          git fetch -q origin main
+          ( cd "$work" && git merge --no-edit -X theirs origin/main > /dev/null 2>&1 || true )
+          mkdir -p "${work}/bench/detection/loop" "${work}/bench/detection/results"
+          rm -rf "${work}/${RESULTS}"
+          cp -r "${RESULTS}" "${work}/${RESULTS}"
+          cp -r bench/detection/results/. "${work}/bench/detection/results/"
+          cd "$work"
+          git add -A "bench/detection/loop/${DATE}" bench/detection/results
+          if git diff --cached --quiet; then
+            echo "结果没有变化，不推送"
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "chore(detection): ai-detect-loop ${DATE} 检测结果" > /dev/null
+            git push origin "HEAD:refs/heads/${RESULT_BRANCH}"
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 全绿时开 PR（人工审核合并，本 workflow 不自动合并）
+        if: steps.agg.outputs.red_total == '0' && steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DATE: ${{ steps.ctx.outputs.date }}
+        run: |
+          set -euo pipefail
+          bash tools/ai-loop/open_green_pr.sh "${DATE}"
+
+      - name: 本轮摘要
+        if: always()
+        env:
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -euo pipefail
+          {
+            echo ""
+            echo "结果目录：\`${RESULTS}\`，分支：\`${RESULT_BRANCH}\`。"
+            echo "红项数：${{ steps.agg.outputs.red_total || '未知' }}。"
+          } >> "$GITHUB_STEP_SUMMARY"

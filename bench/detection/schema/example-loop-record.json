@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "kind": "loop-record",
+  "date": "2027-01-02",
+  "generated_at": "2027-01-02T06:12:03Z",
+  "policy": "economy",
+  "engine": {
+    "name": "fastink-engine",
+    "commit": "3e692fe",
+    "chrome_fixture_version": "145.0.7632.117"
+  },
+  "chrome_fixture": {
+    "verdict": "pass",
+    "version": "145.0.7632.117",
+    "major": 145,
+    "expected_version": "145.0.7632.117",
+    "expected_major": 145,
+    "tls_verified": true,
+    "drift_fields": []
+  },
+  "detection_sites": {
+    "creepjs": {"samples": 2, "ok": 2, "failed": 0, "blocked": 0, "error": 0, "pass_rate": 1.0, "lies_max": 4, "verdict": "pass"},
+    "sannysoft": {"samples": 2, "ok": 2, "failed": 0, "blocked": 0, "error": 0, "pass_rate": 1.0, "verdict": "pass"},
+    "fingerprintjs": {"samples": 2, "ok": 2, "failed": 0, "blocked": 0, "error": 0, "pass_rate": 1.0, "verdict": "pass",
+                      "distinct": 2, "profiles": 2, "stable_per_profile": true, "all_distinct": true}
+  },
+  "antibot_sites": {
+    "cloudflare_turnstile": {"samples": 3, "ok": 2, "pass_rate": 0.667, "challenge_detected": 1, "gate": 0.6, "verdict": "pass"},
+    "control": {"samples": 3, "ok": 3, "pass_rate": 1.0, "challenge_detected": 0, "gate": 0.95, "verdict": "pass"}
+  },
+  "checks": {
+    "v8": {"total": 50, "pass": 50, "fail": 0, "verdict": "pass", "red_items": []},
+    "layout": {"pages": 20, "failed_pages": 0, "verdict": "pass", "red_items": []},
+    "memory": {
+      "source": "raw/memory-gate-economy.json",
+      "pss_mb": {"steady_median": 73.5, "steady_max": 81.2, "peak_median": 96.0, "peak_max": 98.2},
+      "rss_mb": null,
+      "verdict": "pass"
+    }
+  },
+  "skipped": [
+    {"tool": "chrome-fixture", "reason": "示例数据（脱敏），真实运行时不会跳过"}
+  ]
+}
