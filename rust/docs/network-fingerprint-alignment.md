@@ -159,3 +159,41 @@ vendor 的 Chrome 132+ profile 本身就是 Chrome 143–146 的 ClientHello / S
   `1:65536;2:0;4:6291456;6:262144 | 15663105 | m,a,s,p` 与头顺序。
 - Chrome 147 已加入 `CHROME_VERSIONS`（`profile_gen.py`、
   `rust/device-profile/src/lib.rs`、`rust/src/session.rs`）。
+
+## 真 Chrome 159 实测（2027-01-01，Chrome for Testing 159.0.8154.112）
+
+Chrome Stable 已经走到 159.0.8154.112，用同一套抓包方法（`probe_tls_local.py` 的
+`CaptureServer` 抓 24 次握手算 JA3/JA4，`--dump-dom` 驱动 Chrome for Testing linux64，
+再对 `https://tls.peet.ws/api/all` 对照）重新测了一遍，数据落在
+`bench/detection/fixtures/chrome-stable.json`（ai-detect-loop 用的身份 fixture）：
+
+| 项 | 真 Chrome 143–147 | 真 Chrome 159 | 是否变化 |
+| --- | --- | --- | --- |
+| JA4（带 SNI，HTTP/2） | `t13d1516h2_8daaf6152771_d8a2da3f94cd` | `t13d1518h2_8daaf6152771_4980c97edce0` | **变了**（non-GREASE 扩展数 16→18） |
+| tls.peet.ws 复算 JA4 | 同上 | 同上（24 次本地抓包 + peet 全一致） | — |
+| peetprint | `1d4ffe9b0e34acac0bd883fa7f79d7b5`（145） | `493a80d6a4267c7820685d29d92aa946` | 变了 |
+| cipher（去 GREASE，15 个） | 4865…53 | 4865…53（逐项一致） | 没变 |
+| extension 集合（去 GREASE） | 0,5,10,11,13,16,18,23,27,35,43,45,51,17613,65037,65281 | 在上面基础上多 `12e0`(4832) 和 `ca34`(51764) | 多了 2 个 |
+| supported_groups | 4588,29,23,24 | 4588,29,23,24 | 没变 |
+| sigalgs（去 GREASE） | 2308,2309,2310,1027,2052,1025,1283,2053,1281,2054,1537 | 同左（159 把 GREASE 排到了第 1 位） | 集合没变 |
+| HTTP/2 SETTINGS / WINDOW_UPDATE / Akamai 指纹 | `1:65536;2:0;4:6291456;6:262144 \| 15663105 \| 0 \| m,a,s,p`（`52d84b11…`） | 同左 | 没变 |
+| 导航头顺序 | `sec-ch-ua, sec-ch-ua-mobile, …` | 同左 | 没变 |
+| Accept（document） | `…image/avif,image/webp,image/apng,*/*;q=0.8,…` | `…image/jxl,image/avif,image/webp,…` | 多了 `image/jxl` |
+
+headless 跑出来的 UA 带 `HeadlessChrome/`，`sec-ch-ua` 也只剩 `"Chromium";v="159", "Not/A)Brand";v="8"`
+（headless 不发 Google Chrome 品牌）；桌面稳定版的 reduced UA 仍是
+`…Chrome/159.0.0.0 Safari/537.36`，fixture 里按 `chrome_fixture.py` 的模板记桌面值，
+headless 实测到的头原样记在 `measured.real_sec_ch_ua_headers` 里备查。
+
+### 结论：159 不新增 wreq 档位，UA 加权表就近沿用 143–147
+
+- wreq-util 内置 profile 最高到 `Chrome148`，而且 `v132`–`v148` 全部复用同一份
+  `v132::build_emulation`（`vendor/wreq-util/src/emulate/profile/chrome.rs`），发出的
+  ClientHello 都是 143–147 那套（16 个扩展，不含 `12e0` / `ca34`），没有任何一档能对上
+  159 的 `t13d1518h2_…_4980c97edce0`。
+- 所以在 `CHROME_VERSIONS`（`device-profile`、`profile_gen.py`、`session.rs`）里加 159
+  只会让 UA 说自己是 159、TLS 还是 143–147 的 ClientHello，反而造出一个新的不一致；
+  本轮选择「就近沿用」：UA 加权表继续 143–147（映射出的 JA4 与真 Chrome 143–147 逐字符一致）。
+- 等 wreq-util 升到带 159 ClientHello 的版本，再给 `chrome_emulation_profile` 加
+  `159 => Profile::ChromeXXX` 并把 159 写进加权表；届时 `bench/detection/fixtures/chrome-stable.json`
+  里已经存好 159 的 JA4 / peetprint / 扩展集，可直接当回归对照。
