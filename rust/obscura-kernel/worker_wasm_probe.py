@@ -43,7 +43,7 @@ window.__main = {hasWA: typeof WebAssembly, mem: typeof WebAssembly.Memory,
 
 
 async def main(binary: str) -> int:
-    launched = await br.launch(obscura_executable=binary, obscura_stealth=True, spoof="camoufox")
+    launched = await br.launch("fast", executable=binary)
     try:
         ctx = await launched.new_context()
         page = await ctx.new_page()

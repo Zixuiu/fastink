@@ -17,6 +17,12 @@ CAMOUFOX_EXECUTABLE = os.getenv("REPLAY_CAMOUFOX_EXECUTABLE")
 ENGINE = "camoufox" if CAMOUFOX_EXECUTABLE else "chromium"
 
 
+async def launch_browser():
+    if CAMOUFOX_EXECUTABLE:
+        return await launch("stealth", executable=CAMOUFOX_EXECUTABLE)
+    return await launch("chromium")
+
+
 class ReplayTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         port = self.enterContext(running_server(0, fixture_handler(FIXTURES)))
@@ -25,7 +31,7 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.baseline = json.loads(baseline_path.read_text())
 
     async def test_http_output_matches_browser_and_does_not_start_it(self):
-        runtime = BrowserRuntime(lambda: launch(CAMOUFOX_EXECUTABLE), limit=2 * 1024**3)
+        runtime = BrowserRuntime(launch_browser, limit=2 * 1024**3)
         async with runtime:
             service = ReplayService(self.origin, runtime, self.baseline)
             status, fast_output = await service.render("static")
@@ -48,7 +54,7 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(service.stats()["browser_requests"], 0)
 
     async def test_parallel_fallback_reuses_browser_and_serves_stats(self):
-        runtime = BrowserRuntime(lambda: launch(CAMOUFOX_EXECUTABLE), limit=2 * 1024**3)
+        runtime = BrowserRuntime(launch_browser, limit=2 * 1024**3)
         async with runtime:
             service = ReplayService(self.origin, runtime, self.baseline)
             with running_server(0, api_handler(service, asyncio.get_running_loop())) as port:
@@ -70,7 +76,7 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(stats["browser"]["process_tree_rss_bytes"], 0)
 
     async def test_browser_contexts_isolate_storage_and_block_resources(self):
-        runtime = BrowserRuntime(lambda: launch(CAMOUFOX_EXECUTABLE), limit=2 * 1024**3)
+        runtime = BrowserRuntime(launch_browser, limit=2 * 1024**3)
         async with runtime:
             service = ReplayService(self.origin, runtime, self.baseline)
             async with runtime.context(service.origin) as context:
@@ -99,7 +105,7 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(runtime.launches, 1)
 
     async def test_rss_and_idle_start_fresh_only_when_needed(self):
-        runtime = BrowserRuntime(lambda: launch(CAMOUFOX_EXECUTABLE), idle=0.05, limit=1, poll=0.01)
+        runtime = BrowserRuntime(launch_browser, idle=0.05, limit=1, poll=0.01)
         async with runtime:
             service = ReplayService(self.origin, runtime, self.baseline)
             self.assertEqual((await service.render("dynamic"))[0], 200)

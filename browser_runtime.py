@@ -1,265 +1,143 @@
-"""Lifecycle for an isolated browser used by the local replay service."""
+"""Lifecycle for one isolated renderer browser (fast=Obscura, stealth=Camoufox)."""
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
-import glob
-import os
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
+import os
 from urllib.parse import urlsplit
 
 import psutil
 from playwright.async_api import Error as PlaywrightError, async_playwright
 
-
-# Old-space cap is configurable so low-memory deployments can tighten it without
-# a rebuild; 256 MiB keeps every fingerprint-baseline page healthy while saving
-# ~12 MiB peak / ~10 MiB steady over 1024 MiB (rust/docs/memory-gate.md).
-OBSCURA_V8_FLAGS = os.environ.get(
-    "FASTINK_OBSCURA_V8_FLAGS",
-    "--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size",
-)
+from obscura_runner import ObscuraRunner
 
 
-def obscura_font_dirs():
-    """Host Linux font directories the lazy Obscura font catalog should read.
+class ChromiumRunner:
+    """Plain Chromium for tests, recording and tooling; not a server backend."""
 
-    Prefer the Camoufox Linux font pack when it is installed so glyph advances
-    and line boxes match the reference browser; fall back to the system font
-    directories otherwise. Override with OBSCURA_FONT_DIRS (os.pathsep list).
-    """
-    env = os.environ.get("OBSCURA_FONT_DIRS")
-    if env:
-        return [p for p in env.split(os.pathsep) if p and os.path.isdir(p)]
-    dirs = []
-    for root in sorted(glob.glob("/root/.cache/camoucat/browsers/official/*/fonts")):
-        for sub in ("L", "LM", "LW", "LMW"):
-            path = os.path.join(root, sub)
-            if os.path.isdir(path):
-                dirs.append(path)
-    if not dirs:
-        for path in ("/usr/share/fonts", "/usr/local/share/fonts",
-                     os.path.expanduser("~/.fonts"),
-                     os.path.expanduser("~/.local/share/fonts")):
-            if os.path.isdir(path):
-                dirs.append(path)
-    return dirs
+    def __init__(self, browser):
+        self.browser = browser
 
+    async def new_context(self, *, identity=None, proxy=None, **kwargs):
+        if proxy is not None:
+            kwargs["proxy"] = proxy
+        return await self.browser.new_context(**kwargs)
 
-class ObscuraServer:
-    def __init__(self, process, directory):
-        self.process = process
-        self.directory = directory
-
-    @classmethod
-    async def launch(cls, executable, *, stealth=False, connections=1):
-        directory = TemporaryDirectory(prefix="fastink-obscura-")
-        ready = Path(directory.name, "ready.json")
-        arguments = [
-            executable, "--v8-flags", OBSCURA_V8_FLAGS, "serve",
-            "--host", "127.0.0.1", "--port", "0",
-            "--max-connections", str(max(1, connections)), "--ready-file", str(ready),
-            "--storage-dir", str(ready.with_name("storage")), "--quiet",
-            "--allow-private-network",
-        ]
-        for font_dir in obscura_font_dirs():
-            arguments.extend(["--font-dir", font_dir])
-        if stealth:
-            arguments.insert(1, "--stealth")
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *arguments,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-        except BaseException:
-            directory.cleanup()
-            raise
-        server = cls(process, directory)
-        try:
-            async with asyncio.timeout(5):
-                while not ready.is_file():
-                    if process.returncode is not None:
-                        raise RuntimeError("Obscura exited before opening its CDP listener")
-                    await asyncio.sleep(0.025)
-            port = json.loads(ready.read_text())["port"]
-            if not isinstance(port, int) or not 0 < port < 65_536:
-                raise ValueError("Invalid Obscura listener port")
-            return server, f"http://127.0.0.1:{port}"
-        except BaseException:
-            await server.close()
-            raise
+    def is_connected(self):
+        return self.browser.is_connected()
 
     async def close(self):
-        try:
-            if self.process.returncode is None:
-                with suppress(ProcessLookupError):
-                    self.process.terminate()
-                try:
-                    await asyncio.wait_for(self.process.wait(), 2)
-                except TimeoutError:
-                    with suppress(ProcessLookupError):
-                        self.process.kill()
-                    await self.process.wait()
-        finally:
-            with suppress(Exception):
-                self.directory.cleanup()
+        with suppress(PlaywrightError, TimeoutError):
+            await asyncio.wait_for(self.browser.close(), 8)
+
+    def rss(self):
+        return None
 
 
 class LaunchedBrowser:
-    def __init__(self, driver, browsers, process, *, no_viewport=False, context_limit=None, obscura=None, camoucat=False, spoof=None):
+    def __init__(self, driver, runner, *, mode, process=None, no_viewport=False, context_limit=None):
         self.driver = driver
-        self.browsers = list(browsers)
-        self.browser = self.browsers[0]
-        self.next_browser = 0
+        self.runner = runner
+        self.mode = mode
         self.process = process
         self.no_viewport = no_viewport
         self.context_limit = context_limit
-        self.obscura = obscura
-        self.camoucat = camoucat
-        self.spoof = spoof
+
+    @property
+    def obscura(self):
+        return self.runner if self.mode == "fast" else None
+
+    async def new_context(self, *, session=None, identity=None, proxy=None, **kwargs):
+        if session is not None:
+            identity = session.identity if identity is None else identity
+            proxy = session.proxy if proxy is None else proxy
+        return await self.runner.new_context(identity=identity, proxy=proxy, **kwargs)
 
     def is_connected(self):
-        return all(browser.is_connected() for browser in self.browsers)
-
-    async def new_context(self, **kwargs):
-        browser = self.browsers[self.next_browser % len(self.browsers)]
-        self.next_browser += 1
-        if self.camoucat:
-            from camoufox.async_api import AsyncNewContext
-            return await AsyncNewContext(browser, os="linux", **kwargs)
-        if self.spoof == "camoufox":
-            import camoufox_spoof
-            identity = camoufox_spoof.generate_identity()
-            options = camoufox_spoof.context_options(identity)
-            options.update(kwargs)
-            context = await browser.new_context(**options)
-            await context.add_init_script(camoufox_spoof.init_script(identity))
-            return context
-        return await browser.new_context(**kwargs)
+        return self.runner.is_connected()
 
     async def close(self):
         try:
-            for browser in self.browsers:
-                with suppress(PlaywrightError, TimeoutError):
-                    await asyncio.wait_for(browser.close(), 8)
+            await self.runner.close()
         finally:
-            try:
-                await self.driver.stop()
-            finally:
-                if self.obscura is not None:
-                    await self.obscura.close()
+            await self.driver.stop()
 
     def rss(self):
-        if self.process is None and self.obscura is None:
-            return None
         children = set()
         if self.process is not None:
-            with self.process.oneshot():
-                children.update(self.process.children(recursive=True))
-            if self.obscura is not None:
-                children.add(self.process)
-        if self.obscura is not None:
-            with suppress(psutil.NoSuchProcess):
-                engine = psutil.Process(self.obscura.process.pid)
-                children.add(engine)
-                children.update(engine.children(recursive=True))
+            with suppress(psutil.Error):
+                with self.process.oneshot():
+                    children.update(self.process.children(recursive=True))
         total = 0
         for process in children:
             with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
                 total += process.memory_info().rss
-        return total
+        runner_rss = self.runner.rss()
+        if runner_rss:
+            total += runner_rss
+        return total if (children or runner_rss) else None
 
 
-async def launch(camoufox_executable=None, *, obscura_executable=None, cdp_port=None, obscura_stealth=False, spoof=None, connections=1):
-    # The demo owns its Python process. Identify the driver without using
-    # Playwright internals or counting browser processes outside this driver.
+async def launch(
+    mode="fast",
+    *,
+    executable=None,
+    identity=None,
+    proxy=None,
+    connections=1,
+    cdp_port=None,
+    stealth=True,
+):
+    """Launch one backend for ``mode``: fast (Obscura), stealth (Camoufox) or chromium.
+
+    There is no cross-backend fallback: if the requested backend cannot start,
+    the error is raised to the caller.
+    """
+    if mode not in {"fast", "stealth", "chromium"}:
+        raise ValueError(f"Unknown mode {mode!r}; expected fast, stealth or chromium")
     process = psutil.Process()
     existing = set(process.children())
     driver = await async_playwright().start()
-    obscura = None
+    runner = None
     try:
         children = set(process.children()) - existing
         driver_process = children.pop() if len(children) == 1 else None
-        browsers = []
-        if obscura_executable is not None:
-            obscura, endpoint = await ObscuraServer.launch(
-                obscura_executable, stealth=obscura_stealth, connections=connections
+        if mode == "fast":
+            if executable is None:
+                raise ValueError("Fast mode requires the Obscura executable")
+            runner = await ObscuraRunner.launch(
+                driver, str(executable), stealth=stealth, connections=connections,
+                identity=identity, proxy=proxy,
             )
-            for _ in range(max(1, connections)):
-                browsers.append(await driver.chromium.connect_over_cdp(endpoint, timeout=5_000))
-            browser = browsers[0]
-        elif camoufox_executable is not None:
-            camoucat = None
-            try:
-                from camoufox.async_api import AsyncNewBrowser
-            except ImportError:
-                AsyncNewBrowser = None
-            if AsyncNewBrowser is not None:
-                options = {"geoip": False}
-                try:
-                    from camoufox.addons import DefaultAddons
-                    options["exclude_addons"] = [DefaultAddons.UBO]
-                except ImportError:
-                    pass
-                browser = await AsyncNewBrowser(
-                    driver,
-                    executable_path=camoufox_executable,
-                    headless=True,
-                    os="linux",
-                    i_know_what_im_doing=True,
-                    **options,
-                )
-                camoucat = True
-            else:
-                browser = await driver.firefox.launch(
-                    executable_path=camoufox_executable,
-                    headless=True,
-                    firefox_user_prefs=CAMOUFOX_PREFS,
-                )
-            browsers.append(browser)
+        elif mode == "stealth":
+            if executable is None:
+                raise ValueError("Stealth mode requires the Camoufox executable")
+            from camoufox_runner import CamoufoxRunner
+            runner = await CamoufoxRunner.launch(
+                driver, executable, identity=identity, proxy=proxy
+            )
         else:
             options = {"headless": True}
             if cdp_port is not None:
                 if not 0 < cdp_port < 65_536:
                     raise ValueError("Invalid CDP port")
                 options["args"] = [f"--remote-debugging-port={cdp_port}"]
-            browser = await driver.chromium.launch(**options)
-            browsers.append(browser)
+            runner = ChromiumRunner(await driver.chromium.launch(**options))
         return LaunchedBrowser(
             driver,
-            browsers,
-            driver_process,
-            no_viewport=camoufox_executable is not None,
-            context_limit=1 if camoufox_executable is not None else None,
-            obscura=obscura,
-            camoucat=bool(camoufox_executable) and camoucat,
-            spoof=spoof if obscura_executable is not None else None,
+            runner,
+            mode=mode,
+            process=driver_process,
+            no_viewport=mode == "stealth",
+            context_limit=1 if mode == "stealth" else None,
         )
     except BaseException:
         try:
-            await driver.stop()
+            if runner is not None:
+                await runner.close()
         finally:
-            if obscura is not None:
-                await obscura.close()
+            await driver.stop()
         raise
-
-
-CAMOUFOX_PREFS = {
-    # Juggler in Camoufox predates the upstream cycle-collector fix, so the
-    # parent process RSS grows with every page. Restarting it periodically is
-    # the real fix; these prefs only slow the growth and cap renderer memory.
-    "dom.ipc.processCount": 1,
-    "dom.ipc.processPrelaunch.fission.number": 0,
-    "browser.cache.memory.capacity": 0,
-    "browser.cache.disk.enable": False,
-    "layers.acceleration.disabled": True,
-    "toolkit.cosmeticAnimations.enabled": False,
-    "media.memory_cache_max_size": 8192,
-    "javascript.options.mem.gc_incremental_slice_ms": 1,
-    "javascript.options.mem.gc_free_decay_ms": 100,
-}
 
 
 def instance_connected(instance):
@@ -278,10 +156,12 @@ class BrowserRuntime:
         contexts=4,
         restart_contexts=0,
         restart_seconds=0,
-        camoufox=False,
+        sessions=None,
+        mode=None,
     ):
         self.opener = opener
-        self.camoufox = camoufox
+        self.sessions = sessions
+        self.mode = mode
         self.idle = idle
         self.limit = limit
         self.poll = poll
@@ -290,6 +170,7 @@ class BrowserRuntime:
         self.restart_seconds = restart_seconds
         self.contexts_closed = 0
         self.launched_at = None
+        self.launch_generation = None
         self.restart_closures = 0
         self.condition = asyncio.Condition()
         self.instance = None
@@ -318,19 +199,45 @@ class BrowserRuntime:
         with suppress(asyncio.CancelledError):
             await self.checker
 
+    @property
+    def session(self):
+        return self.sessions.session if self.sessions is not None else None
+
+    def observe(self, status=None, headers=None, body=b""):
+        """Report a response to the session; a burn rebuilds on the next render."""
+        if self.sessions is None:
+            return None
+        return self.sessions.observe(status, headers, body)
+
+    def burn_session(self, reason):
+        if self.sessions is None:
+            return False
+        return self.sessions.burn(reason)
+
+    async def _launch(self):
+        self.instance = await self.opener()
+        self.launches += 1
+        self.contexts_closed = 0
+        self.launched_at = asyncio.get_running_loop().time()
+        self.launch_generation = self.sessions.generation if self.sessions is not None else None
+        self.sample()
+
+    async def _drop_stale_session(self):
+        if self.sessions is None or self.instance is None or self.active:
+            return
+        if self.launch_generation != self.sessions.generation:
+            await self.stop()
+
     async def warm(self):
         async with self.condition:
             await self.condition.wait_for(self.can_open_context)
             if self.closing:
                 raise RuntimeError("Browser runtime is closing")
+            await self._drop_stale_session()
             if self.instance is None:
                 now = asyncio.get_running_loop().time()
-                self.instance = await self.opener()
-                self.launches += 1
-                self.contexts_closed = 0
-                self.launched_at = now
+                await self._launch()
                 self.last_idle = now
-                self.sample()
 
     async def stop(self):
         # Callers hold the condition and have drained the active contexts.
@@ -339,6 +246,7 @@ class BrowserRuntime:
         self.recycling = False
         self.last_rss = None
         self.launched_at = None
+        self.launch_generation = None
         self.contexts_closed = 0
         try:
             if instance is not None:
@@ -400,15 +308,13 @@ class BrowserRuntime:
             await self.condition.wait_for(self.can_open_context)
             if self.closing:
                 raise RuntimeError("Browser runtime is closing")
+            await self._drop_stale_session()
             if self.instance is not None and not instance_connected(self.instance):
                 if self.active:
                     raise RuntimeError("The browser closed with active contexts")
                 await self.stop()
             if self.instance is None:
-                self.instance = await self.opener()
-                self.launches += 1
-                self.contexts_closed = 0
-                self.launched_at = asyncio.get_running_loop().time()
+                await self._launch()
             self.active += 1
         try:
             yield self.instance
@@ -429,14 +335,18 @@ class BrowserRuntime:
 
     @asynccontextmanager
     async def context(self, origin, *, inspect_document=None):
+        session = self.sessions.current() if self.sessions is not None else None
         async with self.slot() as instance:
             # Older Gecko protocols reject newer Playwright viewport fields.
             context = await instance.new_context(
-                service_workers="block", no_viewport=instance.no_viewport
+                session=session, service_workers="block", no_viewport=instance.no_viewport
             )
+            if session is not None and session.cookies:
+                with suppress(PlaywrightError):
+                    await context.add_cookies(session.cookies)
             request_context = None
             try:
-                if instance.obscura is not None:
+                if instance.mode == "fast":
                     # Using the browser context's HTTP client waits on CDP during
                     # a paused Obscura navigation. An independent client can
                     # fetch and inspect the response before the browser sees it.
@@ -465,6 +375,8 @@ class BrowserRuntime:
                                 route.request, max_redirects=0, timeout=12_000
                             )
                         try:
+                            if session is not None:
+                                session.observe(status=response.status, headers=response.headers)
                             if 300 <= response.status < 400 and response.status != 304:
                                 await route.abort()
                             elif (
@@ -472,6 +384,8 @@ class BrowserRuntime:
                                 and route.request.resource_type == "document"
                                 and await inspect_document(response)
                             ):
+                                if session is not None:
+                                    session.burn("challenge")
                                 await route.fulfill(
                                     status=response.status,
                                     headers={"cf-mitigated": "challenge"},
@@ -504,6 +418,9 @@ class BrowserRuntime:
             finally:
                 self.sample()
                 try:
+                    if session is not None:
+                        with suppress(PlaywrightError):
+                            session.cookies = await context.cookies()
                     await context.close()
                 finally:
                     if request_context is not None:
@@ -520,4 +437,30 @@ class BrowserRuntime:
             "idle_closures": self.idle_closures,
             "rss_closures": self.rss_closures,
             "restart_closures": self.restart_closures,
+            "session": self.sessions.stats() if self.sessions is not None else None,
         }
+
+
+async def serve(port: int):
+    browser = await launch("chromium", cdp_port=port)
+    print(json.dumps({"cdp": f"http://127.0.0.1:{port}", "pid": os.getpid()}), flush=True)
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await browser.close()
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Expose a script-drivable Chromium over CDP.")
+    parser.add_argument("--cdp-port", type=int, default=9334)
+    args = parser.parse_args()
+    try:
+        asyncio.run(serve(args.cdp_port))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
