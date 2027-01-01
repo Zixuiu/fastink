@@ -5597,11 +5597,11 @@ const _canvasMeasureText = __obscuraCore.ops.op_canvas_measure_text;
         (
             "skia legacy noise skip",
             """function _obscuraNoisePixels(data, w, h) {
-  var n = w * h;""",
+  if (!data) return;""",
             """function _obscuraNoisePixels(data, w, h) {
+  if (!data) return;
   if (typeof __obscuraCore === 'object' && __obscuraCore && __obscuraCore.ops
-      && typeof __obscuraCore.ops.op_canvas_skia_finalize === 'function') return;
-  var n = w * h;""",
+      && typeof __obscuraCore.ops.op_canvas_skia_finalize === 'function') return;""",
         ),
     ]
     for name, anchor, repl in edits:
