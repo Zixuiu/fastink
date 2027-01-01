@@ -390,3 +390,56 @@ rules as `out/report.md`), `--stealth` Windows before → after:
 | R05 Firefox-only APIs | 通过 (none) | 通过 (`oscpu`, `buildID`) |
 | R01/R02/R09/R13/R17/R18/R20 | 通过 | 通过 |
 | R14/R15 | 矛盾 | 矛盾 (HTTP/1.1 header layer, not JS) |
+
+## WebGL2 + WebRTC mDNS candidates (backfill B2)
+
+`apply_identity` left two holes in the Firefox persona: `getContext('webgl2')`
+returned `null` and `RTCPeerConnection` never produced an ICE candidate. The
+`apply_webgl2` group (marker `_obscuraWebGLFFParams`) closes both.
+
+### WebGL2
+
+The WebGL2 gap was in the helper, not in the engine: the helper shipped in the
+published `obscura-x86_64-linux-webgl-preview` bundle predates WebGL2 support.
+`build.sh` already builds `obscura-webgl-helper` from source, so
+`webgl_runtime.sh` now installs that locally built helper over the downloaded
+one; `getContext('webgl2')` then works and SwiftShader renders through the same
+helper.
+
+With the context available, the rest of the WebGL2 surface was patched:
+
+| Surface | Behaviour under `--stealth` (Firefox UA) |
+| --- | --- |
+| `WebGL2RenderingContext` constants | adds the 140 WebGL2-only enum constants that were missing (553 total, same as Firefox); `RGB8`/`RGBA8` removed from `WebGLRenderingContext` |
+| `getParameter()` | Firefox limits for the implementation-defined parameters (`MAX_COMBINED_TEXTURE_IMAGE_UNITS` 192, `MAX_VERTEX_TEXTURE_IMAGE_UNITS` 32, `MAX_VARYING_VECTORS` 32, `MAX_CUBE_MAP_TEXTURE_SIZE` 16384, `MAX_DRAW_BUFFERS`/`MAX_COLOR_ATTACHMENTS` 8, `SAMPLES`/`SAMPLE_BUFFERS` 4/1, `DEPTH_BITS` 24, `SUBPIXEL_BITS` 8, stencil masks 255, `STENCIL_FAIL` 7680, `IMPLEMENTATION_COLOR_READ_*` RGBA/UNSIGNED_BYTE, `MAX_VIEWPORT_DIMS` 16384x16384, `ALIASED_POINT_SIZE_RANGE` 1-256) and the WebGL2-only queries the helper never answers (`MAX_3D_TEXTURE_SIZE` 2048, `MAX_ARRAY_TEXTURE_LAYERS` 2048, `MAX_ELEMENT_INDEX` 4294967295, `MAX_SERVER_WAIT_TIMEOUT` 2^63-1, uniform block limits, pack/unpack row lengths 0, `DRAW_BUFFER6/7` 0, `READ_BUFFER` BACK, `MAX_CLIENT_WAIT_TIMEOUT_WEBGL` 1e9) |
+| `getShaderPrecisionFormat()` | Firefox numbers: float 127/127/23, int 24/24/0 for both shader stages |
+| `getContextAttributes()` | Firefox default dictionary (`alpha/depth/antialias/premultipliedAlpha` true, `stencil/preserveDrawingBuffer/failIfMajorPerformanceCaveat` false, `powerPreference` `default`, no `desynchronized`) |
+| `drawingBufferColorSpace` / `unpackColorSpace` | present on `WebGL2RenderingContext`, default `srgb` |
+| extension objects | `Symbol.toStringTag` is the extension's own spec name (`[object EXT_texture_norm16]`) like Firefox instead of the Chrome class name; extensions without a def entry still get the tag; `EXT_texture_filter_anisotropic.getParameter(MAX_TEXTURE_MAX_ANISOTROPY_EXT)` returns 16 |
+
+### WebRTC
+
+`RTCPeerConnection` was a bare stub: `createOffer()` returned an empty SDP, so
+`pc.localDescription.sdp` had no `a=candidate` line at all. It now behaves like
+Firefox with mDNS obfuscation (the default there):
+
+- `createOffer()`/`createAnswer()` return a Firefox SDP skeleton
+  (`o=mozilla...THIS_IS_SDPARTA-99.0`, `a=group:BUNDLE 0`,
+  `a=ice-options:trickle`, `m=application 9 UDP/DTLS/SCTP webrtc-datachannel`,
+  `setup:actpass`, `sctp-port:5000`, `max-message-size:1073741823`), with the
+  session id, ice-ufrag/pwd and DTLS fingerprint drawn from the context seed.
+- `setLocalDescription()` gathers two `.local` mDNS host candidates in the same
+  order Firefox emits them: `candidate:0 1 UDP 2122252543 <uuid>.local <port>
+  typ host` and `candidate:1 1 TCP 2105524479 <uuid>.local 9 typ host tcptype
+  active`, then the end-of-candidates candidate (`candidate: ""`) and finally
+  `candidate === null`; `iceGatheringState` moves `new → gathering → complete`
+  with the matching events. No IPv4/IPv6 address ever appears.
+- `RTCIceCandidate` parses the candidate string (foundation, component,
+  priority, address, protocol, port, type, `tcpType`, `toJSON()`),
+  `RTCSessionDescription` exposes `type`/`sdp`, and the peer connection
+  implements the Firefox prototype surface (`getConfiguration`,
+  `addTransceiver`, `getStats`, …).
+
+The UUID, port, ufrag, pwd, fingerprint and session id are derived from
+`_fpRand`, so the same `OBSCURA_FINGERPRINT_SEED` reproduces the same WebRTC
+identity.
