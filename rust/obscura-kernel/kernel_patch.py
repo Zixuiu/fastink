@@ -8468,11 +8468,6 @@ WINDOW_PROTO_BLOCK = r'''
     if (!Object.getOwnPropertyDescriptor(proto, Symbol.toStringTag)) {
       Object.defineProperty(proto, Symbol.toStringTag, { value: 'Window', configurable: true });
     }
-    if (!Object.getOwnPropertyDescriptor(proto, 'wrappedJSObject') && !('wrappedJSObject' in G)) {
-      let wrapped = function wrappedJSObject() { return G; };
-      try { if (typeof _markNative === 'function') wrapped = _markNative(wrapped); } catch (e) {}
-      Object.defineProperty(proto, 'wrappedJSObject', { get: wrapped, set: undefined, enumerable: false, configurable: true });
-    }
     const names = ['addEventListener', 'removeEventListener', 'dispatchEvent'];
     for (const name of names) {
       const own = Object.getOwnPropertyDescriptor(G, name);
@@ -8483,6 +8478,13 @@ WINDOW_PROTO_BLOCK = r'''
       }
     }
     if (Object.getPrototypeOf(G) !== proto) Object.setPrototypeOf(G, proto);
+    /* Defined after the global points at proto, so the accessor is reachable
+     * from window instead of sitting on a prototype that gets swapped out. */
+    if (!Object.getOwnPropertyDescriptor(proto, 'wrappedJSObject')) {
+      let wrapped = function wrappedJSObject() { return G; };
+      try { if (typeof _markNative === 'function') wrapped = _markNative(wrapped); } catch (e) {}
+      Object.defineProperty(proto, 'wrappedJSObject', { get: wrapped, set: undefined, enumerable: false, configurable: true });
+    }
   } catch (e) {}
 })();
 '''
