@@ -27,7 +27,7 @@
 | 判定 | 只看页面自己的输出：creepjs 的 `chromium:` 标志与 `% headless`；browserleaks canvas 是否给出 32 位十六进制签名；browserleaks webgl 是否给出 Renderer；bot.sannysoft 表格 passed/failed 行数；Turnstile 页 `cf-turnstile-response` 是否非空；Cloudflare 整页是否还停在质询页（`_cf_chl_opt` / 多语言质询文案 / Ray ID） |
 | 交互 | Turnstile 页会在 challenge iframe 或组件坐标上点一次复选框（最多 3 次），不注入、不伪造 token |
 
-脚本与原始数据：`tools/anti-detect-validation/`（`results/raw/` 下 45 个 JSON）。
+脚本与原始数据：`tools/anti-detect-validation/`（`results/raw/` 下 46 个 JSON）。
 
 ## 结果总表
 
@@ -153,7 +153,7 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
   原装 headless Chromium 是 **15 OK / 11 FAIL / 1 WARN**（挂 intoli.userAgent/webDriver/webDriverAdvanced/pluginsLength/pluginArray、HEADCHR_UA/HEADCHR_CHROME_OBJ/HEADCHR_PERMISSIONS/HEADCHR_PLUGINS/HEADCHR_IFRAME、CHR_MEMORY 等）。
   这再次说明 L3 的伪装层在表层检测上确实把裸 Chromium 的 11 项失败压到 2 项。
 - **Camoufox 单独**（90 秒等待）：同组 27 项 **26 OK / 1 FAIL**（挂 intoli.webDriverAdvanced）。
-- **FastInk L4**：20 秒内只出了部分结果块（6 项里 5 OK / 1 FAIL，同样挂 intoli.webDriverAdvanced），未取全 27 项，记为部分完成。
+- **FastInk L4**（90 秒等待重跑）：同组 27 项 **26 OK / 1 FAIL**（同样挂 intoli.webDriverAdvanced），与 Camoufox 单独完全一致。
 - **pixelscan.net/fingerprint-check**：四条路径都停在 “Collecting Data…”（正文 2.5 KB），没有给出任何结论，记为未完成。
 
 ## 推论：「叠加还是打折」
