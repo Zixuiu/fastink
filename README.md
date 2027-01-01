@@ -2,13 +2,13 @@
 
 fastink = 缓存 + 单一会话渲染服务，启动时选 Obscura 或 Camoufox，全程不换身份。
 
-同一个 URL 的响应在进程内缓存（默认 30 秒 TTL），未命中才渲染；渲染只用启动时选定的那个引擎（`--engine obscura` 或 `--engine camoufox`），并配上它自己的一套自洽浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声等），进程运行期间不换引擎、不换身份。
+同一个 URL 的响应在进程内缓存（L0，默认 5 分钟 TTL），未命中才渲染；渲染只用启动时选定的那个 policy（`--policy economy` → Obscura-Forged，`--policy stealth` → Camoufox），并配上它自己的一套自洽浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声等），进程运行期间不换后端、不换身份。
 
 Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子进程设置 cgroup v2 内存上限。使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，安全问题上报见 [SECURITY.md](SECURITY.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
 ## 目前的实测性能
 
-统一口径（指标、样本数、并发档位、复现命令）见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)，Windows 与 Linux 都用同一个脚本 `rust/bench_render.py` 采集：每路由预热 1 次后串行采样（static 30 次、dynamic 20 次），并发档位 4×12、8×16，判定为 HTTP 200 且快照内容校验通过。跨平台对照时请连同实际渲染引擎和 `browser.context_limit` 一起看。
+统一口径（指标、样本数、并发档位、复现命令）见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)，Windows 与 Linux 都用同一个脚本 `rust/benchmark.py` 采集：缓存命中预热 1 次后同 URL 50 次；串行静态页 30 次、轻动态页 20 次；并发档位 N=4 / N=8，各 16 个请求且每次用**互不相同**的 URL，判定为 HTTP 200 且快照内容校验通过。跨平台对照时请连同 `backend_used`（实际后端）和 `worker_slots` 一起看。
 
 ### 三组数
 
@@ -23,6 +23,20 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 **不测自动换层，因为没有换层**：`policy=economy` 固定 Obscura，`policy=stealth` 固定 Camoufox，失败就带 `challenge_detected` 如实返回。响应字段：`backend_used`、`session_id`、`identity_hash`、`challenge_detected`。
 
 single-flight 是**去重**不是并发：同一缓存 key 的并发请求只渲染一次，其余等待后拿同一份结果。细节见 [rust/docs/benchmark.md](rust/docs/benchmark.md) 与 [rust/docs/concurrency-claims-review.md](rust/docs/concurrency-claims-review.md)。
+
+## 会话与缓存
+
+- 一次请求只用一个后端、一套身份：`policy=economy` 固定 Obscura-Forged，`policy=stealth` 固定 Camoufox；进程启动就定死，运行期间不换后端、不升级、不回退。
+- 会话 = 一套身份指纹 + 一个代理 + 一个 cookie jar + 一个后端 worker。TTL 默认 40 分钟（`--session-ttl-seconds`），到期整体重建；遇到挑战页 / 403 / 429 / 422 也会把当前会话标记 burned 并整体重建（新种子、新指纹、新代理、空 cookie），**烧毁重建不换后端**。
+- 连续 3 次被质询（中间没有成功渲染）返回 409 `BLOCKED_CHALLENGE`，由调用方自己决定要不要换 policy；任何一次成功渲染都会把连续计数清零。
+- 缓存是进程内 L0 LRU（`--cache-max-mib` 默认 16 MiB，TTL 默认 5 分钟）。缓存 key = `sha256(url + Accept + Accept-Language + 出口 IP + policy)`，所以 `policy=stealth` 的结果永远不会给 `policy=economy` 用。
+- single-flight 是**去重**不是并发：同一个缓存 key 的并发未命中只让一个请求进渲染，其余等待后拿同一份结果；并发上限是下面的 worker 槽位。
+
+## 并发槽位
+
+- `--obscura-workers=N` 每个槽位预留 80 MiB，`--camoufox-workers=M` 每个槽位预留 220 MiB，默认都是 4。
+- 槽位数启动时按 cgroup v2 内存上限（没有 cgroup 时看 `/proc/meminfo` 的 `MemTotal`）自动算成可承受的值，`session::slot_limit(backend, requested, memory)` 是纯函数并有单元测试。
+- 真正并行要跨 URL：同一 URL 的并发会在 L0 去重上排队，调大槽位也没用。
 
 ```sh
 python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group detection,antibot,memory
@@ -75,11 +89,12 @@ python3 mvp.py --engine camoufox --camoufox-executable /path/to/camoufox
 
 | 请求 | 预期结果 |
 | --- | --- |
-| `GET /render/static` | 快照包含 `Version 1`，有 `e1` 引用。首次单独请求后，`/stats` 的 `browser.launches` 仍为 0。 |
-| `GET /render/changed` | 静态样本内容变更，浏览器生成包含 `Version 2` 的新快照。 |
-| `GET /render/dynamic` | 运行页面脚本，快照包含 `Rendered by JavaScript`。 |
-| `GET /render/denied`、`/render/challenge`、`/render/busy` | 全部返回 422，累计计入 `blocked`，浏览器请求数不增加。 |
-| `GET /stats` | 查看 HTTP 命中、浏览器调用和成功数、浏览器调用占比、RSS 和回收次数。 |
+| `GET /render?url=static&policy=economy` | 静态样本走 HTTP 直取，快照包含 `Version 1`，有 `e1` 引用；响应必带 `backend_used` / `session_id` / `identity_hash` / `challenge_detected`。 |
+| `GET /render?url=changed` | 静态样本内容变更，渲染器生成包含 `Version 2` 的新快照。 |
+| `GET /render?url=dynamic` | 运行页面脚本，快照包含 `Rendered by JavaScript`。 |
+| `GET /render?url=denied`、`url=challenge`、`url=busy` | 返回 422 并带 `challenge_detected=true`，累计计入 `blocked`，当前会话标记 burned 后整体重建（后端不变）。 |
+| `GET /render?url=dynamic&policy=stealth`（服务以 `--policy economy` 启动） | `policy` 必须与启动时的 `--policy` 一致，不一致返回 400。 |
+| `GET /stats` | 查看 HTTP 命中、会话状态、各后端渲染计数、L0 缓存、RSS 和回收次数。 |
 
 默认本地端口为 8792。可用 `--port` 更改。HTTP 仅使用标准请求。通过状态及拒绝页检查后，批准的静态样本只有在内容类型和响应字节摘要都匹配录制时才复用快照。动态页面和内容变化进入浏览器。可追加 `--capture` 重新录制静态样本并退出。
 

@@ -21,7 +21,7 @@
 | `stealth` | `camoufox` | 需要安装 camoufox 包 |
 | `chromium` | `chromium` | 仅测试/录制/工具用，不是服务策略，接口拒绝 |
 
-`policy` 在进程启动时确定；同一进程不会在两个后端之间切换，也没有任何 escalate / fallback 分支。
+`policy` 在进程启动时确定；同一进程不会在两个后端之间切换，也没有任何升级或回退分支。
 
 ## 返回字段
 

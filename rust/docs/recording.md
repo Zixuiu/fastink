@@ -26,11 +26,11 @@
 
 服务接收 `GET /render/release-notes`。调用者通过配置名选择页面，URL 和转换函数由服务配置指定。HTTP 和浏览器均停在重定向响应，浏览器的资源访问限于同源。页面应可通过标准 GET 获取。
 
-录制分别获取标准 HTTP 响应和 Chromium 渲染结果，选取正文区域，忽略 `script`、`style`、`template`、`noscript`，折叠 HTML 空白后计算 SHA-256。使用 Obscura 时，报告的 `l3` 字段对照 Chromium 的响应状态、快照、引用和正文摘要。配置转换函数时，录制还会比较转换结果与浏览器的完整快照和引用。报告包含状态码、摘要和差异字段。正文缺失、正文变化、Obscura 或转换结果不一致时退出码为 1，访问被拒绝时终止录制。
+录制分别获取标准 HTTP 响应和 Chromium 渲染结果，选取正文区域，忽略 `script`、`style`、`template`、`noscript`，折叠 HTML 空白后计算 SHA-256。使用 Obscura 时，报告里 Obscura 一侧的对照字段校验与 Chromium 的响应状态、快照、引用和正文摘要是否一致（具体键名以 `rust/test_integration.py` 里的断言为准）。配置转换函数时，录制还会比较转换结果与浏览器的完整快照和引用。报告包含状态码、摘要和差异字段。正文缺失、正文变化、Obscura 或转换结果不一致时退出码为 1，访问被拒绝时终止录制。
 
 审查静态页面的录制结果后，可给目标添加 `"approved": {"sha256": "...", "output": {"snapshot": "...", "refs": {}}}`。SHA-256 使用 `http_body_sha256`，输出使用已人工核对的 Chromium 快照及引用。变更后重新运行录制，核对正文、字节摘要和完整输出。
 
-需要 JS 转换 时，在目标配置中添加 `transform`，值为接受 UTF-8 HTML、返回 `{snapshot, refs}` 或 `null` 的 JavaScript 函数表达式。先运行 `record --target`，核对 `transform.matched` 为 `true` 且 HTTP 与浏览器的正文摘要相同，再把 `browser_main_sha256` 存为 `approved.main_sha256`。当 HTTP 字节摘要变化时，服务只有在正文摘要及转换产出的完整快照和引用均通过审核值校验后才采用 JS 转换，否则进入 Obscura。既有仅含 `sha256` 的 `approved` 配置仍可用于 HTTP 直取。
+需要 JS 转换 时，在目标配置中添加 `transform`，值为接受 UTF-8 HTML、返回 `{snapshot, refs}` 或 `null` 的 JavaScript 函数表达式。先运行 `record --target`，核对 `transform.matched` 为 `true` 且 HTTP 与浏览器的正文摘要相同，再把 `browser_main_sha256` 存为 `approved.main_sha256`。当 HTTP 字节摘要变化时，服务只有在正文摘要及转换产出的完整快照和引用均通过审核值校验后才采用 JS 转换，否则交给当前会话的渲染器。既有仅含 `sha256` 的 `approved` 配置仍可用于 HTTP 直取。
 
 JS 转换 使用 rquickjs（QuickJS 绑定），不是 veri。每次转换使用独立的 QuickJS 上下文，内存限制为 16 MiB，脚本时限约 100 ms。转换函数只接收响应正文数据。
 

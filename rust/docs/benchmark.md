@@ -6,7 +6,7 @@ FastInk 现在是「Cache + 单一会话渲染器」：请求进 L0 缓存，命
 
 ## 两组必须分清的口径
 
-- **single-flight 是去重，不是并发**：同一个缓存 key（URL + Accept + Accept-Language + 出口 IP）的并发请求只渲染一次，其余等待后拿同一份结果。**绝不许把排队 p50 写成并发 p50**：旧版那张「串行 / 并发 4 / 并发 8 的同一 URL p50/p95」表已删除，它量的是排队时长。并发档位一律用互不相同的 URL 测，并注明并发数 N。
+- **single-flight 是去重，不是并发**：同一个缓存 key（URL + Accept + Accept-Language + 出口 IP + policy）的并发请求只渲染一次，其余等待后拿同一份结果。**绝不许把排队 p50 写成并发 p50**：旧版那张「串行 / 并发 4 / 并发 8 的同一 URL p50/p95」表已删除，它量的是排队时长。并发档位一律用互不相同的 URL 测，并注明并发数 N。
 - p50/p95/p99 用 nearest-rank（升序第 `ceil(p/100 × N)` 个样本）；区间用 95% Wilson。
 
 ## 三组数
@@ -66,7 +66,7 @@ python3 rust/benchmark.py \
   --out /tmp/benchmark.json
 ```
 
-脚本先探测 `/render?policy=economy&url=...` 接口；服务还没合入重构接口时自动退回旧的 `/render/static`、`/render/dynamic` 和授权目标路由（JSON 里记 `api: legacy`，只有 cache / latency 两组可用）。`--policy-param mode` 可对接旧参数名。
+渲染入口只有 `/render?url=...&policy=economy|stealth` 一个；脚本对更早的分路由只做兼容（JSON 里记 `api: legacy`，只有 cache / latency 两组可用）。`--policy-param mode` 可对接旧参数名。
 
 ## 本次实测记录
 

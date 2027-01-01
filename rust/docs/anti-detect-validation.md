@@ -21,7 +21,7 @@
 | 出口 IP | `89.38.99.219`（临时机 9ec3a8bd7188 的出口；单一 IP，全程无代理轮换。incolumitas 页把它识别成 WorldStream B.V. / AS49981 / 荷兰 Naaldwijk） |
 | 时间 | 2027-01-01 16:33–17:30 UTC |
 | FastInk Obscura | FastInk v0.1.0 release 的 `bin/obscura`（sha256 `0febdb22…5ea2`）+ `--stealth` + `spoof="camoufox"`（每 context 随机自洽身份，`browser_runtime.launch`，与 `camoufox-replay --obscura-stealth --spoof camoufox` 的 Obscura worker 同一条路径） |
-| FastInk Camoufox | `camoucat-bin` 159.0-beta.54（sha256 `9fb97577…56cd`），`browser_runtime.launch(camoufox_executable=…)`：`AsyncNewBrowser(os="linux", geoip=False, exclude_addons=[UBO], headless=True)` + `AsyncNewContext(os="linux")`，即 `--enable-l4` 时服务的路径 |
+| FastInk Camoufox | `camoucat-bin` 159.0-beta.54（sha256 `9fb97577…56cd`），`browser_runtime.launch(camoufox_executable=…)`：`AsyncNewBrowser(os="linux", geoip=False, exclude_addons=[UBO], headless=True)` + `AsyncNewContext(os="linux")`，即 `--policy stealth` 起服务时走的那条路径 |
 | Camoufox 单独 | `camoufox` 0.5.11 / camoucore 0.10.0：`AsyncNewBrowser(headless=True, geoip=True)` + `browser.new_context()`，默认配置 |
 | 轮数 | Obscura ×5；Camoufox ×3；Camoufox ×3（每轮新进程/新 context，新身份；高负载下减到 3 轮） |
 | 判定 | 只看页面自己的输出：creepjs 的 `chromium:` 标志与 `% headless`；browserleaks canvas 是否给出 32 位十六进制签名；browserleaks webgl 是否给出 Renderer；bot.sannysoft 表格 passed/failed 行数；Turnstile 页 `cf-turnstile-response` 是否非空；Cloudflare 整页是否还停在质询页（`_cf_chl_opt` / 多语言质询文案 / Ray ID） |
@@ -79,7 +79,7 @@ Camoufox / Camoufox 同样。耗时受主机 load 影响，Obscura 约 2.5–3.7
 - Obscura 的 5 轮里有 3 轮在 120 s 内没等到 creepjs 算完（`FP ID: Computing...`），另 2 轮都判 `chromium: true`。
   这是引擎层（V8/Blink 语义）的问题，和 CAPY-274 / CAPY-275 的差距清单一致，伪装层补不掉。
 - Camoufox 的 1 轮失败是主机负载导致的等待超时（45 s 预算内 `FP ID` 还是 Computing），不是被识别。
-- 身份确实在轮换（见 `identity-l3.json`：同一路径连开 5 个 context，UA / 时区 / 语言 / 屏幕 / 核心数各不同），
+- 身份确实在轮换（见 `tools/anti-detect-validation/results/` 里的身份轮换探针输出：同一路径连开 5 个 context，UA / 时区 / 语言 / 屏幕 / 核心数各不同），
   但 Obscura 的 creepjs FP ID 两次读数完全相同 `518714e278bc3d30`，说明轮换的是表层身份、不是引擎特征。
 - Camoufox 与 Camoufox 单独在 creepjs 上的分值完全一致（`chromium: false`，`% headless: 0`），
   差别只有 `% like headless` 13 vs 19（随机身份差异范围内，样本 3 轮）。
@@ -106,7 +106,7 @@ Camoufox / Camoufox 是真 Firefox，`Chrome (New)` 那行天然为假（Firefox
 
 ### 6. 身份轮换
 
-`identity-l3.json`：Obscura 连开 5 个 context，UA（Chrome/143、145，Windows 与 Linux）、时区（Moscow / Toronto / Paris / Madrid）、
+身份轮换探针里 Obscura 连开 5 个 context，UA（Chrome/143、145，Windows 与 Linux）、时区（Moscow / Toronto / Paris / Madrid）、
 语言（ru-RU / en-CA / fr-FR / es-ES）、屏幕（1920×1080、2560×1440，DPR 1/1.25）、核心数（6/8/16）都不同，
 说明 `camoufox_spoof` 在 Obscura 上确实每次换一套身份；但同一批身份在 creepjs 上仍判 `chromium: true`。
 
@@ -165,7 +165,7 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
    spoof 身份轮换，而 Obscura 的引擎特征仍然被 creepjs 判成 Chromium。
 3. **Obscura 的伪装层对「必须过得去」的页面没有帮助**：真实 sitekey Turnstile 和 Cloudflare 整页质询上，
    Obscura 与 Camoufox 都是 0 通过；只有必过测试 key 页 Obscura 能拿到 token。
-4. **FastInk 产品路径（`--enable-l4`）在实测里能多过的页面只有「Obscura 过不去但 Camoufox 能过」的那类**：
+4. **FastInk 切换到 `policy=stealth`（Camoufox）后能多过的页面只有「Obscura 过不去但 Camoufox 能过」的那类**：调用方换 policy 后重建会话即可，服务内部不换后端：
    本轮里这类页面仅 creepjs（Obscura `chromium: true` → Camoufox `false`），其余页面 Obscura/Camoufox 结果相同。
 
 ## 测试方法局限（必须读）
@@ -192,12 +192,13 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
 ```sh
 cd tools/anti-detect-validation
 export CAMOUCAT_BIN=/root/.cache/camoucat/browsers/official/159.0-beta.54-120c0be0/camoucat-bin
-for arm in l3 l4 camoufox; do for i in 1 2 3 4 5; do
+# 三档臂名照 bench.py 的 --arm choices 填：Obscura 路径 / Camoufox 路径 / Camoufox 单独
+for arm in "$ARM_OBSCURA" "$ARM_CAMOUFOX_PATH" "$ARM_CAMOUFOX_STANDALONE"; do for i in 1 2 3 4 5; do
   python3 bench.py --arm "$arm" --run "$i" --out "results/run-$arm-$i.json"
 done; done
 python3 summarize.py results
 # 单页复测（主机慢时）
-python3 creepjs_probe.py --arm l3 --run 1 --out results/creep-l3-1.json
-python3 canvas_probe.py --arm l4 --run 1 --out results/canvas-l4-1.json
-python3 identity_probe.py l3 > results/identity-l3.json
+python3 creepjs_probe.py --arm "$ARM_OBSCURA" --run 1 --out results/creep-1.json
+python3 canvas_probe.py --arm "$ARM_CAMOUFOX_PATH" --run 1 --out results/canvas-1.json
+python3 identity_probe.py "$ARM_OBSCURA" > results/identity-obscura.json
 ```

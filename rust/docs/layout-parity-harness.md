@@ -29,12 +29,12 @@
 | Obscura（直连） | `--obscura-cdp http://127.0.0.1:9222` | 连到 `obscura serve --host 127.0.0.1 --port 9222 --stealth` 或 FastInk Rust worker 暴露的 CDP endpoint |
 | Obscura（自动起） | `--obscura-bin /opt/obscura/obscura`（可加 `--obscura-stealth`） | 脚本自己起 `obscura serve --host 127.0.0.1 --port 0 --ready-file ...`，从 ready 文件拿端口后连 CDP |
 
-关于本机 FastInk 8793：它对外是 HTTP 快照/提取接口（`/render/<fixture>` 返回 HTML/文本，`/render/static` 返回无障碍快照），
+关于本机 FastInk 8793：它对外是 HTTP 渲染/提取接口（`/render?url=<fixture>&policy=economy|stealth`，返回快照/正文 JSON），
 **不是浏览器 CDP**，没法直接拿来做 `getBoundingClientRect` 对比。要做几何对齐，必须让两边都跑在真浏览器渲染上：
 
 - Obscura 侧用 `obscura serve` 的 CDP 端点（FastInk 的 Rust worker 也是走这条路径，参数见 `engine.rs` 的 `--remote-debugging-port`）；
-- 如果想用 FastInk 服务托管的 fixture HTML，给脚本传 `--fixture-base http://127.0.0.1:8793/render`，
-  内置的 20 个 fixture 名会拼成 `http://127.0.0.1:8793/render/<name>`（前提是 8793 上已注册同名 fixture）。
+- 如果想用 FastInk 服务托管的 fixture HTML，把 `--fixture-base` 指向 8793 的统一渲染入口（`http://127.0.0.1:8793/render?url=`），
+  内置的 20 个 fixture 名会拼成该入口的 `url=` 参数（前提是 8793 上已注册同名 fixture；policy 走服务启动时的 `--policy`）。
 
 参数关系：
 

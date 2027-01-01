@@ -43,5 +43,5 @@ python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group cache,latency
 ## 注意
 
 - 共享宿主机负载会显著放大 p95/p99；每次复跑都记录日期、宿主机负载和 `/stats` 快照。
-- 服务还没有 `policy=...` 接口时，脚本自动退回旧的 `/render/static`、`/render/dynamic` 和授权目标路由，并在 JSON 里标 `api: legacy`；检测站组 / 反爬站组只在重构后的接口上可用。
+- 渲染入口只有 `/render?url=...&policy=economy|stealth` 这一个；脚本对更早的分路由只做兼容并在 JSON 里标 `api: legacy`，检测站组 / 反爬站组只在这个统一接口上可用。
 - Windows 上 Chromium 回放需要固定 `--rss-mib 2048`，否则采样中会反复回收重启（曾观察到 `launches` 28、static p50 约 10 ms）；Linux 上 `--rss-mib` 保持默认即可。

@@ -2,7 +2,7 @@
 
 两条第三方质疑：
 
-- ② 并发下性能衰减明显：`/render/dynamic` 串行 no-cache p50 23.6 ms，并发 4 p50 98.3 ms，并发 8 p95 321.4 ms。
+- ② 并发下性能衰减明显：动态样本（带 no-cache）串行 p50 23.6 ms，并发 4 p50 98.3 ms，并发 8 p95 321.4 ms（当时入口是重构前的分路由，现已统一为 `/render?url=...&policy=...`）。
 - ③ 多 context 并行有硬限制：Obscura 每条 CDP 连接独占渲染线程和 V8 isolate，同一连接上的多个 context 不能真并行。
 
 结论先说：
@@ -18,9 +18,9 @@
   `--engine obscura --worker rust --obscura-stealth --spoof camoufox`。
 - 修复前的二进制同样是 `5044206` 编出来的（只差 `runtime.rs` 一行），用于交叉对照。
 
-## 1. 质疑②：同一 URL 的 `/render/dynamic`
+## 1. 质疑②：同一 URL 的动态样本
 
-`bench_render.py` 的标准并发档位打的是同一个 URL `/render/dynamic`（带 `Cache-Control: no-cache`）。修复前（`context_limit` 对 Obscura 恒为 1）与修复后、不同 `--worker-slots` 的结果：
+`bench_render.py` 当时的标准并发档位打的是同一个 URL 的动态样本（带 `Cache-Control: no-cache`）。修复前（`context_limit` 对 Obscura 恒为 1）与修复后、不同 `--worker-slots` 的结果：
 
 | 二进制 | worker_slots | 串行 p50 / p95 | 并发 2 p50 | 并发 4 p50 | 并发 8 p50 | 并发 4 rps | 并发 8 rps |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -97,7 +97,7 @@
 cd rust
 cargo build --locked --release -j 4
 
-# A. 同一 URL：/render/dynamic 的串行 / 并发（标准口径，注意是 single-flight 排队）
+# A. 同一 URL 的动态样本：串行 / 并发（旧口径，注意是 single-flight 排队；并发档已改用互不相同的 URL）
 python3 -B bench_concurrency.py ./target/release/camoufox-replay --engine obscura \
   --obscura-executable /path/to/obscura --contexts 1,4,8 --tiers 2:12,4:12,8:16 \
   --service-arg=--worker --service-arg=rust --service-arg=--obscura-stealth \

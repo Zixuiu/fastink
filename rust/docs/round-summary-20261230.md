@@ -34,7 +34,7 @@
   - `test_integration.py --obscura-executable /opt/obscura/obscura`：通过（RC=0）。
   - `test_integration.py`（Chromium）：通过（RC=0）。
 - 真实目标（8793/8795，Linux）：
-  - `/render/dynamic`：200，约 1.2 s（负载较高时 2.7 s）。
+  - 动态样本渲染：200，约 1.2 s（负载较高时 2.7 s）；当时入口还是重构前的分路由，现已统一为 `/render?url=...&policy=...`。
   - `/render/pirten-login`：504 `Render timed out`（约 54–70 s）；日志显示 Camoufox 已加载 `free.pirten.com/login` 与 Turnstile 资源，但点击循环至 42 s 仍未拿到 token。同一时间旧脚本（8793）与最新 main 脚本（8795）结果一致，属于当前出口 IP/站点的 Turnstile 外部失败，不是本轮代码报错；需要换出口或等风控恢复后复测。
 
 ## 尚未合入 / 边界
