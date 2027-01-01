@@ -240,7 +240,7 @@ fn text_may_need_cjk(text: &str) -> bool {
 fn font_family_lookup_candidates(name: &str) -> Vec<String> {
     let normalized = name.trim().trim_matches(|c| c == '"' || c == '\'')
         .trim().to_ascii_lowercase();
-    let mut out = vec![normalized.clone()];
+    let mut out: Vec<String> = Vec::new();
     let mut push = |s: &str| {
         let s = s.to_string();
         if !out.contains(&s) { out.push(s); }
@@ -267,6 +267,7 @@ fn font_family_lookup_candidates(name: &str) -> Vec<String> {
         "comic sans ms" => { push("comic neue"); push("liberation sans"); }
         _ => {}
     }
+    push(&normalized);
     if let Some(family) = bundled_family_for_css_token(&normalized) {
         push(&family.to_ascii_lowercase());
     }

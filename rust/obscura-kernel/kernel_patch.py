@@ -4869,6 +4869,9 @@ def main():
         rc = apply_engine_side_e3(str(root))
         if rc:
             return rc
+        rc = apply_engine_side_e4(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4908,6 +4911,9 @@ def main():
         if rc:
             return rc
         rc = apply_engine_side_e3(str(root))
+        if rc:
+            return rc
+        rc = apply_engine_side_e4(str(root))
         if rc:
             return rc
     else:
@@ -8347,6 +8353,11 @@ WINDOW_PROTO_BLOCK = r'''
     if (!Object.getOwnPropertyDescriptor(proto, Symbol.toStringTag)) {
       Object.defineProperty(proto, Symbol.toStringTag, { value: 'Window', configurable: true });
     }
+    if (!Object.getOwnPropertyDescriptor(proto, 'wrappedJSObject') && !('wrappedJSObject' in G)) {
+      let wrapped = function wrappedJSObject() { return G; };
+      try { if (typeof _markNative === 'function') wrapped = _markNative(wrapped); } catch (e) {}
+      Object.defineProperty(proto, 'wrappedJSObject', { get: wrapped, set: undefined, enumerable: false, configurable: true });
+    }
     const names = ['addEventListener', 'removeEventListener', 'dispatchEvent'];
     for (const name of names) {
       const own = Object.getOwnPropertyDescriptor(G, name);
@@ -8583,6 +8594,138 @@ def apply_engine_side_e3(src_root):
         with open(path, "r", encoding="utf-8") as fh:
             src = fh.read()
         if repl in src:
+            print(f"already patched: {name}")
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl, 1)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched {name} in {path}")
+    return 0
+
+
+
+# ---- CAPY-282 E (part 4): CSS device-width from the emulated screen --------
+
+CSS_SCREEN_HELPER = '''static MEDIA_SCREEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Screen size the JS `screen.width/height` reports, set from the realm's
+/// media update. CSS `device-width`/`device-height` answer from it, the same
+/// way matchMedia does, instead of borrowing the layout viewport.
+pub fn set_screen_size(width: f32, height: f32) {
+    if width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite() {
+        let packed = (u64::from(width.round() as u32) << 32) | u64::from(height.round() as u32);
+        MEDIA_SCREEN.store(packed, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn screen_size() -> Option<(f32, f32)> {
+    let packed = MEDIA_SCREEN.load(std::sync::atomic::Ordering::Relaxed);
+    if packed == 0 {
+        return None;
+    }
+    Some(((packed >> 32) as u32 as f32, (packed & 0xFFFF_FFFF) as u32 as f32))
+}
+
+'''
+
+CSS_DEVICE_BRANCH = '''    let query = query.trim().strip_prefix("@media").unwrap_or(query).trim();
+    if query.contains("device-width") || query.contains("device-height") {
+        let device = screen_size().unwrap_or(viewport);
+        let swapped = query.replace("device-width", "width").replace("device-height", "height");
+        return single_media_query_applies_for_viewport(&swapped, device, media_type);
+    }
+'''
+
+CSS_DEVICE_COMPACT_ANCHOR = '''    // device-width / device-height answer from the emulated screen; the layout
+    // viewport is the only dimension this evaluator has, so both use it.
+    let compact = compact.replace("device-width", "width").replace("device-height", "height");
+    let compact = compact.as_str();
+'''
+
+MEDIA_SCREEN_OP = '''/// Record the realm's emulated screen size for CSS device-width queries.
+#[op2(fast)]
+fn op_set_media_screen(width: f64, height: f64) {
+    #[cfg(feature = "render")]
+    obscura_render::css::set_screen_size(width as f32, height as f32);
+    #[cfg(not(feature = "render"))]
+    let _ = (width, height);
+}
+
+'''
+
+JS_MEDIA_SCREEN = '''  try {
+    if (globalThis.screen && typeof __obscuraCore.ops.op_set_media_screen === 'function') {
+      __obscuraCore.ops.op_set_media_screen(Number(screen.width) || 0, Number(screen.height) || 0);
+    }
+  } catch (e) {}
+'''
+
+ENGINE_E_PATCHES_4 = [
+    (
+        "crates/obscura-render/src/css.rs",
+        "css media screen helper",
+        '''fn media_feature_applies(feature: &str, viewport: (f32, f32), media_type: CssMediaType) -> bool {''',
+        CSS_SCREEN_HELPER + '''fn media_feature_applies(feature: &str, viewport: (f32, f32), media_type: CssMediaType) -> bool {''',
+    ),
+    (
+        "crates/obscura-render/src/css.rs",
+        "css device-width branch",
+        '''    let query = query.trim().strip_prefix("@media").unwrap_or(query).trim();
+''',
+        CSS_DEVICE_BRANCH,
+    ),
+    (
+        "crates/obscura-render/src/css.rs",
+        "css device-width compact removal",
+        CSS_DEVICE_COMPACT_ANCHOR,
+        '',
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "op_set_media_screen",
+        '''#[cfg(feature = "render")]
+#[op2]
+#[string]
+fn op_svg_shape_bounds(state: &OpState, nid: u32, frame_id: u32) -> String {''',
+        MEDIA_SCREEN_OP + '''#[cfg(feature = "render")]
+#[op2]
+#[string]
+fn op_svg_shape_bounds(state: &OpState, nid: u32, frame_id: u32) -> String {''',
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "op_set_media_screen decl",
+        '''    const BASE: &[OpDecl] = &[
+        op_dom(),
+        op_webrtc_stun(),
+''',
+        '''    const BASE: &[OpDecl] = &[
+        op_dom(),
+        op_webrtc_stun(),
+        op_set_media_screen(),
+''',
+    ),
+    (
+        "crates/obscura-js/js/bootstrap.js",
+        "media screen size report",
+        '''globalThis.__obscura_update_media_preferences = (phase) => {
+  const prefs = _domParse("media_preferences", phase);''',
+        '''globalThis.__obscura_update_media_preferences = (phase) => {
+''' + JS_MEDIA_SCREEN + '''  const prefs = _domParse("media_preferences", phase);''',
+    ),
+]
+
+
+def apply_engine_side_e4(src_root):
+    for relative, name, anchor, repl in ENGINE_E_PATCHES_4:
+        path = os.path.join(src_root, relative)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if repl and repl in src:
             print(f"already patched: {name}")
             continue
         count = src.count(anchor)
