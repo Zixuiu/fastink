@@ -8,12 +8,9 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
-use super::aria_js;
-use super::bidi::Bidi;
 use super::cdp::Cdp;
 use super::engine::{self, Kind, Launched};
 use super::error::WorkerError;
-use super::firefox::{BidiPage, Firefox};
 use super::guard::{self, Counters, Guard, Origin};
 use super::js;
 use super::page::{header, NavResponse, Page, PageContext};
@@ -29,7 +26,7 @@ pub struct Settings {
     pub restart_contexts: usize,
     pub restart_seconds: u64,
     pub obscura_executable: Option<PathBuf>,
-    pub camoufox_executable: Option<PathBuf>,
+    /// Benchmark/recording reference only.
     pub chromium_executable: Option<PathBuf>,
     pub obscura_stealth: bool,
     pub spoof: Option<String>,
@@ -38,12 +35,9 @@ pub struct Settings {
 pub struct Instance {
     pub pid: u32,
     pub kind: Kind,
-    pub context_limit: Option<usize>,
     cdp: Option<Vec<Cdp>>,
     cdp_free: Mutex<Vec<usize>>,
-    bidi: Option<Arc<Bidi>>,
     cdp_launched: Mutex<Option<Launched>>,
-    firefox_launched: Mutex<Option<Firefox>>,
 }
 
 impl Instance {
@@ -74,17 +68,11 @@ impl Instance {
         if let Some(launched) = self.cdp_launched.lock().await.take() {
             launched.close().await;
         }
-        if let Some(firefox) = self.firefox_launched.lock().await.take() {
-            firefox.close().await;
-        }
     }
 
     async fn alive(&self) -> bool {
         if let Some(launched) = self.cdp_launched.lock().await.as_mut() {
             return launched.alive();
-        }
-        if let Some(firefox) = self.firefox_launched.lock().await.as_mut() {
-            return firefox.alive();
         }
         false
     }
@@ -135,14 +123,13 @@ impl Runtime {
     pub fn new(settings: Settings) -> Result<Arc<Runtime>, String> {
         let (kind, executable) = if let Some(executable) = &settings.obscura_executable {
             (Kind::Obscura, executable.clone())
-        } else if let Some(executable) = &settings.camoufox_executable {
-            (Kind::Camoufox, executable.clone())
         } else if let Some(executable) = &settings.chromium_executable {
+            // Benchmark/recording reference only.
             (Kind::Chromium, executable.clone())
         } else if let Some(executable) = engine::find_chromium() {
             (Kind::Chromium, executable)
         } else {
-            return Err("No obscura, camoufox or chromium executable configured".into());
+            return Err("No fastink-engine (obscura) executable configured".into());
         };
         Ok(Arc::new(Runtime {
             settings,
@@ -169,7 +156,8 @@ impl Runtime {
     }
 
     async fn apply_spoof(&self, page: &Page) {
-        if self.settings.spoof.as_deref() != Some("camoufox") {
+        let session_identity = std::env::var_os("FASTINK_IDENTITY").is_some();
+        if self.settings.spoof.as_deref() != Some("identity") && !session_identity {
             return;
         }
         if let Err(error) = super::spoof::install(page).await {
@@ -182,28 +170,14 @@ impl Runtime {
             eprintln!("Browser worker failed to launch: {error}");
             WorkerError::Failure("RuntimeError".into())
         };
-        if self.kind == Kind::Camoufox {
-            let firefox = Firefox::launch(&self.executable).await.map_err(failure)?;
-            let pid = firefox.pid;
-            let bidi = Bidi::connect(firefox.port).await.map_err(failure)?;
-            return Ok(Arc::new(Instance {
-                pid,
-                kind: self.kind,
-                context_limit: Some(1),
-                cdp: None,
-                cdp_free: Mutex::new(Vec::new()),
-                bidi: Some(Arc::new(bidi)),
-                cdp_launched: Mutex::new(None),
-                firefox_launched: Mutex::new(Some(firefox)),
-            }));
-        }
         let connections = self.settings.contexts.max(1);
         let launched = match self.kind {
             Kind::Obscura => {
                 Launched::launch_obscura(&self.executable, connections, self.settings.obscura_stealth)
                     .await
             }
-            _ => Launched::launch_chromium(&self.executable).await,
+            // Benchmark/recording reference only.
+            Kind::Chromium => Launched::launch_chromium(&self.executable).await,
         }
         .map_err(failure)?;
         let free: Vec<usize> = (0..launched.cdps.len()).collect();
@@ -212,10 +186,7 @@ impl Runtime {
             kind: self.kind,
             cdp: Some(launched.cdps.clone()),
             cdp_free: Mutex::new(free),
-            bidi: None,
-            context_limit: None,
             cdp_launched: Mutex::new(Some(launched)),
-            firefox_launched: Mutex::new(None),
         };
         Ok(Arc::new(instance))
     }
@@ -272,11 +243,7 @@ impl Runtime {
                     return Err(WorkerError::Failure("RuntimeError".into()));
                 }
                 if !inner.recycling {
-                    let limit = match inner.instance.as_ref().and_then(|instance| instance.context_limit) {
-                        Some(limit) => limit.min(self.settings.contexts),
-                        None => self.settings.contexts,
-                    };
-                    if inner.active < limit {
+                    if inner.active < self.settings.contexts {
                         if let Some(instance) = inner.instance.clone() {
                             if !instance.alive().await {
                                 if inner.active > 0 {
@@ -390,11 +357,7 @@ impl Runtime {
         let instance = self.acquire().await?;
         let slot = instance.borrow_cdp().await;
         let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
-            match self.kind {
-                Kind::Chromium => self.fixture_pool_render(&instance, slot, &url, &origin).await,
-                Kind::Obscura => self.fixture_pool_render(&instance, slot, &url, &origin).await,
-                Kind::Camoufox => self.fixture_bidi_render(&instance, &url).await,
-            }
+            self.fixture_pool_render(&instance, slot, &url, &origin).await
         })
         .await;
         instance.return_cdp(slot).await;
@@ -458,7 +421,7 @@ impl Runtime {
                 (page, 0, guard)
             }
         };
-        match fixture_snapshot(&TargetPage::Cdp(page.clone()), url).await {
+        match fixture_snapshot(&TargetPage::cdp(page.clone()), url).await {
             Ok(value) => {
                 let uses = uses + 1;
                 if uses >= PAGE_RENDERS {
@@ -500,7 +463,7 @@ impl Runtime {
             let guard = guard::install(&page, origin, false, false, Arc::clone(&self.counters))
                 .await
                 .ok();
-            let outcome = fixture_snapshot(&TargetPage::Cdp(page.clone()), url).await;
+            let outcome = fixture_snapshot(&TargetPage::cdp(page.clone()), url).await;
             if let Some(guard) = guard {
                 guard.stop(&page).await;
             }
@@ -512,39 +475,10 @@ impl Runtime {
         outcome
     }
 
-    async fn fixture_bidi_render(
-        self: &Arc<Self>,
-        instance: &Arc<Instance>,
-        url: &str,
-    ) -> Result<Value, WorkerError> {
-        let bidi = Arc::clone(instance.bidi.as_ref().expect("bidi instance"));
-        let page = BidiPage::open(bidi)
-            .await
-            .map_err(|error| {
-                eprintln!("camoufox page open failed: {error}");
-                WorkerError::Failure("Error".into())
-            })?;
-        let handle = TargetPage::Bidi(page.clone());
-        let outcome = fixture_snapshot(&handle, url).await;
-        handle.close().await;
-        outcome
-    }
-
     pub async fn render_target(self: &Arc<Self>, request: &TargetRequest) -> Result<Value, WorkerError> {
         let origin = Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let instance = self.acquire().await?;
         let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
-            if self.kind == Kind::Camoufox {
-                let bidi = Arc::clone(instance.bidi.as_ref().expect("bidi instance"));
-                let page = BidiPage::open(bidi).await.map_err(|error| {
-                    eprintln!("camoufox page open failed: {error}");
-                    WorkerError::Failure("Error".into())
-                })?;
-                let handle = TargetPage::Bidi(page.clone());
-                let outcome = target_render(&handle, request, false, &self.counters).await;
-                handle.close().await;
-                return outcome;
-            }
             let slot = instance.borrow_cdp().await;
             let cdp = instance.cdp_at(slot);
             let context = PageContext::new(&cdp).await?;
@@ -560,7 +494,7 @@ impl Runtime {
                 )
                 .await
                 .ok();
-                let handle = TargetPage::Cdp(page.clone());
+                let handle = TargetPage::cdp(page.clone());
                 let outcome =
                     target_render(&handle, request, self.kind == Kind::Obscura, &self.counters).await;
                 if let Some(guard) = guard {
@@ -593,199 +527,77 @@ pub struct TargetRequest {
     pub trace: bool,
 }
 
-/// A renderable page backed either by a CDP session or a WebDriver BiDi context.
+/// A renderable page backed by one CDP session.
 #[derive(Clone)]
-pub enum TargetPage {
-    Cdp(Page),
-    Bidi(BidiPage),
+pub struct TargetPage {
+    page: Page,
 }
 
 impl TargetPage {
+    pub fn cdp(page: Page) -> Self {
+        Self { page }
+    }
+
     pub async fn evaluate(&self, expression: &str) -> Result<Value, String> {
-        match self {
-            TargetPage::Cdp(page) => page.evaluate(expression).await,
-            TargetPage::Bidi(page) => page.bidi.evaluate(&page.context, expression).await,
-        }
+        self.page.evaluate(expression).await
     }
 
     pub async fn trace_snapshot(&self) -> Value {
-        match self {
-            TargetPage::Cdp(page) => {
-                let targets = page
-                    .targets()
-                    .await
-                    .into_iter()
-                    .map(|target| {
-                        json!({
-                            "target_id": target.target_id,
-                            "type": target.target_type,
-                            "url": target.target_url,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let requests = page
-                    .attributed_requests()
-                    .await
-                    .into_iter()
-                    .map(|request| {
-                        json!({
-                            "url": request.url,
-                            "method": request.method,
-                            "resource_type": request.resource_type,
-                            "frame_id": request.frame_id,
-                            "target": {
-                                "id": request.target_id,
-                                "type": request.target_type,
-                                "url": request.target_url,
-                            },
-                            "script_url": request.script_url,
-                            "initiator": request.initiator,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                json!({"targets": targets, "requests": requests})
-            }
-            TargetPage::Bidi(_) => json!({"targets": [], "requests": []}),
-        }
+        let targets = self
+            .page
+            .targets()
+            .await
+            .into_iter()
+            .map(|target| {
+                json!({
+                    "target_id": target.target_id,
+                    "type": target.target_type,
+                    "url": target.target_url,
+                })
+            })
+            .collect::<Vec<_>>();
+        let requests = self
+            .page
+            .attributed_requests()
+            .await
+            .into_iter()
+            .map(|request| {
+                json!({
+                    "url": request.url,
+                    "method": request.method,
+                    "resource_type": request.resource_type,
+                    "frame_id": request.frame_id,
+                    "target": {
+                        "id": request.target_id,
+                        "type": request.target_type,
+                        "url": request.target_url,
+                    },
+                    "script_url": request.script_url,
+                    "initiator": request.initiator,
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({"targets": targets, "requests": requests})
     }
 
     pub async fn goto(&self, url: &str, timeout: Duration) -> Result<NavResponse, WorkerError> {
-        match self {
-            TargetPage::Cdp(page) => page.goto(url, timeout).await,
-            TargetPage::Bidi(page) => {
-                let result = tokio::time::timeout(
-                    timeout,
-                    page.bidi.call_timeout(
-                        "browsingContext.navigate",
-                        json!({"context": page.context, "url": url, "wait": "complete"}),
-                        timeout,
-                    ),
-                )
-                .await;
-                match result {
-                    Err(_) => return Err(WorkerError::Failure("TimeoutError".into())),
-                    Ok(Err(error)) => {
-                        if error.to_lowercase().contains("timed out") {
-                            return Err(WorkerError::Failure("TimeoutError".into()));
-                        }
-                        return Err(WorkerError::Failure("Error".into()));
-                    }
-                    Ok(Ok(_)) => {}
-                }
-                let status = self
-                    .evaluate(js::NAVIGATION_STATUS)
-                    .await
-                    .ok()
-                    .and_then(|value| value.as_u64())
-                    .filter(|code| *code > 0)
-                    .unwrap_or(200) as u16;
-                let content_type = self
-                    .evaluate("document.contentType || ''")
-                    .await
-                    .ok()
-                    .and_then(|value| value.as_str().map(String::from))
-                    .unwrap_or_default();
-                let body = self
-                    .evaluate(js::DOCUMENT_HTML)
-                    .await
-                    .ok()
-                    .and_then(|value| value.as_str().map(|text| text.as_bytes().to_vec()));
-                let mut headers = std::collections::HashMap::new();
-                if !content_type.is_empty() {
-                    headers.insert("content-type".to_string(), content_type);
-                }
-                Ok(NavResponse {
-                    status,
-                    headers,
-                    body,
-                    url: url.to_string(),
-                })
-            }
-        }
+        self.page.goto(url, timeout).await
     }
 
     pub async fn aria_snapshot(&self) -> Result<String, WorkerError> {
-        match self {
-            TargetPage::Cdp(page) => page.aria_snapshot().await,
-            TargetPage::Bidi(page) => page
-                .bidi
-                .evaluate(&page.context, aria_js::ARIA_SNAPSHOT)
-                .await
-                .map(|value| value.as_str().unwrap_or("").to_string())
-                .map_err(|_| WorkerError::Failure("Error".into())),
-        }
+        self.page.aria_snapshot().await
     }
 
     pub async fn refs(&self) -> Result<Value, WorkerError> {
-        match self {
-            TargetPage::Cdp(page) => page.refs().await,
-            TargetPage::Bidi(page) => {
-                let entries = page
-                    .bidi
-                    .evaluate(&page.context, js::REFS)
-                    .await
-                    .map_err(|_| WorkerError::Failure("Error".into()))?;
-                let mut map = Map::new();
-                for (index, entry) in entries.as_array().into_iter().flatten().enumerate() {
-                    map.insert(
-                        format!("e{}", index + 1),
-                        json!({
-                            "role": entry.get("role").cloned().unwrap_or(Value::Null),
-                            "name": entry.get("name").cloned().unwrap_or(Value::Null),
-                        }),
-                    );
-                }
-                Ok(Value::Object(map))
-            }
-        }
+        self.page.refs().await
     }
 
     pub async fn click_challenge_frame(&self) -> bool {
-        let page = match self {
-            TargetPage::Cdp(page) => return page.click_challenge_frame().await,
-            TargetPage::Bidi(page) => page,
-        };
-        let Ok(tree) = page
-            .bidi
-            .call(
-                "browsingContext.getTree",
-                json!({"root": page.context, "maxDepth": 1}),
-            )
-            .await
-        else {
-            return false;
-        };
-        let Some(children) = tree
-            .pointer("/contexts/0/children")
-            .and_then(Value::as_array)
-        else {
-            return false;
-        };
-        for child in children {
-            let url = child.get("url").and_then(Value::as_str).unwrap_or("");
-            if url.contains("challenges.cloudflare.com") {
-                if let Some(context) = child.get("context").and_then(Value::as_str) {
-                    let _ = page
-                        .bidi
-                        .evaluate(
-                            context,
-                            &js::click_any(
-                                "input[type=\"checkbox\"], [role=\"checkbox\"], button, label",
-                            ),
-                        )
-                        .await;
-                    return true;
-                }
-            }
-        }
-        false
+        self.page.click_challenge_frame().await
     }
 
     pub async fn close(&self) {
-        match self {
-            TargetPage::Cdp(page) => page.close().await,
-            TargetPage::Bidi(page) => page.close().await,
-        }
+        self.page.close().await
     }
 }
 

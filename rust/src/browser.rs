@@ -24,10 +24,6 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A browser tier behind the service. Tests substitute a mock so the
 /// degradation paths run without spawning a browser process.
 pub trait Engine: Send + Sync {
-    fn camoufox(&self) -> bool;
-
-    fn obscura(&self) -> bool;
-
     fn stats(&self) -> BrowserStats;
 
     fn worker_pid(&self) -> Option<u32>;
@@ -110,17 +106,9 @@ impl BrowserStats {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum WorkerKind {
-    Python,
-    Rust,
-}
-
 #[derive(Clone)]
 pub struct Config {
     pub fixture_port: u16,
-    pub worker_script: PathBuf,
-    pub camoufox_executable: Option<PathBuf>,
     pub obscura_executable: Option<PathBuf>,
     pub contexts: usize,
     pub idle_seconds: u64,
@@ -132,8 +120,9 @@ pub struct Config {
     pub obscura_stealth: bool,
     pub spoof: Option<String>,
     pub cgroup: Option<Limit>,
-    pub worker: WorkerKind,
     pub chromium_executable: Option<PathBuf>,
+    pub identity: Option<crate::session::Identity>,
+    pub proxy: Option<String>,
 }
 
 pub struct Browser {
@@ -192,12 +181,11 @@ enum Message {
 
 impl Browser {
     pub fn new(config: Config) -> Self {
+        // "chromium" here is the benchmark/recording reference only.
         let engine = if config.obscura_executable.is_some() {
-            "obscura"
-        } else if config.camoufox_executable.is_some() {
-            "camoufox"
+            "fastink-engine"
         } else {
-            "chromium"
+            "chromium-bench-reference"
         };
         let stats = BrowserStats {
             engine: engine.into(),
@@ -212,10 +200,6 @@ impl Browser {
             worker_pid: Arc::new(StdMutex::new(None)),
             stats: Arc::new(StdMutex::new(stats)),
         }
-    }
-
-    pub fn camoufox(&self) -> bool {
-        self.config.camoufox_executable.is_some()
     }
 
     pub fn obscura(&self) -> bool {
@@ -305,20 +289,8 @@ impl Browser {
 
     fn start(&self) -> std::io::Result<Worker> {
         let config = &self.config;
-        let rust_worker = config.worker == WorkerKind::Rust;
-        let mut command = if rust_worker {
-            let mut command = Command::new(std::env::current_exe()?);
-            command.arg("worker");
-            command
-        } else {
-            #[cfg(windows)]
-            const PYTHON: &str = "python";
-            #[cfg(not(windows))]
-            const PYTHON: &str = "python3";
-            let mut command = Command::new(PYTHON);
-            command.arg("-B").arg(&config.worker_script);
-            command
-        };
+        let mut command = Command::new(std::env::current_exe()?);
+        command.arg("worker");
         command
             .arg("--fixture-port")
             .arg(config.fixture_port.to_string())
@@ -337,9 +309,6 @@ impl Browser {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
-        if let Some(executable) = &config.camoufox_executable {
-            command.arg("--camoufox-executable").arg(executable);
-        }
         if let Some(executable) = &config.obscura_executable {
             command.arg("--obscura-executable").arg(executable);
         }
@@ -352,8 +321,19 @@ impl Browser {
         if let Some(spoof) = &config.spoof {
             command.arg("--spoof").arg(spoof);
         }
-        if config.reference && !rust_worker {
-            command.arg("--reference");
+        if let Some(identity) = &config.identity {
+            let override_json = identity.worker_override().to_string();
+            command.env("FASTINK_IDENTITY", override_json);
+            command.env("FASTINK_IDENTITY_SEED", identity.seed.to_string());
+            command.env("OBSCURA_FINGERPRINT_SEED", identity.seed.to_string());
+        }
+        if let Some(proxy) = &config.proxy {
+            command.env("FASTINK_PROXY", proxy);
+            command.env("HTTP_PROXY", proxy);
+            command.env("HTTPS_PROXY", proxy);
+            command.env("ALL_PROXY", proxy);
+            command.env("http_proxy", proxy);
+            command.env("https_proxy", proxy);
         }
         let group = config.cgroup.as_ref().map(Group::create).transpose()?;
         if let Some(group) = &group {
@@ -390,14 +370,6 @@ impl Browser {
 }
 
 impl Engine for Browser {
-    fn camoufox(&self) -> bool {
-        Browser::camoufox(self)
-    }
-
-    fn obscura(&self) -> bool {
-        Browser::obscura(self)
-    }
-
     fn stats(&self) -> BrowserStats {
         Browser::stats(self)
     }
@@ -453,7 +425,12 @@ async fn run_worker(
                     continue;
                 }
                 next_id += 1;
-                let line = json!({"id": next_id, "target": job.target}).to_string() + "\n";
+                let line = json!({
+                    "id": next_id,
+                    "target": job.target,
+                })
+                .to_string()
+                    + "\n";
                 if input.write_all(line.as_bytes()).await.is_err() {
                     break;
                 }

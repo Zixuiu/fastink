@@ -1,5 +1,7 @@
 # 整页 Cloudflare 质询（Just a moment）在 Obscura 上的现状
 
+> **口径说明**：本文是历史记录，写于单二进制单引擎合入之前。文中的「Camoufox」/「Obscura」是当时并排跑的对照臂（用来量差距和抄算法与分布数据），不是现在的交付物。现在的 fastink 只有一个可执行文件 `fastink-engine`、一个引擎；`policy=economy|stealth` 是同一引擎的两档 profile 难度（`economy` 普通消费者设备 / `stealth` 企业无 GPU、软件渲染的高匿名设备），不是两个后端。
+
 结论：**目前 Obscura 过不了整页 Cloudflare 交互质询（`Just a moment...`）。** 引擎本身没有求解器，也没有可调开关能绕过；这不是 FastInk 参数没配对，而是 Obscura 这个引擎在质询执行链路上过不了 Turnstile 的客户端校验。
 
 ## 2026-12-31 深挖：组件其实渲染了，卡在 iframe 挑战脚本后半段

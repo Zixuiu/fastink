@@ -1,5 +1,7 @@
 # 2026-12-30 FastInk 收口说明（F1–F6）
 
+> **口径说明**：本文是历史记录，写于单二进制单引擎合入之前。文中的「Camoufox」/「Obscura」是当时并排跑的对照臂（用来量差距和抄算法与分布数据），不是现在的交付物。现在的 fastink 只有一个可执行文件 `fastink-engine`、一个引擎；`policy=economy|stealth` 是同一引擎的两档 profile 难度（`economy` 普通消费者设备 / `stealth` 企业无 GPU、软件渲染的高匿名设备），不是两个后端。
+
 基线：`d4a3b78`（CAPY-129：动态页热 context 复用、预热保温、闲置 Camoufox worker 退出）
 当前 main：`9cf11d8`
 
@@ -34,7 +36,7 @@
   - `test_integration.py --obscura-executable /opt/obscura/obscura`：通过（RC=0）。
   - `test_integration.py`（Chromium）：通过（RC=0）。
 - 真实目标（8793/8795，Linux）：
-  - `/render/dynamic`：200，约 1.2 s（负载较高时 2.7 s）。
+  - 动态样本渲染：200，约 1.2 s（负载较高时 2.7 s）；当时入口还是重构前的分路由，现已统一为 `/render?url=...&policy=...`。
   - `/render/pirten-login`：504 `Render timed out`（约 54–70 s）；日志显示 Camoufox 已加载 `free.pirten.com/login` 与 Turnstile 资源，但点击循环至 42 s 仍未拿到 token。同一时间旧脚本（8793）与最新 main 脚本（8795）结果一致，属于当前出口 IP/站点的 Turnstile 外部失败，不是本轮代码报错；需要换出口或等风控恢复后复测。
 
 ## 尚未合入 / 边界

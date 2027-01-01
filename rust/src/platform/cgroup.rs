@@ -25,6 +25,31 @@ pub fn validate_cgroup_v2(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// cgroup v2 memory ceiling for the current process, walking up from the
+/// process cgroup until a numeric `memory.max` is found.
+pub fn memory_max() -> Option<u64> {
+    let membership = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let relative = membership
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))?
+        .trim()
+        .trim_start_matches('/');
+    let mut path = PathBuf::from("/sys/fs/cgroup");
+    if !relative.is_empty() {
+        path.push(relative);
+    }
+    loop {
+        if let Ok(value) = fs::read_to_string(path.join("memory.max")) {
+            if let Ok(bytes) = value.trim().parse::<u64>() {
+                return Some(bytes);
+            }
+        }
+        if !path.pop() || path.as_os_str() == "/sys/fs/cgroup" {
+            return None;
+        }
+    }
+}
+
 pub fn configure_memory_cap(group: &Path, bytes: u64) -> io::Result<()> {
     validate_cgroup_v2(group)?;
     let members = fs::read_to_string(group.join("cgroup.procs"))?;
@@ -111,7 +136,7 @@ impl Group {
         group.attach_command(&mut command)?;
         if !command.status().await?.success() {
             return Err(io::Error::other(
-                "the L4 worker could not join the delegated cgroup",
+                "the backend worker could not join the delegated cgroup",
             ));
         }
         Ok(())
@@ -130,7 +155,7 @@ impl Drop for Group {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
             }
-            eprintln!("L4 cgroup cleanup failed: {error}");
+            eprintln!("backend cgroup cleanup failed: {error}");
         }
     }
 }

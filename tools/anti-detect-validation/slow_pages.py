@@ -9,10 +9,10 @@ async def one(arm):
     from playwright.async_api import async_playwright
     driver = await async_playwright().start()
     closer = None
-    if arm in ("l3", "l4"):
+    if arm in ("economy", "stealth"):
         from browser_runtime import launch
-        if arm == "l3":
-            lb = await launch("fast", executable=str(bench.FIDIR / "bin/obscura"))
+        if arm == "economy":
+            lb = await launch("economy", executable=str(bench.FIDIR / "bin/obscura"))
         else:
             lb = await launch("stealth", executable=bench.CAMOUCAT_BIN)
         ctx, closer = await lb.new_context(), lb.close

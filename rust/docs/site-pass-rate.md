@@ -62,7 +62,7 @@
 
 - 6 个站点里只有画布指纹站稳定通过（3/3）；bot.sannysoft 和 pixelscan 是部分通过；两个 Cloudflare 整页质询页和 nopecha Turnstile 演示页全部失败。
 - 本轮没有发现可以靠页面注入脚本修掉的项：WebGL 缺失需要 WebGL 运行时构建，Cloudflare / Turnstile 需要引擎级的质询执行支持。
-- `--stealth` 没有带来任何通过率提升，也没有带来回退。
+- `--stealth` 没有带来任何通过率提升，也没有带来改走。
 
 ## 复跑
 

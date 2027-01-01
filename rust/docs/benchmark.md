@@ -1,12 +1,12 @@
 # 性能与通过率基准（policy=economy|stealth）
 
-FastInk 现在是「Cache + 单一会话渲染器」：请求进 L0 缓存，命中即返回；没命中就交给启动时选定的那一个后端跑到底——`policy=economy` → Obscura，`policy=stealth` → Camoufox。响应里带 `backend_used`、`session_id`、`identity_hash`、`challenge_detected`。
+FastInk 现在是「Cache + 单一会话渲染器」：请求进 L0 缓存，命中即返回；没命中就交给这唯一一个引擎跑到底——`policy=economy|stealth` 只是 profile 难度档（普通消费者设备 / 企业无 GPU 软件渲染设备），不是两个后端。响应里带 `backend_used`、`session_id`、`identity_hash`、`challenge_detected`。
 
 **不测自动降级，因为没有降级**：一个请求只走一个后端，失败就带 `challenge_detected` 如实返回，不会换后端、不会偷偷升级。
 
 ## 两组必须分清的口径
 
-- **single-flight 是去重，不是并发**：同一个缓存 key（URL + Accept + Accept-Language + 出口 IP）的并发请求只渲染一次，其余等待后拿同一份结果。**绝不许把排队 p50 写成并发 p50**：旧版那张「串行 / 并发 4 / 并发 8 的同一 URL p50/p95」表已删除，它量的是排队时长。并发档位一律用互不相同的 URL 测，并注明并发数 N。
+- **single-flight 是去重，不是并发**：同一个缓存 key（URL + Accept + Accept-Language + 出口 IP + policy）的并发请求只渲染一次，其余等待后拿同一份结果。**绝不许把排队 p50 写成并发 p50**：旧版那张「串行 / 并发 4 / 并发 8 的同一 URL p50/p95」表已删除，它量的是排队时长。并发档位一律用互不相同的 URL 测，并注明并发数 N。
 - p50/p95/p99 用 nearest-rank（升序第 `ceil(p/100 × N)` 个样本）；区间用 95% Wilson。
 
 ## 三组数
@@ -43,7 +43,7 @@ FastInk 现在是「Cache + 单一会话渲染器」：请求进 L0 缓存，命
 
 ### 3. 内存实测
 
-用 `smem -P obscura-forged` 与 `smem -P camoufox` 各取一次，报告每个实例的 PSS；没装 smem 时脚本退回读 `/proc/<pid>/smaps_rollup` 的 `Pss`，并在输出里标明来源。
+用 `smem -P fastink-engine` 报告每个实例的 PSS（10 页渲染取 95 分位，验收线 60–110 MB）；没装 smem 时脚本退回读 `/proc/<pid>/smaps_rollup` 的 `Pss`，并在输出里标明来源。
 
 ## 附加：缓存命中与延迟
 
@@ -60,13 +60,13 @@ python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group cache,latency
 
 # 自己拉起二进制（临时端口）
 python3 rust/benchmark.py \
-  --binary rust/target/release/camoufox-replay \
+  --binary rust/target/release/fastink-engine \
   --service-arg=--engine --service-arg=obscura \
   --service-arg=--obscura-executable --service-arg=/opt/obscura/obscura \
   --out /tmp/benchmark.json
 ```
 
-脚本先探测 `/render?policy=economy&url=...` 接口；服务还没合入重构接口时自动退回旧的 `/render/static`、`/render/dynamic` 和授权目标路由（JSON 里记 `api: legacy`，只有 cache / latency 两组可用）。`--policy-param mode` 可对接旧参数名。
+渲染入口只有 `/render?url=...&policy=economy|stealth` 一个；脚本对更早的分路由只做兼容（JSON 里记 `api: legacy`，只有 cache / latency 两组可用）。`--policy-param mode` 可对接旧参数名。
 
 ## 本次实测记录
 
@@ -93,7 +93,7 @@ python3 rust/benchmark.py \
 
 ### 待跑
 
-- 检测站组（10 profile × 5 站）、反爬站组（20 次 × 5 站，economy 与 stealth 各一轮）、内存实测（smem）：本机 Camoufox 缓存已被清空且 GitHub API 限流，起不了 stealth 后端；重构接口合入后在有 Camoufox 的临时机上跑。
+- 检测站组（10 profile × 5 站）、反爬站组（20 次 × 5 站，economy 与 stealth 各一轮）、内存实测（smem）：本机 Camoufox 缓存已被清空且 GitHub API 限流，当时起不了旧 stealth 对照臂；单二进制单引擎合入后在临时机上按新口径重跑。
 
 ## 会话一致性验收
 

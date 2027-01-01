@@ -34,10 +34,10 @@ async def main(arm):
     if arm == 'control':
         br = await driver.chromium.launch(headless=True)
         ctx = await br.new_context(); closer = br.close
-    elif arm in ('l3', 'l4'):
+    elif arm in ('economy', 'stealth'):
         from browser_runtime import launch
-        if arm == 'l3':
-            lb = await launch("fast", executable=str(bench.FIDIR / 'bin/obscura'))
+        if arm == 'economy':
+            lb = await launch("economy", executable=str(bench.FIDIR / 'bin/obscura'))
         else:
             lb = await launch("stealth", executable=bench.CAMOUCAT_BIN)
         ctx, closer = await lb.new_context(), lb.close

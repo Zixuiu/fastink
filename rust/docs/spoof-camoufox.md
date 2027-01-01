@@ -1,5 +1,7 @@
 # Obscura 伪装层（Camoufox 风格）与对照记录
 
+> **口径说明**：本文是历史记录，写于单二进制单引擎合入之前。文中的「Camoufox」/「Obscura」是当时并排跑的对照臂（用来量差距和抄算法与分布数据），不是现在的交付物。现在的 fastink 只有一个可执行文件 `fastink-engine`、一个引擎；`policy=economy|stealth` 是同一引擎的两档 profile 难度（`economy` 普通消费者设备 / `stealth` 企业无 GPU、软件渲染的高匿名设备），不是两个后端。
+
 本文记录 FastInk 给 Obscura 加的伪装能力：先梳理 Camoufox/Camoucat 的伪装实现，再列出 Obscura 已有和缺的部分、FastInk 这一层补了什么，以及实测对比与开销。
 
 ## 开关
@@ -80,7 +82,7 @@ Camoufox 列未验证：本机 Camoucat 159 浏览器在 Playwright 1.49 下启�
 | Obscura + stealth | 0.9 / 10.9 ms | 143.3 / 163.7 / 165.8 ms | 436.6 / 8.98 | 887.0 / 8.57 | 188.9 | 247.4 |
 | Obscura + stealth + spoof | 0.9 / 11.0 ms | 158.1 / 187.1 / 188.1 ms | 536.0 / 7.29 | 983.6 / 7.95 | 191.8 | 245.4 |
 
-`/stats` 增量三组一致：requests 108、l0_cache 58、l1_http 1、l3_engine 49、failed 0、launches 1、context_limit 4。
+`/stats` 增量三组一致：requests 108、l0_cache 58、l1_http 1、obscura_renders 49、failed 0、launches 1、context_limit 4。
 
 - spoof 相比裸 Obscura：动态串行 p50 +8.3 ms（+5.5%），avg_rss +4.5 MB（+2.4%），peak_rss +1.3 MB。
 - stealth 本身在样本上几乎没有额外开销（动态串行 p50 甚至略低，属同机波动范围）。

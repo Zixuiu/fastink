@@ -3485,63 +3485,90 @@ SOURCE_PATCHES = [
 ]
 
 
-# ---- Network-layer fingerprint alignment (TLS / HTTP2 / headers / UA) ----
-# Obscura's stealth transport used wreq's Chrome145 emulation and Chrome UA /
-# sec-ch-ua Client Hints, which Cloudflare and tls.peet.ws flag as a different
-# browser than the Firefox identity we claim. Patch the net crate and the
-# vendored wreq-util Firefox profile to match Camoufox's Firefox 159 on the
-# wire: Firefox151 emulation (TLS/JA3 + HTTP/2 SETTINGS + header order), no
-# sec-ch-ua hints, Firefox Accept, Firefox UA on the wire and in navigator.
+# ---- Network-layer fingerprint alignment (Chrome TLS / HTTP2 / Client Hints) ----
+# The economy engine (Obscura-Forged) claims desktop Chrome: `profile.ua` is
+# Chrome/{143..146}.0.0.0 and device_profile.py pins the matching sec-ch-ua*
+# set. wreq's Chrome145 emulation already sends the same ClientHello, HTTP/2
+# SETTINGS/WINDOW_UPDATE and pseudo-header order as real Chrome 143-146
+# (measured against Chrome for Testing; see
+# rust/docs/network-fingerprint-alignment.md):
+#   JA4        t13d1516h2_8daaf6152771_d8a2da3f94cd
+#   peetprint  1d4ffe9b0e34acac0bd883fa7f79d7b5
+#   SETTINGS   1:65536;2:0;4:6291456;6:262144 | WINDOW_UPDATE 15663105 | m,a,s,p
+# The patches below keep the wire pinned to the Chrome version the identity
+# claims:
+#   * the wreq emulation profile follows the effective User-Agent's Chrome
+#     major (132..148) instead of being hardwired to Chrome145;
+#   * sec-ch-ua / sec-ch-ua-mobile / sec-ch-ua-platform are derived from that
+#     same UA (same GREASE brand + permutation table as device_profile.py) and
+#     are never sent for a non-Chrome UA;
+#   * document and subresource headers go out in Chrome's wire order.
 NET_PATCHES = {
-    "crates/obscura-net/src/stealth_platform.rs": {
-        "marker": "Firefox/159.0",
-        "patches": [
-            (
-                """    pub const fn user_agent(self) -> &'static str {
-        match self {
-            Self::Windows => {
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \\
-                 Chrome/145.0.0.0 Safari/537.36"
-            }
-            Self::MacOS => {
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) \\
-                 Chrome/145.0.0.0 Safari/537.36"
-            }
-            Self::Linux => {
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \\
-                 Chrome/145.0.0.0 Safari/537.36"
-            }
-            Self::Android => {
-                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) \\
-                 Chrome/145.0.0.0 Mobile Safari/537.36"
-            }
-        }
-    }""",
-                """    pub const fn user_agent(self) -> &'static str {
-        match self {
-            Self::Windows => {
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0"
-            }
-            Self::MacOS => {
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0"
-            }
-            Self::Linux => {
-                "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0"
-            }
-            Self::Android => {
-                "Mozilla/5.0 (Android 13; Mobile; rv:159.0) Gecko/159.0 Firefox/159.0"
-            }
-        }
-    }""",
-            ),
-        ],
-    },
     "crates/obscura-net/src/wreq_client.rs": {
-        "marker": "Profile::Firefox151",
+        "marker": "chrome_emulation_profile",
         "patches": [
             (
-                ".profile(wreq_util::Profile::Chrome145)",
-                ".profile(wreq_util::Profile::Firefox151)",
+                """pub struct StealthHttpClient {
+    client: Result<wreq::Client, ObscuraNetError>,
+    allow_private_network: bool,""",
+                """pub struct StealthHttpClient {
+    client: Result<wreq::Client, ObscuraNetError>,
+    /// Proxy in effect, kept so `with_user_agent` can rebuild the client with
+    /// the emulation profile of the Chrome version the identity claims.
+    proxy_url: Option<String>,
+    /// Chrome major of the wreq emulation profile the client was built with.
+    chrome_major: u16,
+    allow_private_network: bool,""",
+            ),
+            (
+                """    fn build_client(
+        proxy_url: Option<&str>,
+        allow_private_network: bool,
+        platform: StealthPlatform,
+    ) -> Result<wreq::Client, ObscuraNetError> {
+        let proxy = proxy_url.map(crate::client::stealth_proxy).transpose()?;
+        let emulation_opts = wreq_util::Emulation::builder()
+            .profile(wreq_util::Profile::Chrome145)
+            .platform(platform.wreq())
+            .build();""",
+                """    fn build_client(
+        proxy_url: Option<&str>,
+        allow_private_network: bool,
+        platform: StealthPlatform,
+        chrome_major: u16,
+    ) -> Result<wreq::Client, ObscuraNetError> {
+        let proxy = proxy_url.map(crate::client::stealth_proxy).transpose()?;
+        let emulation_opts = wreq_util::Emulation::builder()
+            .profile(chrome_emulation_profile(chrome_major))
+            .platform(platform.wreq())
+            .build();""",
+            ),
+            (
+                """        Self {
+            client: Self::build_client(proxy_url, allow_private_network, platform),
+            allow_private_network,""",
+                """        Self {
+            client: Self::build_client(
+                proxy_url,
+                allow_private_network,
+                platform,
+                CHROME_DEFAULT_MAJOR,
+            ),
+            proxy_url: proxy_url.map(str::to_string),
+            chrome_major: CHROME_DEFAULT_MAJOR,
+            allow_private_network,""",
+            ),
+            (
+                """            platform: StealthPlatform::Windows,
+            user_agent: None,
+            user_agent_hints: None,
+        };""",
+                """            platform: StealthPlatform::Windows,
+            proxy_url: None,
+            chrome_major: CHROME_DEFAULT_MAJOR,
+            user_agent: None,
+            user_agent_hints: None,
+        };""",
             ),
             (
                 """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
@@ -3550,6 +3577,20 @@ NET_PATCHES = {
         self
     }""",
                 """    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        let user_agent = user_agent.or_else(fastink_profile_user_agent);
+        let major = user_agent
+            .as_deref()
+            .and_then(chrome_major_of)
+            .unwrap_or(CHROME_DEFAULT_MAJOR);
+        if major != self.chrome_major {
+            self.chrome_major = major;
+            self.client = Self::build_client(
+                self.proxy_url.as_deref(),
+                self.allow_private_network,
+                self.platform,
+                major,
+            );
+        }
         self.user_agent_hints = user_agent
             .as_deref()
             .filter(|ua| ua.contains("Chrome/"))
@@ -3559,102 +3600,141 @@ NET_PATCHES = {
     }""",
             ),
             (
-                """            if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
-                let computed_hints = header_ua.map(chrome_client_hints);
-                req = req.header("user-agent", ua);""",
-                """            if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
-                let computed_hints = header_ua
-                    .filter(|ua| ua.contains("Chrome/"))
-                    .map(chrome_client_hints);
-                req = req.header("user-agent", ua);""",
-            ),
-            (
-                """        if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
-            let computed_hints = header_ua.map(chrome_client_hints);
-            req = req.header("user-agent", ua);""",
-                """        if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
-            let computed_hints = header_ua
-                .filter(|ua| ua.contains("Chrome/"))
-                .map(chrome_client_hints);
-            req = req.header("user-agent", ua);""",
-            ),
-            (
-                """                        if !effective_headers.keys().any(|key| key.eq_ignore_ascii_case(name)) {
-                            req = req.header(name, value);
-                        }
-                    }
-                }
-            }
-            for (k, v) in effective_headers""",
-                """                        if !effective_headers.keys().any(|key| key.eq_ignore_ascii_case(name)) {
-                            req = req.header(name, value);
-                        }
-                    }
-                }
-            }
-            if header_ua.is_none() && self.user_agent.is_none() {
-                req = req.header("user-agent", self.platform.user_agent());
-            }
-            for (k, v) in effective_headers""",
-            ),
-            (
-                """        for (k, v) in extra_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {""",
-                """        if header_ua.is_none() && self.user_agent.is_none() {
-            req = req.header("user-agent", self.platform.user_agent());
-        }
-        for (k, v) in extra_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {""",
-            ),
-            (
                 """#[cfg(feature = "stealth")]
 fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
-                """// Firefox 159 HTTP/1.1 wire order: Host first, then the request headers
-// in the order Firefox emits them. wreq's OrigHeaderMap also restores the
-// original Title-Case spelling (hyper lowercases header names otherwise).
+                """/// Chrome major of the built-in `--stealth` identity when no UA override is
+/// in play (matches `StealthPlatform::user_agent` and the wreq preset).
+const CHROME_DEFAULT_MAJOR: u16 = 145;
+
+/// Chrome major of a User-Agent (`...Chrome/145.0.0.0 Safari/537.36` -> 145).
+fn chrome_major_of(user_agent: &str) -> Option<u16> {
+    user_agent
+        .split("Chrome/")
+        .nth(1)
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|major| major.parse().ok())
+        .filter(|major| (132..=148).contains(major))
+}
+
+/// The session DeviceProfile the FastInk runner exports for the engine
+/// (`FASTINK_DEVICE_PROFILE`). Its `userAgent` is the string the page claims,
+/// so the wire identity has to carry the very same one.
+fn fastink_profile_user_agent() -> Option<String> {
+    let raw = std::env::var("FASTINK_DEVICE_PROFILE").ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    value
+        .get("userAgent")
+        .and_then(serde_json::Value::as_str)
+        .filter(|ua| ua.contains("Chrome/"))
+        .map(str::to_string)
+}
+
+/// wreq emulation preset for the Chrome version the identity claims. Every
+/// Chrome 132+ preset shares the same TLS and HTTP/2 config (the same
+/// ClientHello and SETTINGS as real Chrome 143-146), so an unsupported major
+/// falls back to the default (145) preset.
+fn chrome_emulation_profile(major: u16) -> wreq_util::Profile {
+    match major {
+        132 => wreq_util::Profile::Chrome132,
+        133 => wreq_util::Profile::Chrome133,
+        134 => wreq_util::Profile::Chrome134,
+        135 => wreq_util::Profile::Chrome135,
+        136 => wreq_util::Profile::Chrome136,
+        137 => wreq_util::Profile::Chrome137,
+        138 => wreq_util::Profile::Chrome138,
+        139 => wreq_util::Profile::Chrome139,
+        140 => wreq_util::Profile::Chrome140,
+        141 => wreq_util::Profile::Chrome141,
+        142 => wreq_util::Profile::Chrome142,
+        143 => wreq_util::Profile::Chrome143,
+        144 => wreq_util::Profile::Chrome144,
+        145 => wreq_util::Profile::Chrome145,
+        146 => wreq_util::Profile::Chrome146,
+        147 => wreq_util::Profile::Chrome147,
+        148 => wreq_util::Profile::Chrome148,
+        _ => wreq_util::Profile::Chrome145,
+    }
+}
+
+/// Chrome's wire header order and Title-Case spelling for a document request
+/// (measured against Chrome 145 on both HTTP/2 and HTTP/1.1). OrigHeaderMap
+/// both restores the casing hyper lowercases and fixes the emission order.
 #[cfg(feature = "stealth")]
-fn firefox_orig_header_order(scripted: bool) -> wreq::header::OrigHeaderMap {
-    // Firefox puts Referer before Connection on scripted fetch/XHR and after
-    // Connection on document-owned subresources (measured against Camoufox).
-    let middle: &[&'static str] = if scripted {
-        &["Referer", "Connection", "Origin", "Cookie"]
-    } else {
-        &["Connection", "Referer", "Origin", "Cookie"]
-    };
+fn chrome_document_header_order() -> wreq::header::OrigHeaderMap {
     let mut order = wreq::header::OrigHeaderMap::new();
-    let mut names: Vec<&'static str> = vec![
+    for name in [
         "Host",
+        "Connection",
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+        "Upgrade-Insecure-Requests",
         "User-Agent",
         "Accept",
-        "Accept-Language",
-        "Accept-Encoding",
-    ];
-    names.extend_from_slice(middle);
-    names.extend_from_slice(&[
-        "Upgrade-Insecure-Requests",
-        "Sec-Fetch-Dest",
-        "Sec-Fetch-Mode",
         "Sec-Fetch-Site",
+        "Sec-Fetch-Mode",
         "Sec-Fetch-User",
+        "Sec-Fetch-Dest",
+        "Accept-Encoding",
+        "Accept-Language",
         "Priority",
+        "Referer",
+        "Origin",
+        "Cookie",
         "Content-Type",
         "Content-Length",
-        "te",
-    ]);
-    for name in names {
+    ] {
         order.insert(name);
     }
     order
 }
 
-// Cleartext HTTP is HTTP/1.1 on the wire: Firefox sends a title-cased Host
-// first plus an explicit keep-alive Connection, and never `te`. HTTPS uses
-// HTTP/2, which forbids Connection/Host and carries `te: trailers`.
+/// Chrome's wire header order for scripted fetch()/XHR and subresources: the
+/// client hints are spelled in the other order and neither
+/// Upgrade-Insecure-Requests nor Sec-Fetch-User is present.
 #[cfg(feature = "stealth")]
-fn with_firefox_wire_headers(
+fn chrome_subresource_header_order() -> wreq::header::OrigHeaderMap {
+    let mut order = wreq::header::OrigHeaderMap::new();
+    for name in [
+        "Host",
+        "Connection",
+        "sec-ch-ua-platform",
+        "User-Agent",
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "Accept",
+        "Sec-Fetch-Site",
+        "Sec-Fetch-Mode",
+        "Sec-Fetch-Dest",
+        "Referer",
+        "Accept-Encoding",
+        "Accept-Language",
+        "Origin",
+        "Cookie",
+        "Content-Type",
+        "Content-Length",
+        "Priority",
+    ] {
+        order.insert(name);
+    }
+    order
+}
+
+/// Apply Chrome's header order plus the explicit HTTP/1.1-only `Host` and
+/// keep-alive `Connection` (HTTP/2 carries neither; `:authority` replaces
+/// Host there and Chrome sends no `te`).
+#[cfg(feature = "stealth")]
+fn with_chrome_wire_headers(
     req: wreq::RequestBuilder,
     url: &Url,
     scripted: bool,
 ) -> wreq::RequestBuilder {
-    let req = req.orig_headers(firefox_orig_header_order(scripted));
+    let order = if scripted {
+        chrome_subresource_header_order()
+    } else {
+        chrome_document_header_order()
+    };
+    let req = req.orig_headers(order);
     if url.scheme() == "http" {
         let authority = match url.port() {
             Some(port) => format!("{}:{}", url.host_str().unwrap_or(""), port),
@@ -3662,7 +3742,7 @@ fn with_firefox_wire_headers(
         };
         req.header("host", authority).header("connection", "keep-alive")
     } else {
-        req.header("te", "trailers")
+        req
     }
 }
 
@@ -3670,183 +3750,88 @@ fn with_firefox_wire_headers(
 fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
             ),
             (
-                """            if request.mode == RequestMode::Navigate {
-                req = req
-                    .header("upgrade-insecure-requests", "1")
-                    .header("sec-fetch-user", "?1");
-            }""",
-                """            if request.mode == RequestMode::Navigate {
-                req = req
-                    .header("upgrade-insecure-requests", "1")
-                    .header("sec-fetch-user", "?1")
-                    .header("priority", "u=0, i");
-            }""",
+                """            if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
+                let computed_hints = header_ua.map(chrome_client_hints);""",
+                """            if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
+                let computed_hints = header_ua
+                    .filter(|ua| ua.contains("Chrome/"))
+                    .map(chrome_client_hints);""",
             ),
             (
-                """            if let Some(bytes) = &body {
-                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
-                """            req = with_firefox_wire_headers(req, &current_url, false);
-            if let Some(bytes) = &body {
-                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
+                """        if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
+            let computed_hints = header_ua.map(chrome_client_hints);
+            req = req.header("user-agent", ua);
+            if let Some((brands, platform, mobile)) = computed_hints.as_ref().or(self.user_agent_hints.as_ref()) {
+                for (name, value) in [
+                    ("sec-ch-ua", brands.as_str()),
+                    ("sec-ch-ua-platform", platform.as_str()),
+                    ("sec-ch-ua-mobile", *mobile),
+                ] {
+                    if !headers.keys().chain(extra_headers.keys()).any(|key| key.eq_ignore_ascii_case(name)) {""",
+                """        if let Some(ua) = header_ua.or(self.user_agent.as_deref()) {
+            let computed_hints = header_ua
+                .filter(|ua| ua.contains("Chrome/"))
+                .map(chrome_client_hints);
+            req = req.header("user-agent", ua);
+            if let Some((brands, platform, mobile)) = computed_hints.as_ref().or(self.user_agent_hints.as_ref()) {
+                for (name, value) in [
+                    ("sec-ch-ua", brands.as_str()),
+                    ("sec-ch-ua-platform", platform.as_str()),
+                    ("sec-ch-ua-mobile", *mobile),
+                ] {
+                    if !headers.keys().chain(extra_headers.keys()).any(|key| key.eq_ignore_ascii_case(name)) {""",
             ),
             (
-                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
-            req = req.header(k.as_str(), v.as_str());
-        }
-        if !body.is_empty() {""",
-                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
-            req = req.header(k.as_str(), v.as_str());
-        }
-        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and
-        // `priority: u=4` (the lowest urgency for an "empty" destination) on
-        // HTTP/1.1.
-        if url.scheme() == "http" && !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
-            req = req.header("priority", "u=4");
-        }
-        req = with_firefox_wire_headers(req, url, true);
-        if !body.is_empty() {""",
-            ),
-        ],
-    },
-    "crates/obscura-net/src/client.rs": {
-        "marker": "X11; Ubuntu; Linux x86_64; rv:159.0",
-        "patches": [
-            (
-                'ResourceType::Document => "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",',
-                'ResourceType::Document => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",',
-            ),
-            (
-                '"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36".to_string(),',
-                '"Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0".to_string(),',
-            ),
-            (
-                'HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36")',
-                'HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0")',
-            ),
-            (
-                """            let (sec_ch_ua, sec_ch_ua_platform, mobile) = chrome_client_hints(&ua);
-            let mut headers = HeaderMap::new();
-            // Chrome's top-level navigation header order. (reqwest appends
-            // accept-encoding/host after these, so accept-encoding lands after
-            // accept-language rather than before it; the rest matches Chrome.)
-            headers.insert(
-                HeaderName::from_static("sec-ch-ua"),
-                HeaderValue::from_str(&sec_ch_ua)
-                    .unwrap_or_else(|_| HeaderValue::from_static("\\"Not:A-Brand\\";v=\\"99\\", \\"Google Chrome\\";v=\\"145\\", \\"Chromium\\";v=\\"145\\"")),
+                """            let in_flight = InFlightGuard::new(&self.in_flight);
+            let resp = if method == wreq::Method::GET {""",
+                """            req = with_chrome_wire_headers(
+                req,
+                &current_url,
+                request.resource_type != crate::ResourceType::Document,
             );
-            headers.insert(HeaderName::from_static("sec-ch-ua-mobile"), HeaderValue::from_static(mobile));
-            headers.insert(
-                HeaderName::from_static("sec-ch-ua-platform"),
-                HeaderValue::from_str(&sec_ch_ua_platform)
-                    .unwrap_or_else(|_| HeaderValue::from_static("\\"Windows\\"")),
-            );
-""",
-                """            let mut headers = HeaderMap::new();
-            if ua.contains("Chrome/") {
-                let (sec_ch_ua, sec_ch_ua_platform, mobile) = chrome_client_hints(&ua);
-                headers.insert(
-                    HeaderName::from_static("sec-ch-ua"),
-                    HeaderValue::from_str(&sec_ch_ua)
-                        .unwrap_or_else(|_| HeaderValue::from_static("\\"Not:A-Brand\\";v=\\"99\\", \\"Google Chrome\\";v=\\"145\\", \\"Chromium\\";v=\\"145\\"")),
-                );
-                headers.insert(HeaderName::from_static("sec-ch-ua-mobile"), HeaderValue::from_static(mobile));
-                headers.insert(
-                    HeaderName::from_static("sec-ch-ua-platform"),
-                    HeaderValue::from_str(&sec_ch_ua_platform)
-                        .unwrap_or_else(|_| HeaderValue::from_static("\\"Windows\\"")),
-                );
-            }
-""",
+            let in_flight = InFlightGuard::new(&self.in_flight);
+            let resp = if method == wreq::Method::GET {""",
+            ),
+            (
+                """        if !body.is_empty() {
+            req = req.body(body.to_vec());
+        }
+
+        let in_flight = InFlightGuard::new(&self.in_flight);""",
+                """        if !body.is_empty() {
+            req = req.body(body.to_vec());
+        }
+        req = with_chrome_wire_headers(req, url, true);
+
+        let in_flight = InFlightGuard::new(&self.in_flight);""",
             ),
         ],
     },
-    "vendor/wreq-util/src/emulate/profile/firefox/header.rs": {
-        "marker": "Firefox base request headers",
+    "vendor/wreq-util/src/emulate/profile/chrome/http2.rs": {
+        "marker": "StreamDependency::new(StreamId::zero(), 255, true)",
         "patches": [
             (
-                """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    header_firefox_ua!(headers, ua);
-    header_firefox_accept!(zstd, headers);
-    header_firefox_sec_fetch!(headers);
-    headers.insert(
-        HeaderName::from_static("priority"),
-        HeaderValue::from_static("u=0, i"),
-    );
-    headers
+                """macro_rules! headers_stream_dependency {
+    () => {
+        StreamDependency::new(StreamId::zero(), 219, true)
+    };
 }""",
-                """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
-    // Firefox base request headers (Firefox 159 wire values). Only the headers
-    // every Firefox request carries live here: navigation-only headers
-    // (upgrade-insecure-requests, sec-fetch-*), `connection`, `te` and
-    // `priority` differ per request type and are added by the caller, so
-    // scripted fetch/XHR no longer inherit the navigation template.
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        HeaderName::from_static("user-agent"),
-        HeaderValue::from_static(ua),
-    );
-    headers.insert(
-        HeaderName::from_static("accept"),
-        HeaderValue::from_static(
-            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        ),
-    );
-    headers.insert(
-        HeaderName::from_static("accept-language"),
-        HeaderValue::from_static("en-US,en;q=0.9"),
-    );
-    headers.insert(
-        HeaderName::from_static("accept-encoding"),
-        HeaderValue::from_static("gzip, deflate, br, zstd"),
-    );
-    headers
+                """macro_rules! headers_stream_dependency {
+    () => {
+        // Chrome sends the document HEADERS frame with exclusive=1 and a
+        // weight of 256 (wire value 255), not 220.
+        StreamDependency::new(StreamId::zero(), 255, true)
+    };
 }""",
-            ),
-        ],
-    },
-    "vendor/wreq-util/src/emulate/profile/firefox/tls.rs": {
-        "marker": '"P-521"\n);',
-        "patches": [
-            (
-                """    "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
-    "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
-""",
-                "",
-            ),
-            (
-                """pub const CURVES_2: &str = join!(
-    ":",
-    "X25519MLKEM768",
-    "X25519",
-    "P-256",
-    "P-384",
-    "P-521",
-    "ffdhe2048",
-    "ffdhe3072"
-);""",
-                """pub const CURVES_2: &str = join!(
-    ":",
-    "X25519MLKEM768",
-    "X25519",
-    "P-256",
-    "P-384",
-    "P-521"
-);""",
             ),
         ],
     },
 }
 
-NET_REPLACE_ALL = {
-    "vendor/wreq-util/src/emulate/macros.rs": [
-        ('en-US,en;q=0.5', 'en-US,en;q=0.9'),
-        (
-            "macro_rules! header_firefox_accept {",
-            "#[allow(unused_macros, unused_macro_rules)]\nmacro_rules! header_firefox_accept {",
-        ),
-    ],
-}
+# The stock Chrome 132+ wreq-util presets already match Chrome 143-146 on the
+# wire (ClientHello ciphers/extensions/groups, HTTP/2 SETTINGS + WINDOW_UPDATE
+# + pseudo-header order); only the HEADERS priority weight above is adjusted.
+NET_REPLACE_ALL = {}
 
 
 # ---- Engine hardening tier 3 (checklist 11-16) ------------------------------
@@ -4677,14 +4662,14 @@ WIRE_PATCHES = {
             """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
             req = req.header(k.as_str(), v.as_str());
         }
-        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
+        if !body.is_empty() {""",
             """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
             if v.is_empty() {
                 continue;
             }
             req = req.header(k.as_str(), v.as_str());
         }
-        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
+        if !body.is_empty() {""",
         ),
     ],
     "crates/obscura-js/src/ops.rs": [
@@ -4866,6 +4851,9 @@ def main():
         rc = apply_device_profile(str(root))
         if rc:
             return rc
+        rc = apply_forged_noise(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4902,6 +4890,9 @@ def main():
         if rc:
             return rc
         rc = apply_device_profile(str(root))
+        if rc:
+            return rc
+        rc = apply_forged_noise(str(root))
         if rc:
             return rc
     else:
@@ -8164,22 +8155,91 @@ JS_ENGINE_NET_PATCHES = [
         "cross-site"
     }""",
     ),
-    (
-        "crates/obscura-net/src/wreq_client.rs",
-        "subresource priority on HTTP/2",
-        """        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and
-        // `priority: u=4` (the lowest urgency for an "empty" destination) on
-        // HTTP/1.1.
-        if url.scheme() == "http" && !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
-            req = req.header("priority", "u=4");
-        }""",
-        """        // Scripted fetch()/XHR: Firefox sends `priority: u=4` (the lowest
-        // urgency for an "empty" destination), on HTTP/2 as well as HTTP/1.1.
-        if !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
-            req = req.header("priority", "u=4");
-        }""",
-    ),
+
 ]
+
+
+# ---- Forged policy (§2.4 canvas / §2.6 fonts / §2.7 audio) -----------------
+# Deterministic per-profile noise in the Canvas 2D raster path (fillText / arc
+# / drawImage alpha channel ±1), OfflineAudioContext sample perturbation and
+# profile-scoped font availability. All three read the profile seeds and font
+# list from globals the FastInk identity init script sets on the page
+# (`__obscura_canvas_noise_seed`, `__obscura_audio_noise_seed`,
+# `__obscura_identity_fonts`). Without them the kernel falls back to the
+# context fingerprint seed and the OS font pool.
+FORGED_NOISE_HELPERS = r"""function _obNoiseSeed(kind) {
+  var g = globalThis;
+  var key = kind === 'audio' ? '__obscura_audio_noise_seed' : '__obscura_canvas_noise_seed';
+  var value = g[key];
+  if (typeof value === 'number' && value === value) return value >>> 0;
+  return ((_fpSeed | 0) ^ (kind === 'audio' ? 0x51ED270B : 0x02F6E2B1)) >>> 0;
+}
+function _obNoiseUnit(seed, x, y, c) {
+  var h = (seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(c | 0, 2246822519)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
+  if (!globalThis.__obscura_stealth) return;
+  var buf = ctx && ctx._buf;
+  if (!buf) return;
+  var w = ctx._w, h = ctx._h;
+  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0));
+  x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1));
+  if (!(x0 < x1 && y0 < y1)) return;
+  var seed = _obNoiseSeed('canvas');
+  for (var y = y0; y < y1; y++) {
+    var row = y * w;
+    for (var x = x0; x < x1; x++) {
+      var i = (row + x) * 4 + 3;
+      var a = buf[i];
+      if (!a) continue;
+      var bit = _obNoiseUnit(seed, x, y, 1);
+      if (bit < 0.25) buf[i] = a - 1;
+      else if (bit > 0.75) buf[i] = a < 255 ? a + 1 : a;
+    }
+  }
+}
+function _obscuraNoisePath(ctx, path) {
+  if (!globalThis.__obscura_stealth) return;
+  var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  var grow = function (px, py) {
+    if (px < x0) x0 = px; if (px > x1) x1 = px;
+    if (py < y0) y0 = py; if (py > y1) y1 = py;
+  };
+  for (var i = 0; i < path.length; i++) {
+    var seg = path[i];
+    if (seg.t === 'R') { grow(seg.x, seg.y); grow(seg.right, seg.bottom); }
+    else if (seg.t === 'A') { grow(seg.x - seg.r, seg.y - seg.r); grow(seg.x + seg.r, seg.y + seg.r); }
+    else if (seg.x !== undefined) grow(seg.x, seg.y);
+  }
+  if (x0 <= x1) _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1);
+}
+function _obscuraRestrictFont(font) {
+  if (!globalThis.__obscura_stealth) return font;
+  var source = String(font || '');
+  var size = source.match(/\d+(?:\.\d+)?(?:px|pt|em|rem|%)/);
+  if (!size) return font;
+  var head = source.slice(0, source.indexOf(size[0]) + size[0].length);
+  var families = source.slice(head.length).trim();
+  if (!families) return font;
+  var allowed = _obscuraIdentityFonts();
+  var generic = { 'sans-serif': 1, 'serif': 1, 'monospace': 1, 'cursive': 1, 'fantasy': 1, 'system-ui': 1, '-apple-system': 1, 'math': 1, 'emoji': 1, 'fangsong': 1 };
+  var kept = [];
+  var parts = families.split(',');
+  for (var i = 0; i < parts.length; i++) {
+    var name = parts[i].trim().replace(/^["']|["']$/g, '');
+    if (!name) continue;
+    var lower = name.toLowerCase();
+    if (generic[lower]) { kept.push(name); continue; }
+    for (var j = 0; j < allowed.length; j++) {
+      if (allowed[j].toLowerCase() === lower) { kept.push(name); break; }
+    }
+  }
+  if (!kept.length) kept.push('sans-serif');
+  return head + ' ' + kept.join(', ');
+}
+"""
 
 
 def apply_js_engine_net(src_root):
@@ -8201,6 +8261,153 @@ def apply_js_engine_net(src_root):
     return 0
 
 
+
+def apply_forged_noise(src_root):
+    """Canvas 2D raster noise, OfflineAudioContext noise and profile fonts."""
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "_obNoiseSeed" not in src:
+        anchor = "function _obscuraFontFamilyOf(font) {"
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor forged noise helpers in {path}: {src.count(anchor)}")
+            return 1
+        src = src.replace(anchor, FORGED_NOISE_HELPERS + anchor, 1)
+    edits = [
+        (
+            "profile fonts",
+            """function _obscuraIdentityFonts() {
+  if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
+  var plat = globalThis.__obscura_ua_platform || 'Windows';""",
+            """function _obscuraIdentityFonts() {
+  var profile = globalThis.__obscura_identity_fonts;
+  if (profile && typeof profile.length === 'number' && profile.length) {
+    var key = _fpSeed + ':' + profile.length + ':' + String(profile[0]);
+    if (_obscuraFontsCache !== null && _obscuraFontsKey === key) return _obscuraFontsCache;
+    _obscuraFontsCache = Array.prototype.slice.call(profile);
+    _obscuraFontsKey = key;
+    _obscuraFontsSeed = _fpSeed;
+    return _obscuraFontsCache;
+  }
+  if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
+  var plat = globalThis.__obscura_ua_platform || 'Windows';""",
+        ),
+        (
+            "toDataURL noise seed",
+            """  var k = n < 16 ? n : 16;
+  for (var i = 0; i < k; i++) {
+    var px = Math.floor(_fpRand(9100 + i) * n);
+    var off = px * 4;
+    if (data[off + 3] === 0) continue;
+    var ch = Math.floor(_fpRand(9200 + i) * 3);
+    var delta = _fpRand(9300 + i) < 0.5 ? -1 : 1;""",
+            """  var k = n < 16 ? n : 16;
+  var canvasSeed = _obNoiseSeed('canvas');
+  for (var i = 0; i < k; i++) {
+    var px = Math.floor(_obNoiseUnit(canvasSeed, i, 9100, 0) * n);
+    var off = px * 4;
+    if (data[off + 3] === 0) continue;
+    var ch = Math.floor(_obNoiseUnit(canvasSeed, i, 9200, 0) * 3);
+    var delta = _obNoiseUnit(canvasSeed, i, 9300, 0) < 0.5 ? -1 : 1;""",
+        ),
+        (
+            "audio noise seed",
+            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_fpRand(12000 + c * 8192 + i) - 0.5) * 4e-5;",
+            "      var audioSeed = _obNoiseSeed('audio');\n"
+            "      for (var i = 0; i < n; i++) ch[i] = ch[i] + (_obNoiseUnit(audioSeed, i, c, 7) - 0.5) * 4e-5;",
+        ),
+        (
+            "font restrict in measure",
+            """      _canvasMeasureText(this.font, text, this.textBaseline, values,""",
+            """      _canvasMeasureText(_obscuraRestrictFont(this.font), text, this.textBaseline, values,""",
+        ),
+        (
+            "font restrict in paint text",
+            """  const alpha = _canvasGlyphRun(ctx.font, text, ctx.textBaseline, values,""",
+            """  const alpha = _canvasGlyphRun(_obscuraRestrictFont(ctx.font), text, ctx.textBaseline, values,""",
+        ),
+        (
+            "text raster noise",
+            """  ctx._markPaintDamage();
+}
+const _canvasModes = new Set([""",
+            """  if (globalThis.__obscura_stealth) _obscuraNoiseAlphaRect(ctx, left, top, left + width, top + height);
+  ctx._markPaintDamage();
+}
+const _canvasModes = new Set([""",
+        ),
+        (
+            "arc path flag",
+            """  beginPath() { this._path = []; }""",
+            """  beginPath() { this._path = []; this._pathArc = false; }""",
+        ),
+        (
+            "arc marks path",
+            """  arc(x, y, r, s, e, counterclockwise=false) {
+    x = +x; y = +y; r = +r; s = +s; e = +e;""",
+            """  arc(x, y, r, s, e, counterclockwise=false) {
+    this._pathArc = true;
+    x = +x; y = +y; r = +r; s = +s; e = +e;""",
+        ),
+        (
+            "fill arc noise",
+            """    this._compositeLayer(() => this._fillPath(this._path, this.fillStyle, rule === 'evenodd'));
+    this._markPaintDamage();""",
+            """    this._compositeLayer(() => this._fillPath(this._path, this.fillStyle, rule === 'evenodd'));
+    if (this._pathArc) _obscuraNoisePath(this, this._path);
+    this._markPaintDamage();""",
+        ),
+        (
+            "stroke arc noise",
+            """        } else if (seg.t === 'Z') { if (cur && sub) segment(cur.x, cur.y, sub.x, sub.y); cur = sub; }
+      }
+    });
+    this._markPaintDamage();
+  }""",
+            """        } else if (seg.t === 'Z') { if (cur && sub) segment(cur.x, cur.y, sub.x, sub.y); cur = sub; }
+      }
+    });
+    if (this._pathArc) _obscuraNoisePath(this, this._path);
+    this._markPaintDamage();
+  }""",
+        ),
+        (
+            "drawImage noise",
+            """      });
+    });
+    this._markPaintDamage();
+  }
+  beginPath() { this._path = []; this._pathArc = false; }""",
+            """      });
+    });
+    if (globalThis.__obscura_stealth) {
+      var corners = [[dx, dy], [dx + dw, dy], [dx, dy + dh], [dx + dw, dy + dh]];
+      var bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      for (var ci = 0; ci < 4; ci++) {
+        var px = this._matrix[0] * corners[ci][0] + this._matrix[2] * corners[ci][1] + this._matrix[4];
+        var py = this._matrix[1] * corners[ci][0] + this._matrix[3] * corners[ci][1] + this._matrix[5];
+        if (px < bx0) bx0 = px; if (px > bx1) bx1 = px;
+        if (py < by0) by0 = py; if (py > by1) by1 = py;
+      }
+      if (bx0 <= bx1) _obscuraNoiseAlphaRect(this, bx0, by0, bx1, by1);
+    }
+    this._markPaintDamage();
+  }
+  beginPath() { this._path = []; this._pathArc = false; }""",
+        ),
+    ]
+    for name, anchor, repl in edits:
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor forged-{name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl, 1)
+        print(f"patched forged-{name} in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    return 0
 
 
 # ---- session DeviceProfile: native navigator / screen / timezone bindings ----

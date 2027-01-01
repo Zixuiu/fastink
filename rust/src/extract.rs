@@ -1,4 +1,9 @@
-//! Bounded evaluation of operator-supplied transforms. Page scripts stay data.
+//! Static extraction of operator-supplied transforms from an HTML body.
+//!
+//! This is pure data extraction: it does not execute JavaScript. The HTML is
+//! passed to the operator's transform as a string; scripts inside the page are
+//! never evaluated, and no browser or DOM is involved. Bounded QuickJS
+//! evaluation keeps the transform sandboxed (16 MiB heap, ~100 ms wall clock).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -7,18 +12,18 @@ use rquickjs::{Context, Runtime};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
-pub struct Stage {
+pub struct StaticExtractor {
     slots: Arc<Semaphore>,
 }
 
-impl Stage {
+impl StaticExtractor {
     pub fn new() -> Self {
         Self {
             slots: Arc::new(Semaphore::new(2)),
         }
     }
 
-    pub async fn transform(&self, source: &str, body: &[u8]) -> Option<Value> {
+    pub async fn extract_static(&self, source: &str, body: &[u8]) -> Option<Value> {
         let permit = self.slots.clone().acquire_owned().await.ok()?;
         let html = std::str::from_utf8(body).ok()?.to_owned();
         let source = source.to_owned();

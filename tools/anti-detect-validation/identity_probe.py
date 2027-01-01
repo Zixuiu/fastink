@@ -17,10 +17,10 @@ SAMPLE = """() => ({
 async def main(arm, n=5):
     from playwright.async_api import async_playwright
     driver = await async_playwright().start()
-    if arm in ("l3", "l4"):
+    if arm in ("economy", "stealth"):
         from browser_runtime import launch
-        if arm == "l3":
-            lb = await launch("fast", executable=str(bench.FIDIR / "bin/obscura"))
+        if arm == "economy":
+            lb = await launch("economy", executable=str(bench.FIDIR / "bin/obscura"))
         else:
             lb = await launch("stealth", executable=bench.CAMOUCAT_BIN)
         new_ctx, close = lb.new_context, lb.close
@@ -47,4 +47,4 @@ async def main(arm, n=5):
     print(json.dumps(out, indent=1))
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "l3"))
+    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "economy"))

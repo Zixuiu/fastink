@@ -20,7 +20,7 @@
    - 扩展对象带方法/常量：`ANGLE_instanced_arrays`、`OES_vertex_array_object`、`WEBGL_multi_draw`、`WEBGL_draw_buffers`、`WEBGL_lose_context`、`EXT_texture_filter_anisotropic`、`KHR_parallel_shader_compile` 等。
    - 假上下文改成把覆盖方法装到实例自身（不再受原生 stub 方法干扰），补 `Symbol.toStringTag`（`[object WebGLRenderingContext]` / `[object WebGL2RenderingContext]`）、`getBufferParameter`/`getVertexAttrib`/`getTexParameter`/`getRenderbufferParameter`/`getFramebufferAttachmentParameter`/`getQuery`/`getActiveUniform` 等常见方法，和一批常用常量（`ARRAY_BUFFER`、`BUFFER_SIZE`、`COLOR_BUFFER_BIT` 等）。
    - `readPixels` 从全 0 改为按 `canvas_seed` 的确定性噪声（同 seed 稳定、跨 seed 不同，不再是所有部署共用一串 0）。
-   - 如果原生取到的是已丢失的 WebGL 上下文（例如 helper 启动失败），回退到假上下文。
+   - 如果原生取到的是已丢失的 WebGL 上下文（例如 helper 启动失败），改走到假上下文。
 5. 若这个 Obscura 实例是 `native-webgl` 构建且 helper 起不来，`getContext` 不会被半坏的原生上下文占住。
 
 ## SwiftShader 崩溃根因与修复（云电脑 4GB / AMD EPYC 9655P / 无 GPU）

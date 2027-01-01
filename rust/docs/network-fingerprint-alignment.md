@@ -1,133 +1,126 @@
-# Obscura 网络层指纹对齐 Firefox（TLS / HTTP·2 / 请求头 / Client Hints）
+# Obscura-Forged 网络层指纹对齐 Chrome（TLS / JA3·JA4 / Client Hints / HTTP·2）
 
-日期：2026-12-31。目标：Cloudflare 等检测方同时看浏览器内部指纹和网络层指纹，把 Obscura `--stealth` 在网络上发出的特征
-对齐到 Camoufox 的 Firefox 159 参照，与页面内宣称的 Firefox 身份保持一致。
+日期：2027-01-01（CAPY-304）。目标：economy 引擎（Obscura-Forged）对外声称桌面 Chrome，
+`profile.ua` 是 `Chrome/{143..146}.0.0.0`，`device_profile.py` 同时给出一整套自洽的
+`sec-ch-ua*`。检测方同时看页面内指纹和网络层指纹，所以 TLS ClientHello、Client Hints
+和 HTTP/2 帧都必须跟「UA 说自己是哪一版 Chrome」逐字节对得上。
 
 ## 采样方法
 
-用 [tls.peet.ws/api/all](https://tls.peet.ws/api/all) 读取一次顶层导航的完整网络层特征；`tools/fingerprint-baseline/probe_net.py`
-封装了两个引擎的采样（Obscura 走 CDP，Camoufox 走 Playwright/camoufox）：
+三套互相独立的采样，互相校验：
 
-```sh
-python3 tools/fingerprint-baseline/probe_net.py --engine firefox \
-  --binary /root/.cache/camoucat/browsers/official/159.0-beta.48-712e6b1c/camoucat --out camoufox.json
-python3 tools/fingerprint-baseline/probe_net.py --engine obscura \
-  --binary /opt/obscura/obscura --stealth --platform linux --out obscura-after.json
-```
+1. **本地 ClientHello 抓包算 JA3/JA4**：`tools/fingerprint-baseline/probe_tls_local.py`
+   在 127.0.0.1 起一个只读 ClientHello 的 TCP 监听，浏览器访问
+   `https://localhost:<port>/` 时记录原始 ClientHello，纯标准库解析出 cipher /
+   extension / supported_groups / signature_algorithms / ALPN，现场算 JA3 和 JA4
+   （JA4 按 FoxIO 规范：extension 去 GREASE、SNI(0x0000)、ALPN(0x0010) 后排序，
+   跟原顺序的 sigalgs 用 `_` 连接取 sha256 前 12 位）。算出的 Chrome 145 JA4 与
+   tls.peet.ws 的结果逐字符一致。
+2. **tls.peet.ws/api/all**：完整网络层（JA3/JA4/peetprint、HTTP/2 SETTINGS 帧序、
+   首帧 HEADERS 的头顺序），用 `tools/fingerprint-baseline/probe_net.py` 驱动 Obscura。
+3. **本地 HTTP/1.1 回显**：`tools/fingerprint-baseline/probe_headers.py` 记录请求行、
+   头顺序和大小写。
 
-参照样本与改后样本在同一台临时机上采集；改前样本是部署版 `obscura 0.3.0`（`--stealth`，默认 Windows 平台）。
+参照物是 **Chrome for Testing**（googlechromelabs 官方 Linux 包，真 Chrome 二进制）：
+143.0.7499.192、144.0.7559.133、145.0.7632.117、146.0.7680.165，外加本机
+Playwright Chromium 151 作对照。
 
-## 对比表
+## 真 Chrome 的基准（143 / 144 / 145 / 146）
 
-| 项 | Firefox 159（Camoufox 参照） | Obscura 改前 | Obscura 改后（`--platform linux`） |
+| 项 | 真 Chrome 143 | 真 Chrome 144 | 真 Chrome 145 | 真 Chrome 146 |
+| --- | --- | --- | --- | --- |
+| JA4（带 SNI，HTTP/2） | `t13d1516h2_8daaf6152771_d8a2da3f94cd` | 同左 | 同左 | 同左 |
+| JA3 hash | 每次连接都变（见下） | 同左 | 同左 | 同左 |
+| peetprint（tls.peet.ws） | — | — | `1d4ffe9b0e34acac0bd883fa7f79d7b5` | — |
+
+> Chrome 143–146 的 TLS 指纹完全相同，所以「UA 说 Chrome/145 → JA4 就是真 Chrome 145 的」
+> 这一条对这四版是同一把尺子。Chrome 151 换过签名算法，JA4 的 c 段会变成
+> `806a8c22fdea`（不在我们声称的版本区间内，记录备查）。
+
+Chrome 145 的完整 ClientHello / HTTP/2 / 请求头基准：
+
+| 项 | Chrome 145 实测 |
+| --- | --- |
+| cipher（15 个，去 GREASE） | 4865-4866-4867-49195-49199-49196-49200-52393-52392-49171-49172-156-157-47-53 |
+| extension 集合（16 个，去 GREASE） | 0,5,10,11,13,16,18,23,27,35,43,45,51,17613,65037,65281（**每次连接乱序**，JA3 因此不稳定） |
+| supported_groups | 4588 (X25519MLKEM768), 29 (X25519), 23 (P-256), 24 (P-384) |
+| HTTP/2 SETTINGS | `HEADER_TABLE_SIZE=65536, ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=6291456, MAX_HEADER_LIST_SIZE=262144` |
+| WINDOW_UPDATE | `15663105` |
+| 伪头顺序 | `m,a,s,p`（:method,:authority,:scheme,:path） |
+| Akamai h2 指纹 | `1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p`（hash `52d84b11737d980aef856699f885ca86`） |
+| HEADERS 优先级 | weight 256 / exclusive 1 / depends_on 0 |
+| HTTP/2 导航头顺序 | `sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, upgrade-insecure-requests, user-agent, accept, sec-fetch-site, sec-fetch-mode, sec-fetch-user, sec-fetch-dest, accept-encoding, accept-language, priority` |
+| HTTP/1.1 导航头顺序 | `Host, Connection, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, Upgrade-Insecure-Requests, User-Agent, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-User, Sec-Fetch-Dest, Accept-Encoding, Accept-Language` |
+| HTTP/1.1 子资源头顺序 | `Host, Connection, sec-ch-ua-platform, User-Agent, sec-ch-ua, sec-ch-ua-mobile, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest, Referer, Accept-Encoding, Accept-Language` |
+| Accept（document） | `text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7` |
+| Accept-Encoding | `gzip, deflate, br, zstd` |
+| Sec-CH-UA（145，桌面 Google Chrome） | `"Not:A-Brand";v="99", "Google Chrome";v="145", "Chromium";v="145"` |
+
+> 真 Chrome 每次握手会重新排列 TLS extension（Chrome 2023 起故意为之），所以
+> **JA3 哈希在同一台真 Chrome 上连 4 次会得到 4 个不同的值**（实测：`e50069f4…`、
+> `b060b71f…`、`dd92ad89…`、`9cb0b292…`），而 JA4 / peetprint 是稳定的。对齐 JA3 的
+> 正确口径是「cipher 列表、extension 集合、groups 列表逐项一致 + 同样做 extension
+> 乱序」，而不是强求固定哈希。
+
+## 改前 / 改后对照
+
+改前是 main 上一轮的 Firefox 159 转换（`Profile::Firefox151`，Firefox UA，不发
+`sec-ch-ua`，Firefox 头序）。新规格改回 Chrome，本轮按 Chrome 143–146 重新对齐并实测：
+
+| 项 | 真 Chrome 145 | Obscura 改前（Firefox 159 身份） | Obscura 改后（Chrome 身份） |
 | --- | --- | --- | --- |
-| User-Agent | `Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0` | Chrome/145 Windows | 与参照完全一致 |
-| JA3 hash | `9d42e90b0225e779f03141ddcd699df2` | `194c0d9f03d800f6c29c8b58ae0ad83c` | `9d42e90b0225e779f03141ddcd699df2` |
-| JA4 | `t13d1517h2_8daaf6152771_3cbfd9057e0d` | `t13d1516h2_8daaf6152771_d8a2da3f94cd` | `t13d1517h2_8daaf6152771_3cbfd9057e0d` |
-| peetprint hash | `a4bbbc7e3adf3db97d276fd0adb1efc4` | `1d4ffe9b0e34acac0bd883fa7f79d7b5` | `a4bbbc7e3adf3db97d276fd0adb1efc4` |
-| TLS cipher 列表 | 15 项（TLS1.3 3 项 + ECDHE 8 项 + RSA 4 项，无 GREASE） | 16 项（Chrome 顺序，带 GREASE） | 与参照逐项一致 |
-| TLS 扩展顺序 | 17 项：`server_name, extended_master_secret, renegotiation_info, supported_groups, ec_point_formats, session_ticket, ALPN, status_request, delegated_credentials, signed_certificate_timestamp, key_share, supported_versions, signature_algorithms, psk_key_exchange_modes, record_size_limit, compress_certificate, ECH` | 18 项 Chrome 顺序（带 GREASE，`application_settings`，无 `delegated_credentials`/`record_size_limit`） | 与参照逐项一致 |
-| supported_groups | X25519MLKEM768, X25519, P-256, P-384, P-521（无 ffdhe） | 含 Chrome 曲线列表 | 与参照一致（去掉了 ffdhe2048/3072） |
-| HTTP/2 SETTINGS | `HEADER_TABLE_SIZE=65536, ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=131072, MAX_FRAME_SIZE=16384` | `HEADER_TABLE_SIZE=65536, ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=6291456, MAX_HEADER_LIST_SIZE=262144` | 与参照一致 |
-| WINDOW_UPDATE | `12517377` | `15663105` | `12517377` |
-| HTTP/2 Akamai 指纹 | `1:65536;2:0;4:131072;5:16384\|12517377\|0\|m,p,a,s`（hash `6ea73faa8fc5aac76bded7bd238f6433`） | `1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p`（hash `52d84b11737d980aef856699f885ca86`） | 与参照一致 |
-| 帧顺序 | SETTINGS → WINDOW_UPDATE → HEADERS | 同左（m,a,s,p） | SETTINGS → WINDOW_UPDATE → HEADERS（m,p,a,s） |
-| 请求头顺序 | `:method,:path,:authority,:scheme, user-agent, accept, accept-language, accept-encoding, upgrade-insecure-requests, sec-fetch-dest, sec-fetch-mode, sec-fetch-site, sec-fetch-user, priority, te: trailers` | `:method,:authority,:scheme,:path, sec-ch-ua*, user-agent, sec-fetch-*, accept, accept-encoding, accept-language, priority, upgrade-insecure-requests, sec-fetch-user` | 与参照逐项一致 |
-| Accept | `text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8` | Chrome 的 `image/avif,image/webp,...` | 与参照一致 |
-| Accept-Language | `en-US,en;q=0.9` | `en-US,en;q=0.9` | 与参照一致 |
-| Accept-Encoding | `gzip, deflate, br, zstd` | 同左 | 与参照一致 |
-| Client Hints（`sec-ch-ua*`） | 不发送（Firefox 没有 UA-CH） | 发送 3 个头 | 不发送 |
-| `navigator.userAgentData` | `undefined` | 对象（Chrome 品牌） | `undefined`（Firefox 身份下） |
-| `navigator.vendor` / `productSub` | `""` / `20100101` | `Google Inc.` / `20030107` | `""` / `20100101` |
-| CreepJS（headless / like headless / stealth） | 0% / 6%（或 19%）/ 0% | 0% / 6% / 20% | 0% / 0% / 0% |
-| FingerprintJS confidence | 0.7 | 0.6 | 0.6 |
-
-残余差异：`HEADERS` 帧的优先级权重（priority weight）参照为 `42`，改后为 `22`；wreq 的 Firefox 仿真没有暴露该权重，
-不影响 JA3/JA4/peetprint 和 Akamai 指纹哈希，属最低风险差异。
+| User-Agent | `…Chrome/145.0.0.0 Safari/537.36` | Firefox/159.0 | `…Chrome/145.0.0.0 Safari/537.36`（跟 profile.ua 一致） |
+| JA4 | `t13d1516h2_8daaf6152771_d8a2da3f94cd` | `t13d1517h2_8daaf6152771_3cbfd9057e0d` | `t13d1516h2_8daaf6152771_d8a2da3f94cd` |
+| peetprint | `1d4ffe9b0e34acac0bd883fa7f79d7b5` | `a4bbbc7e3adf3db97d276fd0adb1efc4` | `1d4ffe9b0e34acac0bd883fa7f79d7b5` |
+| JA3（单次） | 每次乱序 | — | 每次乱序，cipher/extension/groups 集合逐项一致 |
+| cipher 列表 | 15 项 | 15 项 Firefox | 与真 Chrome 逐项一致 |
+| supported_groups | 4588, 29, 23, 24 | Firefox 组 | 4588, 29, 23, 24 |
+| SETTINGS | `1:65536;2:0;4:6291456;6:262144` | `1:65536;2:0;4:131072;5:16384` | `1:65536;2:0;4:6291456;6:262144` |
+| WINDOW_UPDATE | 15663105 | 12517377 | 15663105 |
+| Akamai h2 指纹 | `…\|0\|m,a,s,p`（hash `52d84b11…`） | Firefox 那组 | 与真 Chrome 一致（hash `52d84b11…`） |
+| HEADERS 优先级 | weight 256 / exclusive 1 | — | weight 256 / exclusive 1 |
+| HTTP/2 导航头顺序 | 见上表 | Firefox 顺序 | 逐项一致 |
+| HTTP/1.1 导航头顺序 | 见上表 | Firefox 顺序（Title-Case） | 逐项一致（含 Host/Connection 与大小写） |
+| Client Hints | `sec-ch-ua*` 三件套 | 不发 | `sec-ch-ua` / `sec-ch-ua-mobile` / `sec-ch-ua-platform` 由 UA 推出，跟 `device_profile.py` 的 `ua_client_hints` 同一张表 |
+| UA 覆盖 | — | — | 读 `FASTINK_DEVICE_PROFILE.userAgent`，按 UA 的 Chrome 大版本选 wreq profile（143→Chrome143 … 146→Chrome146） |
 
 ## 改了什么（均在 `rust/obscura-kernel/kernel_patch.py`，幂等）
 
-`python3 rust/obscura-kernel/kernel_patch.py <obscura-source-root>` 会额外应用网络层补丁：
+替换掉上一轮 `NET_PATCHES` 的 Firefox 转换，改成 Chrome 版：
 
 | 文件 | 改动 |
 | --- | --- |
-| `crates/obscura-net/src/wreq_client.rs` | `Profile::Chrome145` → `Profile::Firefox151`；只有 Chrome UA 才生成 `sec-ch-ua*` 头；显式用 `StealthPlatform` UA 覆盖 wire UA，保证 UA 与页面内一致 |
-| `crates/obscura-net/src/stealth_platform.rs` | 各平台 UA 从 Chrome/145 改为 Firefox/159（`StealthPlatform::user_agent()` 同时驱动 HTTP 头和 `navigator.userAgent`）；Linux 用 `X11; Ubuntu; Linux x86_64` 与 Camoufox 参照对齐 |
-| `crates/obscura-net/src/client.rs` | 非 stealth reqwest 路径的默认 UA、Document `Accept` 改为 Firefox 值；`sec-ch-ua*` 仅对 Chrome UA 发送 |
-| `vendor/wreq-util/src/emulate/profile/firefox/tls.rs` | 按 Firefox 159 实测去掉两个 ECDHE_ECDSA CBC cipher，supported_groups 去掉 ffdhe2048/ffdhe3072（保留 X25519MLKEM768/X25519/P-256/P-384/P-521） |
-| `vendor/wreq-util/src/emulate/profile/firefox/header.rs` | Firefox 默认请求头按参照顺序插入：user-agent → accept → accept-language → accept-encoding → upgrade-insecure-requests → sec-fetch-* → priority → te: trailers |
-| `vendor/wreq-util/src/emulate/macros.rs` | Firefox Accept-Language 默认 `q=0.9`（参照值）；忽略不再使用的 macro rule 的 deny |
-| `crates/obscura-js/js/bootstrap.js` | Firefox 身份下懒判断：`navigator.userAgentData` 返回 `undefined`、`vendor` 返回 `""`、`productSub` 返回 `20100101`；Chrome 身份保持原值（`__obscura_ua` 在 bootstrap 之后才赋值，不能用启动时一次性判断） |
+| `crates/obscura-net/src/wreq_client.rs` | ① `StealthHttpClient` 新增 `proxy_url` / `chrome_major`，`build_client` 按 Chrome 大版本选 `wreq_util::Profile::Chrome132..148`（`chrome_emulation_profile`），未识别版本回落 Chrome145；② `with_user_agent` 从 UA 覆盖（或 `FASTINK_DEVICE_PROFILE.userAgent`）里取大版本并重建 wreq client，`sec-ch-ua*` 只在 UA 是 Chrome 时按 UA 推出（`chrome_client_hints`）；③ 新增 `chrome_document_header_order` / `chrome_subresource_header_order` + `with_chrome_wire_headers`：用 `OrigHeaderMap` 还原 Chrome 的 Title-Case 与头顺序，HTTP/1.1 补 `Host` 和 `Connection: keep-alive`，HTTP/2 不加；document 与子资源走两套顺序 |
+| `vendor/wreq-util/src/emulate/profile/chrome/http2.rs` | `headers_stream_dependency` 的权重 219→255（线上 weight 256），对齐真 Chrome HEADERS 帧 |
 
-## CreepJS 回归
+vendor 的 Chrome 132+ profile 本身就是 Chrome 143–146 的 ClientHello / SETTINGS / 伪头顺序，
+无需再改（上一轮给 Firefox 加的 tls.rs / header.rs / macros.rs 补丁本轮不再应用）。
+`NET_REPLACE_ALL`（Firefox `Accept-Language` q 值）也已一并去掉。
 
-改前（部署版 `/opt/obscura/obscura`）：`headless 0% / like headless 6% / stealth 20%`，FingerprintJS confidence 0.6，
-BrowserLeaks Canvas 26498 字节。
-改后（临时机新构建，`--stealth` 默认 Windows 身份，含页面侧 Firefox 身份修正）：
-`headless 0% / like headless 0% / stealth 0%`，FingerprintJS confidence 0.6，BrowserLeaks Canvas 26498 字节。
-回归不劣于改前（like headless 6%→0%，stealth 20%→0%）；页面内 Firefox 身份生效
-（`navigator.userAgent` 为 Firefox/159，`vendor=""`，`productSub="20100101"`，`userAgentData=undefined`）。
+## 实测（临时机 cd11，2027-01-01，`release-dist` 构建）
 
-## 已知限制 / 未覆盖
+- `probe_tls_local.py`（本地 ClientHello）：Obscura `--stealth` JA4 =
+  `t13d1516h2_8daaf6152771_d8a2da3f94cd`，与真 Chrome 143/144/145/146 **逐字符一致**；
+  JA3 哈希每次连接都变（跟真 Chrome 一样是 extension 乱序），但 cipher 列表
+  （15 项）、extension 集合（16 项）、supported_groups（4588-29-23-24）逐项一致。
+- UA 覆盖成 Chrome/143、144、145、146 四档分别采样，四档 JA4 都是
+  `t13d1516h2_8daaf6152771_d8a2da3f94cd`，与各自版本的真 Chrome 一致。
+- `tls.peet.ws/api/all`（HTTPS，HTTP/2）：JA4 / peetprint / Akamai 指纹 / SETTINGS /
+  WINDOW_UPDATE / HEADERS priority weight(256) / 首帧头顺序全部与真 Chrome 145 一致。
+- `probe_headers.py`（本地 HTTP/1.1 回显）：导航请求头顺序与大小写与真 Chrome 逐项一致；
+  fetch / XHR / 子资源的头顺序也按 Chrome 的子资源顺序输出（`sec-ch-ua-platform` 在前），
+  不再带空值占位头。
+- `sec-ch-ua` 由 UA 推出：Chrome/145 + Windows → `"Not:A-Brand";v="99", "Google Chrome";v="145", "Chromium";v="145"`，
+  与 `device_profile.py` 的 `_brand_entries` 用同一套 GREASE 表和品牌轮换表；
+  上下文里显式带了 `ua_client_hints`（Playwright extra headers）时以显式值为准，不重复覆盖。
 
-- wreq-util 内置最高 Firefox 仿真到 151，UA 已按参照写 159；我们已经把 cipher 列表与 supported_groups 按 Firefox 159
-  校准到 JA3/JA4/peetprint 哈希完全一致，但无法保证 Firefox 159 与 151 在 unhashed 的内部 ClientHello 细节上零差异。
-- HEADERS 优先级权重 42 vs 22（见上）。
-- ~~非导航子资源（XHR/fetch/图片）的默认头模板里会带上导航用的 `upgrade-insecure-requests` / `sec-fetch-user`~~
-  已在第二轮修掉，见下文。
-- HTTP 直取快速 HTTP 路径（不经过浏览器）仍用 reqwest/rustls，不在本次浏览器伪装范围内。
-- ~~HTTP/1.1 头顺序未采样~~ 第二轮已按 Firefox/Camoufox 实测对齐（见下）。
-- 页面内其余 Chrome 风格痕迹（WebGL 字符串、插件表等）属其他线程范围。
-- 云电脑 `/opt/obscura/obscura` 在 01:00 被其他线程更新过，本轮没有覆盖部署；需要用本补丁重编后按部署流程上线。
+### 仍然存在的差异 / 限制
 
-
-## 第二轮（2027-01-01，CAPY-269）：HTTP/1.1 线路头与子资源语义
-
-第一轮只对齐了 HTTPS/HTTP2 的导航请求。用本地回显站（`tools/fingerprint-baseline/probe_headers.py`，
-纯标准库，记录请求行、**头顺序**、大小写、全部头值）实测发现 HTTP/1.1 及子资源仍有泄漏，
-第二轮逐项修掉：
-
-| 项 | Firefox 159（Camoufox 参照） | Obscura 改前 | Obscura 改后 |
-| --- | --- | --- | --- |
-| 导航头顺序 | `Host, User-Agent, Accept, Accept-Language, Accept-Encoding, Connection, Upgrade-Insecure-Requests, Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Sec-Fetch-User, Priority` | `user-agent, accept, …, priority, te, host`（小写、Host 在最后、`te` 出现在 1.1） | 与参照逐项一致 |
-| 头名大小写 | `Host` / `User-Agent` 等 Title-Case | 全部小写 | 与参照一致 |
-| `Connection` | `keep-alive` | 缺失 | `keep-alive`（仅 http/1.1） |
-| `te` | 只在 HTTP/2 发 `te: trailers` | HTTP/1.1 也发 | 仅 HTTPS（h2）发 |
-| `<script src>` 子资源 | Firefox UA + Firefox 头序 | **走了普通 HTTP 客户端：Chrome/143 UA + `sec-ch-ua`** | 走 stealth 客户端，与参照一致 |
-| `fetch()` / XHR 头 | `Accept: */*`、`Sec-Fetch-Dest: empty`、`Sec-Fetch-Mode: cors`、`Sec-Fetch-Site: same-origin`、带 `Referer`、无 `sec-fetch-user`/`upgrade-insecure-requests`、`Priority: u=4` | 导航头（`text/html` + `navigate` + `?1`），`Referer` 只有 origin，另有两个空值占位头 | 与参照逐项一致（含完整文档 URL 的 Referer） |
-| fetch 头顺序 | `… Accept-Encoding, Referer, Connection, Sec-Fetch-*…, Priority`（注意 Referer 在 Connection 前） | 小写、Host 在最后 | 与参照一致 |
-| 图片子资源 | `Accept: image/webp,image/apng,image/svg+xml,…` + `Sec-Fetch-Dest: image` | 同样缺 Firefox 顺序 | 与参照一致 |
-
-### 改了什么（`rust/obscura-kernel/kernel_patch.py`，幂等）
-
-| 文件 / 位置 | 改动 |
-| --- | --- |
-| `vendor/wreq-util/src/emulate/profile/firefox/header.rs` | Firefox profile 默认头模板只留 UA / Accept / Accept-Language / Accept-Encoding；导航专用头（`upgrade-insecure-requests`、`sec-fetch-user`、`priority`、`te`）不再进默认模板 |
-| `crates/obscura-net/src/wreq_client.rs` | 新增 `firefox_orig_header_order(scripted)` + `with_firefox_wire_headers()`：用 wreq 的 `OrigHeaderMap` 还原 Firefox 的 Title-Case 与顺序（Host 首位），http 加 `Connection: keep-alive` + 显式 `Host`，https 加 `te: trailers`；导航补 `priority: u=0, i`，fetch/XHR 在 http 下补 `priority: u=4`；排序时脚本化请求 `Referer` 在 `Connection` 前；空值占位头（`sec-fetch-user: ''`）不再上线 |
-| `crates/obscura-js/src/ops.rs` | fetch/XHR 也传文档 URL，同源 Referer 变成完整文档地址（跨源仍只带 origin） |
-| `crates/obscura-browser/src/page.rs` | 解析器取的 `<script src>` 改走 stealth 客户端（与样式表一致），不再漏 Chrome UA |
-| `crates/obscura-cdp/src/dispatch.rs` | `Debugger.enable` 仍接受，其它有状态的 Debugger 方法改为显式报错（见下） |
-
-### 这一层还剩的限制
-
-- 发头时还不知道协议，按 scheme 近似：`http://` 视为 HTTP/1.1（`Connection` + 显式 `Host`），`https://` 视为 HTTP/2（`te: trailers`）。
-  HTTPS 站点若降级到 HTTP/1.1（不支持 ALPN h2），会缺 `Connection`、`Host` 落到末尾，`te` 也多发了。
-
-### 实测（临时机 ae685b55b550，`--stealth` 默认 Windows 身份，release-dist）
-
-- `tls.peet.ws/api/all`（HTTPS，HTTP/2）：JA3 `9d42e90b0225e779f03141ddcd699df2`，JA4 `t13d1517h2_8daaf6152771_3cbfd9057e0d`，
-  SETTINGS `HEADER_TABLE_SIZE=65536, ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=131072, MAX_FRAME_SIZE=16384`，
-  WINDOW_UPDATE `12517377`，首帧 HEADERS `:method :path :authority :scheme > user-agent > accept > accept-language >
-  accept-encoding > upgrade-insecure-requests > sec-fetch-dest/mode/site/user > priority: u=0, i > te: trailers` —— 与 Camoufox 逐项一致。
-- `probe_headers.py`（本地回显，HTTP/1.1）：导航 / 脚本 / 图片 / fetch / XHR 五类请求的头顺序、大小写、关键头值与
-  Firefox 参照一致，`header checks: PASS`。
-
-### Debugger 域：为什么没有真断点
-
-`Debugger.enable` 能连上，但 `Debugger.paused` 从不发出，条件断点拿不到。原因是 Obscura 的 JS 运行在
-deno_core/V8 上，却没创建 V8 inspector 会话：没有 paused 状态、没有 call frame、也没有 scriptId 注册表，
-CDP 的 `Debugger` 域此前整块是「接受但空操作」。补上需要给每个连接线程挂 `v8::inspector::V8Inspector`
-并把暂停时的消息循环接到该连接的 LocalSet 上（当前每条 CDP 连接独占一个单线程 LocalSet，暂停会自锁），
-属于单独一轮的工程。这一轮只把静默成功改成显式失败（`Debugger.pause` / `setBreakpoint*` 等返回
-`not supported: ... no V8 inspector session`），调用方（`rust/obscura-kernel/cdp_breakpoints.py`）据此走
-`capture_all` 回退，不再误以为断点已装上。
+- HEADERS 帧的 priority 在真 Chrome 上是按请求有变化的（导航 weight 256，子资源不同）；
+  我们统一用 Chrome 导航值，属于低风险差异。
+- 真 Chrome 的 `Accept-Language` 跟着系统语言跑（我们跟 `device_profile` 的 locale，
+  这是设计如此）；`Accept-Encoding` 已经含 `zstd`。
+- 非 Chrome UA（例如有调用方自己把 UA 覆盖成 Firefox）时不会再发 `sec-ch-ua*`，但
+  TLS 仍是 Chrome 指纹 —— 引擎只应该用来声称 Chrome，这条只是防御性行为。
+- wreq 内置 Chrome profile 最高到 148；profile.ua 一旦超出 132–148 区间会回落到
+  Chrome145 的 TLS 预设（目前 `CHROME_VERSIONS` 只有 143–146）。

@@ -1,14 +1,10 @@
-//! Rust replacement for the Python browser worker (`browser_worker.py`).
-//!
-//! It speaks the same private stdio protocol: one JSON request per stdin line,
-//! JSON replies and periodic stats snapshots on stdout.
+//! The single browser worker: it launches fastink-engine (Obscura) over CDP
+//! and serves one JSON request per stdin line with JSON replies and periodic
+//! stats snapshots on stdout. No Camoufox, no Firefox, no Playwright.
 
-pub mod aria_js;
-pub mod bidi;
 pub mod cdp;
 pub mod engine;
 pub mod error;
-pub mod firefox;
 pub mod guard;
 pub mod js;
 pub mod page;
@@ -39,7 +35,6 @@ pub struct WorkerConfig {
     pub restart_contexts: usize,
     pub restart_seconds: u64,
     pub obscura_executable: Option<PathBuf>,
-    pub camoufox_executable: Option<PathBuf>,
     pub chromium_executable: Option<PathBuf>,
     pub obscura_stealth: bool,
     pub spoof: Option<String>,
@@ -81,7 +76,6 @@ pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>>
         restart_contexts: config.restart_contexts,
         restart_seconds: config.restart_seconds,
         obscura_executable: config.obscura_executable,
-        camoufox_executable: config.camoufox_executable,
         chromium_executable: config.chromium_executable,
         obscura_stealth: config.obscura_stealth,
         spoof: config.spoof,

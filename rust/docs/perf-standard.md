@@ -4,7 +4,7 @@
 
 旧版「串行 / 并发 4 / 并发 8」的同一 URL p50/p95 表已删除：同一 URL 的并发请求会在 缓存的 single-flight 上排队，量到的是排队时长，不是并发能力。**single-flight 是去重，不是并发**——同一个缓存 key 的并发请求只渲染一次，其余等待后拿同一份结果；真正的并发要跨 URL 测。
 
-**不测自动降级，因为没有降级**：`policy=economy` 固定 Obscura，`policy=stealth` 固定 Camoufox，一个请求只走一个后端，失败带 `challenge_detected` 如实返回。
+**不测自动换层，因为没有换层**：只有一个引擎（单二进制 `fastink-engine`），`policy` 只是 profile 难度档（`economy` 普通消费者设备 / `stealth` 企业无 GPU 软件渲染设备），一个请求只走这一个引擎，失败带 `challenge_detected` 如实返回。
 
 **绝不许把排队 p50 写成并发 p50**：并发档位必须用互不相同的 URL，并注明并发数 N。
 
@@ -25,7 +25,7 @@
 | 并发档位 | N = 4、N = 8，各 16 个请求，每次请求用不同 URL |
 | 检测站组 | 5 站 × 10 个 profile，产物存 `benchmark/` |
 | 反爬站组 | 5 站（4 个反爬 + 1 个对照），每站 20 次，给 95% Wilson 区间 |
-| 内存 | `smem -P obscura-forged`、`smem -P camoufox`，报每实例 PSS |
+| 内存 | `smem -P fastink-engine`，报每实例 PSS（10 页 95 分位，验收线 60–110 MB） |
 
 ## 复现命令
 
@@ -43,5 +43,5 @@ python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group cache,latency
 ## 注意
 
 - 共享宿主机负载会显著放大 p95/p99；每次复跑都记录日期、宿主机负载和 `/stats` 快照。
-- 服务还没有 `policy=...` 接口时，脚本自动退回旧的 `/render/static`、`/render/dynamic` 和授权目标路由，并在 JSON 里标 `api: legacy`；检测站组 / 反爬站组只在重构后的接口上可用。
+- 渲染入口只有 `/render?url=...&policy=economy|stealth` 这一个；脚本对更早的分路由只做兼容并在 JSON 里标 `api: legacy`，检测站组 / 反爬站组只在这个统一接口上可用。
 - Windows 上 Chromium 回放需要固定 `--rss-mib 2048`，否则采样中会反复回收重启（曾观察到 `launches` 28、static p50 约 10 ms）；Linux 上 `--rss-mib` 保持默认即可。
