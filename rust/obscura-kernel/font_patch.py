@@ -246,13 +246,26 @@ fn font_family_lookup_candidates(name: &str) -> Vec<String> {
         if !out.contains(&s) { out.push(s); }
     };
     match normalized.as_str() {
-        "sans-serif" => { push("noto sans"); push("dejavu sans"); }
-        "serif" | "system-ui" | "times" => { push("noto serif"); push("dejavu serif"); push("liberation serif"); }
-        "monospace" => { push("dejavu sans mono"); push("liberation mono"); }
+        "sans-serif" => { push("liberation sans"); push("arimo"); push("noto sans"); push("dejavu sans"); }
+        "serif" | "times" => { push("liberation serif"); push("tinos"); push("noto serif"); push("dejavu serif"); }
+        "system-ui" => { push("dejavu sans"); push("liberation sans"); }
+        "monospace" => { push("liberation mono"); push("cousine"); push("dejavu sans mono"); }
         "helvetica" => { push("nimbus sans"); push("liberation sans"); }
-        "arial" => push("liberation sans"),
-        "times new roman" => push("liberation serif"),
-        "courier new" => push("liberation mono"),
+        "arial" => { push("liberation sans"); push("arimo"); }
+        "times new roman" => { push("liberation serif"); push("tinos"); }
+        "courier new" => { push("liberation mono"); push("cousine"); }
+        "calibri" => push("carlito"),
+        "cambria" => push("caladea"),
+        "georgia" => { push("gelasio"); push("dejavu serif"); }
+        "segoe ui" => { push("selawik"); push("carlito"); }
+        "verdana" | "tahoma" => push("dejavu sans"),
+        "trebuchet ms" => { push("carlito"); push("dejavu sans"); }
+        "comic sans ms" => push("comic neue"),
+        "consolas" => { push("cousine"); push("dejavu sans mono"); }
+        "palatino linotype" | "book antiqua" => { push("caladea"); push("liberation serif"); }
+        "candara" | "corbel" => push("carlito"),
+        "franklin gothic medium" => { push("carlito"); push("liberation sans"); }
+        "impact" => push("liberation sans narrow"),
         _ => {}
     }
     if let Some(family) = bundled_family_for_css_token(&normalized) {
@@ -333,13 +346,8 @@ PRELOAD_METHODS = '''
             let name = token.trim().trim_matches(|c| c == '"' || c == '\\'')
                 .trim().to_ascii_lowercase();
             if name.is_empty() { continue; }
-            match name.as_str() {
-                "sans-serif" => self.ensure_system_family("Noto Sans"),
-                "serif" | "system-ui" | "times" => self.ensure_system_family("Noto Serif"),
-                "monospace" => self.ensure_system_family("DejaVu Sans Mono"),
-                "helvetica" => self.ensure_system_family("Nimbus Sans"),
-                "arial" | "times new roman" | "courier new" => {}
-                _ => self.ensure_system_family(&name),
+            for candidate in font_family_lookup_candidates(&name) {
+                self.ensure_system_family(&candidate);
             }
         }
     }
@@ -426,8 +434,8 @@ BASE_NEW = '''        let loaded_families = register_loaded_faces(&database, dec
 TOKEN_OLD = '''    if token == "system-ui" || token == "ui-sans-serif" {
         return Some(SYSTEM_FAMILY);
     }'''
-TOKEN_NEW = '''    if token == "system-ui" {
-        return Some(SERIF_FAMILY);
+TOKEN_NEW = '''    if token == "system-ui" || token == "ui-sans-serif" {
+        return Some(SYSTEM_FAMILY);
     }'''
 
 TOKEN2_OLD = '''        || token == "segoe ui"

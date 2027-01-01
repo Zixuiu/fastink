@@ -6806,13 +6806,13 @@ ES_CANPLAY_REPL = """function _obscuraCanPlayType(type) {
   if (!t) return '';
   var semi = t.indexOf(';');
   var mime = (semi >= 0 ? t.slice(0, semi) : t).trim();
-  var codecs = semi >= 0 ? t.slice(semi + 1) : '';
+  var codecs = semi >= 0 ? t.slice(semi + 1).replace(/codecs\\s*=/, '') : '';
   var has = function (re) { return re.test(codecs); };
   var linux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
   if (mime === 'video/mp4') {
     if (!codecs) return 'maybe';
     if (has(/avc1|avc3|h264/)) return linux ? '' : 'probably';
-    if (has(/vp0?9|av01|opus|mp4a|flac|mp4v/)) return 'probably';
+    if (has(/vp0?9|av01|opus|mp4a|flac/)) return 'probably';
     return '';
   }
   if (mime === 'video/webm') {
@@ -6820,7 +6820,7 @@ ES_CANPLAY_REPL = """function _obscuraCanPlayType(type) {
     return has(/vp8|vp9|av01|opus|vorbis/) ? 'probably' : '';
   }
   if (mime === 'video/ogg') {
-    if (!codecs) return 'maybe';
+    if (!codecs) return '';
     return has(/theora|opus|vorbis/) ? 'probably' : '';
   }
   if (mime === 'audio/ogg') {
@@ -6832,11 +6832,21 @@ ES_CANPLAY_REPL = """function _obscuraCanPlayType(type) {
     return has(/opus|vorbis/) ? 'probably' : '';
   }
   if (mime === 'audio/mpeg') {
-    if (!codecs) return 'probably';
+    if (!codecs) return 'maybe';
     return has(/mp3|mp4a/) ? 'probably' : '';
   }
-  if (mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave') return 'probably';
-  if (mime === 'audio/flac' || mime === 'audio/mp4') return 'probably';
+  if (mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave') {
+    if (!codecs) return 'maybe';
+    return has(/pcm|1/) ? 'probably' : '';
+  }
+  if (mime === 'audio/flac') {
+    if (!codecs) return 'maybe';
+    return 'probably';
+  }
+  if (mime === 'audio/mp4' || mime === 'audio/aac') {
+    if (!codecs) return 'maybe';
+    return has(/mp4a|aac|alac|opus|flac/) ? 'probably' : '';
+  }
   return '';
 }"""
 
@@ -7194,6 +7204,50 @@ ES_RUNTIME_REPL = """        const IDENTITY_GLOBALS: [&str; 20] = [
             "__obscura_tz_installed",
         ];"""
 
+ES_OPS_UNDETECTABLE_ANCHOR = """#[cfg(feature = "render")]
+#[op2(fast)]
+fn op_canvas_measure_text("""
+ES_OPS_UNDETECTABLE_REPL = """#[op2(nofast)]
+fn op_obscura_undetectable<'s, 'i>(
+    scope: &mut v8::PinScope<'s, 'i>,
+    bucket: v8::Local<'s, v8::Object>,
+    proto: v8::Local<'s, v8::Value>,
+) -> bool {
+    extern "C" {
+        #[link_name = "_ZN2v814ObjectTemplate18MarkAsUndetectableEv"]
+        fn v8_object_template_mark_as_undetectable(this: *const v8::ObjectTemplate);
+        #[link_name = "_ZN2v814ObjectTemplate24SetCallAsFunctionHandlerEPFvRKNS_20FunctionCallbackInfoINS_5ValueEEEENS_5LocalIS2_EE"]
+        fn v8_object_template_set_call_as_function_handler(
+            this: *const v8::ObjectTemplate,
+            callback: v8::FunctionCallback,
+            data: *const v8::Value,
+        );
+    }
+    unsafe extern "C" fn obscura_undetectable_call(_info: *const v8::FunctionCallbackInfo) {}
+    let template = v8::ObjectTemplate::new(&*scope);
+    unsafe {
+        v8_object_template_set_call_as_function_handler(
+            &*template,
+            obscura_undetectable_call,
+            std::ptr::null(),
+        );
+        v8_object_template_mark_as_undetectable(&*template);
+    }
+    let Some(object) = template.new_instance(scope) else { return false; };
+    if !proto.is_null_or_undefined() {
+        let _ = object.set_prototype(scope, proto);
+    }
+    let Some(key) = v8::String::new(scope, "__obscura_undetectable_object") else { return false; };
+    bucket.set(scope, key.into(), object.into()).unwrap_or(false)
+}
+
+
+ES_OPS_UNDETECTABLE_DECL_REPL = """        op_begin_render_task(),
+        op_obscura_undetectable(),
+        op_set_fetch_meta(),
+    ];"""
+ES_OPS_UNDETECTABLE_MARKERS = ("op_obscura_undetectable",)
+
 ES_RUNTIME_PATCHES = [("engine frame identity globals", ES_RUNTIME_ANCHOR, ES_RUNTIME_REPL)]
 ES_RUNTIME_MARKERS = ("__obscura_fingerprint_seed\",\n            \"__obscura_language\",",)
 
@@ -7209,12 +7263,7 @@ CF_TYPEERROR_BOOTSTRAP_PATCHES = [
         "document.all on the Document class",
         """  get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
   get children() { return _elementChildren(this); }""",
-        """  get all() {
-    if (this._allCollection) return this._allCollection;
-    const collection = HTMLAllCollection._from(this.querySelectorAll('*'));
-    if (!this._detached) this._allCollection = collection;
-    return collection;
-  }
+        """  get all() { return _obscuraDocumentAll(this); }
   get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
   get children() { return _elementChildren(this); }""",
     ),
@@ -7236,14 +7285,64 @@ globalThis.HTMLAllCollection = class HTMLAllCollection extends HTMLCollection {
 };
 Object.defineProperty(HTMLAllCollection.prototype, Symbol.toStringTag, {value: 'HTMLAllCollection', configurable: true});
 _markNative(HTMLAllCollection.prototype.item);
-_markNative(HTMLAllCollection.prototype.namedItem);""",
+_markNative(HTMLAllCollection.prototype.namedItem);
+// Legacy HTMLDDA collection: V8's undetectable map bit gives Firefox's
+// `typeof document.all === "undefined"`, `document.all == null`, falsy
+// coercion, while the facade still exposes the live element collection.
+function _obscuraDocumentAll(doc) {
+  var facades = _obscuraDocumentAllFacades;
+  var facade = facades.get(doc);
+  var live = HTMLAllCollection._from(doc.querySelectorAll('*'));
+  var ops = null;
+  try { ops = __obscuraCore && __obscuraCore.ops; } catch (e) {}
+  if (!ops || typeof ops.op_obscura_undetectable !== 'function') return live;
+  if (facade === undefined) {
+    var holder = {};
+    var placed = false;
+    try { placed = ops.op_obscura_undetectable(holder, HTMLAllCollection.prototype) === true; } catch (e) { placed = false; }
+    if (!placed || !Object.prototype.hasOwnProperty.call(holder, '__obscura_undetectable_object')) return live;
+    var owned = holder.__obscura_undetectable_object;
+    Object.defineProperty(owned, '_live', { value: live, enumerable: false, configurable: true, writable: true });
+    Object.defineProperty(owned, 'length', { get: function () { return facade._live.length; }, set: undefined, enumerable: false, configurable: true });
+    facade = owned;
+    facades.set(doc, facade);
+  } else {
+    try { facade._live = live; } catch (e) {}
+  }
+  var n = live.length;
+  for (var i = 0; i < n; i++) {
+    if (!Object.prototype.hasOwnProperty.call(facade, i)) {
+      (function (index) {
+        try { Object.defineProperty(facade, index, { get: function () { return facade._live.item(index); }, set: undefined, enumerable: true, configurable: true }); } catch (e) {}
+      })(i);
+    }
+    var el = live[i];
+    if (!el) continue;
+    var names = [];
+    try {
+      if (el.id) names.push(el.id);
+      var nm = el.getAttribute && el.getAttribute('name');
+      if (nm) names.push(nm);
+    } catch (e) {}
+    for (var j = 0; j < names.length; j++) {
+      var key = names[j];
+      if (!key || Object.prototype.hasOwnProperty.call(facade, key)) continue;
+      (function (nameKey) {
+        try { Object.defineProperty(facade, nameKey, { get: function () { return facade._live.namedItem(nameKey); }, set: undefined, enumerable: false, configurable: true }); } catch (e) {}
+      })(key);
+    }
+  }
+  return facade;
+}
+const _obscuraDocumentAllFacades = new WeakMap();
+""",
     ),
     (
         "document.all on the inert XML document",
         """      contentType: isXml ? (mimeType || "application/xml") : "text/html",
       get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); },""",
         """      contentType: isXml ? (mimeType || "application/xml") : "text/html",
-      get all() { return HTMLAllCollection._from(this.querySelectorAll('*')); },
+      get all() { return _obscuraDocumentAll(this); },
       get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); },""",
     ),
     (
@@ -7252,7 +7351,7 @@ _markNative(HTMLAllCollection.prototype.namedItem);""",
   get head() { return _documentPart(this, 'head', 'document_head'); }
   get body() { return _documentPart(this, 'body', 'document_body'); }
   get title() { return this._title; }""",
-        """  get all() { return HTMLAllCollection._from(this.querySelectorAll('*')); }
+        """  get all() { return _obscuraDocumentAll(this); }
   get documentElement() { return _documentPart(this, 'documentElement', 'document_element'); }
   get head() { return _documentPart(this, 'head', 'document_head'); }
   get body() { return _documentPart(this, 'body', 'document_body'); }
@@ -7322,6 +7421,12 @@ def apply_engine_side(src_root):
         return rc
     rc = apply(os.path.join(src_root, "crates/obscura-js/src/runtime.rs"),
                ES_RUNTIME_PATCHES, ES_RUNTIME_MARKERS)
+    if rc:
+        return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/src/ops.rs"),
+               [("undetectable op", ES_OPS_UNDETECTABLE_ANCHOR, ES_OPS_UNDETECTABLE_REPL),
+                ("undetectable op decl", ES_OPS_UNDETECTABLE_DECL_ANCHOR, ES_OPS_UNDETECTABLE_DECL_REPL)],
+               ES_OPS_UNDETECTABLE_MARKERS)
     if rc:
         return rc
 
@@ -7621,6 +7726,17 @@ function _geckoNativeStr(src) {
       lines.push((frame.getFunctionName() || '') + '@' + file + ':' +
         frame.getLineNumber() + ':' + frame.getColumnNumber());
     }
+    try {
+      if (error && typeof error === 'object' && !Object.prototype.hasOwnProperty.call(error, 'fileName')) {
+        const top = frames.length ? frames[0] : null;
+        const file = top ? String(top.getFileName() || '') : '';
+        const line = top ? (top.getLineNumber() || 0) : 0;
+        const col = top ? (top.getColumnNumber() || 0) : 0;
+        Object.defineProperty(error, 'fileName', { value: file, writable: true, enumerable: false, configurable: true });
+        Object.defineProperty(error, 'lineNumber', { value: line, writable: true, enumerable: false, configurable: true });
+        Object.defineProperty(error, 'columnNumber', { value: col, writable: true, enumerable: false, configurable: true });
+      }
+    } catch (e) {}
     return lines.length ? lines.join('\n') + '\n' : '';
   };
 
@@ -7635,10 +7751,19 @@ function _geckoNativeStr(src) {
     if (!match) return null;
     return { fileName: match[1], lineNumber: +match[2], columnNumber: +match[3] };
   }
+  function _obscuraAttachErrorProps(err, f) {
+    try {
+      if (!err || (typeof err !== 'object' && typeof err !== 'function') || !f) return;
+      if (Object.prototype.hasOwnProperty.call(err, 'fileName')) return;
+      Object.defineProperty(err, 'fileName', { value: String(f.fileName || ''), writable: true, enumerable: false, configurable: true });
+      Object.defineProperty(err, 'lineNumber', { value: f.lineNumber || 0, writable: true, enumerable: false, configurable: true });
+      Object.defineProperty(err, 'columnNumber', { value: f.columnNumber || 0, writable: true, enumerable: false, configurable: true });
+    } catch (e) {}
+  }
   const _errorFrameGetters = {
-    fileName() { const f = _geckoFirstFrame(this); return f ? f.fileName : ''; },
-    lineNumber() { const f = _geckoFirstFrame(this); return f ? f.lineNumber : 0; },
-    columnNumber() { const f = _geckoFirstFrame(this); return f ? f.columnNumber : 0; },
+    fileName() { const f = _geckoFirstFrame(this); _obscuraAttachErrorProps(this, f); return f ? f.fileName : ''; },
+    lineNumber() { const f = _geckoFirstFrame(this); _obscuraAttachErrorProps(this, f); return f ? f.lineNumber : 0; },
+    columnNumber() { const f = _geckoFirstFrame(this); _obscuraAttachErrorProps(this, f); return f ? f.columnNumber : 0; },
   };
   for (const key of ['fileName', 'lineNumber', 'columnNumber']) {
     try {
