@@ -13,7 +13,7 @@
   --obscura-stealth --spoof camoufox
 ```
 
-实现位置：`camoufox_spoof.py`（身份生成 + init script）、`browser_runtime.py`（`new_context` 注入、`ObscuraServer` 启动参数）、`rust/browser_worker.py`（`--spoof` / `--obscura-stealth`）、`rust/src/main.rs` 与 `rust/src/browser.rs`。
+实现位置：`fingerprint.py`（整套身份生成 + init script）、`obscura_runner.py`（`ObscuraServer` 启动参数与 context 注入）、`session.py`（身份 + 代理 + cookie + TTL，遇质询/403 整体重建）、`rust/browser_worker.py`（`--mode fast|stealth`）。旧的 `camoufox_spoof.py` 已拆分为上述模块，`--spoof` / `--obscura-stealth` 仅保留为兼容参数。
 
 ## Camoufox / Camoucat 做了什么（源码位置为安装包 `camoucore/camoucat` 与 `github.com/daijro/camoufox`）
 
@@ -40,7 +40,7 @@ Camoufox 的伪装分三层：Python 侧生成配置（`CAMOU_CONFIG`）、启�
 
 ## FastInk 这一层补了什么
 
-`camoufox_spoof.py`：
+`fingerprint.py`：
 
 - 每次 `new_context` 抽一份身份：OS（Windows/macOS/Linux 加权）、Chrome 143–146、`hardwareConcurrency`、`deviceMemory`、屏幕/任务栏/DPR、窗口尺寸与位置、locale+时区+语言列表（15 组常见搭配，彼此一致）、GPU 字符串、字体表、语音列表、媒体设备数量、canvas/audio 噪声种子。
 - context 选项：`user_agent`、`viewport`、`screen`、`device_scale_factor`、`locale`、`timezone_id`、`accept-language`。

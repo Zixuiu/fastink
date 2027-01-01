@@ -4,7 +4,7 @@
 
 | 路径 | 实现 | 说明 |
 | --- | --- | --- |
-| `l3` | `browser_runtime.launch(obscura_executable=…, obscura_stealth=True, spoof="camoufox")` | FastInk L3：Obscura `--stealth` 内核伪装 + 每 context 的 `camoufox_spoof` 身份（与 `camoufox-replay --obscura-stealth --spoof camoufox` 的 L3 worker 同一条路径） |
+| `l3` | `browser_runtime.launch("fast", executable=<obscura>)，身份来自 `fingerprint.py`` | FastInk L3：Obscura `--stealth` 内核伪装 + 每 context 的 `fingerprint` 身份（与 `camoufox-replay --obscura-stealth --spoof camoufox` 的 L3 worker 同一条路径） |
 | `l4` | `browser_runtime.launch(camoufox_executable=…)` | FastInk L4：Camoufox（camoucat 二进制）+ `AsyncNewBrowser(os="linux", geoip=False, exclude_addons=[UBO])` + `AsyncNewContext(os="linux")`，即 `--enable-l4` 时服务的路径 |
 | `camoufox` | `camoufox.async_api.AsyncNewBrowser(driver, headless=True, geoip=True)` + `browser.new_context()` | Camoufox 单独跑（默认配置） |
 

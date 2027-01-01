@@ -31,11 +31,14 @@ class FakeBrowser:
 class FakeInstance:
     no_viewport = False
     context_limit = None
-    obscura = None
+    mode = "stealth"
 
     def __init__(self):
         self.browser = FakeBrowser()
         self.closed = False
+
+    async def new_context(self, **kwargs):
+        return await self.browser.new_context(**kwargs)
 
     async def close(self):
         self.closed = True

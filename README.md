@@ -89,12 +89,23 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 
 下文的 Python 原型接受内置样本名，服务和样本站均绑定 `127.0.0.1`。原型返回示例格式 `{"snapshot": "...", "refs": {...}}`。
 
+## 渲染会话（Python 侧）
+
+Python 侧拆成四块，不再有跨引擎回退：
+
+- `fingerprint.py`：从一个 OS profile 一次性抽出整套自洽身份（UA / Client Hints / 屏幕 / 时区 / 语言 / 字体 / WebGL / hardwareConcurrency / deviceMemory / 音频与 canvas 噪声种子），`validate_identity` 可校验不串档。
+- `obscura_runner.py`：只负责启动 Obscura 二进制并连 CDP（`fast` 模式）。
+- `camoufox_runner.py`：只用会话身份启动 Camoufox（`stealth` 模式）。
+- `session.py`：把身份 + 代理 + cookie jar + TTL 绑成一个会话；TTL 30–45 分钟，到期或遇到 403/质询/验证码标记即整体重建（新身份、下一个代理、空 cookie），后端保持不变。
+
+`browser_runtime.py` 负责浏览器进程生命周期与并发槽位，并由 `BrowserRuntime(sessions=...)` 把会话身份与 cookie 注入每个 context。与 Rust `/render` 的 `mode=fast|stealth` 约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
+
 ## 脚本会话（CDP）
 
-`session.py` 用同一个 L3 Chromium 启动一个可被外部脚本接管的浏览器，通过 `--cdp-port` 暴露回环 CDP 端口，就绪后输出一行 `{"cdp": "http://127.0.0.1:<port>", "pid": ...}`。会话期间浏览器保持运行，进程退出时关闭，不经过 L0–L4 缓存和 `/stats`。
+`browser_runtime.py --cdp-port` 用同一个 Chromium 启动一个可被外部脚本接管的浏览器，通过 `--cdp-port` 暴露回环 CDP 端口，就绪后输出一行 `{"cdp": "http://127.0.0.1:<port>", "pid": ...}`。会话期间浏览器保持运行，进程退出时关闭，不经过缓存和 `/stats`。
 
 ```sh
-python3 session.py --cdp-port 9334
+python3 browser_runtime.py --cdp-port 9334
 ```
 
 外部脚本用 Playwright 的 `connect_over_cdp` 或任意 CDP 客户端连上后自行新建 context 和页面，适合走多步表单、登录等需要脚本逐步操作的流程。

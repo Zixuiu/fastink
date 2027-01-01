@@ -239,16 +239,12 @@ async def run_arm(arm):
     new_context = None
     if arm == "l3":
         from browser_runtime import launch
-        lb = await launch(
-            obscura_executable=str(FIDIR / "bin/obscura"),
-            obscura_stealth=True,
-            spoof="camoufox",
-        )
+        lb = await launch("fast", executable=str(FIDIR / "bin/obscura"))
         new_context = lb.new_context
         closer = lb.close
     elif arm == "l4":
         from browser_runtime import launch
-        lb = await launch(camoufox_executable=CAMOUCAT_BIN)
+        lb = await launch("stealth", executable=CAMOUCAT_BIN)
         new_context = lb.new_context
         closer = lb.close
     elif arm == "camoufox":
