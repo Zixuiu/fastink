@@ -7,9 +7,7 @@ algorithms and prints the JA3 and JA4 fingerprints. The socket is closed right
 after the handshake starts, so the browser sees a TLS error but the
 fingerprint is already on the wire.
 
-  python3 probe_tls_local.py --engine chrome  --binary /path/to/chrome --runs 3
-  python3 probe_tls_local.py --engine obscura --binary /path/to/obscura --stealth
-  python3 probe_tls_local.py --engine camoufox --binary /path/to/camoucat
+  python3 probe_tls_local.py --engine obscura --binary /path/to/fastink-engine --stealth
 
 JA4 follows the FoxIO specification: extensions sorted hex, GREASE, SNI
 (0x0000) and ALPN (0x0010) removed, joined with '_' to the signature
@@ -224,24 +222,6 @@ class CaptureServer:
             pass
 
 
-def run_chrome(binary: str, url: str, runs: int):
-    from playwright.sync_api import sync_playwright
-
-    out = []
-    with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=binary, headless=True,
-                                    args=["--no-sandbox", "--disable-gpu"])
-        for _ in range(runs):
-            page = browser.new_page(ignore_https_errors=True)
-            try:
-                page.goto(url, timeout=8000)
-            except Exception:
-                pass
-            page.close()
-        browser.close()
-    return out
-
-
 def run_obscura(binary: str, url: str, runs: int, stealth: bool):
     from playwright.sync_api import sync_playwright
 
@@ -285,7 +265,7 @@ def run_obscura(binary: str, url: str, runs: int, stealth: bool):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--engine", choices=["chrome", "obscura"], required=True)
+    ap.add_argument("--engine", choices=["obscura"], required=True)
     ap.add_argument("--binary", required=True)
     ap.add_argument("--stealth", action="store_true")
     ap.add_argument("--runs", type=int, default=3)
@@ -296,10 +276,7 @@ def main() -> int:
     server = CaptureServer()
     url = f"https://localhost:{server.port}/"
     try:
-        if args.engine == "chrome":
-            run_chrome(args.binary, url, args.runs)
-        else:
-            run_obscura(args.binary, url, args.runs, args.stealth)
+        run_obscura(args.binary, url, args.runs, args.stealth)
     finally:
         time.sleep(0.3)
         server.close()

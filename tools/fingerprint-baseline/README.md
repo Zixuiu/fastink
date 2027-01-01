@@ -23,16 +23,14 @@
 ## 跑
 
 ```sh
-# 一次跑全（Obscura 裸 / Obscura --stealth / Camoufox），默认 5 轮
-OBSCURA=/root/obscura-base \
-CAMOUFOX=/path/to/camoufox-bin \
+# 一次跑全（fastink-engine 裸 / --stealth），默认 5 轮
+OBSCURA=/path/to/fastink-engine \
 RUNS=5 ./run-all.sh
 
 # 单跑某个引擎（--fingerprint-seed 固定身份种子，用于复测 Canvas 同种子稳定/跨种子不同）
 python3 run_baseline.py --engine obscura --binary /root/obscura-base --runs 5 --public --out results/obscura-bare.json
 python3 run_baseline.py --engine obscura --binary /root/obscura-base --stealth --runs 2 --public --fingerprint-seed 123 --out results/obscura-stealth-seed123.json
 python3 run_baseline.py --engine obscura --binary /root/obscura-base --stealth --runs 5 --public --out results/obscura-stealth.json
-python3 run_baseline.py --engine camoufox --binary /path/to/camoufox-bin --runs 5 --public --out results/camoufox.json
 
 # 不加 --public 只跑本地探针（约 1 秒 / 轮）
 ```
@@ -41,9 +39,8 @@ python3 run_baseline.py --engine camoufox --binary /path/to/camoufox-bin --runs 
 `--extra "..."` 可以把任意引擎参数原样透传进去；`--fingerprint-seed <整数>` 会为每次运行设置
 `OBSCURA_FINGERPRINT_SEED` 并写进结果 JSON，`run-all.sh` 里用环境变量 `SEED=<整数>` 传入。
 
-Camoufox 用的是官方 release 里的 `camoufox-bin`（`--headless --remote-debugging-port`）。
-裸进程不注入 `CAMOU_CONFIG`，所以这里的数字是「未配置伪装」的 Camoufox 基线；
-如果是走 Playwright + camoufox 包（会生成 `CAMOU_CONFIG`），数字会不同，需要另行用同一脚本复测。
+单引擎之后只剩 `--engine obscura`（同一个 `fastink-engine`，`--stealth` 是一档更难的 profile）。
+Camoufox 对照臂已随单二进制规范移除。
 
 ## 输出
 
