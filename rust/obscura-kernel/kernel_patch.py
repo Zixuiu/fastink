@@ -8052,13 +8052,13 @@ def apply_js_engine_net(src_root):
     return 0
 
 
-# ---- innerText: <textarea> and <select> --------------------------------
-# Chrome's innerText reads the rendered text: a <textarea> is a replaced
-# control, so its child text is not part of innerText ("") while the options
-# of a <select> each sit on their own line ("optA\noptB") even though the UA
-# stylesheet gives <option> display:none. Obscura did the opposite. The
-# native walk in ops.rs and the script fallback in bootstrap.js both change,
-# the same way.
+# ---- innerText: replaced form controls and <select> options ------------
+# Chrome's innerText reads the rendered text: a <textarea>, <meter> or
+# <progress> is a replaced control, so its child text is not part of innerText
+# (""), while the options of a <select> each sit on their own line
+# ("optA\noptB") even though the UA stylesheet gives <option> display:none.
+# Obscura did the opposite. The native walk in ops.rs and the script fallback
+# in bootstrap.js both change, the same way.
 INNER_TEXT_PATCHES = [
     (
         "crates/obscura-js/js/bootstrap.js",
@@ -8076,7 +8076,7 @@ INNER_TEXT_PATCHES = [
     : 0;""",
         """  const style = styleOf(node);
   const display = style.display;
-  if (node.tagName === 'TEXTAREA') return;
+  if (node.tagName === 'TEXTAREA' || node.tagName === 'METER' || node.tagName === 'PROGRESS') return;
   const isOption = node.tagName === 'OPTION';
   if (display === 'none' && !isOption) return;
   const visibility = style.visibility || inheritedVisibility;
@@ -8098,13 +8098,13 @@ INNER_TEXT_PATCHES = [
         """                NodeData::Element { name, .. } => Some((
                     tag_name_is(name, "BR"),
                     tag_name_is(name, "P"),
-                    tag_name_is(name, "TEXTAREA"),
+                    tag_name_is(name, "TEXTAREA") || tag_name_is(name, "METER") || tag_name_is(name, "PROGRESS"),
                     tag_name_is(name, "OPTION"),
                 )),
                 _ => None,
             })?;
-            let Some((is_br, is_p, is_textarea, is_option)) = tag else { continue };
-            if is_textarea { continue; }""",
+            let Some((is_br, is_p, is_replaced_control, is_option)) = tag else { continue };
+            if is_replaced_control { continue; }""",
     ),
     (
         "crates/obscura-js/src/ops.rs",
