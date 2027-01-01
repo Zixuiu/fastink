@@ -23,6 +23,8 @@ L3 伪装：`--obscura-stealth` 用带 stealth 特性的 Obscura 启动 `--steal
 
 Obscura 内核伪装：`rust/obscura-kernel/` 把 canvas/音频噪声、WebGL vendor/renderer、时区/语言、字体与语音表直接下到 `--stealth` 构建的 V8 bootstrap（按 `OBSCURA_FINGERPRINT_SEED` 每会话稳定、跨会话变化），无需每 context 注入脚本；`--obscura-stealth` 启动时自动按进程生成种子。构建与对照数据见 [docs/obscura-kernel-stealth.md](docs/obscura-kernel-stealth.md)。WebGL 的 SwiftShader 软件渲染怎么开、实测边界（上下文/参数/着色器可用，绘制/回读在本机 SwiftShader 崩）和伪装层假 WebGL 的补齐见 [docs/webgl-software-rendering.md](docs/webgl-software-rendering.md)；整页 Cloudflare 质询过不去的实测与可行路径见 [docs/cloudflare-challenge-status.md](docs/cloudflare-challenge-status.md)。
 
+渲染一致性（Obscura 与 Chromium 的逐页截图、像素差、结构差、几何断言）：对拍脚本在 `tools/render-parity/`，实测结果与差异归因见 [docs/render-parity.md](docs/render-parity.md)。
+
 ## 请求层与统计
 
 - L0 是进程内 LRU 缓存，容量 256 个条目，键由 URL、Accept、Accept-Language 和出口 IP 组成，TTL 默认 30 秒（`--cache-ttl-seconds`，传 0 关闭）。所有返回 200 的结果——内置样本（含 `/render/dynamic`）和授权目标的 HTTP / JS / 浏览器渲染结果——都写回同一个 L0 缓存，TTL 内重复请求直接命中、不访问上游也不进入浏览器；授权目标可在 targets JSON 里用 `ttl_seconds` 单独覆盖 TTL（0 表示该目标不缓存，上限 86400）。失效策略：TTL 到期失效；静态样本过期后用 ETag 或 Last-Modified 做条件请求，304 时刷新条目并计入 `revalidated_304`；错误或回退时移除条目；请求带 `Cache-Control: no-cache` / `no-store`（或 `Pragma: no-cache`）时跳过缓存并刷新；`POST /cache/invalidate` 清空全部条目，带 `?url=<URL 编码后的 URL>` 只清该 URL 的条目，返回 `{"invalidated": n}`。`/stats` 的 `cache` 字段给出 `ttl_seconds`、`max_entries`、`entries`、`approx_bytes`、`evictions`。缓存读取路径带跨请求 single-flight，同一 key 的并发请求只由一个请求访问上游，其余等待后重查缓存。

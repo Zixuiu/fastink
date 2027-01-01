@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<title>Scripted layout</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; }
+  #list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .card { background: #f1f3f5; border: 1px solid #ced4da; padding: 8px; font-size: 14px; }
+  .accent { background: #1971c2; color: #fff; }
+  #status { font-weight: 700; margin: 12px 0; }
+</style>
+<h1 id="title">Loading</h1>
+<div id="status">pending</div>
+<div id="list"></div>
+<script>
+  const list = document.getElementById('list');
+  for (let i = 0; i < 9; i++) {
+    const card = document.createElement('div');
+    card.className = i % 4 === 0 ? 'card accent' : 'card';
+    card.textContent = 'Card ' + (i + 1);
+    list.appendChild(card);
+  }
+  document.getElementById('title').textContent = 'Rendered by JavaScript';
+  document.getElementById('status').textContent = 'ready after ' + list.children.length + ' cards';
+</script>
+</html>

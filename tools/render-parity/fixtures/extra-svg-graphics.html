@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<title>SVG graphics</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; background: #fff; }
+  svg { border: 1px solid #ddd; margin: 8px; }
+  .caption { font-size: 13px; color: #555; margin: 4px 0 12px 8px; }
+</style>
+<svg width="320" height="160" viewBox="0 0 320 160">
+  <rect x="10" y="10" width="120" height="60" fill="#1971c2" />
+  <circle cx="200" cy="50" r="40" fill="#e8590c" stroke="#333" stroke-width="4" />
+  <polygon points="40,140 100,80 160,140" fill="#087f5b" opacity="0.8" />
+  <path d="M180 150 C 220 90, 280 190, 310 120" fill="none" stroke="#c2255c" stroke-width="5" />
+  <text x="20" y="120" font-size="18" fill="#111">SVG text label</text>
+</svg>
+<p class="caption">Inline SVG shapes, curves, opacity and text.</p>
+<svg width="320" height="100">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1971c2" />
+      <stop offset="100%" stop-color="#e8590c" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="320" height="100" fill="url(#g)" />
+</svg>
+<p class="caption">Linear gradient fill.</p>
+</html>
