@@ -1,16 +1,18 @@
 # FastInk
 
-FastInk 是 Obscura 轻量引擎 + 伪装内核的结合体：渲染由轻量的 Obscura 内核完成，配合伪装内核给每个会话生成随机且自洽的浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声等），两者直接组合，不做多引擎之间的分层调度或降级。
+fastink = 缓存 + 单一会话渲染服务，启动时选 Obscura 或 Camoufox，全程不换身份。
 
-Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子进程设置 cgroup v2 内存上限。L4 Camoufox 回退层已弃用，默认关闭；需要时用 `--enable-l4` 显式开启（仍需 `--camoufox-executable`）。L1.5 的 JavaScript 转换使用 rquickjs（QuickJS），不是 veri。构建、配置和验收见 [rust/README.md](rust/README.md)。
+同一个 URL 的响应在进程内缓存（默认 30 秒 TTL），未命中才渲染；渲染只用启动时选定的那个引擎（`--engine obscura` 或 `--engine camoufox`），并配上它自己的一套自洽浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声等），进程运行期间不换引擎、不换身份。
+
+Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子进程设置 cgroup v2 内存上限。使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，安全问题上报见 [SECURITY.md](SECURITY.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
 ## 目前的实测性能
 
 统一口径（指标、样本数、并发档位、复现命令）见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)，Windows 与 Linux 都用同一个脚本 `rust/bench_render.py` 采集：每路由预热 1 次后串行采样（static 30 次、dynamic 20 次），并发档位 4×12、8×16，判定为 HTTP 200 且快照内容校验通过。跨平台对照时请连同实际渲染引擎和 `browser.context_limit` 一起看。
 
-### Linux 基线（2026-12-31 03:35 UTC，云电脑 x86_64 共享宿主机 load ~115，L3=Obscura（1234 二进制，`--worker rust --obscura-stealth --spoof camoufox`，fixture 复用预热页面），`--base-url http://127.0.0.1:8793`）
+### Linux 基线（2026-12-31 03:35 UTC，云电脑 x86_64 共享宿主机 load ~115，引擎=Obscura（1234 二进制，`--worker rust --obscura-stealth --spoof camoufox`，fixture 复用预热页面），`--base-url http://127.0.0.1:8793`）
 
-口径更新：`/render/dynamic` 的串行/并发样本带 `Cache-Control: no-cache` 绕开 L0 量 L3 真实耗时，另单列一组「串行(带缓存)」量同 URL 命中 L0 的端到端延迟（见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)）。
+口径更新：`/render/dynamic` 的串行/并发样本带 `Cache-Control: no-cache` 绕开缓存量 Obscura 真实耗时，另单列一组「串行(带缓存)」量同 URL 命中缓存的端到端延迟（见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)）。
 
 | 路由 | 模式 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -24,9 +26,9 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 
 `/stats` 增量：requests +129、l0_cache +79、l1_http +1、l3_engine +49、l4_camoufox +0、failed +0；`avg_rss_mb` 40.7、`peak_rss_mb` 60.8、`browser.launches` 2、`context_limit` 1。
 
-- dynamic 的 L3 真实耗时串行 p50 23.6 ms（上一版 230.9 ms / -90%）；命中 L0 后 0.8 ms。并发档因为 `context_limit=1` 排队，数值随宿主负载波动较大。
+- dynamic 的 Obscura 真实耗时串行 p50 23.6 ms（上一版 230.9 ms / -90%）；命中缓存后 0.8 ms。并发档因为 `context_limit=1` 排队，数值随宿主负载波动较大。
 - 与上一轮（2026-12-31 02:55 UTC，`--worker rust` 未开 stealth/spoof，load 78–87）的串行 p50 24.3 ms 基本一致：开 `--obscura-stealth --spoof camoufox` 后耗时没有可见劣化。指纹对比见下文。
-- 并发档口径说明（2027-01-01 复核，见 [rust/docs/concurrency-claims-review.md](rust/docs/concurrency-claims-review.md)）：同一 URL 的并发请求受 L0 single-flight 串行化（设计如此），基准里的并发 p50 是排队时长（并发 4 p50 ≈ 4.2 × 串行 p50，与上表 98.3 / 23.6 一致），不代表引擎并行能力；跨 URL 并发见同文档第 2 节，并修复了 Rust worker 把 Obscura 活跃槽位写死成 1 的问题（修后 `--l3-contexts N` 真的并行，4 并发墙钟 5.72 s → 1.46 s）。
+- 并发档口径说明（2027-01-01 复核，见 [rust/docs/concurrency-claims-review.md](rust/docs/concurrency-claims-review.md)）：同一 URL 的并发请求受缓存 single-flight 串行化（设计如此），基准里的并发 p50 是排队时长（并发 4 p50 ≈ 4.2 × 串行 p50，与上表 98.3 / 23.6 一致），不代表引擎并行能力；跨 URL 并发见同文档第 2 节，并修复了 Rust worker 把 Obscura 活跃槽位写死成 1 的问题（修后 `--l3-contexts N` 真的并行，4 并发墙钟 5.72 s → 1.46 s）。
 
 ### Obscura 内核轻量化（2026-12-30 22:05 UTC，云电脑 x86_64，load ~364/160 核，CPU 时间口径）
 
@@ -41,12 +43,12 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 - V8 内存参数把峰值 RSS 再降 5.3%（对比同二进制默认），启动 CPU 时间基本不变；`--jitless` 可再降到约 35 MB，但会拖慢页面 JS，未采用。`browser_runtime.py` 启动 Obscura 时默认带上上述 `--v8-flags`。
 - 上一轮（CAPY-144）同机测得默认峰值 52–55 MB、加参数 48.2 MB（-13%）；本次 release-dist 二进制体积从 131.6 MiB 降到 82.0 MiB，加参数后峰值 RSS 42.7 MB。
 
-### 同进程多 context 并行（2026-12-30 23:23 UTC，云电脑 x86_64，4 vCPU，L3=Obscura）
+### 同进程多 context 并行（2026-12-30 23:23 UTC，云电脑 x86_64，4 vCPU，引擎=Obscura）
 
 - 单条 CDP 连接上的多个 context 不会并行：Obscura 每条 CDP 连接独占一个渲染线程与 V8 isolate。改为同一个 Obscura 进程内每个并发槽位开一条 CDP 连接（`--max-connections N`，仍是单个浏览器进程）后，`/render/dynamic` 并发 4 吞吐 1.18 → 2.08 rps（p50 2968.9 → 1549.1 ms），并发 8 吞吐 1.09 → 3.42 rps（p50 6247.8 → 1950.7 ms）；串行 p50 在宿主机波动范围内，avg RSS 218.9 → 241.1 MB、peak RSS 253.3 → 299.8 MB。
 - 机制、直接对比和复现命令见 [rust/docs/multi-context-concurrency.md](rust/docs/multi-context-concurrency.md)；2027-01-01 复核（CDP 直测 + Rust worker 槽位修复 + 跨 URL 并发）见 [rust/docs/concurrency-claims-review.md](rust/docs/concurrency-claims-review.md)。
 
-### Windows 基线（2026-12-30 15:33 UTC，本机 x86_64，release 二进制，L3=Chromium，`--engine chromium --rss-mib 2048`）
+### Windows 基线（2026-12-30 15:33 UTC，本机 x86_64，release 二进制，引擎=Chromium，`--engine chromium --rss-mib 2048`）
 
 | 路由 | 模式 | 样本数 | p50 | p95 | p99 | 最小 / 最大 | 结果 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -61,27 +63,27 @@ Rust 服务支持配置授权页面、录制正文差异，并可为浏览器子
 
 两边对照要点：
 
-- static 两边都是 L0 命中（Linux 0.7 ms / Windows 0.4 ms）。Windows 不固定 `--rss-mib` 时浏览器在采样中反复回收（`launches` 28），static 会升到约 10 ms、dynamic 约 748 ms；标准因此固定 `--rss-mib 2048`。
+- static 两边都是缓存命中（Linux 0.7 ms / Windows 0.4 ms）。Windows 不固定 `--rss-mib` 时浏览器在采样中反复回收（`launches` 28），static 会升到约 10 ms、dynamic 约 748 ms；标准因此固定 `--rss-mib 2048`。
 - dynamic 串行差异来自引擎：Linux Obscura p50 230.9 ms，Windows Chromium p50 39.0 ms（热页面复用）；只与同一引擎的历史值比较。
 - 并发 dynamic：Linux `context_limit=1` 全部排队（并发 8 p50 1.86 s），Windows `context_limit=4`（并发 8 p50 235 ms）。
-- `--worker rust` 的 L4 尝试值（曾测出 15946 ms，已回滚）不进入正式基线。
+- `--worker rust` 的 Camoufox 尝试值（曾测出 15946 ms，已回滚）不进入正式基线。
 
 ### Linux wave2 历史记录（2026-12-30 10:48 UTC）
 
 - 多次复跑波动范围（共享宿主机 load 约 90–170）：CAPY-116 优化前 dynamic p50 360–909 ms、p95 415–1143 ms、static p50 2–16 ms；wave2 上线后 dynamic p50 230.6–277.6 ms、static p50 2.8–3.5 ms。宿主机负载会显著放大 p95/p99。
-- 2026-12-30T10:33Z（线程 CAPY-116）：移除请求路径里同步的 RSS 采样（改为后台 1 Hz 线程采样），并为 L3 Obscura 的本地样本渲染复用热页面（不再每请求 `new_page` + `page.close`）。同机交叉 A/B 串行 dynamic p50 404.1 → 197.9 ms（-51%，各 10 次），live 8 次交叉采样 p50 187.3 ms（load ~108）。
+- 2026-12-30T10:33Z（线程 CAPY-116）：移除请求路径里同步的 RSS 采样（改为后台 1 Hz 线程采样），并为 Obscura 的本地样本渲染复用热页面（不再每请求 `new_page` + `page.close`）。同机交叉 A/B 串行 dynamic p50 404.1 → 197.9 ms（-51%，各 10 次），live 8 次交叉采样 p50 187.3 ms（load ~108）。
 - 2026-12-30T10:47Z（线程 CAPY-110 wave2 复测，load ~88）：`/render/dynamic` p50 277.6 ms、p95 385.1 ms、p99 394.4 ms，min 117.6 ms，15/15 200；`/render/static` p50 3.5 ms、p95 94.7 ms，20/20 200；并发 4 dynamic 4.67 rps（p50 797 ms），进程树 RSS 峰值 391.5 MB；层计数 `l0_cache` 32、`l1_http` 1、`l3_engine` 28、`l4_camoufox` 0、`failed` 0。
 - 2026-12-30T10:48Z（线程 CAPY-118 回归哨兵全量，load ~88→109）：串行 static 30 次 p50 2.8 ms / p95 62.4 ms / p99 70.9 ms；dynamic 20 次 p50 230.6 ms / p95 452.2 ms / p99 519.3 ms（min 113.1 / max 536.1 ms）；116/116 200 且内容校验通过；并发 4 static 133 rps（p50 5.6 ms）、dynamic 2.86 rps（p50 1.12 s）；并发 8 static 165 rps（p50 4.8 ms）、dynamic 2.85 rps（p50 2.50 s）；层计数 `l0_cache` 65、`l1_http` 2、`l3_engine` 55、`l4_camoufox` 0、`failed` 0。
-- 冷启动：空闲后首次 `/render/static` 约 10–13 ms，首次 `/render/dynamic`（唤起 L3 浏览器）约 0.6–2.1 s，之后进入上表的热请求区间。
-- 并发 4（每路由 12 个请求）：static 133–1096 rps（p50 2.7–14.4 ms）；dynamic 1.1–4.67 rps（p50 0.80–3.5 s，L3 并发上限 1 时请求排队串行；wave2 复测 2.86 rps、p50 1.12 s）。
-- 资源：服务进程树 RSS 峰值约 347–392 MB（稳态约 150 → 390 MB，含常驻 L3 worker），请求期间进程树平均 CPU 约 12–14%；预热的 L4 Camoufox 子树独立峰值约 1.2 GB，L4 浏览器常驻时整棵进程树约 790–844 MB（此时串行 dynamic 更慢，p50 约 900 ms）。
+- 冷启动：空闲后首次 `/render/static` 约 10–13 ms，首次 `/render/dynamic`（唤起 Obscura 浏览器）约 0.6–2.1 s，之后进入上表的热请求区间。
+- 并发 4（每路由 12 个请求）：static 133–1096 rps（p50 2.7–14.4 ms）；dynamic 1.1–4.67 rps（p50 0.80–3.5 s，Obscura 并发上限 1 时请求排队串行；wave2 复测 2.86 rps、p50 1.12 s）。
+- 资源：服务进程树 RSS 峰值约 347–392 MB（稳态约 150 → 390 MB，含常驻 Obscura worker），请求期间进程树平均 CPU 约 12–14%；预热的 Camoufox 子树独立峰值约 1.2 GB，Camoufox 浏览器常驻时整棵进程树约 790–844 MB（此时串行 dynamic 更慢，p50 约 900 ms）。
 - 层计数（`/stats` 增量，最近一次 116 个采样请求）：`l0_cache` 65、`l1_http` 2、`l3_engine` 55、`l4_camoufox` 0、`failed` 0。
 - 成功率：所有采样请求均返回 200 且快照内容校验通过（100%，`failed` 计数 0）；响应体约 static 195 B、dynamic 145 B。
-- 并发 8（每路由 16 个请求）：static 165–1012 rps（p50 3.7–7.7 ms）；dynamic 0.8–2.85 rps（p50 2.50–9.5 s，L3 串行排队；wave2 复测 2.85 rps、p50 2.50 s）。
+- 并发 8（每路由 16 个请求）：static 165–1012 rps（p50 3.7–7.7 ms）；dynamic 0.8–2.85 rps（p50 2.50–9.5 s，Obscura 串行排队；wave2 复测 2.85 rps、p50 2.50 s）。
 - 稳定性：连续 40 次 dynamic 采样后进程树 RSS 335 → 323 MB，无上涨、无失败、无 OOM（`cgroup_oom_kills` 0）。
 - 与优化前对比：`/render/dynamic` p50 1025.6 → 496.5 ms（-51.6%）、p95 1676.2 → 583.8 ms（-65.2%）；`/render/static` p50 7.0 → 3.0 ms；RSS 峰值 429.9 → 368.5 MB。
-- 真实公网授权目标（本机出口 IP，L4 走 Camoufox）：Pirten 登录页 `/render/pirten-login` 连续两次 200，首跳 17.2 s、热 context 复用后 12.1 s；L4 进程树约 766 MB，L4 子树峰值约 1.53 GB。Cloudflare 演示页 `/render/nopecha-cf`、`/render/coingecko-cf` 返回 422（origin denied，约 3.8–14.9 s），该出口 IP 被拦时无法通过；本地 `/render/l4-check` 1.7 s 200（L3）。
-- 2026-12-30T10:55Z（线程 CAPY-117，L4 / 真实站点路径）：内嵌 Turnstile 只在整页质询或带 `actions` 的目标等 token，纯渲染直接取快照；关闭首访同意弹层后等页面内容就绪；Camoufox 首跳不再对 document/xhr/fetch 经 Python 双取；热 context 内复用同一页面。Pirten 登录页 `/render/pirten-login`（独立端口完整服务）：首跳 6.1 s、后续 5 次 p50 2.99 s（2.7–4.5 s），5/5 200 且快照为登录表单；直连 worker 热请求 p50 1.4–3.5 s（改前 12.1 s）。L4 子树峰值 1.53 GB → 1.17 GB。
+- 真实公网授权目标（本机出口 IP，走 Camoufox）：Pirten 登录页 `/render/pirten-login` 连续两次 200，首跳 17.2 s、热 context 复用后 12.1 s；Camoufox 进程树约 766 MB，Camoufox 子树峰值约 1.53 GB。Cloudflare 演示页 `/render/nopecha-cf`、`/render/coingecko-cf` 返回 422（origin denied，约 3.8–14.9 s），该出口 IP 被拦时无法通过；本地 `/render/l4-check` 1.7 s 200（Obscura）。
+- 2026-12-30T10:55Z（线程 CAPY-117，Camoufox / 真实站点路径）：内嵌 Turnstile 只在整页质询或带 `actions` 的目标等 token，纯渲染直接取快照；关闭首访同意弹层后等页面内容就绪；Camoufox 首跳不再对 document/xhr/fetch 经 Python 双取；热 context 内复用同一页面。Pirten 登录页 `/render/pirten-login`（独立端口完整服务）：首跳 6.1 s、后续 5 次 p50 2.99 s（2.7–4.5 s），5/5 200 且快照为登录表单；直连 worker 热请求 p50 1.4–3.5 s（改前 12.1 s）。Camoufox 子树峰值 1.53 GB → 1.17 GB。
 
 以上为本地样本与单机串行数字；真实公网目标可能包含 Cloudflare 挑战等待，耗时会到秒级。
 

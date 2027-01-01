@@ -1,10 +1,10 @@
 # Obscura 伪装层（Camoufox 风格）与对照记录
 
-本文记录 FastInk 给 L3 Obscura 加的伪装能力：先梳理 Camoufox/Camoucat 的伪装实现，再列出 Obscura 已有和缺的部分、FastInk 这一层补了什么，以及实测对比与开销。
+本文记录 FastInk 给 Obscura 加的伪装能力：先梳理 Camoufox/Camoucat 的伪装实现，再列出 Obscura 已有和缺的部分、FastInk 这一层补了什么，以及实测对比与开销。
 
 ## 开关
 
-- `--spoof camoufox`：每个 L3 context 生成一份随机的、彼此自洽的桌面浏览器身份，通过 Playwright context 选项 + document-start init script 注入。默认 `none`，不影响现有渲染链路。
+- `--spoof camoufox`：每个 Obscura context 生成一份随机的、彼此自洽的桌面浏览器身份，通过 Playwright context 选项 + document-start init script 注入。默认 `none`，不影响现有渲染链路。
 - `--obscura-stealth`：启动 Obscura 时加 `--stealth`（需要带 stealth 特性的 Obscura build，例如发布包 `obscura-x86_64-windows-stealth`）。
 
 ```sh
