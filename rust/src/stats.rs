@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use crate::browser::BrowserStats;
 use crate::platform::process_tree_rss;
+use crate::session::Backend;
 
 const MIB: f64 = 1_048_576.0;
 
@@ -18,13 +19,12 @@ struct Counters {
     requests: u64,
     l0: u64,
     l1: u64,
-    js: u64,
+    extract: u64,
     l2: u64,
     l2_attempts: u64,
     l2_unsolved: u64,
-    l3: u64,
-    l4: u64,
-    legacy: u64,
+    obscura: u64,
+    camoufox: u64,
     revalidated: u64,
     thin: u64,
     browser_requests: u64,
@@ -38,21 +38,18 @@ struct Memory {
     sum: u128,
     count: u64,
     peak: u64,
-    peak_with_l4: u64,
-    l4_peak: u64,
+    peak_with_backend: u64,
+    backend_peak: u64,
 }
 
 pub enum Event {
     Request,
     Cache,
     Http,
-    Js,
+    Extract,
     L2,
     L2Attempt,
     L2Unsolved,
-    L3,
-    L4,
-    Legacy,
     Revalidated,
     Thin,
     BrowserRequest,
@@ -68,13 +65,10 @@ impl Stats {
             Event::Request => counters.requests += 1,
             Event::Cache => counters.l0 += 1,
             Event::Http => counters.l1 += 1,
-            Event::Js => counters.js += 1,
+            Event::Extract => counters.extract += 1,
             Event::L2 => counters.l2 += 1,
             Event::L2Attempt => counters.l2_attempts += 1,
             Event::L2Unsolved => counters.l2_unsolved += 1,
-            Event::L3 => counters.l3 += 1,
-            Event::L4 => counters.l4 += 1,
-            Event::Legacy => counters.legacy += 1,
             Event::Revalidated => {
                 counters.l1 += 1;
                 counters.revalidated += 1;
@@ -87,22 +81,29 @@ impl Stats {
         }
     }
 
-    pub fn sample_memory(&self, l4_worker: Option<u32>) {
-        let (bytes, l4_bytes) = process_tree_rss(l4_worker);
+    pub fn count_backend(&self, backend: Backend) {
+        let mut counters = self.counters.lock().unwrap();
+        match backend {
+            Backend::Obscura => counters.obscura += 1,
+            Backend::Camoufox => counters.camoufox += 1,
+        }
+    }
+
+    pub fn sample_memory(&self, backend_worker: Option<u32>) {
+        let (bytes, backend_bytes) = process_tree_rss(backend_worker);
         let mut memory = self.memory.lock().unwrap();
         memory.sum += bytes as u128;
         memory.count += 1;
         memory.peak = memory.peak.max(bytes);
-        memory.peak_with_l4 = memory.peak_with_l4.max(bytes + l4_bytes);
-        memory.l4_peak = memory.l4_peak.max(l4_bytes);
+        memory.peak_with_backend = memory.peak_with_backend.max(bytes + backend_bytes);
+        memory.backend_peak = memory.backend_peak.max(backend_bytes);
     }
 
     pub fn report(
         &self,
         browser: BrowserStats,
-        secondary_l3: Option<BrowserStats>,
-        fallback_l4: Option<BrowserStats>,
-        camoufox: bool,
+        backend: Backend,
+        session: Value,
         l2: Option<Value>,
     ) -> Value {
         let counters = self.counters.lock().unwrap();
@@ -114,15 +115,10 @@ impl Stats {
                 count as f64 / counters.requests as f64
             }
         };
-        let active_targets = browser.active_contexts()
-            + secondary_l3
-                .as_ref()
-                .map_or(0, BrowserStats::active_contexts)
-            + fallback_l4
-                .as_ref()
-                .map_or(0, BrowserStats::active_contexts);
         json!({
             "requests": counters.requests,
+            "backend": backend.as_str(),
+            "session": session,
             "http_hits": counters.l1,
             "browser_requests": counters.browser_requests,
             "browser_hits": counters.browser_hits,
@@ -133,27 +129,22 @@ impl Stats {
             "browser": browser,
             "l0_cache": counters.l0,
             "l1_http": counters.l1,
-            "l1_5_js": counters.js,
+            "static_extract": counters.extract,
             "l2_cfsolve": counters.l2,
             "l2": {
                 "attempts": counters.l2_attempts,
                 "unsolved": counters.l2_unsolved,
                 "solver": l2,
             },
-            "l3_engine": counters.l3,
-            "l4_camoufox": counters.l4,
-            "l4_ratio": ratio(counters.l4),
-            "legacy_chromium_requests": counters.legacy,
-            "l3_browser": secondary_l3.as_ref().or_else(|| (!camoufox).then_some(&browser)),
-            "l4_browser": fallback_l4.as_ref().or_else(|| camoufox.then_some(&browser)),
+            "obscura_renders": counters.obscura,
+            "camoufox_renders": counters.camoufox,
             "revalidated_304": counters.revalidated,
             "thin_http_responses": counters.thin,
             "avg_rss_mb": memory.sum as f64 / memory.count.max(1) as f64 / MIB,
             "peak_rss_mb": memory.peak as f64 / MIB,
-            "peak_rss_with_l4_mb": memory.peak_with_l4 as f64 / MIB,
-            "l4_peak_rss_mb": memory.l4_peak as f64 / MIB,
-            "active_targets": active_targets,
+            "peak_rss_with_backend_mb": memory.peak_with_backend as f64 / MIB,
+            "backend_peak_rss_mb": memory.backend_peak as f64 / MIB,
+            "active_targets": browser.active_contexts(),
         })
     }
 }
-

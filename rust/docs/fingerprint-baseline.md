@@ -1,6 +1,6 @@
 # 浏览器指纹 / 性能指标基线（2026-12-30，复测版）
 
-用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：L3 Obscura（裸跑与 `--stealth`）和 L4 Camoufox。
+用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：Obscura Obscura（裸跑与 `--stealth`）和 Camoufox Camoufox。
 本页把首轮基线、种子修复 / Canvas 种子两轮复测，以及 2026-12-30 晚在云电脑上用部署版 Obscura 0.3.0 做的门线复测放在一起。
 
 - 内存门线与复跑脚本：`rust/docs/memory-gate.md`（`tools/fingerprint-baseline/memory_gate.py`，峰值 ≤ 250 MiB、稳态 ≤ 100 MiB）。
@@ -12,7 +12,7 @@
 
 ## 性能门线判定（2026-12-30 晚）
 
-门线只卡 Obscura：RSS 峰值 < 200 MiB、稳态（探针后）RSS < 80 MiB、启动 < 50 ms。Camoufox 是 L4 兜底，只做对照，不进门线表。
+门线只卡 Obscura：RSS 峰值 < 200 MiB、稳态（探针后）RSS < 80 MiB、启动 < 50 ms。Camoufox 是 Camoufox 兜底，只做对照，不进门线表。
 
 | 构建 / 机器 | 引擎 | RSS 峰值 | 稳态 RSS | 启动耗时（脚本 5 轮中位） | 结论 |
 | --- | --- | --- | --- | --- | --- |
@@ -73,8 +73,8 @@
 
 - Obscura 峰值 189.0→171.9 MiB（裸）/ 192.2→173.5 MiB（stealth），稳态 74.4→64.6 / 77.7→67.7 MiB。
 - 公开页面（CreepJS / FingerprintJS）仍然把峰值从 ~65 MiB 推到 ~172 MiB，说明峰值主要跟页面内容走，不是引擎固定开销。
-- Camoufox 对照组的内存从峰值 853.5 涨到 1509.8 MiB、稳态 704.0 涨到 1162.9 MiB，是 Camoucat 159 版本的变化，不是 FastInk 回退；
-  L4 兜底 + 周期重启（`--l4-restart-seconds` / `--l4-restart-memory-mib`）的定位不变。
+- Camoufox 对照组的内存从峰值 853.5 涨到 1509.8 MiB、稳态 704.0 涨到 1162.9 MiB，是 Camoucat 159 版本的变化，不是 FastInk 改走；
+  Camoufox 兜底 + 周期重启（`--restart-seconds` / `--l4-restart-memory-mib`）的定位不变。
 
 ### 2. 启动耗时：引擎本身 <50 ms，但共享宿主上抖
 
@@ -104,7 +104,7 @@
 
 ## 第一轮基线（2026-12-30 上午）与种子修复 / Canvas 种子复测
 
-用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：L3 Obscura（裸跑与 `--stealth`）和 L4 Camoufox。
+用公开的浏览器指纹检测项目给 FastInk 的两个渲染引擎打一把尺子：Obscura Obscura（裸跑与 `--stealth`）和 Camoufox Camoufox。
 后续「轻量化」「伪装」两个板块改完，都用同一套脚本复测，对比本页数字。
 
 - 测试脚本与复跑方式：`tools/fingerprint-baseline/README.md`
@@ -192,7 +192,7 @@ context 换一份；显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一�
 - Obscura 峰值 RSS 189–195 MiB、结束后 74–78 MiB、启动 37 ms；Camoufox 峰值 854–861 MiB、结束后 704 MiB、启动 3.8 s。
 - 峰值比约 4.5 倍，结束后常驻比约 9 倍，启动慢约 100 倍，同机房冷启动 Camoufox 一次就吃掉 0.85 GB。
 - 公开页面（CreepJS / FingerprintJS）会把 Obscura 峰值从 74 MiB 推到 ~190 MiB，说明峰值主要由页面内容决定，不是引擎固定开销。
-- 这组数字支持「L3 Obscura 当默认、L4 Camoufox 只做兜底」的分工，以及 L4 周期性重启（`--l4-restart-contexts` / `--l4-restart-seconds`）的必要性。
+- 这组数字支持「Obscura Obscura 当默认、Camoufox Camoufox 只做兜底」的分工，以及 Camoufox 周期性重启（`--restart-contexts` / `--restart-seconds`）的必要性。
 
 #### 5. 已知限制
 
@@ -202,9 +202,9 @@ context 换一份；显式 `OBSCURA_FINGERPRINT_SEED` 仍然固定复现同一�
 
 ### 给「轻量化」板块的建议
 
-1. **以本页为回归门线**：Obscura 峰值 ≤ 200 MiB、稳态 ≤ 80 MiB、启动 ≤ 50 ms；改完跑 `run-all.sh` 对比，不超过门线不算回退。
-2. **L4 按需使用**：Camoufox 峰值约 0.85 GiB、启动 3.8 s，默认链路继续走 L3，只有 L3 失败或明确需要 Gecko 的页面进 L4；L4 的周期重启参数保持开启。
-3. **新增伪装能力要先看内存**：WebGL、音频、字体表补全都可能在页面内分配大量对象，实施前先在裸引擎上记录峰值 RSS，避免把 L3 的优势吃回去。
+1. **以本页为回归门线**：Obscura 峰值 ≤ 200 MiB、稳态 ≤ 80 MiB、启动 ≤ 50 ms；改完跑 `run-all.sh` 对比，不超过门线不算改走。
+2. **Camoufox 按需使用**：Camoufox 峰值约 0.85 GiB、启动 3.8 s，默认链路继续走 Obscura，只有 Obscura 失败或明确需要 Gecko 的页面进 Camoufox；Camoufox 的周期重启参数保持开启。
+3. **新增伪装能力要先看内存**：WebGL、音频、字体表补全都可能在页面内分配大量对象，实施前先在裸引擎上记录峰值 RSS，避免把 Obscura 的优势吃回去。
 4. **保持脚本零依赖**：只用 Python 3 标准库，临时机 8 GB 也能跑，后续板块复用同一套工具即可。
 
 ### 复测：Canvas 按身份种子噪声（2026-12-30 晚，内核补丁后）
@@ -249,7 +249,7 @@ V8 bootstrap（`getImageData` / `toDataURL` / `toBlob`，受 `--stealth` 开关�
 2. **把补丁函数做成原生样子**：`navigator` 与 `webdriver` 的 getter 走 `Function.prototype.toString` 代理返回 `[native code]`，错误栈改写成浏览器原生格式。预计能直接消掉 `stealth %` 里最大的一块。
 3. **补 `createDynamicsCompressor` 与 WebGL 的最小可用面**：音频至少不抛异常并能给出确定的渲染值；WebGL 至少在 Windows 身份下给出自洽的 vendor/renderer（源码里提到的 Linux 预览构建可以评估），不要返回 `null`。
 4. **字体表与身份一致**：按抽到的 OS 返回对应字体列表，`document.fonts.check` 不再一律 `true`；Windows 身份下不应出现 Ubuntu / Cantarell 等 Linux 字体。
-5. ~~**Canvas 改为按身份种子的确定性噪声**~~（已完成，见上一节复测）：PR #5 已在 Obscura 内核 bootstrap 里按 `OBSCURA_FINGERPRINT_SEED` 做确定性像素噪声；L3 启动器在 `--obscura-stealth` 下为每个进程随机取 32 位种子，同一种子跨页/刷新稳定，换种子（换会话）即变。
+5. ~~**Canvas 改为按身份种子的确定性噪声**~~（已完成，见上一节复测）：PR #5 已在 Obscura 内核 bootstrap 里按 `OBSCURA_FINGERPRINT_SEED` 做确定性像素噪声；Obscura 启动器在 `--obscura-stealth` 下为每个进程随机取 32 位种子，同一种子跨页/刷新稳定，换种子（换会话）即变。
 6. **复测口径**：改完以后在同一台机器跑 `run-all.sh`，同时补测「FastInk 服务 + `--spoof camoufox`」整条链路，对比本页的 `stealth %`、`like headless %`、`reload_same_id` 和 Canvas 签名四项即可判断有没有效果。
 ### 复测：CreepJS `stealth %` 20% → 0%（2026-12-30 晚，`Function.prototype.toString` 跨 realm + 栈帧修复）
 

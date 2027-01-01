@@ -1,13 +1,14 @@
 mod browser;
-mod fallback;
+mod dispatch;
+mod extract;
 mod fixtures;
 mod l0_cache;
-mod l1_5_js;
 mod l1_http;
 mod l2_cfsolve;
 mod platform;
 mod recorder;
 mod service;
+mod session;
 mod stats;
 mod targets;
 mod worker;
@@ -25,18 +26,12 @@ use tokio::net::TcpListener;
 #[cfg(unix)]
 use tokio::signal::unix::{signal, SignalKind};
 
-use browser::{Browser, Config, WorkerKind};
+use browser::{Browser, Config, Engine, WorkerKind};
 use service::Service;
+use session::{Backend, Mode, SessionManager};
 
 const CHROMIUM_BASELINE: &str = include_str!("../../baseline.chromium.json");
 const CAMOUFOX_BASELINE: &str = include_str!("../../baseline.camoufox.json");
-
-#[derive(Clone, Copy, ValueEnum)]
-enum Engine {
-    Obscura,
-    Chromium,
-    Camoufox,
-}
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
 enum Spoof {
@@ -81,32 +76,30 @@ struct WorkerArgs {
 }
 
 #[derive(Parser)]
-#[command(about = "Local, layered replay service on Linux")]
+#[command(about = "Local single-session renderer: L0 cache in front of one fixed backend")]
 struct Args {
     #[arg(long, default_value_t = 8792)]
     port: u16,
-    /// Default is Obscura when installed, otherwise Chromium.
-    #[arg(long, value_enum, global = true)]
-    engine: Option<Engine>,
+    /// Process-wide backend: fast = Obscura, stealth = Camoufox. Fixed for the
+    /// whole process; requests cannot change it.
+    #[arg(long, value_enum, default_value = "fast", global = true)]
+    mode: Mode,
     #[arg(long, global = true)]
     obscura_executable: Option<PathBuf>,
     #[arg(long, global = true)]
     camoufox_executable: Option<PathBuf>,
-    /// Enable the L4 Camoufox fallback tier (off by default; Camoufox is deprecated).
-    #[arg(long, global = true)]
-    enable_l4: bool,
     #[arg(long, global = true)]
     worker_script: Option<PathBuf>,
     /// Browser worker implementation: the Python script or the Rust worker.
     #[arg(long, value_enum, default_value_t = WorkerKind::Python, global = true)]
     worker: WorkerKind,
-    /// Chromium executable for the Rust worker when Obscura is not used.
+    /// Chromium executable used as the recording reference.
     #[arg(long, global = true)]
     chromium_executable: Option<PathBuf>,
-    /// Start the L3 Obscura server with its stealth feature enabled.
+    /// Start Obscura with its stealth feature enabled.
     #[arg(long, global = true)]
     obscura_stealth: bool,
-    /// Per-context fingerprint spoofing for the L3 engine.
+    /// Inject the session identity into the page (spoof script).
     #[arg(long, value_enum, default_value = "none", global = true)]
     spoof: Spoof,
     /// L0 result cache TTL in seconds; 0 disables the L0 cache.
@@ -122,37 +115,42 @@ struct Args {
     /// Main RSS recycle threshold and, when delegated, the main memory ceiling.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     rss_mib: Option<u64>,
-    /// Override the L3 context limit (default: CPU cores, capped at 4).
+    /// Concurrent worker slots. Defaults to 4 and is capped by the cgroup v2
+    /// (or system) memory limit: 40 MiB per Obscura slot, 220 MiB per
+    /// Camoufox slot.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), global = true)]
-    l3_contexts: Option<u64>,
-    /// Restart the L3 browser process after this many closed contexts (0 disables).
+    worker_slots: Option<u64>,
+    /// Restart the backend browser after this many closed contexts (0 disables).
     #[arg(long, default_value_t = 50, global = true)]
-    l3_restart_contexts: usize,
-    /// Restart the L3 browser process after this many seconds (0 disables).
+    restart_contexts: usize,
+    /// Restart the backend browser after this many seconds (0 disables).
     #[arg(long, default_value_t = 600, global = true)]
-    l3_restart_seconds: u64,
+    restart_seconds: u64,
+    /// Session lifetime in seconds; the whole session (identity, proxy,
+    /// context) is rebuilt when it expires.
+    #[arg(long, default_value_t = 2400, global = true)]
+    session_ttl_seconds: u64,
+    /// Proxy URL for the session. May be repeated; new sessions rotate
+    /// through the list.
+    #[arg(long, global = true)]
+    proxy_url: Vec<String>,
     /// JSON mapping of authorized target names to URLs and optional transforms.
     #[arg(long, global = true)]
     targets: Option<PathBuf>,
     /// Dedicated cgroup v2 leaf already containing the FastInk process.
     #[arg(long, global = true)]
     main_cgroup: Option<PathBuf>,
-    /// Writable cgroup v2 parent with its memory controller enabled.
+    /// Writable cgroup v2 parent for the Camoufox worker (stealth mode).
     #[arg(long, global = true)]
-    l4_cgroup_root: Option<PathBuf>,
-    /// L4 RSS recycle threshold and, when delegated, its cgroup memory ceiling.
+    cgroup_root: Option<PathBuf>,
+    /// Camoufox worker RSS recycle threshold and, when delegated, its cgroup
+    /// memory ceiling.
     #[arg(long, default_value_t = 1536, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
-    l4_memory_mib: u64,
-    /// Restart the L4 browser process after this many closed contexts (0 disables).
-    #[arg(long, default_value_t = 20, global = true)]
-    l4_restart_contexts: usize,
-    /// Restart the L4 browser process after this many seconds (0 disables).
-    #[arg(long, default_value_t = 300, global = true)]
-    l4_restart_seconds: u64,
-    /// Skip warming the L3 and L4 browsers when the HTTP service starts.
+    backend_memory_mib: u64,
+    /// Skip warming the backend browser when the HTTP service starts.
     #[arg(long, global = true)]
     no_prewarm: bool,
-    /// cfsolve `challenge` binary used by L2.
+    /// cfsolve `challenge` binary used to solve challenges before rendering.
     #[arg(long, global = true)]
     cfsolve_bin: Option<PathBuf>,
     /// Directory or file with cfsolve browser profiles.
@@ -189,43 +187,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
         })
         .await;
     }
+    let backend = args.mode.backend();
     let rss_mib = args
         .rss_mib
         .unwrap_or(if cfg!(windows) { 512 } else { 256 });
-    let obscura_executable = match (args.engine, args.obscura_executable) {
-        (Some(Engine::Chromium), Some(_)) => {
-            return Err("--engine chromium and --obscura-executable are mutually exclusive".into());
-        }
-        (Some(Engine::Chromium), None) => None,
+    let obscura_executable = match (backend, args.obscura_executable) {
         (_, Some(path)) if executable(&path) => Some(path.canonicalize()?),
         (_, Some(_)) => return Err("--obscura-executable must point to an executable file".into()),
-        (_, None) => find_obscura(),
+        (Backend::Obscura, None) => Some(
+            find_obscura()
+                .ok_or("mode fast requires Obscura in PATH or --obscura-executable")?,
+        ),
+        (Backend::Camoufox, None) => None,
     };
-    let engine = args.engine.unwrap_or_else(|| {
-        if obscura_executable.is_some() {
-            Engine::Obscura
-        } else {
-            Engine::Chromium
-        }
-    });
-    if matches!(engine, Engine::Obscura) && obscura_executable.is_none() {
-        return Err("--engine obscura requires Obscura in PATH or --obscura-executable".into());
-    }
-    let l4_enabled = matches!(engine, Engine::Camoufox) || args.enable_l4;
-    let camoufox_executable = match (l4_enabled, args.camoufox_executable) {
-        (false, Some(_)) => {
-            eprintln!("L4 is disabled by default; ignoring --camoufox-executable (pass --enable-l4 to enable L4)");
-            None
-        }
-        (false, None) => None,
-        (true, Some(path)) if executable(&path) => Some(path.canonicalize()?),
-        (true, _) => {
-            return Err("--enable-l4 requires --camoufox-executable pointing to an installed browser".into())
-        }
+    let camoufox_executable = match (backend, args.camoufox_executable) {
+        (_, Some(path)) if executable(&path) => Some(path.canonicalize()?),
+        (_, Some(_)) => return Err("--camoufox-executable must point to an executable file".into()),
+        (Backend::Camoufox, None) => Some(
+            find_camoufox()
+                .ok_or("mode stealth requires Camoufox in PATH or --camoufox-executable")?,
+        ),
+        (Backend::Obscura, None) => None,
     };
-    let baseline = match engine {
-        Engine::Obscura | Engine::Chromium => CHROMIUM_BASELINE,
-        Engine::Camoufox => CAMOUFOX_BASELINE,
+    let baseline = match backend {
+        Backend::Obscura => CHROMIUM_BASELINE,
+        Backend::Camoufox => CAMOUFOX_BASELINE,
     };
     let baseline = serde_json::from_str(baseline)?;
     if matches!(&args.action, Some(Action::Record { .. })) && args.worker == WorkerKind::Rust {
@@ -264,28 +250,28 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .as_deref()
             .map(Path::canonicalize)
             .transpose()?;
-        let l4_parent = args.l4_cgroup_root.or_else(|| {
+        let parent = args.cgroup_root.or_else(|| {
             camoufox_executable.as_ref()?;
             main_cgroup.as_deref()?.parent().map(Path::to_path_buf)
         });
-        match l4_parent {
+        match parent {
             Some(root) if camoufox_executable.is_some() => {
                 let root = root.canonicalize()?;
                 if let Some(main) = &main_cgroup {
                     if main.parent() != Some(root.as_path()) {
-                        return Err("The L4 cgroup parent must be the parent of --main-cgroup".into());
+                        return Err("The worker cgroup parent must be the parent of --main-cgroup".into());
                     }
                 }
                 let limit = platform::Limit {
                     root,
-                    bytes: args.l4_memory_mib * 1024 * 1024,
+                    bytes: args.backend_memory_mib * 1024 * 1024,
                 };
                 platform::Group::probe(&limit)
                     .await
-                    .map_err(|error| format!("Cannot configure the L4 cgroup: {error}"))?;
+                    .map_err(|error| format!("Cannot configure the worker cgroup: {error}"))?;
                 Some(limit)
             }
-            Some(_) => return Err("--l4-cgroup-root requires --camoufox-executable".into()),
+            Some(_) => return Err("--cgroup-root requires a Camoufox backend".into()),
             None => None,
         }
     };
@@ -296,59 +282,76 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     #[cfg(not(unix))]
     let cgroup = {
-        if args.l4_cgroup_root.is_some() || args.main_cgroup.is_some() {
+        if args.cgroup_root.is_some() || args.main_cgroup.is_some() {
             return Err("cgroup v2 options are only available on Linux".into());
         }
         camoufox_executable.as_ref().map(|_| platform::Limit {
             root: PathBuf::new(),
-            bytes: args.l4_memory_mib * 1024 * 1024,
+            bytes: args.backend_memory_mib * 1024 * 1024,
         })
     };
-    let cores = std::thread::available_parallelism()?.get();
-    let l3_config = Config {
+    let slots = session::slot_limit(
+        backend,
+        args.worker_slots.map(|value| value as usize),
+        platform::memory_limit_bytes(),
+    );
+    println!(
+        "mode={} backend={} worker_slots={} session_ttl_seconds={}",
+        args.mode.as_str(),
+        backend.as_str(),
+        slots,
+        args.session_ttl_seconds
+    );
+    let base_config = Config {
         fixture_port,
         worker_script,
-        contexts: args
-            .l3_contexts
-            .map_or_else(|| platform::context_limit(cores), |limit| limit as usize),
+        contexts: slots,
         idle_seconds: args.idle_seconds,
         worker_idle_seconds: 0,
-        rss_mib,
-        restart_contexts: args.l3_restart_contexts,
-        restart_seconds: args.l3_restart_seconds,
-        camoufox_executable: None,
-        obscura_executable,
+        rss_mib: if backend == Backend::Camoufox {
+            args.backend_memory_mib
+        } else {
+            rss_mib
+        },
+        restart_contexts: args.restart_contexts,
+        restart_seconds: args.restart_seconds,
+        camoufox_executable: if backend == Backend::Camoufox {
+            camoufox_executable.clone()
+        } else {
+            None
+        },
+        obscura_executable: if backend == Backend::Obscura {
+            obscura_executable.clone()
+        } else {
+            None
+        },
         reference: false,
         obscura_stealth: args.obscura_stealth,
         spoof: (args.spoof == Spoof::Camoufox).then(|| "camoufox".to_string()),
-        cgroup: None,
+        cgroup,
         worker: args.worker,
         chromium_executable: args
             .chromium_executable
             .as_deref()
             .map(Path::canonicalize)
             .transpose()?,
+        identity: None,
+        proxy: None,
     };
-    let mut l4_config = camoufox_executable.map(|path| Config {
-        contexts: cores.min(2),
-        worker_idle_seconds: 60,
-        rss_mib: args.l4_memory_mib,
-        restart_contexts: args.l4_restart_contexts,
-        restart_seconds: args.l4_restart_seconds,
-        camoufox_executable: Some(path),
-        obscura_executable: None,
-        spoof: None,
-        cgroup,
-        ..l3_config.clone()
-    });
-    let (config, secondary_l3) = match engine {
-        Engine::Camoufox => {
-            let fixture_config = l4_config.take().expect("validated Camoufox executable");
-            let authorized_l3 = (!targets.is_empty()).then(|| Browser::new(l3_config.clone()));
-            (fixture_config, authorized_l3)
-        }
-        Engine::Obscura | Engine::Chromium => (l3_config.clone(), None),
-    };
+    let launches = base_config.clone();
+    let sessions = SessionManager::new(
+        args.mode,
+        Duration::from_secs(args.session_ttl_seconds),
+        args.proxy_url.clone(),
+        Box::new(move |seed| {
+            let config = Config {
+                identity: Some(seed.identity.clone()),
+                proxy: seed.proxy.clone(),
+                ..launches.clone()
+            };
+            Ok(Arc::new(Browser::new(config)) as Arc<dyn Engine>)
+        }),
+    );
     let l2: Option<Arc<dyn l2_cfsolve::Solver>> = match (args.cfsolve_bin, args.cfsolve_profiles) {
         (Some(binary), Some(profiles)) => {
             if !executable(&binary) {
@@ -362,16 +365,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 unsolved_limit: args.cfsolve_unsolved_limit,
                 concurrency: args.cfsolve_concurrency,
             })
-            .map_err(|error| format!("Cannot configure L2 cfsolve: {error}"))?;
+            .map_err(|error| format!("Cannot configure the challenge solver: {error}"))?;
             Some(Arc::new(stage))
         }
         (None, None) => None,
         _ => return Err("--cfsolve-bin and --cfsolve-profiles must be supplied together".into()),
     };
     let service = Arc::new(Service::new(
-        Arc::new(Browser::new(config.clone())) as Arc<dyn browser::Engine>,
-        secondary_l3.map(|browser| Arc::new(browser) as Arc<dyn browser::Engine>),
-        l4_config.map(|config| Arc::new(Browser::new(config)) as Arc<dyn browser::Engine>),
+        sessions,
         Arc::clone(&fixtures),
         targets,
         l1_http::client()?,
@@ -379,7 +380,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         service::Settings {
             origin: format!("http://127.0.0.1:{fixture_port}"),
             cache_ttl: Duration::from_secs(args.cache_ttl_seconds),
-            cache_max_bytes: usize::try_from(args.cache_max_mib.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX),
+            cache_max_bytes: usize::try_from(args.cache_max_mib.saturating_mul(1024 * 1024))
+                .unwrap_or(usize::MAX),
             baseline,
             thin_bytes: args.thin_bytes,
         },
@@ -389,10 +391,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let result = match args.action {
         Some(Action::Record { target: Some(name) }) => {
             if let Some(target) = service.targets.get(&name) {
-                let chromium_reference = service.l3().obscura().then(|| {
+                let chromium_reference = (backend == Backend::Obscura).then(|| {
                     Browser::new(Config {
                         obscura_executable: None,
-                        ..l3_config
+                        camoufox_executable: None,
+                        identity: None,
+                        proxy: None,
+                        ..base_config.clone()
                     })
                 });
                 let matched =
@@ -414,7 +419,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let reference = Browser::new(Config {
                 reference: true,
                 obscura_executable: None,
-                ..config
+                camoufox_executable: None,
+                identity: None,
+                proxy: None,
+                ..base_config
             });
             let matched = recorder::compare(&service, &reference).await;
             reference.shutdown().await;
@@ -453,12 +461,20 @@ fn executable(path: &Path) -> bool {
     })
 }
 
-fn find_obscura() -> Option<PathBuf> {
+fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
-        .map(|directory| directory.join("obscura"))
+        .map(|directory| directory.join(name))
         .filter(|candidate| executable(candidate))
         .find_map(|candidate| candidate.canonicalize().ok())
+}
+
+fn find_obscura() -> Option<PathBuf> {
+    find_in_path("obscura")
+}
+
+fn find_camoufox() -> Option<PathBuf> {
+    find_in_path("camoufox")
 }
 
 fn default_worker_path() -> PathBuf {

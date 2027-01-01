@@ -24,10 +24,6 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A browser tier behind the service. Tests substitute a mock so the
 /// degradation paths run without spawning a browser process.
 pub trait Engine: Send + Sync {
-    fn camoufox(&self) -> bool;
-
-    fn obscura(&self) -> bool;
-
     fn stats(&self) -> BrowserStats;
 
     fn worker_pid(&self) -> Option<u32>;
@@ -134,6 +130,8 @@ pub struct Config {
     pub cgroup: Option<Limit>,
     pub worker: WorkerKind,
     pub chromium_executable: Option<PathBuf>,
+    pub identity: Option<crate::session::Identity>,
+    pub proxy: Option<String>,
 }
 
 pub struct Browser {
@@ -355,6 +353,20 @@ impl Browser {
         if config.reference && !rust_worker {
             command.arg("--reference");
         }
+        if let Some(identity) = &config.identity {
+            let override_json = identity.worker_override().to_string();
+            command.env("FASTINK_IDENTITY", override_json);
+            command.env("FASTINK_IDENTITY_SEED", identity.seed.to_string());
+            command.env("OBSCURA_FINGERPRINT_SEED", identity.seed.to_string());
+        }
+        if let Some(proxy) = &config.proxy {
+            command.env("FASTINK_PROXY", proxy);
+            command.env("HTTP_PROXY", proxy);
+            command.env("HTTPS_PROXY", proxy);
+            command.env("ALL_PROXY", proxy);
+            command.env("http_proxy", proxy);
+            command.env("https_proxy", proxy);
+        }
         let group = config.cgroup.as_ref().map(Group::create).transpose()?;
         if let Some(group) = &group {
             group.attach_command(&mut command)?;
@@ -390,14 +402,6 @@ impl Browser {
 }
 
 impl Engine for Browser {
-    fn camoufox(&self) -> bool {
-        Browser::camoufox(self)
-    }
-
-    fn obscura(&self) -> bool {
-        Browser::obscura(self)
-    }
-
     fn stats(&self) -> BrowserStats {
         Browser::stats(self)
     }

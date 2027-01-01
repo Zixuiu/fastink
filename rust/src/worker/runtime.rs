@@ -169,7 +169,8 @@ impl Runtime {
     }
 
     async fn apply_spoof(&self, page: &Page) {
-        if self.settings.spoof.as_deref() != Some("camoufox") {
+        let session_identity = std::env::var_os("FASTINK_IDENTITY").is_some();
+        if self.settings.spoof.as_deref() != Some("camoufox") && !session_identity {
             return;
         }
         if let Err(error) = super::spoof::install(page).await {
@@ -189,7 +190,7 @@ impl Runtime {
             return Ok(Arc::new(Instance {
                 pid,
                 kind: self.kind,
-                context_limit: Some(1),
+                context_limit: Some(self.settings.contexts.max(1)),
                 cdp: None,
                 cdp_free: Mutex::new(Vec::new()),
                 bidi: Some(Arc::new(bidi)),

@@ -45,17 +45,17 @@
 ## Obscura 自身能提供什么
 
 - 源码和文档里没有 Cloudflare / Turnstile 求解器。`docs/Configure-stealth-and-proxies.md` 明确列出 **“Cloudflare interactive challenges”** 与 Datadome/Akamai active challenges 是当前 stealth 做不到的。
-- `obscura fetch` 也没有 `--solve-challenge` 之类参数；FastInk 现有 L4 的 `solve_turnstile()`（点击 widget 等 token）在 Obscura 分支里已经有注释写明 “Obscura cannot solve Turnstile”。
+- `obscura fetch` 也没有 `--solve-challenge` 之类参数；FastInk 现有 Camoufox 的 `solve_turnstile()`（点击 widget 等 token）在 Obscura 分支里已经有注释写明 “Obscura cannot solve Turnstile”。
 - 上一轮在 Camoufox headless 和 Xvfb 有头模式下跑 nopecha 整页质询也失败（见 CAPY-85 记录），说明这类整页质询对自动化引擎本就很挑；不是换成 Obscura 才有的问题。
 - 本机能看到的浏览器能力缺口（`typeof` 探针）：`Permissions`、`caches`、`trustedTypes`、`isSecureContext`、`crossOriginIsolated`、`ServiceWorker`、`WorkerGlobalScope` 等都缺失或为 `undefined`，访问 `indexedDB` 直接抛异常；这些都会影响 Turnstile 的判定，但要补齐并稳定通过需要上游对引擎做较深改造，不是页面级脚本能补的。
 - 2026-12-31 更新：上述页面级 Web API 已由内核补丁补齐（见 [obscura-kernel-stealth.md](obscura-kernel-stealth.md) 的 Web API surface 段），但用补齐后的 `release-dist` 二进制复测 `https://nopecha.com/demo/cloudflare`（`--stealth fetch --wait 25`）结果不变：标题仍为 `Just a moment...`，`cf-turnstile-response` 为空（0 字节），没有拿到 `cf_clearance`。说明 Turnstile 的阻塞点在这批 API 之外。
 
 ## 可行路径（按落地难度排序）
 
-1. **保留一个真实浏览器通道做整页质询**（推荐）：L4 不再用 Camoufox，换成 Chromium（`--headless=new` 或有头 + Xvfb，Playwright 驱动）。FastInk 的 `browser_worker.py` 里 L4 本来就靠 Playwright 协议走，切换引擎改动小；整页质询依赖真实浏览器的渲染与 API 面，这是目前最稳的路。
+1. **保留一个真实浏览器通道做整页质询**（推荐）：Camoufox 不再用 Camoufox，换成 Chromium（`--headless=new` 或有头 + Xvfb，Playwright 驱动）。FastInk 的 `browser_worker.py` 里 Camoufox 本来就靠 Playwright 协议走，切换引擎改动小；整页质询依赖真实浏览器的渲染与 API 面，这是目前最稳的路。
 2. **外部 token 服务**：用 Capsolver/2Captcha 之类拿 Turnstile token 后走 `inject_token` 已有路径；稳定性看服务，成本另计。
 3. **等上游**：向 h4ckf0r0day/obscura 反馈缺的 Web API / Turnstile 行为差异；短期不现实。
-4. **换目标分开处理**：无整页质询的目标继续 L3 Obscura（如今已有真实 GPU 字符串 + 更完整假 WebGL），只有带整页质询的授权目标走 L4 真实浏览器。
+4. **换目标分开处理**：无整页质询的目标继续 Obscura Obscura（如今已有真实 GPU 字符串 + 更完整假 WebGL），只有带整页质询的授权目标走 Camoufox 真实浏览器。
 
 ## 复现命令
 

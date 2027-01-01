@@ -79,7 +79,7 @@ python3 rust/obscura-kernel/worker_wasm_probe.py <obscura-binary>
   `Debugger.setBreakpointByUrl` 都直接返回 `{}`，V8/deno_core 那边没有接
   inspector session，所以 `Debugger.scriptParsed` / `Debugger.paused` 永远
   不会来。要真支持需要接 deno_core 的 inspector，成本高，本次未做；
-  `rust/obscura-kernel/cdp_breakpoints.py` 的 `capture_all` 回退路径继续用。
+  `rust/obscura-kernel/cdp_breakpoints.py` 的 `capture_all` 改走路径继续用。
 
 ## kernel_patch 顺序修复
 

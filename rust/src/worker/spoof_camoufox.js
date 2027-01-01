@@ -106,6 +106,32 @@
     };
   }
   var I = buildIdentity();
+  if (__FP_IDENTITY__) {
+    var O = __FP_IDENTITY__;
+    if (O.os) I.os = O.os;
+    if (O.chrome_major) {
+      I.chrome_major = O.chrome_major;
+      I.brands = brands(O.chrome_major);
+      I.full_version_list[0].version = O.chrome_major + '.0.0.0';
+      I.full_version_list[1].version = O.chrome_major + '.0.0.0';
+    }
+    if (O.user_agent) { I.user_agent = O.user_agent; I.app_version = O.user_agent.slice('Mozilla/'.length); }
+    if (O.platform) I.platform = O.platform;
+    if (O.ua_platform) I.ua_platform = O.ua_platform;
+    if (O.ua_platform_version) I.ua_platform_version = O.ua_platform_version;
+    if (O.locale) I.locale = O.locale;
+    if (O.timezone) I.timezone = O.timezone;
+    if (O.languages) I.languages = O.languages.slice();
+    if (O.webgl_vendor) I.webgl.vendor = O.webgl_vendor;
+    if (O.webgl_renderer) I.webgl.renderer = O.webgl_renderer;
+    if (typeof O.canvas_seed === 'number') I.canvas_seed = O.canvas_seed;
+    if (typeof O.audio_seed === 'number') I.audio_seed = O.audio_seed;
+    if (O.screen_width) { I.screen.width = O.screen_width; I.screen.avail_width = O.screen_width; }
+    if (O.screen_height) { I.screen.height = O.screen_height; I.screen.avail_height = O.screen_height; }
+    if (O.dpr) I.screen.dpr = O.dpr;
+    if (O.hardware_concurrency) I.hardware_concurrency = O.hardware_concurrency;
+    if (O.device_memory) I.device_memory = O.device_memory;
+  }
   var g = globalThis;
   var nativeNames = new WeakMap();
   var originalToString = Function.prototype.toString;

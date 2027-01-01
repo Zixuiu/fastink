@@ -1,10 +1,10 @@
 # Obscura 伪装层（Camoufox 风格）与对照记录
 
-本文记录 FastInk 给 L3 Obscura 加的伪装能力：先梳理 Camoufox/Camoucat 的伪装实现，再列出 Obscura 已有和缺的部分、FastInk 这一层补了什么，以及实测对比与开销。
+本文记录 FastInk 给 Obscura Obscura 加的伪装能力：先梳理 Camoufox/Camoucat 的伪装实现，再列出 Obscura 已有和缺的部分、FastInk 这一层补了什么，以及实测对比与开销。
 
 ## 开关
 
-- `--spoof camoufox`：每个 L3 context 生成一份随机的、彼此自洽的桌面浏览器身份，通过 Playwright context 选项 + document-start init script 注入。默认 `none`，不影响现有渲染链路。
+- `--spoof camoufox`：每个 Obscura context 生成一份随机的、彼此自洽的桌面浏览器身份，通过 Playwright context 选项 + document-start init script 注入。默认 `none`，不影响现有渲染链路。
 - `--obscura-stealth`：启动 Obscura 时加 `--stealth`（需要带 stealth 特性的 Obscura build，例如发布包 `obscura-x86_64-windows-stealth`）。
 
 ```sh
@@ -80,7 +80,7 @@ Camoufox 列未验证：本机 Camoucat 159 浏览器在 Playwright 1.49 下启�
 | Obscura + stealth | 0.9 / 10.9 ms | 143.3 / 163.7 / 165.8 ms | 436.6 / 8.98 | 887.0 / 8.57 | 188.9 | 247.4 |
 | Obscura + stealth + spoof | 0.9 / 11.0 ms | 158.1 / 187.1 / 188.1 ms | 536.0 / 7.29 | 983.6 / 7.95 | 191.8 | 245.4 |
 
-`/stats` 增量三组一致：requests 108、l0_cache 58、l1_http 1、l3_engine 49、failed 0、launches 1、context_limit 4。
+`/stats` 增量三组一致：requests 108、l0_cache 58、l1_http 1、obscura_renders 49、failed 0、launches 1、context_limit 4。
 
 - spoof 相比裸 Obscura：动态串行 p50 +8.3 ms（+5.5%），avg_rss +4.5 MB（+2.4%），peak_rss +1.3 MB。
 - stealth 本身在样本上几乎没有额外开销（动态串行 p50 甚至略低，属同机波动范围）。

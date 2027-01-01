@@ -130,4 +130,4 @@ CDP 的 `Debugger` 域此前整块是「接受但空操作」。补上需要给�
 并把暂停时的消息循环接到该连接的 LocalSet 上（当前每条 CDP 连接独占一个单线程 LocalSet，暂停会自锁），
 属于单独一轮的工程。这一轮只把静默成功改成显式失败（`Debugger.pause` / `setBreakpoint*` 等返回
 `not supported: ... no V8 inspector session`），调用方（`rust/obscura-kernel/cdp_breakpoints.py`）据此走
-`capture_all` 回退，不再误以为断点已装上。
+`capture_all` 改走，不再误以为断点已装上。
