@@ -25,7 +25,7 @@
   | WebGL2：`MAX_SAMPLES` / `MAX_COLOR_ATTACHMENTS` / `MAX_3D_TEXTURE_SIZE` | 4 / 8 / 2048 |
 
   扩展列表也是实测的 Chrome 156 列表（WebGL1 36 个、WebGL2 30 个，顺序一致），
-  存在 `device_profile.py` 的 `WEBGL_EXTENSIONS` / `WEBGL2_EXTENSIONS` 与 `WEBGL_SOFTWARE_PARAMS`。
+  存在 `profile_gen.py` 的 `WEBGL_EXTENSIONS` / `WEBGL2_EXTENSIONS` 与 `WEBGL_SOFTWARE_PARAMS`。
 
 复现（Chromium 156）：
 
@@ -41,7 +41,7 @@ chromium --headless=new --no-sandbox --use-angle=swiftshader --enable-unsafe-swi
 **不会**声称高端独显；
 profile 的 `webgl.mode=swiftshader` 会被 `validate_profile` 拒绝除低端集显以外的 GPU。
 
-**profile 的 `webgl` 字段**（`device_profile.py`）：
+**profile 的 `webgl` 字段**（`profile_gen.py`）：
 
 ```json
 "webgl": {
@@ -58,9 +58,8 @@ profile 的 `webgl.mode=swiftshader` 会被 `validate_profile` 拒绝除低端�
 }
 ```
 
-`profile_to_identity()` 的 `webgl` 直接用这份字段；`obscura_forged_runner` 通过
-`OBSCURA_WEBGL_IDENTITY` 把整块 JSON 传给引擎，引擎的 `webgl.js` 读不到时退回内置的同款
-SwiftShader 默认值。
+`profile_to_identity()` 的 `webgl` 直接用这份字段；引擎侧（`webgl.js`）读
+`OBSCURA_WEBGL_IDENTITY`，读不到时退回内置的同款 SwiftShader 默认值。
 
 探针与实测数字：`python3 rust/obscura-kernel/webgl_identity_probe.py <obscura 二进制>`，
 默认跑一遍（after）和一遍 `OBSCURA_WEBGL_DISABLED=1`（before）。

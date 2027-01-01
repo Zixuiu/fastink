@@ -1,4 +1,4 @@
-//! Session fingerprint injection for the camoufox-compatible page spoof.
+//! Session fingerprint injection for the identity spoof (page-side overrides).
 //!
 //! The seed and the browser-visible identity come from the service session so
 //! every page rendered by one session reads the same identity.
@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::page::Page;
 
-const CAMOUFOX_JS: &str = include_str!("spoof_camoufox.js");
+const IDENTITY_JS: &str = include_str!("spoof_identity.js");
 
 static SEED: AtomicU64 = AtomicU64::new(0);
 
@@ -33,7 +33,7 @@ fn session_identity() -> String {
 
 pub async fn install(page: &Page) -> Result<(), String> {
     let seed = session_seed().unwrap_or_else(seed);
-    let script = CAMOUFOX_JS
+    let script = IDENTITY_JS
         .replace("__FP_SEED__", &seed.to_string())
         .replace("__FP_IDENTITY__", &session_identity());
     page.add_init_script(&script).await?;

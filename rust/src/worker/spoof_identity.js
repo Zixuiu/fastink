@@ -1,4 +1,4 @@
-// Generated from camoufox_spoof.py: per-context identity + document-start overrides.
+// Identity spoof script (no longer feeds a Camoufox process): per-context identity + document-start overrides.
 
 (function () {
   'use strict';

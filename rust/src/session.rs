@@ -1,12 +1,13 @@
 //! Session lifecycle for the single-session renderer.
 //!
-//! A session is one identity fingerprint, one proxy, one cookie jar and one
-//! backend instance (Obscura for `policy=economy`, Camoufox for `policy=stealth`).
-//! The backend is fixed when the process starts and never changes for the
-//! lifetime of a session: there is no upgrade and no downgrade between
-//! backends. Sessions expire after `session_ttl` (default 40 minutes) or when
-//! the origin answers with a challenge / 403 / captcha, and are then rebuilt
-//! as a whole: new identity, new proxy, new browser context.
+//! A session is one identity profile, one proxy, one cookie jar and one
+//! fastink-engine worker. Both policies run the exact same engine binary,
+//! V8 and layout; the policy only picks the profile difficulty tier:
+//! `economy` = mainstream consumer device, `stealth` = enterprise machine
+//! with a software renderer (no GPU) and a stronger proxy tier. Sessions
+//! expire after `session_ttl` (default 40 minutes) or when the origin answers
+//! with a challenge / 403 / captcha, and are then rebuilt as a whole: new
+//! profile, new proxy, new browser context, same engine.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,18 +23,15 @@ use crate::browser::{BrowserStats, Engine};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Policy {
-    /// Fixed Obscura-Forged backend.
+    /// Mainstream consumer device profile from the profile pool.
     Economy,
-    /// Fixed Camoufox backend.
+    /// Enterprise box with a software renderer (no GPU) plus a stronger proxy.
     Stealth,
 }
 
 impl Policy {
     pub fn backend(self) -> Backend {
-        match self {
-            Policy::Economy => Backend::Obscura,
-            Policy::Stealth => Backend::Camoufox,
-        }
+        Backend::Fastink
     }
 
     pub fn as_str(self) -> &'static str {
@@ -43,27 +41,23 @@ impl Policy {
         }
     }
 
-    /// The backend mode string the browser worker expects.
-    pub fn worker_mode(self) -> &'static str {
-        match self {
-            Policy::Economy => "fast",
-            Policy::Stealth => "stealth",
-        }
+    /// True for the enterprise software-rendering tier.
+    pub fn enterprise(self) -> bool {
+        matches!(self, Policy::Stealth)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
-    Obscura,
-    Camoufox,
+    /// The only runtime engine: fastink-engine (Obscura). Both policies use it.
+    Fastink,
 }
 
 impl Backend {
     pub fn as_str(self) -> &'static str {
         match self {
-            Backend::Obscura => "obscura",
-            Backend::Camoufox => "camoufox",
+            Backend::Fastink => "fastink-engine",
         }
     }
 
@@ -71,19 +65,18 @@ impl Backend {
     /// derived from the cgroup v2 (or system) memory limit.
     pub fn slot_bytes(self) -> u64 {
         match self {
-            Backend::Camoufox => 220 * 1024 * 1024,
-            Backend::Obscura => 80 * 1024 * 1024,
+            Backend::Fastink => 90 * 1024 * 1024,
         }
     }
 }
 
 /// Concurrent worker slots: default 4, never more than the memory limit allows.
-pub fn slot_limit(backend: Backend, requested: Option<usize>, memory_bytes: Option<u64>) -> usize {
+pub fn slot_limit(requested: Option<usize>, memory_bytes: Option<u64>) -> usize {
     let requested = requested.unwrap_or(4).max(1);
     let Some(memory_bytes) = memory_bytes else {
         return requested;
     };
-    let affordable = (memory_bytes / backend.slot_bytes()).max(1) as usize;
+    let affordable = (memory_bytes / Backend::Fastink.slot_bytes()).max(1) as usize;
     requested.min(affordable)
 }
 
@@ -267,14 +260,47 @@ pub struct Identity {
     pub device_memory: u32,
 }
 
+/// Enterprise fleet machines render with a software rasteriser and no GPU.
+const ENTERPRISE_GPUS: [(&str, &str); 2] = [
+    (
+        "Google Inc. (Google)",
+        "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    ),
+    (
+        "Mesa",
+        "llvmpipe (LLVM 18.1.8, 256 bits)",
+    ),
+];
+
+const ENTERPRISE_SCREENS: &[(u32, u32, f64)] = &[
+    (1366, 768, 1.0),
+    (1920, 1080, 1.0),
+    (1600, 900, 1.0),
+    (1440, 900, 1.0),
+];
+
 impl Identity {
-    pub fn generate(seed: u64) -> Self {
+    /// Generate one coherent identity for the given policy profile tier.
+    /// Both tiers run the same engine; only the device profile differs.
+    pub fn generate(seed: u64, policy: Policy) -> Self {
         let mut rng = Rng::new(seed);
-        let profile = &OS_PROFILES[rng.below(OS_PROFILES.len())];
+        let profile = if policy.enterprise() {
+            &OS_PROFILES[rng.below(2)]
+        } else {
+            &OS_PROFILES[rng.below(OS_PROFILES.len())]
+        };
         let chrome_major = *rng.pick(&CHROME_VERSIONS);
-        let screen = rng.pick(profile.screens);
+        let screen = if policy.enterprise() {
+            rng.pick(ENTERPRISE_SCREENS)
+        } else {
+            rng.pick(profile.screens)
+        };
         let locale = rng.pick(&LOCALES);
-        let gpu = rng.pick(profile.gpus);
+        let gpu = if policy.enterprise() {
+            rng.pick(&ENTERPRISE_GPUS)
+        } else {
+            rng.pick(profile.gpus)
+        };
         Self {
             seed,
             os: profile.name.to_owned(),
@@ -293,8 +319,16 @@ impl Identity {
             screen_width: screen.0,
             screen_height: screen.1,
             dpr: screen.2,
-            hardware_concurrency: *rng.pick(&HARDWARE_CONCURRENCY),
-            device_memory: *rng.pick(&DEVICE_MEMORY),
+            hardware_concurrency: if policy.enterprise() {
+                4
+            } else {
+                *rng.pick(&HARDWARE_CONCURRENCY)
+            },
+            device_memory: if policy.enterprise() {
+                8
+            } else {
+                *rng.pick(&DEVICE_MEMORY)
+            },
         }
     }
 
@@ -440,6 +474,7 @@ pub struct SessionManager {
     policy: Policy,
     ttl: Duration,
     proxies: Vec<String>,
+    strong_proxies: Vec<String>,
     launch: Launcher,
     current: tokio::sync::Mutex<Option<Arc<Session>>>,
     serial: AtomicU64,
@@ -448,11 +483,18 @@ pub struct SessionManager {
 }
 
 impl SessionManager {
-    pub fn new(policy: Policy, ttl: Duration, proxies: Vec<String>, launch: Launcher) -> Self {
+    pub fn new(
+        policy: Policy,
+        ttl: Duration,
+        proxies: Vec<String>,
+        strong_proxies: Vec<String>,
+        launch: Launcher,
+    ) -> Self {
         Self {
             policy,
             ttl,
             proxies,
+            strong_proxies,
             launch,
             current: tokio::sync::Mutex::new(None),
             serial: AtomicU64::new(0),
@@ -480,9 +522,13 @@ impl SessionManager {
     fn create(&self) -> Result<Arc<Session>, String> {
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         let seed = self.fresh_seed(serial);
-        let proxy = (!self.proxies.is_empty())
-            .then(|| self.proxies[(serial as usize) % self.proxies.len()].clone());
-        let identity = Identity::generate(seed);
+        let pool = if self.policy.enterprise() && !self.strong_proxies.is_empty() {
+            &self.strong_proxies
+        } else {
+            &self.proxies
+        };
+        let proxy = (!pool.is_empty()).then(|| pool[(serial as usize) % pool.len()].clone());
+        let identity = Identity::generate(seed, self.policy);
         let id = format!("s-{seed:016x}");
         let seed = SessionSeed {
             id: id.clone(),
@@ -585,6 +631,7 @@ impl SessionManager {
             "rebuilds": self.rebuilds(),
             "consecutive_burns": self.consecutive_burns(),
             "proxies": self.proxies.len(),
+            "strong_proxies": self.strong_proxies.len(),
             "current": current.as_ref().map(|session| session.report()),
         })
     }
@@ -630,17 +677,18 @@ mod tests {
             policy,
             ttl,
             vec!["http://127.0.0.1:8080".into()],
+            Vec::new(),
             Box::new(|_| Ok(Arc::new(StubEngine) as Arc<dyn Engine>)),
         )
     }
 
     #[test]
     fn identity_is_a_pure_function_of_the_seed() {
-        let first = Identity::generate(42);
-        let second = Identity::generate(42);
-        let other = Identity::generate(43);
-        assert_eq!(first.identity_hash(Backend::Obscura), second.identity_hash(Backend::Obscura));
-        assert_ne!(first.identity_hash(Backend::Obscura), other.identity_hash(Backend::Obscura));
+        let first = Identity::generate(42, Policy::Economy);
+        let second = Identity::generate(42, Policy::Economy);
+        let other = Identity::generate(43, Policy::Economy);
+        assert_eq!(first.identity_hash(Backend::Fastink), second.identity_hash(Backend::Fastink));
+        assert_ne!(first.identity_hash(Backend::Fastink), other.identity_hash(Backend::Fastink));
         assert_eq!(first.timezone, second.timezone);
         assert_eq!(first.webgl_renderer, second.webgl_renderer);
         assert_eq!(first.canvas_seed, second.canvas_seed);
@@ -648,22 +696,32 @@ mod tests {
     }
 
     #[test]
-    fn backend_is_fixed_by_policy() {
-        assert_eq!(Policy::Economy.backend(), Backend::Obscura);
-        assert_eq!(Policy::Stealth.backend(), Backend::Camoufox);
+    fn both_policies_share_one_engine() {
+        assert_eq!(Policy::Economy.backend(), Backend::Fastink);
+        assert_eq!(Policy::Stealth.backend(), Backend::Fastink);
+        assert!(!Policy::Economy.enterprise());
+        assert!(Policy::Stealth.enterprise());
+    }
+
+    #[test]
+    fn stealth_profile_is_enterprise_software_rendering() {
+        let identity = Identity::generate(7, Policy::Stealth);
+        assert!(identity.webgl_renderer.contains("SwiftShader") || identity.webgl_renderer.contains("llvmpipe"));
+        assert_eq!(identity.device_memory, 8);
+        assert_eq!(identity.hardware_concurrency, 4);
     }
 
     #[test]
     fn slot_limit_caps_by_memory() {
-        assert_eq!(slot_limit(Backend::Obscura, None, None), 4);
-        assert_eq!(slot_limit(Backend::Camoufox, Some(8), None), 8);
-        // 1 GiB / 220 MiB fits four Camoufox instances.
-        assert_eq!(slot_limit(Backend::Camoufox, Some(8), Some(1024 * 1024 * 1024)), 4);
-        // 600 MiB leaves room for two Camoufox instances and seven Obscura ones.
-        assert_eq!(slot_limit(Backend::Camoufox, None, Some(600 * 1024 * 1024)), 2);
-        assert_eq!(slot_limit(Backend::Obscura, Some(32), Some(600 * 1024 * 1024)), 7);
+        // 90 MiB per instance.
+        assert_eq!(slot_limit(None, None), 4);
+        assert_eq!(slot_limit(Some(8), None), 8);
+        // 1 GiB / 90 MiB fits eleven instances.
+        assert_eq!(slot_limit(Some(8), Some(1024 * 1024 * 1024)), 8);
+        assert_eq!(slot_limit(Some(32), Some(1024 * 1024 * 1024)), 11);
+        assert_eq!(slot_limit(Some(32), Some(600 * 1024 * 1024)), 6);
         // Never zero slots.
-        assert_eq!(slot_limit(Backend::Camoufox, Some(4), Some(1024)), 1);
+        assert_eq!(slot_limit(Some(4), Some(1024)), 1);
     }
 
     #[tokio::test]
@@ -685,12 +743,12 @@ mod tests {
         let first = manager.acquire().await.unwrap();
         let first_id = first.id.clone();
         let first_hash = first.identity_hash.clone();
-        assert_eq!(first.backend, Backend::Camoufox);
+        assert_eq!(first.backend, Backend::Fastink);
         tokio::time::sleep(Duration::from_millis(60)).await;
         let second = manager.acquire().await.unwrap();
         assert_ne!(second.id, first_id);
         assert_ne!(second.identity_hash, first_hash);
-        assert_eq!(second.backend, Backend::Camoufox);
+        assert_eq!(second.backend, Backend::Fastink);
         assert_ne!(second.identity.seed, first.identity.seed);
         assert_eq!(manager.rebuilds(), 1);
         // Identity never mixes after the rebuild.
@@ -719,6 +777,7 @@ mod tests {
             Policy::Economy,
             Duration::from_millis(30),
             vec!["http://a".into(), "http://b".into()],
+            vec!["http://strong".into()],
             Box::new(|_| Ok(Arc::new(StubEngine) as Arc<dyn Engine>)),
         );
         let first = manager.acquire().await.unwrap();
@@ -726,5 +785,19 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let second = manager.acquire().await.unwrap();
         assert_eq!(second.proxy.as_deref(), Some("http://b"));
+    }
+
+    #[tokio::test]
+    async fn stealth_policy_uses_the_strong_proxy_pool() {
+        let manager = SessionManager::new(
+            Policy::Stealth,
+            Duration::from_secs(2400),
+            vec!["http://consumer".into()],
+            vec!["http://strong".into()],
+            Box::new(|_| Ok(Arc::new(StubEngine) as Arc<dyn Engine>)),
+        );
+        let session = manager.acquire().await.unwrap();
+        assert_eq!(session.proxy.as_deref(), Some("http://strong"));
+        assert_eq!(session.backend, Backend::Fastink);
     }
 }

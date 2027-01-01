@@ -24,7 +24,6 @@ struct Counters {
     l2_attempts: u64,
     l2_unsolved: u64,
     obscura: u64,
-    camoufox: u64,
     revalidated: u64,
     thin: u64,
     browser_requests: u64,
@@ -84,8 +83,7 @@ impl Stats {
     pub fn count_backend(&self, backend: Backend) {
         let mut counters = self.counters.lock().unwrap();
         match backend {
-            Backend::Obscura => counters.obscura += 1,
-            Backend::Camoufox => counters.camoufox += 1,
+            Backend::Fastink => counters.obscura += 1,
         }
     }
 
@@ -136,8 +134,7 @@ impl Stats {
                 "unsolved": counters.l2_unsolved,
                 "solver": l2,
             },
-            "obscura_renders": counters.obscura,
-            "camoufox_renders": counters.camoufox,
+            "engine_renders": counters.obscura,
             "revalidated_304": counters.revalidated,
             "thin_http_responses": counters.thin,
             "avg_rss_mb": memory.sum as f64 / memory.count.max(1) as f64 / MIB,

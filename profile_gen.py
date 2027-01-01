@@ -1,8 +1,14 @@
-"""Device profile system: one coherent browser device snapshot per session.
+"""Profile generator: one coherent browser device snapshot per session.
+
+Two policy tiers share every distribution table; the policy only changes the
+device class. ``economy`` draws a mainstream consumer desktop (GPU present),
+``stealth`` draws an enterprise machine with no GPU and a software renderer
+(SwiftShader / llvmpipe) plus a stronger proxy tier.
 
 A device profile is a single desktop machine description (OS, browser
 release, full Sec-CH-UA-* client hints, platform, CPU/RAM, screen, timezone,
-locale, ordered font list, GPU and noise seeds). Every field is drawn from the
+locale, ordered font list, GPU and noise seeds, device tier, plugins and MIME
+types, battery and media devices). Every field is drawn from the
 distribution tables of the profile's own OS, paired with one locale profile,
 modelled on BrowserForge / fpgen real-world proportions (which GPUs ship with
 which OS, which resolutions actually exist). Fields never cross profiles: a
@@ -34,6 +40,7 @@ __all__ = [
     "profile_to_identity",
     "load_profile",
     "load_profile_file",
+    "select_proxy",
     "main",
 ]
 
@@ -42,6 +49,52 @@ CHROME_VERSIONS = ((143, 12), (144, 22), (145, 34), (146, 32))
 OS_WEIGHTS = (("windows", 68), ("macos", 20), ("linux", 12))
 DEVICE_MEMORY = ((4, 35), (8, 65))
 DO_NOT_TRACK = ((None, 88), ("1", 10), ("0", 2))
+
+# Device tier per OS: which physical machine the profile describes. Drives the
+# battery shape (laptops run on a battery, desktops and servers report mains
+# power) and the camera label of the media device table.
+DEVICE_TIERS = {
+    "windows": (("laptop", 62), ("desktop", 38)),
+    "macos": (("laptop", 72), ("desktop", 28)),
+    "linux": (("desktop", 48), ("laptop", 32), ("server", 20)),
+}
+
+# Real Chrome plugin entries exposed through navigator.plugins. Chrome ships
+# the PDF viewers with every desktop build; Native Client is the Windows and
+# macOS legacy entry, and the platform-specific PDF viewer name is kept apart
+# per OS so the list is never identical across platforms.
+CHROME_PLUGINS = {
+    "windows": (
+        ("PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chromium PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Microsoft Edge PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Native Client", "internal-nacl-plugin", "Native Client"),
+    ),
+    "macos": (
+        ("PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chromium PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("WebKit built-in PDF", "internal-pdf-viewer", "Portable Document Format"),
+        ("Native Client", "internal-nacl-plugin", "Native Client"),
+    ),
+    "linux": (
+        ("PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Chromium PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+        ("Native Client", "internal-nacl-plugin", "Native Client"),
+        ("WebKit built-in PDF", "internal-pdf-viewer", "Portable Document Format"),
+    ),
+}
+
+# navigator.mimeTypes entries Chrome reports next to the plugin list: the two
+# PDF types plus the Native Client ones for the platform that ships the plugin.
+CHROME_MIME_TYPES = (
+    ("application/pdf", "pdf", "Portable Document Format"),
+    ("text/pdf", "pdf", "Portable Document Format"),
+    ("application/x-nacl", "", "Native Client Executable"),
+    ("application/x-pnacl", "", "Portable Native Client Executable"),
+)
 
 GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"]
 GREASE_VERSIONS = ["8", "99", "24"]
@@ -161,18 +214,35 @@ WEBGL_SOFTWARE_PARAMS = {
     "UNIFORM_BUFFER_OFFSET_ALIGNMENT": 256,
 }
 
-# Two WebGL identity modes. `software` is the default: the page gets a real
-# WebGL context backed by the engine's software renderer and reports the
-# SwiftShader identity a server or VM without a dedicated GPU really reports.
-# `swiftshader` is the opt-in build feature (`--features webgl-swiftshader`):
-# the engine runs the SwiftShader helper and masks it as the profile's
-# low-power integrated GPU, never as a high-end discrete card.
-WEBGL_MODES = ("software", "swiftshader")
 SOFTWARE_WEBGL_VENDOR = "Google Inc. (Google)"
 SOFTWARE_WEBGL_RENDERER = (
     "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), "
     "SwiftShader driver)"
 )
+
+# Two WebGL identity modes. `software` is the default: the page gets a real
+# WebGL context backed by the engine's software renderer and reports the
+# software renderer of the profile (SwiftShader/llvmpipe) or, for consumer
+# profiles, the SwiftShader fallback a blacklisted GPU really reports.
+# `swiftshader` is the opt-in build feature (`--features webgl-swiftshader`):
+# the engine runs the SwiftShader helper and masks it as the profile's
+# low-power integrated GPU, never as a high-end discrete card.
+WEBGL_MODES = ("software", "swiftshader")
+LOW_POWER_GPU_KEYS = {
+    "windows": (
+        "Intel(R) UHD Graphics 630",
+        "Intel(R) Iris(R) Xe Graphics",
+        "Intel(R) UHD Graphics 770",
+        "Intel(R) HD Graphics 620",
+        "Intel(R) HD Graphics 530",
+    ),
+    "macos": ("Intel(R) Iris(TM) Plus Graphics",),
+    "linux": (
+        "Mesa Intel(R) UHD Graphics 630",
+        "Mesa Intel(R) Iris(R) Xe Graphics",
+        "Mesa Intel(R) UHD Graphics 770",
+    ),
+}
 
 # Locale -> (weight, timezones, languages). Timezone must be one of the
 # locale's real zones; languages follow Accept-Language order for that locale.
@@ -339,22 +409,11 @@ GPU_FAMILY = {
     "Google Inc. (Intel)": "Intel",
     "Google Inc. (NVIDIA)": "NVIDIA",
     "Google Inc. (AMD)": "AMD",
+    "Google Inc. (Google)": "Google",
+    "Mesa": "Mesa",
 }
 
-LOW_POWER_GPU_KEYS = {
-    "windows": (
-        "Intel(R) UHD Graphics 630",
-        "Intel(R) Iris(R) Xe Graphics",
-        "Intel(R) UHD Graphics 770",
-    ),
-    "macos": ("Intel(R) Iris(TM) Plus Graphics",),
-    "linux": (
-        "Mesa Intel(R) UHD Graphics 630",
-        "Mesa Intel(R) Iris(R) Xe Graphics",
-        "Mesa Intel(R) UHD Graphics 770",
-    ),
-}
-SWIFTSHADER_GPUS = {
+LOW_POWER_GPUS = {
     os_name: tuple(
         gpu for gpu in OS_SPECS[os_name]["gpus"]
         if any(key in gpu[1] for key in keys)
@@ -362,11 +421,36 @@ SWIFTSHADER_GPUS = {
     for os_name, keys in LOW_POWER_GPU_KEYS.items()
 }
 
+SWIFTSHADER_GPU = (
+    "Google Inc. (Google)",
+    "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+)
+LLVMPIPE_GPU = (
+    "Mesa",
+    "ANGLE (Mesa, llvmpipe (LLVM 18.1.8, 256 bits), OpenGL 4.6)",
+)
+
+# Enterprise fleet machines: no discrete GPU, software rasteriser only.
+ENTERPRISE_GPUS = {
+    "windows": (SWIFTSHADER_GPU,),
+    "linux": (SWIFTSHADER_GPU, LLVMPIPE_GPU),
+}
+ENTERPRISE_WEIGHTS = (("windows", 70), ("linux", 30))
+ENTERPRISE_SCREENS = (
+    (1366, 768, 728, 1.0, 34),
+    (1920, 1080, 1040, 1.0, 46),
+    (1600, 900, 860, 1.0, 12),
+    (1440, 900, 860, 1.0, 8),
+)
+POLICIES = ("economy", "stealth")
+PROXY_TIERS = {"economy": "standard", "stealth": "strong"}
+
 REQUIRED_KEYS = {
     "os", "ua", "ua_client_hints", "platform", "hardware_concurrency", "device_memory",
     "screen", "timezone", "locale", "languages", "fonts", "webgl", "webgl_vendor",
     "webgl_renderer", "webgl_extensions", "canvas_noise_seed", "audio_noise_seed",
-    "do_not_track",
+    "do_not_track", "device_type", "plugins", "mime_types", "battery", "media_devices",
+    "policy", "proxy_tier",
 }
 SCREEN_KEYS = {"width", "height", "availWidth", "availHeight", "colorDepth", "pixelDepth", "dpr"}
 HINT_KEYS_BASE = {
@@ -425,16 +509,20 @@ def _fonts_for(os_name, locale):
 
 
 def webgl_identity(mode, vendor, renderer):
-    """The WebGL surface a profile exposes for one mode.
+    """The WebGL identity a profile exposes for one mode.
 
-    ``software`` reports the real SwiftShader identity of a machine without a
-    dedicated GPU; ``swiftshader`` masks the SwiftShader helper as the
-    profile's low-power integrated GPU (``vendor`` / ``renderer``).
+    ``software`` reports the software renderer (SwiftShader/llvmpipe) the
+    profile already describes, or the SwiftShader fallback Chrome reports on a
+    consumer machine whose GPU is blocklisted. ``swiftshader`` masks the real
+    SwiftShader helper as the profile's low-power integrated GPU.
     """
     if mode not in WEBGL_MODES:
         raise ValueError(f"Unknown WebGL mode {mode!r}; expected one of {list(WEBGL_MODES)}")
     if mode == "software":
-        vendor, renderer = SOFTWARE_WEBGL_VENDOR, SOFTWARE_WEBGL_RENDERER
+        if "SwiftShader" in renderer or "llvmpipe" in renderer:
+            vendor, renderer = vendor, renderer
+        else:
+            vendor, renderer = SOFTWARE_WEBGL_VENDOR, SOFTWARE_WEBGL_RENDERER
     return {
         "mode": mode,
         "vendor": vendor,
@@ -450,36 +538,52 @@ def webgl_identity(mode, vendor, renderer):
     }
 
 
-def generate_profile(seed=None, os_name=None, webgl=None):
-    """Draw one complete, self-consistent device profile."""
+def generate_profile(seed=None, os_name=None, policy="economy", webgl=None):
+    """Draw one complete, self-consistent device profile for a policy tier."""
+    if policy not in POLICIES:
+        raise ValueError(f"Unknown policy {policy!r}; expected one of {POLICIES}")
     if webgl is None:
         webgl = "software"
     if webgl not in WEBGL_MODES:
         raise ValueError(f"Unknown WebGL mode {webgl!r}; expected one of {list(WEBGL_MODES)}")
     rng = random.Random(seed if seed is not None else secrets.randbits(64))
+    enterprise = policy == "stealth"
     if os_name is None:
-        os_name = _pick(rng, OS_WEIGHTS)
+        os_name = _pick(rng, ENTERPRISE_WEIGHTS if enterprise else OS_WEIGHTS)
     spec = OS_SPECS.get(os_name)
     if spec is None:
         raise ValueError(f"Unknown OS profile {os_name!r}; expected one of {sorted(OS_SPECS)}")
+    if enterprise and os_name not in ENTERPRISE_GPUS:
+        raise ValueError(f"Policy stealth has no enterprise profile for OS {os_name!r}")
     major = _pick(rng, CHROME_VERSIONS)
     ua = spec["ua"].format(version=major)
     platform_version = _pick(rng, spec["platform_versions"])
 
-    width, height, avail_height, dpr, _ = _pick_row(rng, spec["screens"])
+    if enterprise:
+        width, height, avail_height, dpr, _ = _pick_row(rng, ENTERPRISE_SCREENS)
+    else:
+        width, height, avail_height, dpr, _ = _pick_row(rng, spec["screens"])
     locale = _pick(rng, tuple((name, data[0]) for name, data in LOCALES.items()))
     locale_timezones = LOCALES[locale][1]
     timezone_id = rng.choice(locale_timezones)
     languages = list(LOCALES[locale][2])
 
-    gpu_pool = SWIFTSHADER_GPUS[os_name] if webgl == "swiftshader" else spec["gpus"]
-    gpu = _pick_row(rng, gpu_pool)
-    webgl_vendor, webgl_renderer, arch, bitness, gpu_cores = gpu[:5]
+    device_type = _pick(rng, DEVICE_TIERS[os_name])
+    if webgl == "swiftshader":
+        gpu = _pick_row(rng, LOW_POWER_GPUS[os_name])
+        webgl_vendor, webgl_renderer, arch, bitness, gpu_cores = gpu[:5]
+    elif enterprise:
+        vendor, renderer = rng.choice(ENTERPRISE_GPUS[os_name])
+        webgl_vendor, webgl_renderer = vendor, renderer
+        arch, bitness, gpu_cores = "x86", "64", 4
+    else:
+        gpu = _pick_row(rng, spec["gpus"])
+        webgl_vendor, webgl_renderer, arch, bitness, gpu_cores = gpu[:5]
     if gpu_cores is not None:
         hardware_concurrency = gpu_cores
     else:
         hardware_concurrency = _pick(rng, spec["cores"])
-    device_memory = _pick(rng, DEVICE_MEMORY)
+    device_memory = 8 if enterprise else _pick(rng, DEVICE_MEMORY)
 
     brands = _brand_entries(major)
     build = rng.randint(7000, 7800)
@@ -534,6 +638,13 @@ def generate_profile(seed=None, os_name=None, webgl=None):
         "canvas_noise_seed": rng.randint(1, 2**31 - 1),
         "audio_noise_seed": rng.randint(1, 2**31 - 1),
         "do_not_track": _pick(rng, DO_NOT_TRACK),
+        "device_type": device_type,
+        "plugins": _plugins_for(os_name),
+        "mime_types": _mime_types_for(os_name),
+        "battery": _battery_for(rng, device_type),
+        "media_devices": [dict(device) for device in MEDIA_DEVICES[os_name][device_type]],
+        "policy": policy,
+        "proxy_tier": PROXY_TIERS[policy],
     }
 
 
@@ -586,6 +697,8 @@ def validate_profile(profile):
             problems.append("screen keys must be " + ", ".join(sorted(SCREEN_KEYS)))
         else:
             allowed = [entry[:4] for entry in spec["screens"]]
+            if profile.get("policy") == "stealth":
+                allowed = [entry[:4] for entry in ENTERPRISE_SCREENS] + allowed
             chosen = (screen["width"], screen["height"], screen["availHeight"], screen["dpr"])
             if chosen not in allowed:
                 problems.append("screen resolution does not belong to the OS profile")
@@ -597,7 +710,16 @@ def validate_profile(profile):
                 problems.append("colorDepth and pixelDepth must be 24")
 
     gpu = None
-    for entry in spec["gpus"]:
+    candidates = [(entry[0], entry[1], entry[2], entry[3], entry[4]) for entry in spec["gpus"]]
+    if profile.get("policy") == "stealth":
+        if os_name not in ENTERPRISE_GPUS:
+            problems.append("stealth policy requires an enterprise OS profile")
+        else:
+            candidates = [
+                (vendor, renderer, "x86", "64", 4)
+                for vendor, renderer in ENTERPRISE_GPUS[os_name]
+            ] + candidates
+    for entry in candidates:
         if entry[0] == profile.get("webgl_vendor") and entry[1] == profile.get("webgl_renderer"):
             gpu = entry
             break
@@ -620,20 +742,18 @@ def validate_profile(profile):
         problems.append("webgl_extensions do not match the engine extension set")
 
     webgl = profile.get("webgl")
-    if not isinstance(webgl, dict):
-        problems.append("webgl must be an object")
+    if not isinstance(webgl, dict) or webgl.get("mode") not in WEBGL_MODES:
+        problems.append(f"webgl must be an object with mode in {list(WEBGL_MODES)}")
     else:
-        mode = webgl.get("mode")
         expected_webgl = webgl_identity(
-            mode, profile.get("webgl_vendor"), profile.get("webgl_renderer"),
-        ) if mode in WEBGL_MODES else None
-        if expected_webgl is None:
-            problems.append(f"webgl.mode must be one of {list(WEBGL_MODES)}")
-        else:
-            for key in expected_webgl:
-                if webgl.get(key) != expected_webgl[key]:
-                    problems.append(f"webgl.{key} does not match the profile WebGL identity")
-            if mode == "swiftshader" and gpu is not None and gpu not in SWIFTSHADER_GPUS[os_name]:
+            webgl["mode"], profile.get("webgl_vendor"), profile.get("webgl_renderer"),
+        )
+        for key, value in expected_webgl.items():
+            if webgl.get(key) != value:
+                problems.append(f"webgl.{key} does not match the profile WebGL identity")
+        if webgl["mode"] == "swiftshader":
+            low_power = [(row[0], row[1]) for row in LOW_POWER_GPUS.get(os_name, ())]
+            if (profile.get("webgl_vendor"), profile.get("webgl_renderer")) not in low_power:
                 problems.append("swiftshader WebGL identity requires a low-power integrated GPU")
 
     hints = profile.get("ua_client_hints")
@@ -680,6 +800,77 @@ def validate_profile(profile):
             problems.append(f"{seed_field} must be a positive 31-bit integer")
     if profile.get("do_not_track") not in (None, "1", "0"):
         problems.append("do_not_track must be null, \"1\" or \"0\"")
+
+    device_type = profile.get("device_type")
+    allowed_tiers = [tier for tier, _ in DEVICE_TIERS[os_name]]
+    if device_type not in allowed_tiers:
+        problems.append("device_type does not belong to the OS profile")
+
+    plugins = profile.get("plugins")
+    if not isinstance(plugins, list) or not plugins:
+        problems.append("plugins must be a non-empty list")
+    elif plugins != _plugins_for(os_name):
+        problems.append("plugins do not belong to the OS profile")
+
+    mime_types = profile.get("mime_types")
+    if not isinstance(mime_types, list) or not mime_types:
+        problems.append("mime_types must be a non-empty list")
+    elif mime_types != _mime_types_for(os_name):
+        problems.append("mime_types do not belong to the OS profile")
+
+    battery = profile.get("battery")
+    if not isinstance(battery, dict):
+        problems.append("battery must be an object")
+    elif set(battery) != BATTERY_KEYS:
+        problems.append("battery keys must be " + ", ".join(sorted(BATTERY_KEYS)))
+    else:
+        charging = battery["charging"]
+        level = battery["level"]
+        charging_time = battery["chargingTime"]
+        discharging_time = battery["dischargingTime"]
+        if not isinstance(charging, bool):
+            problems.append("battery.charging must be a boolean")
+        if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0 < level <= 1:
+            problems.append("battery.level must be in (0, 1]")
+        for name, value in (("chargingTime", charging_time), ("dischargingTime", discharging_time)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                problems.append(f"battery.{name} must be a non-negative integer or null")
+        if charging is True:
+            if discharging_time is not None:
+                problems.append("battery.dischargingTime must be null while charging")
+            if not isinstance(charging_time, int) or isinstance(charging_time, bool):
+                problems.append("battery.chargingTime must be an integer while charging")
+        elif charging is False:
+            if charging_time is not None:
+                problems.append("battery.chargingTime must be null while discharging")
+            if not isinstance(discharging_time, int) or isinstance(discharging_time, bool) or discharging_time <= 0:
+                problems.append("battery.dischargingTime must be a positive integer while discharging")
+        if device_type in allowed_tiers and device_type != "laptop" and battery != NO_BATTERY:
+            problems.append("battery does not match the device tier")
+
+    media_devices = profile.get("media_devices")
+    if not isinstance(media_devices, list) or not media_devices:
+        problems.append("media_devices must be a non-empty list")
+    else:
+        kinds = set()
+        for device in media_devices:
+            if not isinstance(device, dict) or set(device) != {"deviceId", "kind", "label", "groupId"}:
+                problems.append("media_devices entries need deviceId, kind, label and groupId")
+                break
+            if device["kind"] not in ("audioinput", "audiooutput", "videoinput"):
+                problems.append("media_devices kind outside the media device kinds")
+            if not isinstance(device["label"], str) or not device["label"]:
+                problems.append("media_devices labels must be real device names")
+            kinds.add(device["kind"])
+        else:
+            if kinds != {"audioinput", "audiooutput", "videoinput"}:
+                problems.append("media_devices must list audio input, audio output and a camera")
+            if device_type in allowed_tiers and media_devices != [
+                dict(device) for device in MEDIA_DEVICES[os_name][device_type]
+            ]:
+                problems.append("media_devices do not belong to the OS and device tier")
 
     if problems:
         raise ValueError("incoherent device profile: " + "; ".join(problems))
@@ -728,25 +919,101 @@ VOICES = {
     ],
 }
 
+def _device(device_id, kind, label, group_id):
+    return {"deviceId": device_id, "kind": kind, "label": label, "groupId": group_id}
+
+
+# navigator.mediaDevices.enumerateDevices() as seen after the page has been
+# granted audio and camera access: real hardware labels for the machine tier.
 MEDIA_DEVICES = {
-    "windows": [
-        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
-        {"deviceId": "communications", "kind": "audioinput", "label": "", "groupId": "communications"},
-        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
-        {"deviceId": "communications", "kind": "audiooutput", "label": "", "groupId": "communications"},
-        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
-    ],
-    "macos": [
-        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
-        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
-        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
-    ],
-    "linux": [
-        {"deviceId": "default", "kind": "audioinput", "label": "", "groupId": "default"},
-        {"deviceId": "default", "kind": "audiooutput", "label": "", "groupId": "default"},
-        {"deviceId": "device-1", "kind": "videoinput", "label": "", "groupId": "group-1"},
-    ],
+    "windows": {
+        "laptop": [
+            _device("default", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("communications", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("default", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("communications", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("device-1", "videoinput", "Integrated Webcam", "group-2"),
+        ],
+        "desktop": [
+            _device("default", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("communications", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("default", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("communications", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("device-1", "videoinput", "HD Pro Webcam C920", "group-2"),
+        ],
+        "server": [
+            _device("default", "audioinput", "Microphone (Realtek(R) Audio)", "group-1"),
+            _device("default", "audiooutput", "Speakers (Realtek(R) Audio)", "group-1"),
+            _device("device-1", "videoinput", "HD Pro Webcam C920", "group-2"),
+        ],
+    },
+    "macos": {
+        "laptop": [
+            _device("default", "audioinput", "MacBook Pro Microphone", "group-1"),
+            _device("default", "audiooutput", "MacBook Pro Speakers", "group-1"),
+            _device("device-1", "videoinput", "FaceTime HD Camera", "group-2"),
+        ],
+        "desktop": [
+            _device("default", "audioinput", "External Microphone", "group-1"),
+            _device("default", "audiooutput", "Mac Studio Speakers", "group-1"),
+            _device("device-1", "videoinput", "Studio Display Camera", "group-2"),
+        ],
+        "server": [
+            _device("default", "audioinput", "External Microphone", "group-1"),
+            _device("default", "audiooutput", "Mac Studio Speakers", "group-1"),
+            _device("device-1", "videoinput", "Studio Display Camera", "group-2"),
+        ],
+    },
+    "linux": {
+        "laptop": [
+            _device("default", "audioinput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("default", "audiooutput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("device-1", "videoinput", "Integrated Webcam", "group-2"),
+        ],
+        "desktop": [
+            _device("default", "audioinput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("default", "audiooutput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("device-1", "videoinput", "HD Webcam", "group-2"),
+        ],
+        "server": [
+            _device("default", "audioinput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("default", "audiooutput", "Built-in Audio Analog Stereo", "group-1"),
+            _device("device-1", "videoinput", "HD Webcam", "group-2"),
+        ],
+    },
 }
+
+NO_BATTERY = {"charging": True, "level": 1.0, "chargingTime": 0, "dischargingTime": None}
+BATTERY_KEYS = {"charging", "level", "chargingTime", "dischargingTime"}
+
+
+def _plugins_for(os_name):
+    return [
+        {"name": name, "filename": filename, "description": description}
+        for name, filename, description in CHROME_PLUGINS[os_name]
+    ]
+
+
+def _mime_types_for(os_name):
+    has_nacl = any(name == "Native Client" for name, _, _ in CHROME_PLUGINS[os_name])
+    return [
+        {"type": mime_type, "suffixes": suffixes, "description": description}
+        for mime_type, suffixes, description in CHROME_MIME_TYPES
+        if has_nacl or mime_type not in ("application/x-nacl", "application/x-pnacl")
+    ]
+
+
+def _battery_for(rng, device_type):
+    """BatteryManager snapshot: laptops sit on a live battery, desktops and
+    servers run on mains and report the no-battery shape Chrome returns."""
+    if device_type != "laptop":
+        return dict(NO_BATTERY)
+    level = round(rng.uniform(0.18, 1.0), 2)
+    if rng.random() < 0.45:
+        charging_time = 0 if level >= 1.0 else int((1.0 - level) * rng.uniform(3600, 7200))
+        return {"charging": True, "level": level, "chargingTime": charging_time, "dischargingTime": None}
+    discharge_time = max(900, int(level * rng.uniform(7200, 14400)))
+    return {"charging": False, "level": level, "chargingTime": None, "dischargingTime": discharge_time}
 
 
 def profile_to_identity(profile):
@@ -794,7 +1061,11 @@ def profile_to_identity(profile):
         "webgl": json.loads(json.dumps(profile["webgl"])),
         "fonts": list(profile["fonts"]),
         "voices": VOICES[os_name],
-        "media_devices": MEDIA_DEVICES[os_name],
+        "device_type": profile["device_type"],
+        "plugins": [dict(plugin) for plugin in profile["plugins"]],
+        "mime_types": [dict(mime_type) for mime_type in profile["mime_types"]],
+        "battery": dict(profile["battery"]),
+        "media_devices": [dict(device) for device in profile["media_devices"]],
         "canvas_noise_seed": profile["canvas_noise_seed"],
         "audio_noise_seed": profile["audio_noise_seed"],
         "do_not_track": profile["do_not_track"],
@@ -822,8 +1093,8 @@ def validate_identity(identity, profile=None):
         "os", "chrome_major", "user_agent", "app_version", "platform", "ua_platform",
         "ua_platform_version", "brands", "full_version_list", "hardware_concurrency",
         "device_memory", "max_touch_points", "locale", "timezone", "languages",
-        "webgl", "fonts", "voices", "media_devices", "canvas_noise_seed", "audio_noise_seed",
-        "do_not_track",
+        "webgl", "fonts", "voices", "device_type", "plugins", "mime_types", "battery",
+        "media_devices", "canvas_noise_seed", "audio_noise_seed", "do_not_track",
     ):
         if identity.get(key) != expected[key]:
             problems.append(f"{key} does not come from the device profile")
@@ -848,17 +1119,19 @@ def validate_identity(identity, profile=None):
     return identity
 
 
-def load_profile(spec, seed=None, os_name=None, webgl=None):
+def select_proxy(policy, entries):
+    """Pick the first proxy entry for a policy tier, or None when unset."""
+    if not entries:
+        return None
+    return entries[0]
+
+
+def load_profile(spec, seed=None, os_name=None, policy="economy", webgl=None):
     """Resolve ``random`` or ``fixed=/path/to/profile.json`` into a profile."""
     if spec is None or spec == "random":
-        return generate_profile(seed=seed, os_name=os_name, webgl=webgl)
+        return generate_profile(seed=seed, os_name=os_name, policy=policy, webgl=webgl)
     if spec.startswith("fixed="):
-        profile = load_profile_file(spec[len("fixed="):])
-        if webgl is not None and profile["webgl"]["mode"] != webgl:
-            raise ValueError(
-                f"fixed profile has webgl.mode={profile['webgl']['mode']!r}, requested {webgl!r}"
-            )
-        return profile
+        return load_profile_file(spec[len("fixed="):])
     raise ValueError("--profile must be 'random' or 'fixed=<path to profile.json>'")
 
 
@@ -873,10 +1146,14 @@ def main(argv=None):
     parser.add_argument("--profile", default="random", help="random or fixed=/path/to/profile.json")
     parser.add_argument("--seed", type=int, default=None, help="seed for random profile generation")
     parser.add_argument("--os", dest="os_name", default=None, choices=sorted(OS_SPECS), help="pin the OS")
-    parser.add_argument("--webgl", default=None, choices=WEBGL_MODES, help="WebGL identity mode (default software)")
+    parser.add_argument("--policy", default="economy", choices=POLICIES,
+                        help="economy = consumer device, stealth = enterprise no-GPU software renderer")
+    parser.add_argument("--webgl", default=None, choices=WEBGL_MODES,
+                        help="WebGL identity mode (default software)")
     parser.add_argument("--out", default=None, help="write the profile JSON to this path instead of stdout")
     args = parser.parse_args(argv)
-    profile = load_profile(args.profile, seed=args.seed, os_name=args.os_name, webgl=args.webgl)
+    profile = load_profile(args.profile, seed=args.seed, os_name=args.os_name, policy=args.policy,
+                           webgl=args.webgl)
     payload = json.dumps(profile, indent=2, ensure_ascii=False) + "\n"
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
