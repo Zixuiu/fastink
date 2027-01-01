@@ -31,17 +31,17 @@ ROUTES = {
 }
 
 COUNTER_KEYS = [
-    "requests", "l0_cache", "l1_http", "l1_5_js", "l2_cfsolve", "l3_engine",
-    "l4_camoufox", "legacy_chromium_requests", "blocked", "failed",
-    "revalidated_304", "thin_http_responses", "l4_ratio", "http_hit_rate",
+    "requests", "l0_cache", "l1_http", "static_extract", "l2_cfsolve",
+    "engine_renders", "blocked", "failed",
+    "revalidated_304", "thin_http_responses", "http_hit_rate",
     "browser_share",
 ]
 
-RSS_KEYS = ["avg_rss_mb", "peak_rss_mb", "peak_rss_with_l4_mb", "l4_peak_rss_mb"]
+RSS_KEYS = ["avg_rss_mb", "peak_rss_mb", "peak_rss_with_backend_mb", "backend_peak_rss_mb"]
 
 
 def default_binary():
-    name = "camoufox-replay.exe" if sys.platform == "win32" else "camoufox-replay"
+    name = "fastink-engine.exe" if sys.platform == "win32" else "fastink-engine"
     return PROJECT / "target" / "release" / name
 
 
@@ -220,10 +220,10 @@ def markdown(result):
     lines += [
         "",
         f"/stats：requests +{delta.get('requests')}，l0_cache +{delta.get('l0_cache')}，"
-        f"l1_http +{delta.get('l1_http')}，l3_engine +{delta.get('l3_engine')}，"
-        f"l4_camoufox +{delta.get('l4_camoufox')}，failed +{delta.get('failed')}；"
+        f"l1_http +{delta.get('l1_http')}，engine_renders +{delta.get('engine_renders')}，"
+        f"failed +{delta.get('failed')}；"
         f"avg_rss_mb {stats_after.get('avg_rss_mb')}，peak_rss_mb {stats_after.get('peak_rss_mb')}，"
-        f"l4_ratio {stats_after.get('l4_ratio')}，browser.launches {stats_after['browser'].get('launches')}，"
+        f"browser.launches {stats_after['browser'].get('launches')}，"
         f"context_limit {stats_after['browser'].get('context_limit')}",
     ]
     return "\n".join(lines)

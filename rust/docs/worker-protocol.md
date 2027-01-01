@@ -10,7 +10,7 @@ and how the optional Rust worker (`--worker rust`) maps onto it.
 ## Process model
 
 ```
-camoufox-replay (HTTP service, Rust)
+fastink-engine (HTTP service, Rust)
   └── worker subprocess (one per tier, restarted on crash)
         ├── Obscura (CDP)            | Chromium (CDP)      | Camoufox (Juggler)
         └── browser contexts / pages
@@ -35,15 +35,17 @@ camoufox-replay (HTTP service, Rust)
 | `--rss-mib <m>` | Recycle the browser once its process-tree RSS reaches this many MiB. |
 | `--restart-contexts <n>` | Recycle the browser after `n` closed contexts (0 disables). |
 | `--restart-seconds <s>` | Recycle the browser after `s` seconds of uptime (0 disables). |
-| `--obscura-executable <path>` | Engine: Obscura (`obscura serve`, CDP). |
-| `--chromium-executable <path>` | Rust worker only: Chromium binary (CDP). |
-| `--camoufox-executable <path>` | Engine: Camoufox. The Python worker drives it over Juggler; the Rust worker drives it over WebDriver BiDi. |
+| `--engine-executable <path>` | Engine: fastink-engine (`obscura serve`, CDP). Formerly `--obscura-executable`. |
+| `--chromium-executable <path>` | Rust worker only: Chromium binary (CDP, benchmark/recording reference). |
+| `--engine-stealth` | Start the engine with its stealth feature enabled. Formerly `--obscura-stealth`. |
 | `--reference` | Python worker only: render fixtures through Playwright's record path. |
 | `--mode fast\|stealth` | Backend mode this worker must run in; requests asking for another mode get 400. |
 
-The Obscura, Chromium and Camoufox flags are mutually exclusive. When none is
-given the Python worker uses Playwright's bundled Chromium; the Rust worker
-looks for `FASTINK_CHROMIUM_EXECUTABLE` and then `chrome`/`chromium` on `PATH`.
+There is one runtime engine: with no `--engine-executable` the Rust worker
+looks for the engine binary on `PATH`; `--chromium-executable` only selects the
+benchmark/recording reference. `--workers=N` (service flag, formerly
+`--obscura-workers`) caps the engine slots, 90 MiB per slot. `--camoufox-executable`
+and the Camoufox arm no longer exist.
 
 ## Stdio protocol
 
@@ -189,7 +191,7 @@ with its own counters (`append_history`).
 
 ## Rust worker
 
-`camoufox-replay worker ...` (spawned automatically by `--worker rust`) is a
+`fastink-engine worker ...` (spawned automatically by the HTTP service) is a
 protocol-compatible reimplementation in `rust/src/worker/`.
 
 | Module | Role |
@@ -243,10 +245,10 @@ camoufox build only answers BiDi commands and emits no BiDi events:
 ### Backend selection (no switching, no rollback)
 
 ```sh
-# policy=economy → fixed Obscura (default)
-./camoufox-replay --port 8795 --policy economy --obscura-executable /path/to/obscura
-# policy=stealth (a profile tier of the same engine, historically the Camoufox arm)
-./camoufox-replay --port 8798 --policy stealth --camoufox-executable /path/to/camoucat
+# policy=economy → the fastink-engine engine (default profile tier)
+./fastink-engine --port 8795 --policy economy --engine-executable /path/to/engine
+# policy=stealth (a profile tier of the same engine)
+./fastink-engine --port 8798 --policy stealth --engine-executable /path/to/engine
 ```
 
 The policy is fixed for the whole process: there is no automatic switch between

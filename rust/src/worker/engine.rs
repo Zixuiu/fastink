@@ -1,5 +1,5 @@
-//! Launch and attach to a CDP-capable browser: fastink-engine (Obscura) or,
-//! for benchmark/recording reference only, a Chromium binary.
+//! Launch and attach to the CDP-capable engine (fastink-engine) or, for
+//! benchmark/recording reference only, a Chromium binary.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -13,7 +13,7 @@ use super::cdp::Cdp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Obscura,
+    Fastink,
     /// Benchmark/recording reference only; never a runtime backend.
     Chromium,
 }
@@ -50,13 +50,13 @@ pub struct Launched {
 }
 
 impl Launched {
-    pub async fn launch_obscura(
+    pub async fn launch_engine(
         executable: &Path,
         connections: usize,
         stealth: bool,
     ) -> Result<Launched, String> {
         let connections = connections.max(1);
-        let temp = TempDir::new("fastink-obscura").map_err(|error| error.to_string())?;
+        let temp = TempDir::new("fastink-engine").map_err(|error| error.to_string())?;
         let ready = temp.path().join("ready.json");
         let storage = temp.path().join("storage");
         let mut command = Command::new(executable);
@@ -85,7 +85,7 @@ impl Launched {
             .stderr(Stdio::null())
             .kill_on_drop(true);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
-        let pid = child.id().ok_or("Obscura has no process id")?;
+        let pid = child.id().ok_or("fastink-engine has no process id")?;
         let deadline = Instant::now() + Duration::from_secs(5);
         let port = loop {
             if let Ok(text) = std::fs::read_to_string(&ready) {
@@ -93,18 +93,18 @@ impl Launched {
                 let port = value
                     .get("port")
                     .and_then(Value::as_u64)
-                    .ok_or("Invalid Obscura listener port")?;
+                    .ok_or("Invalid fastink-engine listener port")?;
                 if !(0 < port && port < 65_536) {
-                    return Err("Invalid Obscura listener port".into());
+                    return Err("Invalid fastink-engine listener port".into());
                 }
                 break port as u16;
             }
             if let Ok(Some(_)) = child.try_wait() {
-                return Err("Obscura exited before opening its CDP listener".into());
+                return Err("fastink-engine exited before opening its CDP listener".into());
             }
             if Instant::now() >= deadline {
                 let _ = child.kill().await;
-                return Err("Obscura did not open its CDP listener".into());
+                return Err("fastink-engine did not open its CDP listener".into());
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         };
@@ -115,7 +115,7 @@ impl Launched {
             cdps.push(Cdp::connect(&ws_url).await?);
         }
         Ok(Launched {
-            kind: Kind::Obscura,
+            kind: Kind::Fastink,
             pid,
             cdps,
             child,

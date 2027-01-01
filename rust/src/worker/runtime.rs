@@ -25,10 +25,10 @@ pub struct Settings {
     pub rss_mib: u64,
     pub restart_contexts: usize,
     pub restart_seconds: u64,
-    pub obscura_executable: Option<PathBuf>,
+    pub engine_executable: Option<PathBuf>,
     /// Benchmark/recording reference only.
     pub chromium_executable: Option<PathBuf>,
-    pub obscura_stealth: bool,
+    pub engine_stealth: bool,
     pub spoof: Option<String>,
 }
 
@@ -121,15 +121,15 @@ pub struct Runtime {
 
 impl Runtime {
     pub fn new(settings: Settings) -> Result<Arc<Runtime>, String> {
-        let (kind, executable) = if let Some(executable) = &settings.obscura_executable {
-            (Kind::Obscura, executable.clone())
+        let (kind, executable) = if let Some(executable) = &settings.engine_executable {
+            (Kind::Fastink, executable.clone())
         } else if let Some(executable) = &settings.chromium_executable {
             // Benchmark/recording reference only.
             (Kind::Chromium, executable.clone())
         } else if let Some(executable) = engine::find_chromium() {
             (Kind::Chromium, executable)
         } else {
-            return Err("No fastink-engine (obscura) executable configured".into());
+            return Err("No fastink-engine executable configured".into());
         };
         Ok(Arc::new(Runtime {
             settings,
@@ -172,8 +172,8 @@ impl Runtime {
         };
         let connections = self.settings.contexts.max(1);
         let launched = match self.kind {
-            Kind::Obscura => {
-                Launched::launch_obscura(&self.executable, connections, self.settings.obscura_stealth)
+            Kind::Fastink => {
+                Launched::launch_engine(&self.executable, connections, self.settings.engine_stealth)
                     .await
             }
             // Benchmark/recording reference only.
@@ -496,7 +496,7 @@ impl Runtime {
                 .ok();
                 let handle = TargetPage::cdp(page.clone());
                 let outcome =
-                    target_render(&handle, request, self.kind == Kind::Obscura, &self.counters).await;
+                    target_render(&handle, request, self.kind == Kind::Fastink, &self.counters).await;
                 if let Some(guard) = guard {
                     guard.stop(&page).await;
                 }
@@ -630,7 +630,7 @@ fn fixture_blocked(status: u16, body: &[u8]) -> bool {
 async fn target_render(
     page: &TargetPage,
     request: &TargetRequest,
-    obscura: bool,
+    fastink: bool,
     counters: &Arc<Counters>,
 ) -> Result<Value, WorkerError> {
     let response = page.goto(&request.url, Duration::from_secs(15)).await?;
@@ -656,10 +656,10 @@ async fn target_render(
     if let Some(token) = &request.token {
         inject_token(page, token).await?;
     } else {
-        super::turnstile::solve(page, if obscura { 1.0 } else { 40.0 }).await;
+        super::turnstile::solve(page, if fastink { 1.0 } else { 40.0 }).await;
         if super::turnstile::challenge_remaining(page).await? {
             if super::turnstile::challenge_remaining(page).await? {
-                if obscura {
+                if fastink {
                     return Err(WorkerError::Timeout);
                 }
                 return Err(WorkerError::Access("The origin denied access".into()));

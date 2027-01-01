@@ -142,7 +142,7 @@ def check(binary):
                 stats = get(origin, "/stats")[1]
                 assert stats["l2"]["attempts"] >= 2, stats
                 assert stats["l2_cfsolve"] >= 2, stats
-                assert stats["l3_engine"] >= 2, stats
+                assert stats["engine_renders"] >= 2, stats
                 print("L3 Turnstile/reCAPTCHA token injection passed.")
             finally:
                 process.terminate()

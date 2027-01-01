@@ -10,7 +10,7 @@ Groups (see docs/benchmark.md):
   antibot    Cloudflare Turnstile demo / Kasada demo / DataDome demo /
              reCAPTCHA v3 demo / one plain control site, 20 runs each.
              Every failure must come back with challenge_detected=true.
-  memory     PSS per instance via `smem -P obscura-forged` and `smem -P camoufox`.
+  memory     PSS per instance via `smem -P fastink-engine` (engine: `smem -P obscura`).
   cache      cache hit latency (repeated identical request inside the TTL).
   latency    economy (fast backend) static + light dynamic pages, serial and
              concurrent N=4 / N=8 with distinct URLs, p50/p95/p99 and RSS.
@@ -27,9 +27,8 @@ distinct URLs.
 Examples:
   python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group detection,antibot
   python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group antibot --policy stealth
-  python3 rust/benchmark.py --binary rust/target/release/camoufox-replay \
-      --service-arg=--engine --service-arg=obscura \
-      --service-arg=--obscura-executable --service-arg=/opt/obscura/obscura
+  python3 rust/benchmark.py --binary rust/target/release/fastink-engine \
+      --service-arg=--engine-executable --service-arg=/opt/obscura/obscura
 """
 from __future__ import annotations
 
@@ -568,7 +567,7 @@ def pss_fallback(pattern):
 
 def memory_group():
     out = {}
-    for pattern in ("obscura-forged", "camoufox"):
+    for pattern in ("fastink-engine", "obscura"):
         try:
             completed = subprocess.run(["smem", "-P", pattern], capture_output=True, text=True,
                                        timeout=30)
@@ -687,7 +686,7 @@ def markdown(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url")
-    parser.add_argument("--binary", default=str(PROJECT / "target" / "release" / "camoufox-replay"))
+    parser.add_argument("--binary", default=str(PROJECT / "target" / "release" / "fastink-engine"))
     parser.add_argument("--service-arg", action="append", default=[])
     parser.add_argument("--log-file")
     parser.add_argument("--api", choices=["auto", "refactor", "legacy"], default="auto")

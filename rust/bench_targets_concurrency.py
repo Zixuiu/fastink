@@ -8,8 +8,8 @@ concurrent request has its own cache key and the browser slots decide the
 parallelism.
 
 Example:
-  python3 -B bench_targets_concurrency.py ./target/release/camoufox-replay \
-    --obscura-executable /path/to/obscura --contexts 1,4 \
+  python3 -B bench_targets_concurrency.py ./target/release/fastink-engine \
+    --engine-executable /path/to/engine --contexts 1,4 \
     --concurrency 1,2,4,8 --kind sleep
 """
 from __future__ import annotations
@@ -71,14 +71,13 @@ class Server(socketserver.ThreadingTCPServer):
 
 def start_service(binary, args, targets_path):
     cmd = [
-        str(binary), "--port", "0", "--engine", "obscura",
-        "--worker", "rust", "--targets", str(targets_path),
-        "--l3-contexts", str(args.contexts),
+        str(binary), "--port", "0", "--targets", str(targets_path),
+        "--workers", str(args.contexts),
     ]
-    if args.obscura_executable:
-        cmd += ["--obscura-executable", args.obscura_executable]
-    if args.obscura_stealth:
-        cmd += ["--obscura-stealth"]
+    if args.engine_executable:
+        cmd += ["--engine-executable", args.engine_executable]
+    if args.engine_stealth:
+        cmd += ["--engine-stealth"]
     if args.spoof:
         cmd += ["--spoof", args.spoof]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
@@ -108,8 +107,8 @@ def percentile(values, p):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("binary")
-    ap.add_argument("--obscura-executable", default=None)
-    ap.add_argument("--obscura-stealth", action="store_true")
+    ap.add_argument("--engine-executable", default=None)
+    ap.add_argument("--engine-stealth", action="store_true")
     ap.add_argument("--spoof", default=None)
     ap.add_argument("--contexts", type=int, default=4)
     ap.add_argument("--concurrency", default="1,2,4,8")
@@ -166,7 +165,7 @@ def main():
             proc.kill()
         httpd.shutdown()
 
-    print(f"# l3-contexts={args.contexts} kind={args.kind}")
+    print(f"# workers={args.contexts} kind={args.kind}")
     print("| 客户端数 | p50 | p95 | 平均墙钟 | 成功 |")
     print("| --- | --- | --- | --- | --- |")
     for row in rows:

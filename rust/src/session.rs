@@ -50,7 +50,7 @@ impl Policy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
-    /// The only runtime engine: fastink-engine (Obscura). Both policies use it.
+    /// The only runtime engine: fastink-engine. Both policies use it.
     Fastink,
 }
 

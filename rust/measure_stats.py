@@ -75,11 +75,10 @@ def fixture_stats(binary):
             time.sleep(0.2)
         final = get(origin, "/stats")[1]
     keys = [
-        "requests", "l0_cache", "l1_http", "l1_5_js", "l2_cfsolve", "l3_engine",
-        "l4_camoufox", "legacy_chromium_requests", "l4_ratio", "blocked",
-        "http_hit_rate", "browser_share", "revalidated_304",
-        "thin_http_responses", "avg_rss_mb", "peak_rss_mb",
-        "peak_rss_with_l4_mb", "l4_peak_rss_mb",
+        "requests", "l0_cache", "l1_http", "static_extract", "l2_cfsolve",
+        "engine_renders", "blocked", "http_hit_rate", "browser_share",
+        "revalidated_304", "thin_http_responses", "avg_rss_mb", "peak_rss_mb",
+        "peak_rss_with_backend_mb", "backend_peak_rss_mb",
     ]
     return {
         "after_quiet_samples": {key: quiet[key] for key in keys},
@@ -91,65 +90,16 @@ def fixture_stats(binary):
     }
 
 
-def l4_route_stats(binary):
-    class Site(Handler):
-        def do_GET(self):
-            self.reply(200, CONTENT_TYPE, STATIC)
-
-    directory = Path(mkdtemp(prefix="fastink-stats-"))
-    try:
-        worker = directory / "fallback_worker.py"
-        worker.write_text(
-            """import json
-import sys
-
-camoufox = "--camoufox-executable" in sys.argv
-for line in sys.stdin:
-    job = json.loads(line)
-    denied = job["target"]["url"].endswith("/deny")
-    status = 200 if camoufox else (422 if denied else 502)
-    body = {"snapshot": "L4 result", "refs": {}} if status == 200 else {"error": "Fixture error"}
-    print(json.dumps({"id": job["id"], "status": status, "body": body}), flush=True)
-"""
-        )
-        with running_server(0, Site) as port:
-            targets = directory / "targets.json"
-            targets.write_text(json.dumps({
-                "fallback": {"url": f"http://127.0.0.1:{port}/fallback"},
-                "denial": {"url": f"http://127.0.0.1:{port}/deny"},
-            }))
-            args = ["--camoufox-executable", str(worker), "--enable-l4", "--worker-script", str(worker),
-                    "--targets", str(targets)]
-            with run_service(binary, args) as origin:
-                assert get(origin, "/render/fallback") == (200, {"snapshot": "L4 result", "refs": {}})
-                assert get(origin, "/render/denial")[0] == 422
-                stats = get(origin, "/stats")[1]
-    finally:
-        for item in directory.iterdir():
-            item.unlink(missing_ok=True)
-        directory.rmdir()
-    return {
-        "requests": stats["requests"],
-        "l3_engine": stats["l3_engine"],
-        "l4_camoufox": stats["l4_camoufox"],
-        "l4_ratio": stats["l4_ratio"],
-        "avg_rss_mb": stats["avg_rss_mb"],
-        "peak_rss_mb": stats["peak_rss_mb"],
-        "l4_peak_rss_mb": stats["l4_peak_rss_mb"],
-    }
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    default_name = "camoufox-replay.exe" if sys.platform == "win32" else "camoufox-replay"
+    default_name = "fastink-engine.exe" if sys.platform == "win32" else "fastink-engine"
     parser.add_argument("binary", nargs="?", default=str(PROJECT / "target/release" / default_name))
     args = parser.parse_args()
     binary = Path(args.binary).resolve()
     report = {
-        "source": "local built-in fixtures with a mock L4 worker; not real traffic",
+        "source": "local built-in fixtures; not real traffic",
         "platform": sys.platform,
         "fixture_run": fixture_stats(binary),
-        "l4_fallback_run": l4_route_stats(binary),
     }
     print(json.dumps(report, indent=2))
 

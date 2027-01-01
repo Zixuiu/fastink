@@ -65,7 +65,7 @@ struct WorkerArgs {
     #[arg(long, default_value_t = 0)]
     restart_seconds: u64,
     #[arg(long)]
-    obscura_executable: Option<PathBuf>,
+    engine_executable: Option<PathBuf>,
     /// Chromium executable for the recording reference (benchmark only).
     #[arg(long)]
     chromium_executable: Option<PathBuf>,
@@ -83,14 +83,15 @@ struct Args {
     /// with a stronger proxy tier. Both run the same fastink-engine binary.
     #[arg(long, value_enum, default_value = "economy", global = true)]
     policy: Policy,
+    /// Engine executable; defaults to the engine found in PATH.
     #[arg(long, global = true)]
-    obscura_executable: Option<PathBuf>,
+    engine_executable: Option<PathBuf>,
     /// Chromium executable used only as the benchmark/recording reference.
     #[arg(long, global = true)]
     chromium_executable: Option<PathBuf>,
-    /// Start Obscura with its stealth feature enabled.
+    /// Start the engine with its stealth feature enabled.
     #[arg(long, global = true)]
-    obscura_stealth: bool,
+    engine_stealth: bool,
     /// Inject the session identity into the page (spoof script).
     #[arg(long, value_enum, default_value = "none", global = true)]
     spoof: Spoof,
@@ -110,7 +111,7 @@ struct Args {
     /// Concurrent fastink-engine worker slots; each reserves 90 MiB. Capped
     /// at startup by the cgroup v2 (or system) memory limit.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), default_value_t = 4, global = true)]
-    obscura_workers: u64,
+    workers: u64,
     /// Restart the backend browser after this many closed contexts (0 disables).
     #[arg(long, default_value_t = 50, global = true)]
     restart_contexts: usize,
@@ -173,9 +174,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             rss_mib: worker_args.rss_mib,
             restart_contexts: worker_args.restart_contexts,
             restart_seconds: worker_args.restart_seconds,
-            obscura_executable: worker_args.obscura_executable.clone(),
+            engine_executable: worker_args.engine_executable.clone(),
             chromium_executable: worker_args.chromium_executable.clone(),
-            obscura_stealth: args.obscura_stealth,
+            engine_stealth: args.engine_stealth,
             spoof: (args.spoof == Spoof::Identity).then(|| "identity".to_string()),
         })
         .await;
@@ -184,12 +185,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let rss_mib = args
         .rss_mib
         .unwrap_or(if cfg!(windows) { 512 } else { 256 });
-    let obscura_executable = match args.obscura_executable {
+    let engine_executable = match args.engine_executable {
         Some(path) if executable(&path) => Some(path.canonicalize()?),
-        Some(_) => return Err("--obscura-executable must point to an executable file".into()),
+        Some(_) => return Err("--engine-executable must point to an executable file".into()),
         None => Some(
-            find_obscura()
-                .ok_or("fastink-engine requires Obscura in PATH or --obscura-executable")?,
+            find_engine()
+                .ok_or("fastink-engine requires the engine executable in PATH or --engine-executable")?,
         ),
     };
     let baseline = serde_json::from_str(CHROMIUM_BASELINE)?;
@@ -248,7 +249,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         None
     };
     let memory_bytes = platform::memory_limit_bytes();
-    let slots = session::slot_limit(Some(args.obscura_workers as usize), memory_bytes);
+    let slots = session::slot_limit(Some(args.workers as usize), memory_bytes);
     println!(
         "policy={} backend={} worker_slots={} slot_bytes={} memory_limit_mib={} session_ttl_seconds={}",
         args.policy.as_str(),
@@ -266,9 +267,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         rss_mib,
         restart_contexts: args.restart_contexts,
         restart_seconds: args.restart_seconds,
-        obscura_executable: obscura_executable.clone(),
+        engine_executable: engine_executable.clone(),
         reference: false,
-        obscura_stealth: args.obscura_stealth,
+        engine_stealth: args.engine_stealth,
         spoof: (args.spoof == Spoof::Identity).then(|| "identity".to_string()),
         cgroup,
         chromium_executable: args
@@ -334,7 +335,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(Action::Record { target: Some(name) }) => {
             if let Some(target) = service.targets.get(&name) {
                 let chromium_reference = Some(Browser::new(Config {
-                    obscura_executable: None,
+                    engine_executable: None,
                     identity: None,
                     proxy: None,
                     ..base_config.clone()
@@ -357,7 +358,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(Action::Record { target: None }) => {
             let reference = Browser::new(Config {
                 reference: true,
-                obscura_executable: None,
+                engine_executable: None,
                 identity: None,
                 proxy: None,
                 ..base_config
@@ -407,7 +408,7 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
         .find_map(|candidate| candidate.canonicalize().ok())
 }
 
-fn find_obscura() -> Option<PathBuf> {
+fn find_engine() -> Option<PathBuf> {
     find_in_path("obscura")
 }
 
