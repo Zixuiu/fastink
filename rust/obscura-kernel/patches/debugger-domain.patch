@@ -254,8 +254,8 @@ diff --git a/crates/obscura-cdp/src/server.rs b/crates/obscura-cdp/src/server.rs
          }
 diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.rs
 --- a/crates/obscura-js/src/debugger.rs	1970-01-01 00:00:00.000000000 +0000
-+++ b/crates/obscura-js/src/debugger.rs	2027-01-01 13:00:18.017788354 +0000
-@@ -0,0 +1,371 @@
++++ b/crates/obscura-js/src/debugger.rs	2027-01-01 13:18:42.427783478 +0000
+@@ -0,0 +1,455 @@
 +//! V8 inspector bridge behind the CDP `Debugger` domain.
 +//!
 +//! Obscura's CDP connection runs on one thread and owns its V8 isolates, so a
@@ -278,6 +278,12 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +
 +const CONTEXT_GROUP_ID: i32 = 1;
 +
++/// Ids handed to the pause-policy session live above every frontend id, so
++/// their responses never collide with a frontend request.
++const PAUSE_ID_BASE: i32 = 0x4000_0000;
++/// Ids the policy uses on the frontend session (object ids belong to it).
++const FRONT_POLICY_ID_BASE: i32 = 0x2000_0000;
++
 +/// Set once any CDP client enabled the debugger in this process. A document
 +/// runtime built afterwards attaches its inspector immediately, so scripts it
 +/// compiles are debuggable from their first line.
@@ -295,7 +301,9 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +    std::sync::Mutex::new(Vec::new());
 +
 +pub fn remember_command(method: &str, params: &serde_json::Value) {
-+    let mut config = DEBUGGER_CONFIG.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
++    let mut config = DEBUGGER_CONFIG
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
 +    if !config
 +        .iter()
 +        .any(|(saved_method, saved_params)| saved_method == method && saved_params == params)
@@ -311,23 +319,17 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +        .clone()
 +}
 +
-+/// Ids handed to the pause-policy session live above every frontend id, so
-+/// their responses never collide with a frontend request.
-+const PAUSE_ID_BASE: i32 = 0x4000_0000;
-+
 +struct Shared {
 +    events: RefCell<Vec<Value>>,
 +    responses: RefCell<HashMap<i32, Value>>,
 +    paused: RefCell<Option<Value>>,
-+    /// The same `Debugger.paused` notification as the pause-policy session
-+    /// received it. Object ids and call-frame ids are per session, so the
-+    /// policy must use its own copy, not the frontend session's.
-+    pause_view: RefCell<Option<Value>>,
++    front: RefCell<Option<V8InspectorSession>>,
 +    pause_session: RefCell<Option<V8InspectorSession>>,
 +    next_pause_id: Cell<i32>,
++    next_front_policy_id: Cell<i32>,
 +    pause_dump: Option<String>,
-+    /// Only dump/act when the top frame's URL contains this substring, so a
-+    /// probe on a page with unrelated exceptions stays readable.
++    /// Only dump when the top frame's URL contains this substring, or its
++    /// function name equals it, so an unrelated page stays readable.
 +    pause_match: Option<String>,
 +    /// Skip pauses whose top frame has this function name (bootstrap helpers
 +    /// throw on purpose while probing the host).
@@ -338,6 +340,9 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +
 +struct BridgeChannel {
 +    shared: Rc<Shared>,
++    /// The pause-policy session only answers commands; its notifications are
++    /// the same ones the frontend session already reports.
++    notify: bool,
 +}
 +
 +impl ChannelImpl for BridgeChannel {
@@ -350,6 +355,9 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +    }
 +
 +    fn send_notification(&self, mut message: v8::UniquePtr<StringBuffer>) {
++        if !self.notify {
++            return;
++        }
 +        let Some(buffer) = message.as_mut() else { return };
 +        let text = buffer.string().to_string();
 +        let Ok(parsed) = serde_json::from_str::<Value>(&text) else { return };
@@ -382,11 +390,69 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +        self.shared.responses.borrow_mut().remove(&id)
 +    }
 +
++    /// Same, on the frontend session: pause-scope object ids belong to it.
++    fn call_front(&self, method: &str, params: Value) -> Option<Value> {
++        let id = self.shared.next_front_policy_id.get();
++        self.shared.next_front_policy_id.set(id + 1);
++        let message = json!({"id": id, "method": method, "params": params});
++        let text = message.to_string();
++        {
++            let session = self.shared.front.try_borrow().ok()?;
++            session
++                .as_ref()?
++                .dispatch_protocol_message(StringView::from(text.as_bytes()));
++        }
++        self.shared.responses.borrow_mut().remove(&id)
++    }
++
++    /// One level into an object value: `{key:type(value) ...}`, capped so a
++    /// dump of the VM register file stays a readable line.
++    fn expand_object(&self, object_id: &str) -> String {
++        let Some(response) = self.call_front(
++            "Runtime.getProperties",
++            json!({"objectId": object_id, "ownProperties": true}),
++        ) else {
++            return String::new();
++        };
++        let mut entries = Vec::new();
++        for property in response
++            .get("result")
++            .and_then(|result| result.get("result"))
++            .and_then(Value::as_array)
++            .cloned()
++            .unwrap_or_default()
++        {
++            if entries.len() >= 12 {
++                entries.push("...".to_string());
++                break;
++            }
++            let name = property.get("name").and_then(Value::as_str).unwrap_or("?");
++            let value = property.get("value").cloned().unwrap_or(Value::Null);
++            let kind = value.get("type").and_then(Value::as_str).unwrap_or("?");
++            let shown = value
++                .get("value")
++                .map(|value| value.to_string())
++                .or_else(|| value.get("description").and_then(Value::as_str).map(str::to_string))
++                .unwrap_or_default();
++            entries.push(format!(
++                "{}:{}({})",
++                name,
++                kind,
++                shown.chars().take(20).collect::<String>()
++            ));
++        }
++        format!("{{{}}}", entries.join(", "))
++    }
++
 +    /// One line per scope of a paused frame: `name=type` summaries, so a
 +    /// probe can see the debuggee's state without knowing its identifiers.
 +    fn scope_summary(&self, frame: &Value) -> String {
 +        let mut out = String::new();
-+        let scopes = frame.get("scopeChain").and_then(Value::as_array).cloned().unwrap_or_default();
++        let scopes = frame
++            .get("scopeChain")
++            .and_then(Value::as_array)
++            .cloned()
++            .unwrap_or_default();
 +        for (index, scope) in scopes.iter().enumerate() {
 +            let kind = scope.get("type").and_then(Value::as_str).unwrap_or("?");
 +            let Some(object_id) = scope
@@ -396,7 +462,7 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +            else {
 +                continue;
 +            };
-+            let Some(response) = self.call(
++            let Some(response) = self.call_front(
 +                "Runtime.getProperties",
 +                json!({"objectId": object_id, "ownProperties": true}),
 +            ) else {
@@ -427,7 +493,22 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +                    .map(|value| value.to_string())
 +                    .or_else(|| value.get("description").and_then(Value::as_str).map(str::to_string))
 +                    .unwrap_or_default();
-+                parts.push(format!("{}={}({})", name, kind, shown.chars().take(24).collect::<String>()));
++                let expanded = if kind == "object" {
++                    value
++                        .get("objectId")
++                        .and_then(Value::as_str)
++                        .map(|object_id| self.expand_object(object_id))
++                        .unwrap_or_default()
++                } else {
++                    String::new()
++                };
++                parts.push(format!(
++                    "{}={}({}){}",
++                    name,
++                    kind,
++                    shown.chars().take(24).collect::<String>(),
++                    expanded
++                ));
 +            }
 +            out.push_str(&format!("[{}:{}] {}", index, kind, parts.join(" ")));
 +            out.push(' ');
@@ -439,14 +520,9 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +impl V8InspectorClientImpl for PausePolicy {
 +    /// Called by V8 while execution is paused. Nothing can talk to this
 +    /// thread while it is paused (the CDP frontend shares it), so the policy
-+    /// runs here: optionally dump an expression on the top frame, then resume.
++    /// runs here: optionally dump the frame's state, then resume.
 +    fn run_message_loop_on_pause(&self, _context_group_id: i32) {
-+        let paused = self
-+            .shared
-+            .pause_view
-+            .borrow()
-+            .clone()
-+            .or_else(|| self.shared.paused.borrow().clone());
++        let paused = self.shared.paused.borrow().clone();
 +        let top = paused
 +            .as_ref()
 +            .and_then(|event| event.get("params"))
@@ -517,9 +593,8 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +
 +/// One V8 inspector attached to a runtime's isolate.
 +pub struct DebuggerBridge {
-+    // Sessions first: V8 must tear them down before the inspector that owns
-+    // them, and Rust drops fields in declaration order.
-+    front: RefCell<V8InspectorSession>,
++    // The sessions live in `shared` and must be torn down before the
++    // inspector that owns them: Rust drops fields in declaration order.
 +    shared: Rc<Shared>,
 +    next_id: Cell<i32>,
 +    /// Whether the CDP frontend ran Debugger.enable on this inspector. A
@@ -532,13 +607,15 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +impl DebuggerBridge {
 +    /// `scope` must be entered on this runtime's isolate with a context.
 +    pub fn new(scope: &mut v8::PinScope, main: v8::Local<v8::Context>) -> Self {
++        DEBUGGER_WANTED.store(true, std::sync::atomic::Ordering::Relaxed);
 +        let shared = Rc::new(Shared {
 +            events: RefCell::new(Vec::new()),
 +            responses: RefCell::new(HashMap::new()),
 +            paused: RefCell::new(None),
-+            pause_view: RefCell::new(None),
++            front: RefCell::new(None),
 +            pause_session: RefCell::new(None),
 +            next_pause_id: Cell::new(PAUSE_ID_BASE),
++            next_front_policy_id: Cell::new(FRONT_POLICY_ID_BASE),
 +            pause_dump: std::env::var("OBSCURA_DEBUG_PAUSE_EXPR")
 +                .ok()
 +                .filter(|expression| !expression.is_empty()),
@@ -552,29 +629,33 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +                .ok()
 +                .is_some_and(|value| !value.is_empty() && value != "0"),
 +        });
-+        DEBUGGER_WANTED.store(true, std::sync::atomic::Ordering::Relaxed);
 +        let client = V8InspectorClient::new(Box::new(PausePolicy { shared: shared.clone() }));
 +        let inspector = V8Inspector::create(scope, client);
 +        let front = inspector.connect(
 +            CONTEXT_GROUP_ID,
-+            Channel::new(Box::new(BridgeChannel { shared: shared.clone() })),
++            Channel::new(Box::new(BridgeChannel { shared: shared.clone(), notify: true })),
 +            StringView::empty(),
 +            V8InspectorClientTrustLevel::FullyTrusted,
 +        );
 +        let pause = inspector.connect(
 +            CONTEXT_GROUP_ID,
-+            Channel::new(Box::new(BridgeChannel { shared: shared.clone() })),
++            Channel::new(Box::new(BridgeChannel { shared: shared.clone(), notify: false })),
 +            StringView::empty(),
 +            V8InspectorClientTrustLevel::FullyTrusted,
 +        );
++        // The pause session must enable the Debugger domain itself before V8
++        // accepts `Debugger.evaluateOnCallFrame` from it.
++        let enable =
++            json!({"id": PAUSE_ID_BASE - 1, "method": "Debugger.enable", "params": {}}).to_string();
++        pause.dispatch_protocol_message(StringView::from(enable.as_bytes()));
 +        *shared.pause_session.borrow_mut() = Some(pause);
++        *shared.front.borrow_mut() = Some(front);
 +
 +        let bridge = Self {
-+            inspector,
-+            front: RefCell::new(front),
 +            shared,
 +            next_id: Cell::new(1),
 +            enabled: Cell::new(false),
++            inspector,
 +        };
 +        bridge.context_created(main);
 +        bridge
@@ -598,8 +679,11 @@ diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.
 +        let message = json!({"id": id, "method": method, "params": params});
 +        let text = message.to_string();
 +        {
-+            let session = self.front.borrow();
-+            session.dispatch_protocol_message(StringView::from(text.as_bytes()));
++            let session = self.shared.front.borrow();
++            session
++                .as_ref()
++                .ok_or("Debugger session is closed")?
++                .dispatch_protocol_message(StringView::from(text.as_bytes()));
 +        }
 +        let response = self.shared.responses.borrow_mut().remove(&id);
 +        match response {
