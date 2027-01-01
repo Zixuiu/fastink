@@ -1,0 +1,116 @@
+diff --git a/crates/obscura-js/src/debugger.rs b/crates/obscura-js/src/debugger.rs
+--- a/crates/obscura-js/src/debugger.rs
++++ b/crates/obscura-js/src/debugger.rs
+@@ -78,6 +78,11 @@
+     pause_skip: Option<String>,
+     /// Dump the paused frame's scopes (local variables) to stderr.
+     pause_scope: bool,
++    /// Statements to single-step through after a matched pause
++    /// (`OBSCURA_DEBUG_STEP`), dumping each stop, before resuming.
++    step_left: Cell<i32>,
++    /// Expression evaluated at every step stop (defaults to `pause_dump`).
++    step_expr: Option<String>,
+ }
+ 
+ struct BridgeChannel {
+@@ -147,6 +152,27 @@
+         self.shared.responses.borrow_mut().remove(&id)
+     }
+ 
++    /// Evaluate one expression in a paused frame, returning its value (or
++    /// description) as plain JSON.
++    fn eval_on_frame(&self, call_frame_id: &str, expression: &str) -> Value {
++        let response = self.call(
++            "Debugger.evaluateOnCallFrame",
++            json!({"callFrameId": call_frame_id, "expression": expression, "returnByValue": true}),
++        );
++        response
++            .as_ref()
++            .and_then(|value| value.get("result"))
++            .and_then(|result| result.get("result"))
++            .map(|result| {
++                result
++                    .get("value")
++                    .cloned()
++                    .or_else(|| result.get("description").cloned())
++                    .unwrap_or_else(|| result.clone())
++            })
++            .unwrap_or(Value::Null)
++    }
++
+     /// One level into an object value: `{key:type(value) ...}`, capped so a
+     /// dump of the VM register file stays a readable line.
+     fn expand_object(&self, object_id: &str) -> String {
+@@ -301,24 +327,40 @@
+                 self.shared.pause_dump.clone(),
+                 frame.get("callFrameId").and_then(Value::as_str),
+             ) {
+-                let response = self.call(
+-                    "Debugger.evaluateOnCallFrame",
+-                    json!({"callFrameId": call_frame_id, "expression": expression, "returnByValue": true}),
+-                );
+-                let dumped = response
+-                    .as_ref()
+-                    .and_then(|value| value.get("result"))
+-                    .and_then(|result| result.get("result"))
+-                    .map(|result| {
+-                        result
+-                            .get("value")
+-                            .cloned()
+-                            .or_else(|| result.get("description").cloned())
+-                            .unwrap_or_else(|| result.clone())
+-                    })
+-                    .unwrap_or(Value::Null);
++                let dumped = self.eval_on_frame(call_frame_id, &expression);
+                 eprintln!("OBSCURA_PAUSE_DUMP {}", dumped);
+             }
++            // Stepping: keep the pause instead of resuming, one statement at a
++            // time, so a probe can watch a value flow through the debuggee.
++            let steps = self.shared.step_left.get();
++            if steps > 0 {
++                let expression = self
++                    .shared
++                    .step_expr
++                    .clone()
++                    .or_else(|| self.shared.pause_dump.clone());
++                let dumped = match (
++                    expression.as_deref(),
++                    frame.get("callFrameId").and_then(Value::as_str),
++                ) {
++                    (Some(expression), Some(call_frame_id)) => {
++                        self.eval_on_frame(call_frame_id, expression)
++                    }
++                    _ => Value::Null,
++                };
++                let location = frame.get("location").cloned().unwrap_or(Value::Null);
++                eprintln!(
++                    "OBSCURA_PAUSE_STEP {} {}@{}:{} {}",
++                    steps,
++                    frame.get("functionName").and_then(Value::as_str).unwrap_or(""),
++                    location.get("lineNumber").and_then(Value::as_i64).unwrap_or(-1),
++                    location.get("columnNumber").and_then(Value::as_i64).unwrap_or(-1),
++                    dumped
++                );
++                self.shared.step_left.set(steps - 1);
++                self.call("Debugger.stepInto", json!({}));
++                return;
++            }
+         }
+         self.call("Debugger.resume", json!({}));
+     }
+@@ -370,6 +412,15 @@
+             pause_scope: std::env::var("OBSCURA_DEBUG_PAUSE_SCOPE")
+                 .ok()
+                 .is_some_and(|value| !value.is_empty() && value != "0"),
++            step_left: Cell::new(
++                std::env::var("OBSCURA_DEBUG_STEP")
++                    .ok()
++                    .and_then(|value| value.parse().ok())
++                    .unwrap_or(0),
++            ),
++            step_expr: std::env::var("OBSCURA_DEBUG_STEP_EXPR")
++                .ok()
++                .filter(|expression| !expression.is_empty()),
+         });
+         let client = V8InspectorClient::new(Box::new(PausePolicy { shared: shared.clone() }));
+         let inspector = V8Inspector::create(scope, client);
