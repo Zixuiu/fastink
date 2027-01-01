@@ -1,0 +1,140 @@
+{
+ "arm": "camoufox",
+ "started": "2027-01-01T17:07:18Z",
+ "pages": {
+  "creepjs": {
+   "url": "https://abrahamjuliot.github.io/creepjs/",
+   "ok": true,
+   "metrics": {
+    "chromium_flag": false,
+    "like_headless_pct": 19,
+    "headless_pct": 0,
+    "stealth_pct": 0,
+    "fp_id": "06577e69f54d0d8d",
+    "blocked_count": 7,
+    "text_len": 3449
+   },
+   "excerpt": "FP ID: 06577e69f54d0d8d5842f51c3ee38c1097cdab61867d73bf2a3fe80581ec30bb\nFuzzy: f0ef9be07de4fd245167456a88b0cd0c5f0729faed87fffffff9000000000000\n38094.00 ms\nWebRTC365fc379\nhost connection:\ncandidate:0 1 UDP 2122252543 568a69e3-e353-42c8-a68f-5c158e34e90f.local 59943 typ host\nfoundation/ip:\ntype & base ip: 0\nip: 89.38.99.219\nsdp capabilities: c5d24826\nstun connection:\ncandidate:1 1 UDP 1686052351 89.38.99.219 59943 typ srflx raddr 0.0.0.0 rport 0\ndevices (1):\nmic\n13.00ms\nTimezone54c259e3\nCentral European Standard Time\n\n\nEurope, Amsterdam\n\n\n-27028685850000\n\n\n-60\n29.00ms\nIntl57fd1668\nen-NL\n\n\nJuly ",
+   "elapsed_ms": 56268
+  },
+  "browserleaks_canvas": {
+   "url": "https://browserleaks.com/canvas",
+   "ok": false,
+   "metrics": {
+    "signature": null,
+    "text_len": 999
+   },
+   "excerpt": "Home Page\nIP Address\nJavaScript\nWebRTC Leak Test\nCanvas Fingerprint\nWebGL Report\nFont Fingerprinting\nGeolocation API\nFeatures Detection\nTLS Client Test\nContent Filters\nMore Tools\nSettings\nCanvas Fingerprinting\n\nThe Canvas API, which is designed for drawing graphics via JavaScript and HTML, can also ",
+   "elapsed_ms": 52791
+  },
+  "browserleaks_webgl": {
+   "url": "https://browserleaks.com/webgl",
+   "ok": false,
+   "error": "TimeoutError('Page.goto: Timeout 45000ms exceeded.\\nCall log:\\n  - navigating to \"https://browserleaks.com/webgl\", waiting until \"domcontentloaded\"\\n')",
+   "elapsed_ms": 45258
+  },
+  "sannysoft": {
+   "url": "https://bot.sannysoft.com",
+   "ok": false,
+   "metrics": {
+    "passed": 30,
+    "failed": 1,
+    "warn": 0,
+    "failed_names": [
+     "Chrome\n(New)"
+    ],
+    "text_len": 11561
+   },
+   "excerpt": "Intoli.com tests + additions\nTest Name\tResult\nUser Agent\n(Old)\n\tMozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0\nWebDriver\n(New)\n\tmissing (passed)\nWebDriver Advanced\tpassed\nChrome\n(New)\n\tmissing (failed)\nPermissions\n(New)\n\tprompt\nPlugins Length\n(Old)\n\t5\nPlugins is of ty",
+   "elapsed_ms": 28773
+  },
+  "turnstile_workers_dev": {
+   "url": "https://demo.turnstile.workers.dev/",
+   "ok": true,
+   "metrics": {
+    "token_len": 21,
+    "clicked": 0,
+    "title": "Turnstile ‐ Dummy Login Demo",
+    "body_head": "Turnstile ‐ Dummy Login Demo\nUser name\nPassword (dummy)\nSign in\n\n See code\n\nGo to the explicit render demo",
+    "frames": [
+     "https://demo.turnstile.workers.dev/",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/885a9/1x00000000000000000000AA/light/fbE/new/normal?lang=auto"
+    ]
+   },
+   "excerpt": "Turnstile ‐ Dummy Login Demo\nUser name\nPassword (dummy)\nSign in\n\n See code\n\nGo to the explicit render demo",
+   "elapsed_ms": 23977
+  },
+  "turnstile_captcha_test": {
+   "url": "https://captcha-test.pages.dev/?type=turnstile",
+   "ok": true,
+   "metrics": {
+    "token_len": 21,
+    "clicked": 0,
+    "title": "Contact us",
+    "body_head": "Contact us\nreCAPTCHA v2 reCAPTCHA v3 hCaptcha Turnstile Image Numbers only Letters only Mixed short\n\nChallenge: Cloudflare Turnstile\n\nFull name\n\n\nEmail\n\n\nMessage\n\n\nSend",
+    "frames": [
+     "https://captcha-test.pages.dev/?type=turnstile",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/qcugx/1x00000000000000000000AA/auto/fbE/new/normal?lang=auto"
+    ]
+   },
+   "excerpt": "Contact us\nreCAPTCHA v2 reCAPTCHA v3 hCaptcha Turnstile Image Numbers only Letters only Mixed short\n\nChallenge: Cloudflare Turnstile\n\nFull name\n\n\nEmail\n\n\nMessage\n\n\nSend",
+   "elapsed_ms": 14932
+  },
+  "turnstile_nopecha": {
+   "url": "https://nopecha.com/demo/turnstile",
+   "ok": false,
+   "metrics": {
+    "token_len": 0,
+    "clicked": 0,
+    "title": "NopeCHA - Turnstile Demo",
+    "body_head": "Cloudflare Turnstile\nMore info",
+    "frames": [
+     "https://nopecha.com/demo/turnstile",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/mlhag/3x00000000000000000000FF/auto/fbE/new/normal?lang=auto",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/x74uj/0x4AAAAAAAA-1LUipBaoBpsG/auto/fbE/failure_retry/normal?lang=auto"
+    ]
+   },
+   "excerpt": "Cloudflare Turnstile\nMore info",
+   "elapsed_ms": 32364
+  },
+  "turnstile_solvegate": {
+   "url": "https://solvegate.io/demo",
+   "ok": false,
+   "metrics": {
+    "token_len": 0,
+    "clicked": 1,
+    "title": "Cloudflare Turnstile Demo — Live Widget & Token Test",
+    "body_head": "SolveGate\nProduct\nPricing\nDocs\nResources\nLive demo\nSign in\nGet API key\n→\nlive cloudflare turnstile · managed widget · our sitekey\nCloudflare Turnstile Demo\n\nA live Cloudflare Turnstile demo with nothi",
+    "frames": [
+     "https://solvegate.io/demo",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/y29no/0x4AAAAAAERLXPCYKEzyzZAh/light/fbE/new/normal?lang=auto"
+    ]
+   },
+   "excerpt": "SolveGate\nProduct\nPricing\nDocs\nResources\nLive demo\nSign in\nGet API key\n→\nlive cloudflare turnstile · managed widget · our sitekey\nCloudflare Turnstile Demo\n\nA live Cloudflare Turnstile demo with nothing staged: one genuine managed challenge widget on a sitekey we own, declared in this page's HTML. Solve it in your browser, or point a solve call or your own solver at this URL and paste the token ba",
+   "elapsed_ms": 50741
+  },
+  "cf_nopecha": {
+   "url": "https://nopecha.com/demo/cloudflare",
+   "ok": false,
+   "metrics": {
+    "title": "Just a moment...",
+    "challenge": true,
+    "body_head": "nopecha.com\nPerforming security verification\n\nThis website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.\n\nWhy is this "
+   },
+   "excerpt": "nopecha.com\nPerforming security verification\n\nThis website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.\n\nWhy is this verification taking longer?\n\nThis verification can take longer due to an older computer or a slow in",
+   "elapsed_ms": 34811
+  },
+  "cf_scrapingcourse": {
+   "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+   "ok": false,
+   "metrics": {
+    "title": "Just a moment...",
+    "challenge": true,
+    "body_head": "www.scrapingcourse.com\nPerforming security verification\n\nThis website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.\n\nW"
+   },
+   "excerpt": "www.scrapingcourse.com\nPerforming security verification\n\nThis website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.\n\nWhy is this verification taking longer?\n\nThis verification can take longer due to an older computer o",
+   "elapsed_ms": 35164
+  }
+ },
+ "run": 1
+}
