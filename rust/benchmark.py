@@ -441,8 +441,10 @@ def detection_group(client, args, base_url):
             session_id = str(uuid.uuid4())
             repeated = []
             for repeat in range(args.stability_runs):
+                settle = site.get("settle_ms", args.settle_ms)
+                extra = {"settle_ms": settle} if settle else None
                 status, elapsed, payload = client.render(args.policy, site["url"],
-                                                         session_id=session_id)
+                                                         session_id=session_id, extra=extra)
                 text = snapshot_text(payload)
                 extracted = extract_for(site, text)
                 artifact = save_artifacts(out_dir, f"{name}-profile{profile}-run{repeat}", payload)
@@ -702,6 +704,8 @@ def main():
     parser.add_argument("--wave-jobs", type=int, default=16)
     parser.add_argument("--sites", default=str(DEFAULT_SITES))
     parser.add_argument("--profiles", type=int, default=10)
+    parser.add_argument("--settle-ms", type=int, default=9000,
+                        help="how long the page gets to compute before the snapshot (detection sites)")
     parser.add_argument("--stability-runs", type=int, default=2)
     parser.add_argument("--antibot-runs", type=int, default=20)
     parser.add_argument("--benchmark-dir", default="benchmark")

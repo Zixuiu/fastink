@@ -3,58 +3,86 @@
     "creepjs": {
       "label": "CreepJS",
       "url": "https://abrahamjuliot.github.io/creepjs/",
-      "extract": "creepjs"
+      "extract": "creepjs",
+      "settle_ms": 12000
     },
     "browserscan": {
       "label": "BrowserScan",
       "url": "https://www.browserscan.net/",
-      "extract": "text"
+      "extract": "text",
+      "settle_ms": 4000
     },
     "sannysoft": {
       "label": "bot.sannysoft",
       "url": "https://bot.sannysoft.com/",
-      "extract": "text"
+      "extract": "text",
+      "settle_ms": 5000
     },
     "fingerprintjs": {
       "label": "FingerprintJS demo",
       "url": "https://fingerprintjs.github.io/fingerprintjs/",
-      "extract": "fingerprintjs"
+      "extract": "fingerprintjs",
+      "settle_ms": 6000
     },
     "amiunique": {
       "label": "AmIUnique",
       "url": "https://amiunique.org/",
-      "extract": "text"
+      "extract": "text",
+      "settle_ms": 6000
     }
   },
   "antibot": {
     "cloudflare_turnstile": {
       "label": "Cloudflare Turnstile demo",
       "url": "https://demo.turnstile.workers.dev/",
-      "pass_markers": ["Turnstile"],
-      "fail_markers": ["Verify you are human", "Just a moment", "Attention Required"]
+      "pass_markers": [
+        "Turnstile"
+      ],
+      "fail_markers": [
+        "Verify you are human",
+        "Just a moment",
+        "Attention Required"
+      ]
     },
     "kasada": {
       "label": "Kasada demo",
       "url": "https://www.kasada.io/",
-      "pass_markers": ["Kasada"],
-      "fail_markers": ["Access Denied", "Request unsuccessful"]
+      "pass_markers": [
+        "Kasada"
+      ],
+      "fail_markers": [
+        "Access Denied",
+        "Request unsuccessful"
+      ]
     },
     "datadome": {
       "label": "DataDome demo",
       "url": "https://datadome.co/bot-management/",
-      "pass_markers": ["DataDome"],
-      "fail_markers": ["captcha-delivery", "Access Denied"]
+      "pass_markers": [
+        "DataDome"
+      ],
+      "fail_markers": [
+        "captcha-delivery",
+        "Access Denied"
+      ]
     },
     "recaptcha_v3": {
       "label": "reCAPTCHA v3 demo",
       "url": "https://www.google.com/recaptcha/api2/demo",
-      "pass_markers": ["reCAPTCHA"],
-      "fail_markers": ["Access denied", "Attention Required"]
+      "pass_markers": [
+        "reCAPTCHA"
+      ],
+      "fail_markers": [
+        "Access denied",
+        "Attention Required"
+      ]
     },
     "control": {
       "label": "普通站对照",
       "url": "https://example.com/",
-      "pass_markers": ["Example Domain"],
+      "pass_markers": [
+        "Example Domain"
+      ],
       "fail_markers": []
     }
   }

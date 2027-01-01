@@ -193,7 +193,12 @@ def make_handler(pool, policy, timeout):
                 self._send(400, {"error": "missing url"})
                 return
             session_id = (query.get("session_id") or ["default"])[0]
-            target = {"kind": "target", "url": url, "main_selector": None}
+            settle = int((query.get("settle_ms") or ["0"])[0])
+            if settle:
+                target = {"kind": "target", "url": url, "main_selector": "body",
+                          "actions": [{"wait_ms": settle}]}
+            else:
+                target = {"kind": "target", "url": url, "main_selector": None}
             body = {"policy": policy, "target": target}
             worker = pool.for_session(session_id)
             status, result = worker.request(body, timeout)
