@@ -20,11 +20,36 @@ note_result() {
   fi
 }
 
+persist_skip_line() {
+  local line="$1"
+  mkdir -p "$RESULTS"
+  printf '%s\n' "$line" >> "${RESULTS}/skipped.jsonl"
+  # 结果分支在开 PR 之前就已经推好了，这里把 skip 行单独补一次 commit，让人在分支上也能看到。
+  local wt
+  wt="$(mktemp -d)"
+  git fetch -q origin "$branch" || return 0
+  git worktree add -q -B "open-green-pr-skip-$$" "$wt" "origin/$branch" || return 0
+  (
+    cd "$wt" || exit 0
+    mkdir -p "$(dirname "$RESULTS")"
+    cp "${OLDPWD}/${RESULTS}/skipped.jsonl" "${RESULTS}/skipped.jsonl"
+    git config user.name "ai-detect-loop"
+    git config user.email "ai-detect-loop@users.noreply.github.com"
+    git add "${RESULTS}/skipped.jsonl"
+    if ! git diff --cached --quiet; then
+      git commit -q -m "chore(detection): 开 PR 跳过记录 $(date -u +%F)"
+      git push -q origin "HEAD:refs/heads/${branch}"
+    fi
+  ) || true
+  git worktree remove --force "$wt" > /dev/null 2>&1 || true
+  rm -rf "$wt"
+}
+
 skip_pr() {
   local reason="$1"
   echo "开 PR 跳过：${reason}"
-  if [ -n "${RESULTS:-}" ] && [ -d "${RESULTS}" ]; then
-    printf '{"tool":"open-green-pr","reason":"%s"}\n' "${reason//\"/\'}" >> "${RESULTS}/skipped.jsonl"
+  if [ -n "${RESULTS:-}" ]; then
+    persist_skip_line "$(printf '{"tool":"open-green-pr","reason":"%s"}' "${reason//[\"\\]/}")"
   fi
   note_result "result=skipped" "skip — ${reason}"
   exit 0
