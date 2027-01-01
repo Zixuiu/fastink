@@ -106,17 +106,9 @@ impl BrowserStats {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum WorkerKind {
-    Python,
-    Rust,
-}
-
 #[derive(Clone)]
 pub struct Config {
     pub fixture_port: u16,
-    pub worker_script: PathBuf,
-    pub camoufox_executable: Option<PathBuf>,
     pub obscura_executable: Option<PathBuf>,
     pub contexts: usize,
     pub idle_seconds: u64,
@@ -128,12 +120,9 @@ pub struct Config {
     pub obscura_stealth: bool,
     pub spoof: Option<String>,
     pub cgroup: Option<Limit>,
-    pub worker: WorkerKind,
     pub chromium_executable: Option<PathBuf>,
     pub identity: Option<crate::session::Identity>,
     pub proxy: Option<String>,
-    /// Backend mode string the worker must run in: "fast" or "stealth".
-    pub worker_mode: String,
 }
 
 pub struct Browser {
@@ -192,12 +181,11 @@ enum Message {
 
 impl Browser {
     pub fn new(config: Config) -> Self {
+        // "chromium" here is the benchmark/recording reference only.
         let engine = if config.obscura_executable.is_some() {
-            "obscura"
-        } else if config.camoufox_executable.is_some() {
-            "camoufox"
+            "fastink-engine"
         } else {
-            "chromium"
+            "chromium-bench-reference"
         };
         let stats = BrowserStats {
             engine: engine.into(),
@@ -212,10 +200,6 @@ impl Browser {
             worker_pid: Arc::new(StdMutex::new(None)),
             stats: Arc::new(StdMutex::new(stats)),
         }
-    }
-
-    pub fn camoufox(&self) -> bool {
-        self.config.camoufox_executable.is_some()
     }
 
     pub fn obscura(&self) -> bool {
@@ -305,20 +289,8 @@ impl Browser {
 
     fn start(&self) -> std::io::Result<Worker> {
         let config = &self.config;
-        let rust_worker = config.worker == WorkerKind::Rust;
-        let mut command = if rust_worker {
-            let mut command = Command::new(std::env::current_exe()?);
-            command.arg("worker");
-            command
-        } else {
-            #[cfg(windows)]
-            const PYTHON: &str = "python";
-            #[cfg(not(windows))]
-            const PYTHON: &str = "python3";
-            let mut command = Command::new(PYTHON);
-            command.arg("-B").arg(&config.worker_script);
-            command
-        };
+        let mut command = Command::new(std::env::current_exe()?);
+        command.arg("worker");
         command
             .arg("--fixture-port")
             .arg(config.fixture_port.to_string())
@@ -337,9 +309,6 @@ impl Browser {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
-        if let Some(executable) = &config.camoufox_executable {
-            command.arg("--camoufox-executable").arg(executable);
-        }
         if let Some(executable) = &config.obscura_executable {
             command.arg("--obscura-executable").arg(executable);
         }
@@ -351,10 +320,6 @@ impl Browser {
         }
         if let Some(spoof) = &config.spoof {
             command.arg("--spoof").arg(spoof);
-        }
-        command.arg("--mode").arg(&config.worker_mode);
-        if config.reference && !rust_worker {
-            command.arg("--reference");
         }
         if let Some(identity) = &config.identity {
             let override_json = identity.worker_override().to_string();
@@ -388,9 +353,8 @@ impl Browser {
         let (input, pending) = mpsc::channel(config.contexts);
         let stats = Arc::clone(&self.stats);
         let worker_pid = Arc::clone(&self.worker_pid);
-        let worker_mode = config.worker_mode.clone();
         let task = tokio::spawn(async move {
-            run_worker(child, pending, stats, group, worker_mode).await;
+            run_worker(child, pending, stats, group).await;
             *worker_pid.lock().unwrap() = None;
         });
         Ok(Worker { input, task })
@@ -446,7 +410,6 @@ async fn run_worker(
     mut pending: mpsc::Receiver<Job>,
     stats: Arc<StdMutex<BrowserStats>>,
     group: Option<Group>,
-    worker_mode: String,
 ) {
     let mut input = child.stdin.take().expect("piped browser worker stdin");
     let mut output =
@@ -464,7 +427,6 @@ async fn run_worker(
                 next_id += 1;
                 let line = json!({
                     "id": next_id,
-                    "mode": worker_mode,
                     "target": job.target,
                 })
                 .to_string()
