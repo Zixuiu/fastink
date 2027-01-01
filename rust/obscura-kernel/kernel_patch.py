@@ -6913,18 +6913,31 @@ ES_WEBGL_CTX_REPL = """  const _liveWebGLContexts = [];
     s.lost = true;"""
 
 ES_WEBGL_START_ANCHOR = """  function startContext(canvas, node, webgl2, options, restoring) {
-    let created;"""
+    let created;
+    try { created = ops.op_native_webgl_create(node, _realmFrameId, options, restoring); }
+    catch (_) { return null; }"""
 
 ES_WEBGL_START_REPL = """  function startContext(canvas, node, webgl2, options, restoring) {
-    if (!restoring) {
-      // Firefox keeps 16 contexts and evicts the oldest instead of failing.
-      while (_liveWebGLContexts.length >= 16) {
-        const oldest = _liveWebGLContexts.shift();
-        if (!oldest || oldest.lost) continue;
-        lose(oldest, true);
+    let created = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (!restoring && attempt > 0) {
+        // A sibling realm may hold the rest of the page budget: free our oldest.
+        const retired = _liveWebGLContexts.shift();
+        if (!retired || retired.lost) break;
+        lose(retired, true);
       }
-    }
-    let created;"""
+      if (!restoring) {
+        // Firefox keeps 16 contexts and evicts the oldest instead of failing.
+        while (_liveWebGLContexts.length >= 16) {
+          const oldest = _liveWebGLContexts.shift();
+          if (!oldest || oldest.lost) continue;
+          lose(oldest, true);
+        }
+      }
+      try { created = ops.op_native_webgl_create(node, _realmFrameId, options, restoring); }
+      catch (_) { created = null; }
+      if (created?.ok || restoring) break;
+    }"""
 
 ES_WEBGL_PUSH_ANCHOR = """    state.initializing = false;
     return state;
