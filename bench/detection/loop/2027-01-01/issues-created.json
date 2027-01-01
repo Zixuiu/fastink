@@ -1,19 +1,15 @@
 {
   "date": "2027-01-01",
-  "created": [
+  "created": [],
+  "skipped": [
     {
       "fingerprint": "chrome-stable:tls-unverified",
-      "title": "[ai-detect] chrome-stable:tls-unverified — 新 Chrome 大版本的 TLS 指纹未实测",
-      "number": 66,
-      "url": "https://github.com/Zixuiu/fastink/issues/66"
+      "number": 66
     },
     {
       "fingerprint": "chrome-stable:version-drift",
-      "title": "[ai-detect] chrome-stable:version-drift — Chrome Stable 身份已变化，需要对齐 UA / Client Hints",
-      "number": 67,
-      "url": "https://github.com/Zixuiu/fastink/issues/67"
+      "number": 67
     }
   ],
-  "skipped": [],
   "previous": []
 }
