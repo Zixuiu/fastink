@@ -9184,9 +9184,16 @@ function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
   }
   _updateOrientation(globalThis.screen);"""
     new_screen = """// Screen values come from the engine's native Screen.prototype getters, which
-// read __obscura_screen_state (kept per page by _applyScreenSize).
+// read __obscura_screen_state (kept per page by _applyScreenSize). The JS
+// getters below are snapshot placeholders: crates/obscura-js/build.rs compiles
+// Screen.prototype.width/height/availHeight into the V8 snapshot, and the
+// native accessors replace them as soon as the realm initialises.
 class Screen {
   constructor() {}
+  get width() { return globalThis.__obscura_screen_state.width; }
+  get height() { return globalThis.__obscura_screen_state.height; }
+  get availWidth() { return globalThis.__obscura_screen_state.availWidth; }
+  get availHeight() { return globalThis.__obscura_screen_state.availHeight; }
 }
 try { Object.defineProperty(Screen.prototype, Symbol.toStringTag, { value: 'Screen', configurable: true }); } catch (e) {}
 try { Object.defineProperty(ScreenOrientation.prototype, Symbol.toStringTag, { value: 'ScreenOrientation', configurable: true }); } catch (e) {}
@@ -9206,6 +9213,15 @@ function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
     if old_screen in text:
         text = text.replace(old_screen, new_screen, 1)
         print("patched Screen class in bootstrap.js")
+
+    old_bare_screen = """// Screen values come from the engine's native Screen.prototype getters, which
+// read __obscura_screen_state (kept per page by _applyScreenSize).
+class Screen {
+  constructor() {}
+}"""
+    if old_bare_screen in text:
+        text = text.replace(old_bare_screen, new_screen, 1)
+        print("patched Screen class snapshot placeholders in bootstrap.js")
 
     old_init = "  if (globalThis.__obscura_stealth) _obscuraInstallTimezone();"
     new_init = """  try { __obscuraCore.ops.op_install_device_profile(); } catch (e) {}
