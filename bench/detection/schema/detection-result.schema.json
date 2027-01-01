@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Zixuiu/fastink/blob/main/bench/detection/schema/detection-result.schema.json",
+  "title": "FastInk detection page result",
+  "description": "One seed x site result from a public fingerprint detection page (CreepJS / BrowserScan / FingerprintJS / bot.sannysoft / AmIUnique).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "seed",
+    "policy",
+    "site",
+    "url",
+    "captured_at",
+    "engine",
+    "verdict",
+    "red_items"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "seed": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+$",
+      "description": "Profile seed, same value the device-profile crate was built from."
+    },
+    "policy": {
+      "enum": ["economy", "stealth"]
+    },
+    "site": {
+      "enum": ["creepjs", "browserscan", "fingerprintjs", "sannysoft", "amunique"]
+    },
+    "url": {
+      "type": "string",
+      "format": "uri"
+    },
+    "captured_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binary"],
+      "properties": {
+        "binary": { "type": "string", "minLength": 1 },
+        "version": { "type": "string" },
+        "commit": { "type": "string" }
+      }
+    },
+    "verdict": {
+      "enum": ["pass", "fail", "blocked", "error"],
+      "description": "pass = no red items and the page produced a verdict; fail = has red items; blocked = page challenge blocked us; error = harness/network failure."
+    },
+    "red_items": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/red_item" }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lies": { "type": ["integer", "null"], "minimum": 0 },
+        "blocked": { "type": ["integer", "null"], "minimum": 0 },
+        "trust_score": { "type": ["number", "null"] },
+        "fingerprint_hash": { "type": ["string", "null"] },
+        "unique": { "type": ["boolean", "null"] },
+        "anomalies": { "type": ["integer", "null"], "minimum": 0 },
+        "failed_rows": { "type": ["integer", "null"], "minimum": 0 },
+        "warn_rows": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "artifact": {
+      "type": ["string", "null"],
+      "description": "Repo-relative path of the saved screenshot or snapshot text."
+    },
+    "error": {
+      "type": ["string", "null"],
+      "description": "Set when verdict is blocked or error."
+    },
+    "notes": {
+      "type": ["string", "null"]
+    }
+  },
+  "$defs": {
+    "red_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "severity"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(\\.[a-z0-9_]+)+$",
+          "description": "Stable point-separated id, e.g. sannysoft.table.webgl_vendor."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "enum": ["high", "medium", "low"]
+        },
+        "detail": {
+          "type": ["string", "null"]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "schema_version": "1",
+  "seed": "seed-0001",
+  "policy": "economy",
+  "site": "creepjs",
+  "url": "https://abrahamjuliot.github.io/creepjs/",
+  "captured_at": "2027-01-02T03:00:00Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "version": "0.1.0"
+  },
+  "verdict": "fail",
+  "red_items": [
+    {
+      "id": "creepjs.lie.webgl",
+      "label": "webgl vendor mismatch",
+      "severity": "high",
+      "detail": "例：页面判定为 lie，渲染器与 UA 平台不一致（示例数据，非实测）"
+    },
+    {
+      "id": "creepjs.lie.timezone",
+      "label": "timezone offset mismatch",
+      "severity": "high",
+      "detail": "例：时区与声明的 locale 不一致（示例数据，非实测）"
+    }
+  ],
+  "metrics": {
+    "lies": 2,
+    "blocked": 0,
+    "trust_score": 0.42,
+    "fingerprint_hash": null,
+    "unique": null,
+    "anomalies": null,
+    "failed_rows": null,
+    "warn_rows": null
+  },
+  "artifact": "bench/detection/results/economy/seed-0001/creepjs.png",
+  "error": null,
+  "notes": "示例数据，仅示意填法，不是一轮实测结果。"
+}

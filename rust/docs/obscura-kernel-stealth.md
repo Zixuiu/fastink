@@ -2,6 +2,8 @@
 
 > **口径说明**：本文是历史记录，写于单二进制单引擎合入之前。文中的「Camoufox」/「Obscura」是当时并排跑的对照臂（用来量差距和抄算法与分布数据），不是现在的交付物。现在的 fastink 只有一个可执行文件 `fastink-engine`、一个引擎；`policy=economy|stealth` 是同一引擎的两档 profile 难度（`economy` 普通消费者设备 / `stealth` 企业无 GPU、软件渲染的高匿名设备），不是两个后端。
 
+> 本轮交付不再以 Camoufox 进程存在为前提，Camoufox 只贡献 profile 分布数据。
+
 Moves the fingerprint surfaces that FastInk's `--spoof camoufox` init script
 used to inject at page level down into Obscura's own V8 bootstrap and native
 WebGL layer, so a `--stealth` build answers those probes without any
