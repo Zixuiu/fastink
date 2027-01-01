@@ -9159,7 +9159,7 @@ def apply_device_profile(src_root):
         context,
         "device profile identity",
         "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {",
-        "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {\n    if let Some(profile) = crate::device_profile::identity() {\n        return profile;\n    }",
+        "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {\n    if let Some(profile) = obscura_js::device_profile::identity() {\n        return profile;\n    }",
     ):
         return 1
 
