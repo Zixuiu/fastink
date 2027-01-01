@@ -1,0 +1,126 @@
+{
+ "arm": "l3",
+ "started": "2027-01-01T16:38:16Z",
+ "pages": {
+  "creepjs": {
+   "url": "https://abrahamjuliot.github.io/creepjs/",
+   "ok": false,
+   "metrics": {
+    "chromium_flag": null,
+    "like_headless_pct": null,
+    "headless_pct": null,
+    "stealth_pct": null,
+    "fp_id": null,
+    "blocked_count": 0,
+    "text_len": 96
+   },
+   "excerpt": "FP ID: Computing...\nFuzzy: 0000000000000000000000000000000000000000000000000000000000000000\n0 ms",
+   "elapsed_ms": 49650
+  },
+  "browserleaks_canvas": {
+   "url": "https://browserleaks.com/canvas",
+   "ok": true,
+   "metrics": {
+    "signature": "4648d3f4599beefbb58a5c1a7eeb5f10",
+    "text_len": 1204
+   },
+   "excerpt": "Home Page\nIP Address\nJavaScript\nWebRTC Leak Test\nCanvas Fingerprint\nWebGL Report\nFont Fingerprinting\nGeolocation API\nFeatures Detection\nTLS Client Test\nContent Filters\nMore Tools\nSettings\n\n\n\n\nCanvas Fingerprinting\n\nThe Canvas API, which is designed for drawing graphics via JavaScript and HTML, can a",
+   "elapsed_ms": 2619
+  },
+  "browserleaks_webgl": {
+   "url": "https://browserleaks.com/webgl",
+   "ok": true,
+   "metrics": {
+    "text_len": 3816,
+    "blocked": false,
+    "mentions_renderer": true
+   },
+   "excerpt": "Home Page\nIP Address\nJavaScript\nWebRTC Leak Test\nCanvas Fingerprint\nWebGL Report\nFont Fingerprinting\nGeolocation API\nFeatures Detection\nTLS Client Test\nContent Filters\nMore Tools\nSettings\n\n\n\n\nWebGL Browser Report\n\nWebGL is a JavaScript API used to render 3D graphics within a web browser by utilizing",
+   "elapsed_ms": 3188
+  },
+  "sannysoft": {
+   "url": "https://bot.sannysoft.com",
+   "ok": false,
+   "metrics": {
+    "passed": 29,
+    "failed": 2,
+    "warn": 0,
+    "failed_names": [
+     "Broken Image Dimensions",
+     "CHR_BATTERY"
+    ],
+    "text_len": 9517
+   },
+   "excerpt": "Intoli.com tests + additions\n\n\nTest Name\nResult\n\n\nUser Agent\n(Old)\nMozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36\n\n\nWebDriver\n(New)\nmissing (passed)\n\n\nWebDriver Advanced\npassed\n\n\nChrome\n(New)\npresent (passed)\n\n\nPermissions\n(New)\nprompt",
+   "elapsed_ms": 3387
+  },
+  "turnstile_workers_dev": {
+   "url": "https://demo.turnstile.workers.dev/",
+   "ok": true,
+   "metrics": {
+    "token_len": 21,
+    "clicked": 0,
+    "title": "Turnstile ‐ Dummy Login Demo",
+    "body_head": "Turnstile ‐ Dummy Login Demo\nUser name\nPassword (dummy)\nSign in\n\nSee code\n\nGo to the explicit render demo",
+    "frames": [
+     "https://demo.turnstile.workers.dev/",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/0spgd/1x00000000000000000000AA/light/fbE/new/normal?lang=auto"
+    ]
+   },
+   "excerpt": "Turnstile ‐ Dummy Login Demo\nUser name\nPassword (dummy)\nSign in\n\nSee code\n\nGo to the explicit render demo",
+   "elapsed_ms": 3049
+  },
+  "turnstile_captcha_test": {
+   "url": "https://captcha-test.pages.dev/?type=turnstile",
+   "ok": true,
+   "metrics": {
+    "token_len": 21,
+    "clicked": 0,
+    "title": "Contact us",
+    "body_head": "Contact us\nreCAPTCHA v2 reCAPTCHA v3 hCaptcha Turnstile Image Numbers only Letters only Mixed short\n\nChallenge: Cloudflare Turnstile\n\nFull name\n\n\nEmail\n\n\nMessage\n\n\nSend",
+    "frames": [
+     "https://captcha-test.pages.dev/?type=turnstile",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/svk23/1x00000000000000000000AA/auto/fbE/new/normal?lang=auto"
+    ]
+   },
+   "excerpt": "Contact us\nreCAPTCHA v2 reCAPTCHA v3 hCaptcha Turnstile Image Numbers only Letters only Mixed short\n\nChallenge: Cloudflare Turnstile\n\nFull name\n\n\nEmail\n\n\nMessage\n\n\nSend",
+   "elapsed_ms": 2638
+  },
+  "turnstile_nopecha": {
+   "url": "https://nopecha.com/demo/turnstile",
+   "ok": false,
+   "metrics": {
+    "token_len": 0,
+    "clicked": 0,
+    "title": "",
+    "body_head": "",
+    "frames": [
+     "https://nopecha.com/demo/turnstile",
+     "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/ceck6/3x00000000000000000000FF/auto/fbE/new/normal?lang=auto",
+     "about:blank"
+    ]
+   },
+   "excerpt": "",
+   "elapsed_ms": 22815
+  },
+  "turnstile_solvegate": {
+   "url": "https://solvegate.io/demo",
+   "ok": false,
+   "error": "TargetClosedError('Page.goto: Target page, context or browser has been closed')",
+   "elapsed_ms": 21
+  },
+  "cf_nopecha": {
+   "url": "https://nopecha.com/demo/cloudflare",
+   "ok": false,
+   "error": "TargetClosedError('Page.goto: Target page, context or browser has been closed')",
+   "elapsed_ms": 5
+  },
+  "cf_scrapingcourse": {
+   "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+   "ok": false,
+   "error": "TargetClosedError('Page.goto: Target page, context or browser has been closed')",
+   "elapsed_ms": 11
+  }
+ },
+ "run": 5
+}

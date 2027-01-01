@@ -1,0 +1,26 @@
+{
+ "canvas": {
+  "ok": false,
+  "signature": null,
+  "text_len": 999,
+  "elapsed_ms": 99751
+ },
+ "webgl": {
+  "ok": true,
+  "blocked": false,
+  "text_len": 3549,
+  "elapsed_ms": 9638
+ },
+ "sannysoft": {
+  "ok": false,
+  "passed": 30,
+  "failed": 1,
+  "warn": 0,
+  "failed_names": [
+   "Chrome (New)"
+  ],
+  "elapsed_ms": 15539
+ },
+ "arm": "camoufox",
+ "run": 1
+}

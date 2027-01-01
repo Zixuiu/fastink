@@ -233,7 +233,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     let worker_script = match args.worker_script {
         Some(path) => path.canonicalize()?,
-        None => default_worker_path()?,
+        None => {
+            let path = default_worker_path();
+            if args.worker == WorkerKind::Python && !path.is_file() {
+                return Err(format!(
+                    "--worker python needs browser_worker.py next to the executable or --worker-script (missing {})",
+                    path.display()
+                )
+                .into());
+            }
+            path
+        }
     };
     let fixtures = Arc::new(fixtures::load()?);
     let site = TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -451,14 +461,17 @@ fn find_obscura() -> Option<PathBuf> {
         .find_map(|candidate| candidate.canonicalize().ok())
 }
 
-fn default_worker_path() -> std::io::Result<PathBuf> {
-    let executable = std::env::current_exe()?;
-    let sibling = executable.with_file_name("browser_worker.py");
-    if sibling.is_file() {
-        return Ok(sibling);
+fn default_worker_path() -> PathBuf {
+    let sibling = std::env::current_exe()
+        .ok()
+        .map(|executable| executable.with_file_name("browser_worker.py"));
+    if let Some(sibling) = &sibling {
+        if sibling.is_file() {
+            return sibling.clone();
+        }
     }
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("browser_worker.py");
-    source.canonicalize()
+    source.canonicalize().unwrap_or(source)
 }
 
 async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Error>> {
