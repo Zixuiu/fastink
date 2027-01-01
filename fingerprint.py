@@ -17,7 +17,7 @@ import json
 
 import device_profile
 
-__all__ = ["generate_identity", "validate_identity", "context_options", "init_script"]
+__all__ = ["generate_identity", "validate_identity", "context_options", "init_script", "native_profile"]
 
 
 def generate_identity(seed=None, os_name=None, profile=None):
@@ -34,6 +34,56 @@ def generate_identity(seed=None, os_name=None, profile=None):
 def validate_identity(identity, profile=None):
     """Raise ValueError when the identity contradicts its device profile."""
     return device_profile.validate_identity(identity, profile=profile)
+
+
+def native_profile(identity):
+    """navigator / screen / timezone values the engine applies from the V8 binding layer.
+
+    The engine reads this JSON at process start and installs real V8 accessors
+    on Navigator.prototype / Screen.prototype, plus the ICU timezone and default
+    locale, so nothing is left for a document-start script to spoof.
+    """
+    screen = identity["screen"]
+    return {
+        "userAgent": identity["user_agent"],
+        "appVersion": identity["app_version"],
+        "appName": "Netscape",
+        "appCodeName": "Mozilla",
+        "platform": identity["platform"],
+        "product": "Gecko",
+        "productSub": "20030107",
+        "vendor": "Google Inc.",
+        "vendorSub": "",
+        "language": identity["locale"],
+        "languages": list(identity["languages"]),
+        "hardwareConcurrency": identity["hardware_concurrency"],
+        "deviceMemory": identity["device_memory"],
+        "maxTouchPoints": identity["max_touch_points"],
+        "webdriver": False,
+        "cookieEnabled": True,
+        "onLine": True,
+        "pdfViewerEnabled": True,
+        "doNotTrack": identity["do_not_track"],
+        "uaPlatform": identity["ua_platform"],
+        "uaPlatformVersion": identity["ua_platform_version"],
+        "uaBrands": identity["brands"],
+        "fullVersionList": identity["full_version_list"],
+        "chromeMajor": identity["chrome_major"],
+        "locale": identity["locale"],
+        "timezone": identity["timezone"],
+        "screen": {
+            "width": screen["width"],
+            "height": screen["height"],
+            "availWidth": screen["avail_width"],
+            "availHeight": screen["avail_height"],
+            "availLeft": screen["avail_left"],
+            "availTop": screen["avail_top"],
+            "colorDepth": screen["color_depth"],
+            "pixelDepth": screen["pixel_depth"],
+            "dpr": screen["dpr"],
+        },
+        "fingerprintSeed": identity["canvas_seed"],
+    }
 
 
 def context_options(identity):
@@ -100,8 +150,9 @@ INIT_SCRIPT = r"""
   }
 
   /* ---- navigator ---- */
+  var nativeBindings = !!g.__obscura_native_profile;
   var nav = g.navigator;
-  if (nav) {
+  if (nav && !nativeBindings) {
     var navProto = Object.getPrototypeOf(nav);
     var navCtorProto = g.Navigator && g.Navigator.prototype;
     function navValue(name, value) {
@@ -171,7 +222,7 @@ INIT_SCRIPT = r"""
   }
 
   /* ---- screen / window ---- */
-  if (g.screen) {
+  if (g.screen && !nativeBindings) {
     var scr = g.screen;
     var screenValues = {
       width: I.screen.width, height: I.screen.height,
