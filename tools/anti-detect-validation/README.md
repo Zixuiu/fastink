@@ -14,6 +14,8 @@
 - `creepjs_probe.py`：creepjs 单页、110 秒等待预算（高负载主机救急）
 - `slow_pages.py`：browserleaks canvas/webgl + bot.sannysoft，90 秒等待预算
 - `identity_probe.py`：采样同一路径连开 5 个 context 的身份（UA/时区/语言/屏幕/核心数）
+- `canvas_probe.py`：browserleaks canvas 单页、90 秒等待、签名不区分大小写
+- `control_probe.py`：对照臂，原装 Playwright Chromium（无 stealth/spoof）
 - `summarize.py`：汇总 `results/run-*.json` 成通过率表
 - `results/raw/`：本轮原始数据
 
