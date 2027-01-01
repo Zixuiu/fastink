@@ -352,7 +352,7 @@ Caveats:
 - WASM tracking is on by default because it only wraps constructors/entry
   points and keeps metadata.
 
-## Identity persona: one seed = one coherent Firefox-on-org OS identity (backfill B)
+## Identity persona: one seed = one coherent Firefox-on-claimed-OS identity (backfill B)
 
 The stealth wire profile is Firefox (`wreq` Firefox emulation, Firefox 159 UA,
 no `sec-ch-ua`), so the JS surfaces have to answer like Firefox on the claimed
