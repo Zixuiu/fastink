@@ -15,7 +15,7 @@ use obscura_dom::NodeId;
 use tiny_skia::{
     BlendMode, Color, FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin,
     LinearGradient, Mask, Paint, Path, PathBuilder, PathSegment, Pixmap, PixmapPaint, Point,
-    RadialGradient, Shader, SpreadMode, Stroke, Transform,
+    RadialGradient, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 const MAX_CANVAS_DIMENSION: u32 = 32_767;
@@ -23,7 +23,7 @@ const MAX_CANVAS_PIXELS: u64 = 67_108_864;
 
 pub struct SkiaSurface {
     pixmap: Pixmap,
-    cache: Option<Vec<u8>>,
+    cache: Option<(u32, u32, Vec<u8>)>,
 }
 
 impl SkiaSurface {
@@ -56,18 +56,9 @@ impl SkiaSurface {
         out
     }
 
-    fn output(&mut self) -> Vec<u8> {
-        if let Some(cached) = &self.cache {
-            return cached.clone();
-        }
-        let pixels = self.straight_pixels();
-        self.cache = Some(pixels.clone());
-        pixels
-    }
-
     fn finish_draw(&mut self) -> Vec<u8> {
         self.cache = None;
-        self.output()
+        self.straight_pixels()
     }
 }
 
@@ -419,7 +410,7 @@ fn op_canvas_skia_draw(
                 ..Stroke::default()
             };
             if !dash.is_empty() {
-                stroke.dash = Some(dash);
+                stroke.dash = StrokeDash::new(dash, 0.0);
             }
             render_into(
                 surface,
@@ -483,7 +474,7 @@ fn op_canvas_skia_image(
     if pixels.len() < count * 4 {
         return surface.finish_draw();
     }
-    let Some(src) = (|| {
+    let Some(src) = (|| -> Option<Pixmap> {
         let mut premul = vec![0u8; count * 4];
         for i in 0..count {
             let r = pixels[i * 4] as u32;
@@ -638,13 +629,15 @@ fn op_canvas_skia_finalize(state: &OpState, nid: u32, frame_id: u32, seed: f64, 
     let Some(surface) = guard.canvas_skia.get_mut(&NodeId::new(nid)) else {
         return Vec::new();
     };
-    if let Some(cached) = &surface.cache {
-        return cached.clone();
+    let seed = seed as u32;
+    if let Some((cached_seed, cached_noise, cached)) = &surface.cache {
+        if *cached_seed == seed && *cached_noise == noise {
+            return cached.clone();
+        }
     }
     let (w, _h) = surface.dims();
     let mut pixels = surface.straight_pixels();
     if noise != 0 {
-        let seed = seed as u32;
         for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
             let alpha = pixel[3];
             if alpha == 0 {
@@ -659,7 +652,7 @@ fn op_canvas_skia_finalize(state: &OpState, nid: u32, frame_id: u32, seed: f64, 
             };
         }
     }
-    surface.cache = Some(pixels.clone());
+    surface.cache = Some((seed, noise, pixels.clone()));
     pixels
 }
 

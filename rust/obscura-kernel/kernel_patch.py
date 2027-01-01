@@ -4811,7 +4811,9 @@ def legacy_main(argv):
     return 0
 
 
-SKIA_HELPERS_JS = r'''const _skiaInit = __obscuraCore.ops.op_canvas_skia_init;
+SKIA_HELPERS_JS = r'''const _canvasGlyphRun = __obscuraCore.ops.op_canvas_glyph_run;
+const _canvasMeasureText = __obscuraCore.ops.op_canvas_measure_text;
+const _skiaInit = __obscuraCore.ops.op_canvas_skia_init;
 const _skiaDraw = __obscuraCore.ops.op_canvas_skia_draw;
 const _skiaImage = __obscuraCore.ops.op_canvas_skia_image;
 const _skiaPutImage = __obscuraCore.ops.op_canvas_skia_put_image;
@@ -4929,6 +4931,7 @@ SKIA_CLASS_HELPERS_JS = r'''  _skiaCall(kind, pathArray, paintArray, paramsArray
     const bytes = _skiaFinalize(node, _realmFrameId, seed, noise);
     if (bytes && bytes.length) this._buf.set(bytes);
   }
+  _compositeLayer(draw) {
 '''
 
 # ---- Canvas2D tiny-skia rasterizer + seeded alpha noise (FastInk §1.4) ----

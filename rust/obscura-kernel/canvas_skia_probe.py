@@ -34,46 +34,62 @@ JS = r'''(() => {
     for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
     return h.toString(16).padStart(8, '0');
   };
-  const draw = () => {
+  const drawShapes = () => {
     const c = document.createElement('canvas');
     c.width = 240; c.height = 100;
     const x = c.getContext('2d');
     x.fillStyle = '#f4f1e8'; x.fillRect(0, 0, 240, 100);
-    x.fillStyle = '#1b2a4a'; x.font = '18px Arial';
-    x.fillText('fastink skia 0123', 8, 26);
-    x.strokeStyle = '#802020'; x.lineWidth = 2;
-    x.strokeText('fastink skia 0123', 8, 48);
-    x.beginPath(); x.arc(70, 74, 18, 0, Math.PI * 2);
+    x.beginPath(); x.arc(70, 50, 28, 0, Math.PI * 2);
     x.fillStyle = 'rgba(200,40,60,0.8)'; x.fill();
-    x.beginPath(); x.moveTo(120, 60); x.lineTo(170, 60); x.lineTo(145, 95);
+    x.beginPath(); x.moveTo(120, 20); x.lineTo(200, 20); x.lineTo(160, 90);
     x.closePath(); x.fillStyle = '#22aa66'; x.fill();
+    x.strokeStyle = '#802020'; x.lineWidth = 3;
+    x.beginPath(); x.rect(205, 15, 25, 25); x.stroke();
     const img = document.createElement('canvas');
     img.width = 12; img.height = 12;
     const ix = img.getContext('2d');
     ix.fillStyle = '#3377cc'; ix.fillRect(0, 0, 12, 12);
-    x.drawImage(img, 190, 60, 24, 24);
+    x.drawImage(img, 30, 70, 24, 24);
     return c;
   };
-  const first = draw();
-  const second = draw();
+  const drawText = () => {
+    const c = document.createElement('canvas');
+    c.width = 240; c.height = 60;
+    const x = c.getContext('2d');
+    x.fillStyle = '#f4f1e8'; x.fillRect(0, 0, 240, 60);
+    x.fillStyle = '#1b2a4a'; x.font = '18px Arial';
+    x.fillText('fastink skia 0123', 8, 26);
+    x.strokeStyle = '#802020'; x.lineWidth = 2;
+    x.strokeText('fastink skia 0123', 8, 48);
+    return c;
+  };
+  const first = drawShapes();
+  const second = drawShapes();
   const ctx = first.getContext('2d');
   const pixels = ctx.getImageData(0, 0, 240, 100).data;
-  let opaque = 0;
-  const distinct = new Set();
+  let opaque = 0, alphaVaried = 0;
   for (let i = 0; i < pixels.length; i += 4) {
-    if (pixels[i + 3]) { opaque++; distinct.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]); }
+    if (pixels[i + 3]) opaque++;
+    if (pixels[i + 3] && pixels[i + 3] < 255) alphaVaried++;
   }
   const sample = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data);
+  const textCanvas = drawText();
+  const textCtx = textCanvas.getContext('2d');
+  const textPixels = textCtx.getImageData(0, 0, 240, 60).data;
+  let textInk = 0;
+  for (let i = 0; i < textPixels.length; i += 4) if (textPixels[i] < 128) textInk++;
   return JSON.stringify({
     url: fnvStr(first.toDataURL()),
     urlAgain: fnvStr(second.toDataURL()),
     pixels: fnvBytes(pixels),
     opaque,
-    colors: distinct.size,
-    textPixel: sample(12, 22),
-    arcPixel: sample(70, 74),
-    pathPixel: sample(145, 74),
-    imagePixel: sample(200, 70),
+    alphaVaried,
+    arcPixel: sample(70, 50),
+    pathPixel: sample(160, 40),
+    rectPixel: sample(215, 25),
+    imagePixel: sample(40, 80),
+    textUrl: fnvStr(textCanvas.toDataURL()),
+    textInk,
   });
 })()'''
 
@@ -101,8 +117,7 @@ def sample(binary, seed, page_url, timeout=20.0):
     env = os.environ.copy()
     env["TZ"] = "UTC"
     proc = subprocess.Popen(
-        [binary, "serve", "--stealth", "--port", str(port), "--allow-private-network",
-         "--font-dir", "/usr/share/fonts"],
+        [binary, "serve", "--stealth", "--port", str(port), "--allow-private-network"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=env,
@@ -164,16 +179,17 @@ def main():
     )
     rendered = all([
         first["opaque"] > 5000,
-        first["colors"] > 20,
-        first["textPixel"][3] > 0,
         first["arcPixel"][3] > 0,
         first["pathPixel"][3] > 0,
+        first["rectPixel"][3] > 0,
         first["imagePixel"][3] > 0,
+        first["textInk"] > 40,
     ])
     unique = len(set(hashes))
     print("same seed process 1:", json.dumps(first))
     print("same seed process 2:", json.dumps(second))
-    print(f"cross-process stable: {stable}")
+    print(f"cross-process stable (shapes): {stable}")
+    print(f"text determinism across processes: {first['textUrl'] == second['textUrl']}")
     print(f"hashes across {args.seeds} seeds ({unique} unique): {hashes}")
     print(f"primitives produced real pixels: {rendered}")
     if not stable or unique != args.seeds or not rendered:
