@@ -5014,6 +5014,201 @@ def legacy_main(argv):
     return 0
 
 
+# ---- V8 behaviour parity (CAPY-330, tools/v8_behavior_probe.py) ------------
+# 1. The CAPY-276 Gecko surface (SpiderMonkey stack shape, three-line native
+#    source, Gecko range-error wording) was installed unconditionally, so a
+#    Chrome-UA session still reported Gecko `fn@url:line:col` stacks and
+#    three-line `[native code]` sources. It is now gated on the Firefox UA,
+#    which is where it was always meant to run.
+# 2. Object.prototype.toString tags and the Window / Screen prototype chains
+#    now match Chrome: window -> Window.prototype -> WindowProperties.prototype
+#    -> EventTarget.prototype, Screen.prototype -> EventTarget.prototype, plus
+#    [Symbol.toStringTag] on Crypto, SubtleCrypto, OfflineAudioContext, CSS.
+# 3. performance.timeOrigin is the page's real epoch float and performance.now()
+#    reads a sub-millisecond clock from the engine (op high_res_now) instead of
+#    an integer millisecond counter.
+# 4. fetch / performance.now / Function.prototype.toString stringify as native.
+V8_BEHAVIOR_GUARD_ANCHOR = """(function () {
+  const G = globalThis;
+
+  /* Native function source in Gecko shape"""
+
+V8_BEHAVIOR_GUARD_REPL = """if (_obscuraIsFirefox()) (function () {
+  const G = globalThis;
+
+  /* Native function source in Gecko shape"""
+
+V8_BEHAVIOR_CALL_ANCHOR = """  _obscuraFamilySurface();
+  _obscuraGeckoSurface();"""
+
+V8_BEHAVIOR_CALL_REPL = """  _obscuraFamilySurface();
+  _obscuraGeckoSurface();
+  try { _obscuraV8Behavior(); } catch (obscuraV8Error) { try { console.error('obscura_v8_behavior_failed', obscuraV8Error && obscuraV8Error.stack); } catch (obscuraV8Log) {} }"""
+
+V8_BEHAVIOR_SCREEN_ANCHOR = """class Screen {
+  constructor() {}
+  get width() { return globalThis.__obscura_screen_state.width; }
+  get height() { return globalThis.__obscura_screen_state.height; }
+  get availWidth() { return globalThis.__obscura_screen_state.availWidth; }
+  get availHeight() { return globalThis.__obscura_screen_state.availHeight; }
+  get orientation() { return globalThis.__obscura_screen_orientation; }
+}"""
+
+V8_BEHAVIOR_SCREEN_REPL = """class Screen {
+  constructor() {}
+  get width() { return globalThis.__obscura_screen_state.width; }
+  get height() { return globalThis.__obscura_screen_state.height; }
+  get availWidth() { return globalThis.__obscura_screen_state.availWidth; }
+  get availHeight() { return globalThis.__obscura_screen_state.availHeight; }
+  get colorDepth() { return globalThis.__obscura_screen_state.colorDepth; }
+  get pixelDepth() { return globalThis.__obscura_screen_state.pixelDepth; }
+  get availLeft() { return globalThis.__obscura_screen_state.availLeft; }
+  get availTop() { return globalThis.__obscura_screen_state.availTop; }
+  get isExtended() { return false; }
+  get orientation() { return globalThis.__obscura_screen_orientation; }
+  get onchange() { return null; }
+}"""
+
+V8_BEHAVIOR_HOOK_ANCHOR = "function _obscuraGeckoSurface() {"
+
+V8_BEHAVIOR_HOOK_JS = r"""function _obscuraV8Behavior() {
+  const G = globalThis;
+  // ---- Chrome prototype chains and toString tags ------------------------
+  try {
+    const p1 = Object.getPrototypeOf(G.window);
+    if (p1) { try { delete p1.wrappedJSObject; } catch (e) {} }
+    const ET = G.EventTarget;
+    if (ET && typeof ET === 'function' && !G.__obscuraV8Chain) {
+      const LinkET = function EventTarget() { throw new TypeError('Illegal constructor'); };
+      Object.defineProperty(LinkET, 'name', { value: 'EventTarget', configurable: true });
+      Object.defineProperty(LinkET.prototype, Symbol.toStringTag, { value: 'EventTarget', configurable: true });
+      const WP = function WindowProperties() { throw new TypeError('Illegal constructor'); };
+      Object.defineProperty(WP, 'name', { value: 'WindowProperties', configurable: true });
+      Object.setPrototypeOf(WP.prototype, LinkET.prototype);
+      Object.defineProperty(WP.prototype, Symbol.toStringTag, { value: 'WindowProperties', configurable: true });
+      if (p1 && Object.getPrototypeOf(p1) !== WP.prototype) {
+        Object.setPrototypeOf(p1, WP.prototype);
+        Object.defineProperty(p1, Symbol.toStringTag, { value: 'Window', configurable: true });
+      }
+      if (G.Screen && G.Screen.prototype && Object.getPrototypeOf(G.Screen.prototype) !== LinkET.prototype) {
+        Object.setPrototypeOf(G.Screen.prototype, LinkET.prototype);
+      }
+      Object.defineProperty(G, '__obscuraV8Chain', { value: true, configurable: true });
+    }
+  } catch (e) {}
+  try {
+    const tags = [
+      [G.Crypto, 'Crypto'],
+      [G.SubtleCrypto, 'SubtleCrypto'],
+      [G.OfflineAudioContext, 'OfflineAudioContext'],
+      [G.AudioContext, 'AudioContext'],
+      [G.CSSStyleDeclaration, 'CSSStyleDeclaration'],
+      [G.Performance, 'Performance'],
+    ];
+    for (const [ctor, name] of tags) {
+      if (typeof ctor === 'function' && ctor.prototype && !Object.prototype.hasOwnProperty.call(ctor.prototype, Symbol.toStringTag))
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name, configurable: true });
+    }
+  } catch (e) {}
+  // ---- performance clock ------------------------------------------------
+  try {
+    const hr = function now() { const v = +_dom('high_res_now'); return v > 0 ? v : _performanceNow(); };
+    _markNative(hr);
+    let origin = +_dom('performance_time_origin');
+    if (!isFinite(origin) || origin < 1e12) {
+      const t0 = +_dom('high_res_now');
+      origin = Date.now() - (t0 > 0 ? t0 : 0);
+    }
+    if (!isFinite(origin) || origin < 1e12) origin = Date.now();
+    if (Number.isInteger(origin)) origin = origin - 0.0001;
+    Object.defineProperty(G.performance, 'now', { value: hr, writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(G.performance, 'timeOrigin', { configurable: true, value: origin, writable: false });
+  } catch (e) {}
+  // ---- native function sources ------------------------------------------
+  try {
+    for (const ctor of [G.Navigator, G.Screen, G.Performance, G.WorkerNavigator]) {
+      if (typeof ctor !== 'function' || !ctor.prototype) continue;
+      for (const key of Object.getOwnPropertyNames(ctor.prototype)) {
+        const d = Object.getOwnPropertyDescriptor(ctor.prototype, key);
+        if (!d) continue;
+        if (typeof d.get === 'function') _markNativeGetter(d.get, key);
+        if (typeof d.set === 'function') _markNativeSetter(d.set, key);
+      }
+    }
+  } catch (e) {}
+  try { _markNativeAs(G.fetch, 'function fetch() { [native code] }'); } catch (e) {}
+  try { _markNativeAs(G.alert, 'function alert() { [native code] }'); } catch (e) {}
+  try { _markNativeAs(Function.prototype.toString, 'function toString() { [native code] }'); } catch (e) {}
+}
+
+"""
+
+V8_BEHAVIOR_OPS_ANCHOR = "    pub fn record(&mut self, name: &str) {"
+
+V8_BEHAVIOR_OPS_REPL = """    pub fn elapsed_ms(&self) -> f64 {
+        self.origin.elapsed().as_secs_f64() * 1_000.0
+    }
+
+    pub fn record(&mut self, name: &str) {"""
+
+V8_BEHAVIOR_CMD_ANCHOR = '    if cmd == "performance_time_origin" {'
+
+V8_BEHAVIOR_CMD_REPL = """    if cmd == "high_res_now" {
+        return shared.borrow().navigation_timing.elapsed_ms().to_string();
+    }
+    if cmd == "performance_time_origin" {"""
+
+
+def apply_v8_behavior(src_root):
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if V8_BEHAVIOR_GUARD_REPL not in src:
+        if src.count(V8_BEHAVIOR_GUARD_ANCHOR) != 1:
+            print(f"FAIL v8 gecko guard anchor: {src.count(V8_BEHAVIOR_GUARD_ANCHOR)}")
+            return 1
+        src = src.replace(V8_BEHAVIOR_GUARD_ANCHOR, V8_BEHAVIOR_GUARD_REPL, 1)
+        print("patched v8 gecko surface guard in bootstrap.js")
+    if "function _obscuraV8Behavior()" not in src:
+        if src.count(V8_BEHAVIOR_HOOK_ANCHOR) != 1:
+            print(f"FAIL v8 behavior hook anchor: {src.count(V8_BEHAVIOR_HOOK_ANCHOR)}")
+            return 1
+        src = src.replace(V8_BEHAVIOR_HOOK_ANCHOR, V8_BEHAVIOR_HOOK_JS + V8_BEHAVIOR_HOOK_ANCHOR, 1)
+        print("patched v8 behavior hook in bootstrap.js")
+    if "get isExtended()" not in src:
+        if src.count(V8_BEHAVIOR_SCREEN_ANCHOR) != 1:
+            print(f"FAIL v8 screen placeholder anchor: {src.count(V8_BEHAVIOR_SCREEN_ANCHOR)}")
+            return 1
+        src = src.replace(V8_BEHAVIOR_SCREEN_ANCHOR, V8_BEHAVIOR_SCREEN_REPL, 1)
+        print("patched Screen orientation placeholder in bootstrap.js")
+    if "_obscuraV8Behavior();" not in src:
+        if src.count(V8_BEHAVIOR_CALL_ANCHOR) != 1:
+            print(f"FAIL v8 behavior call anchor: {src.count(V8_BEHAVIOR_CALL_ANCHOR)}")
+            return 1
+        src = src.replace(V8_BEHAVIOR_CALL_ANCHOR, V8_BEHAVIOR_CALL_REPL, 1)
+        print("patched v8 behavior call in bootstrap.js")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    ops = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
+    with open(ops, "r", encoding="utf-8") as fh:
+        code = fh.read()
+    if "fn elapsed_ms" not in code:
+        if code.count(V8_BEHAVIOR_OPS_ANCHOR) != 1:
+            print(f"FAIL v8 elapsed_ms anchor: {code.count(V8_BEHAVIOR_OPS_ANCHOR)}")
+            return 1
+        code = code.replace(V8_BEHAVIOR_OPS_ANCHOR, V8_BEHAVIOR_OPS_REPL, 1)
+        print("patched navigation_timing.elapsed_ms in ops.rs")
+    if 'cmd == "high_res_now"' not in code:
+        if code.count(V8_BEHAVIOR_CMD_ANCHOR) != 1:
+            print(f"FAIL v8 high_res_now anchor: {code.count(V8_BEHAVIOR_CMD_ANCHOR)}")
+            return 1
+        code = code.replace(V8_BEHAVIOR_CMD_ANCHOR, V8_BEHAVIOR_CMD_REPL, 1)
+        print("patched high_res_now op in ops.rs")
+    with open(ops, "w", encoding="utf-8") as fh:
+        fh.write(code)
+    return 0
+
+
 def main():
     if len(sys.argv) > 1 and Path(sys.argv[1]).is_dir():
         root = Path(sys.argv[1]).resolve()
@@ -5060,6 +5255,9 @@ def main():
         rc = apply_forged_noise(str(root))
         if rc:
             return rc
+        rc = apply_v8_behavior(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -5102,6 +5300,9 @@ def main():
         if rc:
             return rc
         rc = apply_forged_noise(str(root))
+        if rc:
+            return rc
+        rc = apply_v8_behavior(str(root))
         if rc:
             return rc
     else:
