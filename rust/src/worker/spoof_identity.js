@@ -162,7 +162,7 @@
   }
   function overrideProtoGetter(obj, prop, getter, name) {
     var owner = protoOwner(obj, prop);
-    mark(getter, name || prop);
+    mark(getter, 'get ' + (name || prop));
     try { Object.defineProperty(owner, prop, { get: getter, configurable: true, enumerable: true }); }
     catch (e) {
       try { Object.defineProperty(obj, prop, { get: getter, configurable: true, enumerable: true }); } catch (e2) {}
@@ -176,7 +176,7 @@
     var navCtorProto = g.Navigator && g.Navigator.prototype;
     function navValue(name, value) {
       try { delete nav[name]; } catch (e) {}
-      var fn = mark(function () { return value; }, name);
+      var fn = mark(function () { return value; }, 'get ' + name);
       var desc = { get: fn, configurable: true, enumerable: true };
       var placed = false;
       if (navCtorProto) {
@@ -223,7 +223,7 @@
     };
     try { delete nav.userAgentData; } catch (e) {}
     try {
-      var uaDataGetter = mark(function () { return uaData; }, 'userAgentData');
+      var uaDataGetter = mark(function () { return uaData; }, 'get userAgentData');
       var uaDataDesc = { get: uaDataGetter, configurable: true, enumerable: true };
       if (navProto) { try { Object.defineProperty(navProto, 'userAgentData', uaDataDesc); } catch (e) {} }
       if (navCtorProto && navCtorProto !== navProto) {
@@ -264,7 +264,7 @@
     devicePixelRatio: I.screen.dpr,
   };
   Object.keys(windowValues).forEach(function (prop) {
-    var fn = mark(function () { return windowValues[prop]; }, prop);
+    var fn = mark(function () { return windowValues[prop]; }, 'get ' + prop);
     try { Object.defineProperty(g, prop, { get: fn, configurable: true, enumerable: true }); } catch (e) {}
   });
 
@@ -746,7 +746,7 @@
     Object.keys(props).forEach(function (name) {
       try {
         Object.defineProperty(ctx, name, {
-          get: mark(props[name], name), configurable: true, enumerable: true,
+          get: mark(props[name], 'get ' + name), configurable: true, enumerable: true,
         });
       } catch (e) {}
     });
@@ -1198,7 +1198,7 @@
             if (box != null) return Math.round(box);
           } catch (e) {}
           return host;
-        }, prop);
+        }, 'get ' + prop);
         try { Object.defineProperty(getter, '__fastinkFontSpoof', { value: true }); } catch (e) {}
         try { Object.defineProperty(owner, prop, { get: getter, configurable: true, enumerable: desc.enumerable }); } catch (e) {}
       })(widthProps[i]);
