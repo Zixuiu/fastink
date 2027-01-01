@@ -76,3 +76,53 @@ VM 的 CALL 指令取到的 callee 是 `undefined`，但我们还没把“哪一
 上，把它的属性读写包一层记录（只在 VM 桥对象上，页面看不到），或者把暂停策略里
 `Debugger.evaluateOnCallFrame` 改成能改帧内变量的方式（当前对 `get` 这类帧求值会报
 `ReferenceError`，对 exception 帧的 `arguments.callee.caller` 可用）。
+
+## CAPY-281 追加：VM 内部结构 + 已排除的宿主面（仍未定死属性名）
+
+这一轮把 `OBSCURA_DEBUG_PAUSE_EXPR` 用到极限（暂停在 TypeError 的 wrapper 帧，沿
+`arguments.callee.caller` 读每一帧的 arguments），拿到的 VM 内部结构：
+
+- 抛错的 wrapper 形如 `_0xXXXX(checkFn, value)`，`checkFn` 是 VM 自带的类型断言函数
+  （如 `function II(Ht, Hi, HC){ switch (Ht ^ k) { ... return Hi(HC) } }`，即 `Hi(值)`）。
+  失败时 `value === undefined`。
+- 调用链：`checkFn(value=undefined)` ← `qib(opcodeId, state, scope, [undefined], bytecodeUint8Array)`
+  ← `aM(state, [undefined], 0, regs[68])` ← `qib(...)` … 递归；`bytecode` 是 42817 字节的
+  Uint8Array（每轮随机），`operands` 数组里就是 `[undefined]`。
+- `state`（26 个字段）里的关键：`fa`=116 项字符串表、`ha`=15 项数值数组、`l`=43 个 opcode handler 函数、
+  `i`={H,D,U,T,m,N,C,G,I,P,R,v,A,$,aa}（H=`Array/257` 的局部槽、D=`Int32Array/257`、C=`Object`…），
+  `Y` 就是 `window` 本体（`st.Y === window === self`，`Object.keys` 427 项）。
+- 暂停时 `regs[68]` 里的对象全是 `{B: ...}` 包装盒，B 基本是 undefined，一个 `{B: fn}`。
+
+> 注意：`state.Y`（=window）上加 getter 陷阱、或者给宿主对象/原型装 Proxy 记录读取，
+> 要么被 CF 检测到改走别的分支，要么只观察到 Obscura 自己的 bootstrap 枚举噪声
+> （`location.proto.*`），拿不到“读成 undefined 的宿主属性”。这条路实测走不通。
+
+### 这一轮实测排除的宿主面（都在 CF iframe 里用暂停帧求值）
+
+- **Firefox 有而 Obscura 是 undefined 的函数：0 个**（把 CAPY-275 的 `obscura-stealth.json`
+  与 `camoufox.json` 全量对照，`=>function` 而 obscura 端 undefined 的条目为 0）。
+- 沙箱 iframe：`document.createElement('iframe')` + `sandbox=allow-same-origin` +
+  `documentElement/body.appendChild` 后 `contentWindow.{Document,Element,Function,eval,document,
+  navigator,matchMedia,top,self,Object,Proxy}` 全是 function/object；`querySelector('iframe')`
+  返回同一个元素、`querySelectorAll('iframe').length===1`、`getElementById` 正常、`remove()` 后消失、
+  `document.documentElement.appendChild` 后 `document.querySelectorAll('iframe')===1`、
+  `window.length/frames` 都对。
+- WebRTC：`new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]})`、
+  `createDataChannel('x').readyState==='connecting'`、`createOffer({...})` 是 Promise、
+  `setLocalDescription({type:'offer',sdp:'v=0'})` 是 Promise 且 `localDescription.sdp` 可读、
+  `signalingState==='have-local-offer'`、`iceGatheringState==='new'`、`addEventListener` 是 fn。
+- `navigator.gpu.requestAdapter()` 是 Promise；`BroadcastChannel` 构造/`postMessage`/`close` 正常。
+- `element.style`（position/visibility/left/width/height）写入回读一致；
+  `document.styleSheets.length===2`、`document.all === undefined`（Firefox 有 `document.all`，记录备查）。
+- Trusted Types：`trustedTypes.emptyScript` 是 `[object TrustedScript]`（VM 局部槽里亲眼见过这个对象）、
+  `emptyHTML` `[object TrustedHTML]`、`createPolicy` 正常，`new TrustedScript()` 报 Illegal constructor（同 Chrome）。
+
+### 还没解开的
+
+VM 的 CALL 操作数就是 `undefined`，但它来自哪条 GETPROP、哪个宿主名字仍然没对上：
+- 给 window/宿主对象加陷阱在暂停后安装（异常已抛出，后续代码大概率不再走这条路径），
+  且 CF 对 Proxy/描述符变化敏感；
+- 给 `state.l`（43 个 opcode handler）或 `state.i.H` 外面套 Proxy 也没有观测到后续调用；
+- 可行的下一招：在 `run_message_loop_on_pause` 里不只求值，而是能改帧变量 / 单步（step over），
+  或者在 V8 层给 `Runtime.getProperties` 用的对象加“记录 undefined 读取”的钩子（引擎侧，
+  页面看不到），再就是硬解码 42817 字节的 VM 字节码。
