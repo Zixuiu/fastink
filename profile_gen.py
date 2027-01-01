@@ -648,6 +648,11 @@ def generate_profile(seed=None, os_name=None, policy="economy", webgl=None):
     }
 
 
+def generate(seed=None, os_name=None, policy="economy"):
+    """Public entry point: one self-consistent device profile as a dict."""
+    return generate_profile(seed=seed, os_name=os_name, policy=policy)
+
+
 def validate_profile(profile):
     """Raise ValueError listing every field that crosses its OS/locale tables."""
     if not isinstance(profile, dict):
@@ -1151,6 +1156,8 @@ def main(argv=None):
     parser.add_argument("--webgl", default=None, choices=WEBGL_MODES,
                         help="WebGL identity mode (default software)")
     parser.add_argument("--out", default=None, help="write the profile JSON to this path instead of stdout")
+    parser.add_argument("--json", action="store_true",
+                        help="print the profile JSON to stdout (also when --out is given)")
     args = parser.parse_args(argv)
     profile = load_profile(args.profile, seed=args.seed, os_name=args.os_name, policy=args.policy,
                            webgl=args.webgl)
@@ -1158,7 +1165,7 @@ def main(argv=None):
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             handle.write(payload)
-    else:
+    if args.json or not args.out:
         sys.stdout.write(payload)
     return 0
 

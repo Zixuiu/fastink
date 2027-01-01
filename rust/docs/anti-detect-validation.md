@@ -192,15 +192,10 @@ Playwright Chromium（无 stealth、无 spoof、headless）：
 ## 复跑
 
 ```sh
-cd tools/anti-detect-validation
-export CAMOUCAT_BIN=/root/.cache/camoucat/browsers/official/159.0-beta.54-120c0be0/camoucat-bin
-# 三档臂名照 bench.py 的 --arm choices 填：Obscura 路径 / Camoufox 路径 / Camoufox 单独
-for arm in "$ARM_OBSCURA" "$ARM_CAMOUFOX_PATH" "$ARM_CAMOUFOX_STANDALONE"; do for i in 1 2 3 4 5; do
-  python3 bench.py --arm "$arm" --run "$i" --out "results/run-$arm-$i.json"
+# 单引擎之后：两档臂 economy / stealth 都走同一个 fastink-engine 的 /render
+for arm in economy stealth; do for i in 1 2 3 4 5; do
+  python3 bench.py --arm "$arm" --base-url http://127.0.0.1:8792 --run "$i" --out "results/run-$arm-$i.json"
 done; done
-python3 summarize.py results
-# 单页复测（主机慢时）
-python3 creepjs_probe.py --arm "$ARM_OBSCURA" --run 1 --out results/creep-1.json
-python3 canvas_probe.py --arm "$ARM_CAMOUFOX_PATH" --run 1 --out results/canvas-1.json
-python3 identity_probe.py "$ARM_OBSCURA" > results/identity-obscura.json
 ```
+
+旧的 `summarize.py`、`creepjs_probe.py`、`canvas_probe.py`、`identity_probe.py` 等直接起 Camoufox/Playwright 进程的探针已随单引擎规范删除；`bench.py` 每次跑完自己打印汇总表。

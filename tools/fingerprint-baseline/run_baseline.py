@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """FastInk fingerprint + cost baseline harness.
 
-Drives one engine (Obscura over CDP, or Camoufox over WebDriver BiDi) on a
-fresh process per run, collects:
+Drives the fastink engine (over CDP) on a fresh process per run, collects:
 
   * local probe signals (probe.js): per-group hashes, overall id, stability
     across runs and across reloads in one context
@@ -13,10 +12,8 @@ fresh process per run, collects:
 Only the standard library is used, so it runs without pip/playwright/node.
 
 Example:
-  python3 run_baseline.py --engine obscura --binary /root/obscura-base \
-      --stealth --runs 3 --public --out results/obscura-stealth.json
-  python3 run_baseline.py --engine camoufox --binary /path/to/camoufox \
-      --runs 3 --public --out results/camoufox.json
+  python3 run_baseline.py --engine obscura --binary /path/to/fastink-engine \
+      --stealth --runs 3 --public --out results/stealth.json
 """
 
 from __future__ import annotations
@@ -310,108 +307,6 @@ class ObscuraPage:
         pass
 
 
-class CamoufoxEngine(Engine):
-    name = "camoufox"
-
-    def __init__(self, binary: str, extra: list[str] | None = None):
-        super().__init__(binary, extra)
-        self.port = 0
-        self.ch: JsonChannel | None = None
-
-    def start(self):
-        self.port = free_port()
-        self.tmpdir = tempfile.mkdtemp(prefix="fb-camoufox-")
-        profile = os.path.join(self.tmpdir, "profile")
-        os.makedirs(profile, exist_ok=True)
-        args = [
-            self.binary, "--headless", "--remote-debugging-port", str(self.port),
-            "-no-remote", "-profile", profile,
-        ] + self.extra
-        env = dict(os.environ, MOZ_HEADLESS="1")
-        t0 = time.time()
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
-        self.sampler = RssSampler(self.proc.pid)
-        self.sampler.start()
-        deadline = t0 + 30
-        ws = None
-        while time.time() < deadline:
-            if self.proc.poll() is not None:
-                raise RuntimeError("camoufox exited during startup")
-            try:
-                ws = WebSocket(f"ws://127.0.0.1:{self.port}/session", timeout=5)
-                break
-            except (OSError, WebSocketError):
-                time.sleep(0.05)
-        if ws is None:
-            raise RuntimeError("camoufox did not open its BiDi port")
-        ws.sock.settimeout(120)
-        self.ch = JsonChannel(ws)
-        self.ch.call("session.new", {"capabilities": {"alwaysMatch": {"webSocketUrl": True}}}, timeout=30)
-        self.startup_s = round(time.time() - t0, 3)
-
-    def new_page(self, url: str):
-        """A fresh Camoufox process already owns one window/context; reuse it.
-
-        browsingContext.create({type: "tab"}) reliably times out in headless
-        Camoufox 135, and a per-run process already gives an isolated
-        profile, so the existing context is the run's page.
-        """
-        tree = self.ch.call("browsingContext.getTree", {}, timeout=30)
-        contexts = tree.get("contexts", [])
-        if contexts:
-            ctx = contexts[0]["context"]
-        else:
-            ctx = self.ch.call("browsingContext.create", {"type": "window"}, timeout=30)["context"]
-        return CamoufoxPage(self.ch, ctx, url)
-
-
-class CamoufoxPage:
-    def __init__(self, ch: JsonChannel, context: str, url: str):
-        self.ch = ch
-        self.context = context
-        self.t_nav = 0.0
-        self.navigate(url)
-
-    def evaluate(self, expr: str, await_promise=False, timeout: float = 60.0):
-        res = self.ch.call(
-            "script.evaluate",
-            {"expression": expr, "target": {"context": self.context}, "awaitPromise": await_promise, "resultOwnership": "none"},
-            timeout=timeout,
-        )
-        if res.get("type") == "exception":
-            raise RuntimeError(f"script error: {json.dumps(res)[:300]}")
-        return res.get("result", {}).get("value")
-
-    def call(self, method, params, timeout=60.0):
-        return self.ch.call(method, params, timeout=timeout)
-
-    def navigate(self, url: str, timeout: float = 60.0):
-        t0 = time.time()
-        self.ch.call("browsingContext.navigate", {"context": self.context, "url": url, "wait": "complete"}, timeout=timeout)
-        self.t_nav = time.time() - t0
-        return self.t_nav
-
-    def wait_text(self, needle: str, max_wait: float, settle: float = 0.0, min_len: int = 0):
-        deadline = time.time() + max_wait
-        while time.time() < deadline:
-            try:
-                txt = self.evaluate("document.body ? document.body.innerText : ''")
-            except Exception:
-                txt = ""
-            if txt and needle in txt and len(txt) >= min_len:
-                if settle:
-                    time.sleep(settle)
-                return txt
-            time.sleep(0.25)
-        return self.evaluate("document.body ? document.body.innerText : ''")
-
-    def close(self):
-        try:
-            self.ch.call("browsingContext.close", {"context": self.context}, timeout=10)
-        except Exception:
-            pass
-
-
 def run_probe(page, probe_url: str) -> tuple[str | None, float]:
     t0 = time.time()
     page.navigate(probe_url)
@@ -591,7 +486,7 @@ def binary_version(path: str) -> str | None:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--engine", choices=["obscura", "camoufox"], required=True)
+    ap.add_argument("--engine", choices=["obscura"], required=True)
     ap.add_argument("--binary", required=True)
     ap.add_argument("--stealth", action="store_true", help="obscura: pass --stealth")
     ap.add_argument("--platform", default=None, help="obscura stealth platform (windows/macos/linux/android/host)")
@@ -609,12 +504,8 @@ def main():
     results = []
     try:
         for i in range(args.runs):
-            if args.engine == "obscura":
-                engine: Engine = ObscuraEngine(args.binary, stealth=args.stealth, platform_name=args.platform, extra=extra, fingerprint_seed=args.fingerprint_seed)
-                label = "obscura" + ("-stealth" if args.stealth else "") + (f"-{args.platform}" if args.platform else "")
-            else:
-                engine = CamoufoxEngine(args.binary, extra=extra)
-                label = "camoufox"
+            engine: Engine = ObscuraEngine(args.binary, stealth=args.stealth, platform_name=args.platform, extra=extra, fingerprint_seed=args.fingerprint_seed)
+            label = "obscura" + ("-stealth" if args.stealth else "") + (f"-{args.platform}" if args.platform else "")
             entry = run_once(engine, server.url, args.public, public_pages, 0.0)
             entry["run"] = i + 1
             results.append(entry)
@@ -623,11 +514,7 @@ def main():
     finally:
         server.close()
 
-    label = results and args.engine or args.engine
-    if args.engine == "obscura":
-        label = "obscura" + ("-stealth" if args.stealth else "") + (f"-{args.platform}" if args.platform else "")
-    else:
-        label = "camoufox"
+    label = "obscura" + ("-stealth" if args.stealth else "") + (f"-{args.platform}" if args.platform else "")
     report = {
         "engine": label,
         "binary": args.binary,

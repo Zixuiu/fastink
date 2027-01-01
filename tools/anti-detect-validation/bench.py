@@ -16,9 +16,11 @@ from pathlib import Path
 
 PAGES = [
     ("creepjs", "https://abrahamjuliot.github.io/creepjs/"),
+    ("browserscan", "https://www.browserscan.net/"),
     ("browserleaks_canvas", "https://browserleaks.com/canvas"),
     ("browserleaks_webgl", "https://browserleaks.com/webgl"),
     ("sannysoft", "https://bot.sannysoft.com"),
+    ("fingerprintjs", "https://fingerprintjs.github.io/fingerprintjs/"),
     ("turnstile_workers_dev", "https://demo.turnstile.workers.dev/"),
     ("turnstile_captcha_test", "https://captcha-test.pages.dev/?type=turnstile"),
     ("turnstile_nopecha", "https://nopecha.com/demo/turnstile"),
@@ -73,6 +75,31 @@ def run_arm(arm, base_url, timeout, runs):
     return out
 
 
+def summarize(result):
+    rows = []
+    for name, records in result["pages"].items():
+        total = len(records)
+        ok = sum(1 for r in records if r.get("status") == 200 and not r.get("error"))
+        challenged = sum(1 for r in records if r.get("challenge_detected"))
+        times = sorted(r.get("elapsed_ms", 0) for r in records)
+        rows.append({
+            "page": name,
+            "runs": total,
+            "ok": ok,
+            "challenged": challenged,
+            "median_ms": times[total // 2] if times else 0,
+        })
+    return {"arm": result["arm"], "policy": result["policy"], "pages": rows}
+
+
+def print_report(summary):
+    print(f"\n[{summary['arm']}] policy={summary['policy']}")
+    print("| page | ok/runs | challenged | median_ms |")
+    print("| --- | --- | --- | --- |")
+    for row in summary["pages"]:
+        print(f"| {row['page']} | {row['ok']}/{row['runs']} | {row['challenged']} | {row['median_ms']} |")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--arm", required=True, choices=sorted(ARM_POLICY))
@@ -84,8 +111,10 @@ def main():
     a = ap.parse_args()
     result = run_arm(a.arm, a.base_url, a.timeout, a.runs)
     result["run"] = a.run
+    result["summary"] = summarize(result)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(result, indent=1, ensure_ascii=False))
+    print_report(result["summary"])
     print("wrote", a.out)
 
 

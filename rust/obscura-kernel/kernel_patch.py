@@ -8963,8 +8963,45 @@ def _patch_once(path, name, anchor, replacement):
     return True
 
 
+def install_device_profile_crate(src_root):
+    """Copy the device-profile crate from the FastInk repo next to Obscura's
+    obscura-js crate and register it in the workspace. Idempotent."""
+    import shutil
+    src = Path(__file__).resolve().parent.parent / "device-profile"
+    if not src.is_dir():
+        print(f"device-profile crate not found at {src}; skipping install")
+        return 0
+    dst = Path(src_root) / "crates" / "device-profile"
+    for rel in ("Cargo.toml", "README.md", "src", "data", "tools", "tests"):
+        source = src / rel
+        if source.is_dir():
+            shutil.copytree(source, dst / rel, dirs_exist_ok=True)
+        elif source.is_file():
+            dst.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dst / rel)
+    workspace = Path(src_root) / "Cargo.toml"
+    with open(workspace, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    member = '    "crates/device-profile",\n'
+    if "crates/device-profile" not in text:
+        anchor = '    "crates/obscura-dom",\n'
+        if anchor in text:
+            text = text.replace(anchor, anchor + member, 1)
+        else:
+            print("warning: workspace members anchor missing; device-profile not added")
+        dep = 'device-profile = { path = "crates/device-profile" }\n'
+        dep_anchor = 'obscura-dom = { path = "crates/obscura-dom" }\n'
+        if dep not in text and dep_anchor in text:
+            text = text.replace(dep_anchor, dep_anchor + dep, 1)
+        with open(workspace, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    print("installed device-profile crate")
+    return 0
+
+
 def apply_device_profile(src_root):
     _install_device_profile_module(src_root)
+    install_device_profile_crate(src_root)
     # ops.rs: the binding-entry op
     ops = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
     with open(ops, "r", encoding="utf-8") as fh:
@@ -9153,9 +9190,16 @@ function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
   }
   _updateOrientation(globalThis.screen);"""
     new_screen = """// Screen values come from the engine's native Screen.prototype getters, which
-// read __obscura_screen_state (kept per page by _applyScreenSize).
+// read __obscura_screen_state (kept per page by _applyScreenSize). The JS
+// getters below are snapshot placeholders: crates/obscura-js/build.rs compiles
+// Screen.prototype.width/height/availHeight into the V8 snapshot, and the
+// native accessors replace them as soon as the realm initialises.
 class Screen {
   constructor() {}
+  get width() { return globalThis.__obscura_screen_state.width; }
+  get height() { return globalThis.__obscura_screen_state.height; }
+  get availWidth() { return globalThis.__obscura_screen_state.availWidth; }
+  get availHeight() { return globalThis.__obscura_screen_state.availHeight; }
 }
 try { Object.defineProperty(Screen.prototype, Symbol.toStringTag, { value: 'Screen', configurable: true }); } catch (e) {}
 try { Object.defineProperty(ScreenOrientation.prototype, Symbol.toStringTag, { value: 'ScreenOrientation', configurable: true }); } catch (e) {}
@@ -9175,6 +9219,15 @@ function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
     if old_screen in text:
         text = text.replace(old_screen, new_screen, 1)
         print("patched Screen class in bootstrap.js")
+
+    old_bare_screen = """// Screen values come from the engine's native Screen.prototype getters, which
+// read __obscura_screen_state (kept per page by _applyScreenSize).
+class Screen {
+  constructor() {}
+}"""
+    if old_bare_screen in text:
+        text = text.replace(old_bare_screen, new_screen, 1)
+        print("patched Screen class snapshot placeholders in bootstrap.js")
 
     old_init = "  if (globalThis.__obscura_stealth) _obscuraInstallTimezone();"
     new_init = """  try { __obscuraCore.ops.op_install_device_profile(); } catch (e) {}
