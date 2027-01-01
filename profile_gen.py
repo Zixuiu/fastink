@@ -1,4 +1,9 @@
-"""Device profile system: one coherent browser device snapshot per session.
+"""Profile generator: one coherent browser device snapshot per session.
+
+Two policy tiers share every distribution table; the policy only changes the
+device class. ``economy`` draws a mainstream consumer desktop (GPU present),
+``stealth`` draws an enterprise machine with no GPU and a software renderer
+(SwiftShader / llvmpipe) plus a stronger proxy tier.
 
 A device profile is a single desktop machine description (OS, browser
 release, full Sec-CH-UA-* client hints, platform, CPU/RAM, screen, timezone,
@@ -34,6 +39,7 @@ __all__ = [
     "profile_to_identity",
     "load_profile",
     "load_profile_file",
+    "select_proxy",
     "main",
 ]
 
@@ -257,13 +263,39 @@ GPU_FAMILY = {
     "Google Inc. (Intel)": "Intel",
     "Google Inc. (NVIDIA)": "NVIDIA",
     "Google Inc. (AMD)": "AMD",
+    "Google Inc. (Google)": "Google",
+    "Mesa": "Mesa",
 }
+
+SWIFTSHADER_GPU = (
+    "Google Inc. (Google)",
+    "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+)
+LLVMPIPE_GPU = (
+    "Mesa",
+    "ANGLE (Mesa, llvmpipe (LLVM 18.1.8, 256 bits), OpenGL 4.6)",
+)
+
+# Enterprise fleet machines: no discrete GPU, software rasteriser only.
+ENTERPRISE_GPUS = {
+    "windows": (SWIFTSHADER_GPU,),
+    "linux": (SWIFTSHADER_GPU, LLVMPIPE_GPU),
+}
+ENTERPRISE_WEIGHTS = (("windows", 70), ("linux", 30))
+ENTERPRISE_SCREENS = (
+    (1366, 768, 728, 1.0, 34),
+    (1920, 1080, 1040, 1.0, 46),
+    (1600, 900, 860, 1.0, 12),
+    (1440, 900, 860, 1.0, 8),
+)
+POLICIES = ("economy", "stealth")
+PROXY_TIERS = {"economy": "standard", "stealth": "strong"}
 
 REQUIRED_KEYS = {
     "os", "ua", "ua_client_hints", "platform", "hardware_concurrency", "device_memory",
     "screen", "timezone", "locale", "languages", "fonts", "webgl_vendor",
     "webgl_renderer", "webgl_extensions", "canvas_noise_seed", "audio_noise_seed",
-    "do_not_track",
+    "do_not_track", "policy", "proxy_tier",
 }
 SCREEN_KEYS = {"width", "height", "availWidth", "availHeight", "colorDepth", "pixelDepth", "dpr"}
 HINT_KEYS_BASE = {
@@ -321,31 +353,44 @@ def _fonts_for(os_name, locale):
     return list(OS_FONTS[os_name]) + list(LOCALE_FONTS.get(os_name, {}).get(locale, []))
 
 
-def generate_profile(seed=None, os_name=None):
-    """Draw one complete, self-consistent device profile."""
+def generate_profile(seed=None, os_name=None, policy="economy"):
+    """Draw one complete, self-consistent device profile for a policy tier."""
+    if policy not in POLICIES:
+        raise ValueError(f"Unknown policy {policy!r}; expected one of {POLICIES}")
     rng = random.Random(seed if seed is not None else secrets.randbits(64))
+    enterprise = policy == "stealth"
     if os_name is None:
-        os_name = _pick(rng, OS_WEIGHTS)
+        os_name = _pick(rng, ENTERPRISE_WEIGHTS if enterprise else OS_WEIGHTS)
     spec = OS_SPECS.get(os_name)
     if spec is None:
         raise ValueError(f"Unknown OS profile {os_name!r}; expected one of {sorted(OS_SPECS)}")
+    if enterprise and os_name not in ENTERPRISE_GPUS:
+        raise ValueError(f"Policy stealth has no enterprise profile for OS {os_name!r}")
     major = _pick(rng, CHROME_VERSIONS)
     ua = spec["ua"].format(version=major)
     platform_version = _pick(rng, spec["platform_versions"])
 
-    width, height, avail_height, dpr, _ = _pick_row(rng, spec["screens"])
+    if enterprise:
+        width, height, avail_height, dpr, _ = _pick_row(rng, ENTERPRISE_SCREENS)
+    else:
+        width, height, avail_height, dpr, _ = _pick_row(rng, spec["screens"])
     locale = _pick(rng, tuple((name, data[0]) for name, data in LOCALES.items()))
     locale_timezones = LOCALES[locale][1]
     timezone_id = rng.choice(locale_timezones)
     languages = list(LOCALES[locale][2])
 
-    gpu = _pick_row(rng, spec["gpus"])
-    webgl_vendor, webgl_renderer, arch, bitness, gpu_cores = gpu[:5]
+    if enterprise:
+        vendor, renderer = rng.choice(ENTERPRISE_GPUS[os_name])
+        webgl_vendor, webgl_renderer = vendor, renderer
+        arch, bitness, gpu_cores = "x86", "64", 4
+    else:
+        gpu = _pick_row(rng, spec["gpus"])
+        webgl_vendor, webgl_renderer, arch, bitness, gpu_cores = gpu[:5]
     if gpu_cores is not None:
         hardware_concurrency = gpu_cores
     else:
         hardware_concurrency = _pick(rng, spec["cores"])
-    device_memory = _pick(rng, DEVICE_MEMORY)
+    device_memory = 8 if enterprise else _pick(rng, DEVICE_MEMORY)
 
     brands = _brand_entries(major)
     build = rng.randint(7000, 7800)
@@ -399,6 +444,8 @@ def generate_profile(seed=None, os_name=None):
         "canvas_noise_seed": rng.randint(1, 2**31 - 1),
         "audio_noise_seed": rng.randint(1, 2**31 - 1),
         "do_not_track": _pick(rng, DO_NOT_TRACK),
+        "policy": policy,
+        "proxy_tier": PROXY_TIERS[policy],
     }
 
 
@@ -451,6 +498,8 @@ def validate_profile(profile):
             problems.append("screen keys must be " + ", ".join(sorted(SCREEN_KEYS)))
         else:
             allowed = [entry[:4] for entry in spec["screens"]]
+            if profile.get("policy") == "stealth":
+                allowed = [entry[:4] for entry in ENTERPRISE_SCREENS] + allowed
             chosen = (screen["width"], screen["height"], screen["availHeight"], screen["dpr"])
             if chosen not in allowed:
                 problems.append("screen resolution does not belong to the OS profile")
@@ -462,7 +511,16 @@ def validate_profile(profile):
                 problems.append("colorDepth and pixelDepth must be 24")
 
     gpu = None
-    for entry in spec["gpus"]:
+    candidates = [(entry[0], entry[1], entry[2], entry[3], entry[4]) for entry in spec["gpus"]]
+    if profile.get("policy") == "stealth":
+        if os_name not in ENTERPRISE_GPUS:
+            problems.append("stealth policy requires an enterprise OS profile")
+        else:
+            candidates = [
+                (vendor, renderer, "x86", "64", 4)
+                for vendor, renderer in ENTERPRISE_GPUS[os_name]
+            ] + candidates
+    for entry in candidates:
         if entry[0] == profile.get("webgl_vendor") and entry[1] == profile.get("webgl_renderer"):
             gpu = entry
             break
@@ -704,10 +762,17 @@ def validate_identity(identity, profile=None):
     return identity
 
 
-def load_profile(spec, seed=None, os_name=None):
+def select_proxy(policy, entries):
+    """Pick the first proxy entry for a policy tier, or None when unset."""
+    if not entries:
+        return None
+    return entries[0]
+
+
+def load_profile(spec, seed=None, os_name=None, policy="economy"):
     """Resolve ``random`` or ``fixed=/path/to/profile.json`` into a profile."""
     if spec is None or spec == "random":
-        return generate_profile(seed=seed, os_name=os_name)
+        return generate_profile(seed=seed, os_name=os_name, policy=policy)
     if spec.startswith("fixed="):
         return load_profile_file(spec[len("fixed="):])
     raise ValueError("--profile must be 'random' or 'fixed=<path to profile.json>'")
@@ -724,9 +789,11 @@ def main(argv=None):
     parser.add_argument("--profile", default="random", help="random or fixed=/path/to/profile.json")
     parser.add_argument("--seed", type=int, default=None, help="seed for random profile generation")
     parser.add_argument("--os", dest="os_name", default=None, choices=sorted(OS_SPECS), help="pin the OS")
+    parser.add_argument("--policy", default="economy", choices=POLICIES,
+                        help="economy = consumer device, stealth = enterprise no-GPU software renderer")
     parser.add_argument("--out", default=None, help="write the profile JSON to this path instead of stdout")
     args = parser.parse_args(argv)
-    profile = load_profile(args.profile, seed=args.seed, os_name=args.os_name)
+    profile = load_profile(args.profile, seed=args.seed, os_name=args.os_name, policy=args.policy)
     payload = json.dumps(profile, indent=2, ensure_ascii=False) + "\n"
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:

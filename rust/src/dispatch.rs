@@ -1,7 +1,7 @@
 //! Request decisions for the Cache + single-session renderer.
 //!
 //! The backend is chosen once at startup (`mode=fast` → Obscura,
-//! `mode=stealth` → Camoufox) and never changes for a request or a session.
+//! `policy=stealth` → same fastink-engine, enterprise profile) and never changes for a request or a session.
 //! There is no upgrade path and no downgrade path: a render that fails is
 //! reported as a failure. The only automatic reaction left is burning the
 //! session when the origin answers with a challenge, 403 or captcha, so the

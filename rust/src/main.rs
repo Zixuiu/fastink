@@ -26,17 +26,16 @@ use tokio::net::TcpListener;
 #[cfg(unix)]
 use tokio::signal::unix::{signal, SignalKind};
 
-use browser::{Browser, Config, Engine, WorkerKind};
+use browser::{Browser, Config, Engine};
 use service::Service;
 use session::{Backend, Policy, SessionManager};
 
 const CHROMIUM_BASELINE: &str = include_str!("../../baseline.chromium.json");
-const CAMOUFOX_BASELINE: &str = include_str!("../../baseline.camoufox.json");
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
 enum Spoof {
     None,
-    Camoufox,
+    Identity,
 }
 
 #[derive(Subcommand)]
@@ -67,15 +66,11 @@ struct WorkerArgs {
     restart_seconds: u64,
     #[arg(long)]
     obscura_executable: Option<PathBuf>,
-    #[arg(long)]
-    camoufox_executable: Option<PathBuf>,
+    /// Chromium executable for the recording reference (benchmark only).
     #[arg(long)]
     chromium_executable: Option<PathBuf>,
     #[arg(long, default_value_t = 0)]
     worker_idle_seconds: u64,
-    /// Backend mode this worker runs in: fast or stealth.
-    #[arg(long)]
-    mode: Option<String>,
 }
 
 #[derive(Parser)]
@@ -83,20 +78,14 @@ struct WorkerArgs {
 struct Args {
     #[arg(long, default_value_t = 8792)]
     port: u16,
-    /// Process-wide policy: economy = Obscura-Forged, stealth = Camoufox. Fixed
-    /// for the whole process; requests cannot change it.
+    /// Profile difficulty tier for the whole process: economy = consumer
+    /// device profile, stealth = enterprise no-GPU software-rendering profile
+    /// with a stronger proxy tier. Both run the same fastink-engine binary.
     #[arg(long, value_enum, default_value = "economy", global = true)]
     policy: Policy,
     #[arg(long, global = true)]
     obscura_executable: Option<PathBuf>,
-    #[arg(long, global = true)]
-    camoufox_executable: Option<PathBuf>,
-    #[arg(long, global = true)]
-    worker_script: Option<PathBuf>,
-    /// Browser worker implementation: the Python script or the Rust worker.
-    #[arg(long, value_enum, default_value_t = WorkerKind::Python, global = true)]
-    worker: WorkerKind,
-    /// Chromium executable used as the recording reference.
+    /// Chromium executable used only as the benchmark/recording reference.
     #[arg(long, global = true)]
     chromium_executable: Option<PathBuf>,
     /// Start Obscura with its stealth feature enabled.
@@ -118,14 +107,10 @@ struct Args {
     /// Main RSS recycle threshold and, when delegated, the main memory ceiling.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     rss_mib: Option<u64>,
-    /// Concurrent Obscura worker slots; each reserves 80 MiB. Capped at
-    /// startup by the cgroup v2 (or system) memory limit.
+    /// Concurrent fastink-engine worker slots; each reserves 90 MiB. Capped
+    /// at startup by the cgroup v2 (or system) memory limit.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), default_value_t = 4, global = true)]
     obscura_workers: u64,
-    /// Concurrent Camoufox worker slots; each reserves 220 MiB. Capped at
-    /// startup by the cgroup v2 (or system) memory limit.
-    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=64), default_value_t = 4, global = true)]
-    camoufox_workers: u64,
     /// Restart the backend browser after this many closed contexts (0 disables).
     #[arg(long, default_value_t = 50, global = true)]
     restart_contexts: usize,
@@ -146,13 +131,16 @@ struct Args {
     /// Dedicated cgroup v2 leaf already containing the FastInk process.
     #[arg(long, global = true)]
     main_cgroup: Option<PathBuf>,
-    /// Writable cgroup v2 parent for the Camoufox worker (stealth mode).
+    /// Writable cgroup v2 parent for the engine worker.
     #[arg(long, global = true)]
     cgroup_root: Option<PathBuf>,
-    /// Camoufox worker RSS recycle threshold and, when delegated, its cgroup
+    /// Engine worker RSS recycle threshold and, when delegated, its cgroup
     /// memory ceiling.
     #[arg(long, default_value_t = 1536, value_parser = clap::value_parser!(u64).range(1..=1_048_576), global = true)]
     backend_memory_mib: u64,
+    /// Proxy URLs for the stealth policy (stronger proxy tier). Repeated.
+    #[arg(long, global = true)]
+    stealth_proxy_url: Vec<String>,
     /// Skip warming the backend browser when the HTTP service starts.
     #[arg(long, global = true)]
     no_prewarm: bool,
@@ -186,11 +174,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             restart_contexts: worker_args.restart_contexts,
             restart_seconds: worker_args.restart_seconds,
             obscura_executable: worker_args.obscura_executable.clone(),
-            camoufox_executable: worker_args.camoufox_executable.clone(),
             chromium_executable: worker_args.chromium_executable.clone(),
             obscura_stealth: args.obscura_stealth,
-            spoof: (args.spoof == Spoof::Camoufox).then(|| "camoufox".to_string()),
-            mode: worker_args.mode.clone(),
+            spoof: (args.spoof == Spoof::Identity).then(|| "identity".to_string()),
         })
         .await;
     }
@@ -198,46 +184,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let rss_mib = args
         .rss_mib
         .unwrap_or(if cfg!(windows) { 512 } else { 256 });
-    let obscura_executable = match (backend, args.obscura_executable) {
-        (_, Some(path)) if executable(&path) => Some(path.canonicalize()?),
-        (_, Some(_)) => return Err("--obscura-executable must point to an executable file".into()),
-        (Backend::Obscura, None) => Some(
+    let obscura_executable = match args.obscura_executable {
+        Some(path) if executable(&path) => Some(path.canonicalize()?),
+        Some(_) => return Err("--obscura-executable must point to an executable file".into()),
+        None => Some(
             find_obscura()
-                .ok_or("mode fast requires Obscura in PATH or --obscura-executable")?,
+                .ok_or("fastink-engine requires Obscura in PATH or --obscura-executable")?,
         ),
-        (Backend::Camoufox, None) => None,
     };
-    let camoufox_executable = match (backend, args.camoufox_executable) {
-        (_, Some(path)) if executable(&path) => Some(path.canonicalize()?),
-        (_, Some(_)) => return Err("--camoufox-executable must point to an executable file".into()),
-        (Backend::Camoufox, None) => Some(
-            find_camoufox()
-                .ok_or("mode stealth requires Camoufox in PATH or --camoufox-executable")?,
-        ),
-        (Backend::Obscura, None) => None,
-    };
-    let baseline = match backend {
-        Backend::Obscura => CHROMIUM_BASELINE,
-        Backend::Camoufox => CAMOUFOX_BASELINE,
-    };
-    let baseline = serde_json::from_str(baseline)?;
-    if matches!(&args.action, Some(Action::Record { .. })) && args.worker == WorkerKind::Rust {
-        return Err("--worker rust cannot record references; use the Python worker".into());
-    }
-    let worker_script = match args.worker_script {
-        Some(path) => path.canonicalize()?,
-        None => {
-            let path = default_worker_path();
-            if args.worker == WorkerKind::Python && !path.is_file() {
-                return Err(format!(
-                    "--worker python needs browser_worker.py next to the executable or --worker-script (missing {})",
-                    path.display()
-                )
-                .into());
-            }
-            path
-        }
-    };
+    let baseline = serde_json::from_str(CHROMIUM_BASELINE)?;
     let fixtures = Arc::new(fixtures::load()?);
     let site = TcpListener::bind(("127.0.0.1", 0)).await?;
     let fixture_port = site.local_addr()?.port();
@@ -258,11 +213,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .map(Path::canonicalize)
             .transpose()?;
         let parent = args.cgroup_root.or_else(|| {
-            camoufox_executable.as_ref()?;
             main_cgroup.as_deref()?.parent().map(Path::to_path_buf)
         });
         match parent {
-            Some(root) if camoufox_executable.is_some() => {
+            Some(root) => {
                 let root = root.canonicalize()?;
                 if let Some(main) = &main_cgroup {
                     if main.parent() != Some(root.as_path()) {
@@ -278,7 +232,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     .map_err(|error| format!("Cannot configure the worker cgroup: {error}"))?;
                 Some(limit)
             }
-            Some(_) => return Err("--cgroup-root requires a Camoufox backend".into()),
             None => None,
         }
     };
@@ -292,64 +245,32 @@ async fn main() -> Result<(), Box<dyn Error>> {
         if args.cgroup_root.is_some() || args.main_cgroup.is_some() {
             return Err("cgroup v2 options are only available on Linux".into());
         }
-        camoufox_executable.as_ref().map(|_| platform::Limit {
-            root: PathBuf::new(),
-            bytes: args.backend_memory_mib * 1024 * 1024,
-        })
+        None
     };
     let memory_bytes = platform::memory_limit_bytes();
-    let obscura_slots = session::slot_limit(
-        Backend::Obscura,
-        Some(args.obscura_workers as usize),
-        memory_bytes,
-    );
-    let camoufox_slots = session::slot_limit(
-        Backend::Camoufox,
-        Some(args.camoufox_workers as usize),
-        memory_bytes,
-    );
-    let slots = match backend {
-        Backend::Obscura => obscura_slots,
-        Backend::Camoufox => camoufox_slots,
-    };
+    let slots = session::slot_limit(Some(args.obscura_workers as usize), memory_bytes);
     println!(
-        "policy={} backend={} worker_slots={} obscura_workers={} camoufox_workers={} memory_limit_mib={} session_ttl_seconds={}",
+        "policy={} backend={} worker_slots={} slot_bytes={} memory_limit_mib={} session_ttl_seconds={}",
         args.policy.as_str(),
         backend.as_str(),
         slots,
-        obscura_slots,
-        camoufox_slots,
+        Backend::Fastink.slot_bytes(),
         memory_bytes.map_or(0, |bytes| bytes / (1024 * 1024)),
         args.session_ttl_seconds
     );
     let base_config = Config {
         fixture_port,
-        worker_script,
         contexts: slots,
         idle_seconds: args.idle_seconds,
         worker_idle_seconds: 0,
-        rss_mib: if backend == Backend::Camoufox {
-            args.backend_memory_mib
-        } else {
-            rss_mib
-        },
+        rss_mib,
         restart_contexts: args.restart_contexts,
         restart_seconds: args.restart_seconds,
-        camoufox_executable: if backend == Backend::Camoufox {
-            camoufox_executable.clone()
-        } else {
-            None
-        },
-        obscura_executable: if backend == Backend::Obscura {
-            obscura_executable.clone()
-        } else {
-            None
-        },
+        obscura_executable: obscura_executable.clone(),
         reference: false,
         obscura_stealth: args.obscura_stealth,
-        spoof: (args.spoof == Spoof::Camoufox).then(|| "camoufox".to_string()),
+        spoof: (args.spoof == Spoof::Identity).then(|| "identity".to_string()),
         cgroup,
-        worker: args.worker,
         chromium_executable: args
             .chromium_executable
             .as_deref()
@@ -357,13 +278,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .transpose()?,
         identity: None,
         proxy: None,
-        worker_mode: args.policy.worker_mode().to_owned(),
     };
     let launches = base_config.clone();
     let sessions = SessionManager::new(
         args.policy,
         Duration::from_secs(args.session_ttl_seconds),
         args.proxy_url.clone(),
+        args.stealth_proxy_url.clone(),
         Box::new(move |seed| {
             let config = Config {
                 identity: Some(seed.identity.clone()),
@@ -412,15 +333,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let result = match args.action {
         Some(Action::Record { target: Some(name) }) => {
             if let Some(target) = service.targets.get(&name) {
-                let chromium_reference = (backend == Backend::Obscura).then(|| {
-                    Browser::new(Config {
-                        obscura_executable: None,
-                        camoufox_executable: None,
-                        identity: None,
-                        proxy: None,
-                        ..base_config.clone()
-                    })
-                });
+                let chromium_reference = Some(Browser::new(Config {
+                    obscura_executable: None,
+                    identity: None,
+                    proxy: None,
+                    ..base_config.clone()
+                }));
                 let matched =
                     recorder::record_target(&service, &name, target, chromium_reference.as_ref())
                         .await;
@@ -440,7 +358,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let reference = Browser::new(Config {
                 reference: true,
                 obscura_executable: None,
-                camoufox_executable: None,
                 identity: None,
                 proxy: None,
                 ..base_config
@@ -492,23 +409,6 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
 
 fn find_obscura() -> Option<PathBuf> {
     find_in_path("obscura")
-}
-
-fn find_camoufox() -> Option<PathBuf> {
-    find_in_path("camoufox")
-}
-
-fn default_worker_path() -> PathBuf {
-    let sibling = std::env::current_exe()
-        .ok()
-        .map(|executable| executable.with_file_name("browser_worker.py"));
-    if let Some(sibling) = &sibling {
-        if sibling.is_file() {
-            return sibling.clone();
-        }
-    }
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("browser_worker.py");
-    source.canonicalize().unwrap_or(source)
 }
 
 async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Error>> {
