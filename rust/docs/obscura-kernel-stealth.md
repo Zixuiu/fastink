@@ -351,3 +351,42 @@ Caveats:
   on; use them for diagnostics, not as a stealth default.
 - WASM tracking is on by default because it only wraps constructors/entry
   points and keeps metadata.
+
+## Identity persona: one seed = one coherent Firefox-on-org OS identity (backfill B)
+
+The stealth wire profile is Firefox (`wreq` Firefox emulation, Firefox 159 UA,
+no `sec-ch-ua`), so the JS surfaces have to answer like Firefox on the claimed
+OS, not like Chrome. `kernel_patch.py`'s `apply_identity` group (marker
+`_obscuraPersona`) derives a single persona from the context seed and drives
+every surface from it.
+
+| Surface | Behaviour under `--stealth` |
+| --- | --- |
+| `_obscuraPersona()` | one seeded persona: platform screen pool entry `[w, h, availH, dpr]`, `hardwareConcurrency` (`4/6/8/12/16`), memory tied to core count, connection downlink/rtt, window chrome per OS |
+| window geometry | the screen is chosen so the real layout viewport fits inside it; `outerWidth = innerWidth + border` (16 Windows / 0 macOS-Linux), `outerHeight = innerHeight + chrome` (87 / 28 / 74), `devicePixelRatio` from the screen pool, `availHeight` from the pool (`h - 40` Windows fallback) |
+| `window.chrome` | deleted under a Firefox UA (`typeof window.chrome === 'undefined'`) |
+| Chrome-only navigator APIs | `navigator.deviceMemory`, `connection`, `userAgentData`, `getBattery` removed under a Firefox UA |
+| Firefox navigator APIs | `oscpu` from the claimed OS, `buildID` `20181001000000`, `doNotTrack` `unspecified`, `globalPrivacyControl` `false`, `vendorSub` `''`, Firefox-form `appVersion` (`5.0 (Windows)` / `5.0 (X11; Ubuntu)` / `5.0 (Macintosh)`), `navigator.serial` |
+| WebGL parameters | `VENDOR`/`RENDERER` `Mozilla` (Firefox) or `WebKit`/`WebKit WebGL` (Chrome), Firefox `WebGL 1.0` / `WebGL GLSL ES 1.0` version strings, `UNMASKED_*` still the seeded per-platform ANGLE GPU, `MAX_TEXTURE_SIZE`/`MAX_RENDERBUFFER_SIZE` 16384, `MAX_VIEWPORT_DIMS` 32767x32767, `ALIASED_POINT_SIZE_RANGE` 1-1024 |
+| WebGL extensions | Firefox 159 list (32 WebGL1 / 20 WebGL2 names, hash-identical to Camoufox's Firefox) for a Firefox UA, the Chrome list otherwise; extension objects come from the same table |
+| `mediaDevices.enumerateDevices()` | Firefox: one `audioinput`; Chrome: the per-platform device table |
+| battery / connection / permissions | battery level and charging state, connection downlink/rtt seeded; unknown permission names now answer `prompt` (only accelerometer/gyro/magnetometer/ALS/clipboard-write/local-fonts stay `granted`) |
+| AudioContext | compressor threshold/knee/ratio come from the seed in both the realtime and the `OfflineAudioContext` compressor |
+| fonts | `document.fonts.check` answers the full per-platform font pool (Windows core fonts Arial/Tahoma/Verdana/Segoe UI/Times New Roman always present) |
+
+Seed behaviour (matrix probe, `OBSCURA_FINGERPRINT_SEED`): two runs with seed
+123 produce identical values on all 98 stable items; seed 456 changes 20 items
+(screen, hardwareConcurrency, locale/timezone, canvas, audio, WebGL GPU).
+
+Measured with the CAPY-270 comparison harness (`matrix_run.py`, same probe and
+rules as `out/report.md`), `--stealth` Windows before → after:
+
+| Rule | Before | After |
+| --- | --- | --- |
+| R03 window.chrome vs UA family | 矛盾 (`object`) | 通过 (`undefined`) |
+| R04 Chrome-only APIs under Firefox UA | 矛盾 (`deviceMemory=8`, `connection=4g…`) | 通过 (none) |
+| R11 WebGL vendor vs UA family | 矛盾 (`WebKit`) | 通过 (`Mozilla`) |
+| R12 claimed-OS core fonts | 矛盾 (7/60 fonts, no Arial/Segoe UI/Times New Roman) | 通过 (16/16 pool, core all present) |
+| R05 Firefox-only APIs | 通过 (none) | 通过 (`oscpu`, `buildID`) |
+| R01/R02/R09/R13/R17/R18/R20 | 通过 | 通过 |
+| R14/R15 | 矛盾 | 矛盾 (HTTP/1.1 header layer, not JS) |
