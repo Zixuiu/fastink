@@ -1,4 +1,4 @@
-"""Lifecycle for one isolated renderer browser (fast=Obscura, stealth=Camoufox)."""
+"""Lifecycle for one isolated renderer browser (economy=obscura_forged, stealth=camoufox)."""
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -9,11 +9,14 @@ from urllib.parse import urlsplit
 import psutil
 from playwright.async_api import Error as PlaywrightError, async_playwright
 
-from obscura_runner import ObscuraRunner
+from obscura_forged_runner import ObscuraForgedRunner
+from session import warmup_urls
 
 
 class ChromiumRunner:
     """Plain Chromium for tests, recording and tooling; not a server backend."""
+
+    backend = "chromium"
 
     def __init__(self, browser):
         self.browser = browser
@@ -35,17 +38,18 @@ class ChromiumRunner:
 
 
 class LaunchedBrowser:
-    def __init__(self, driver, runner, *, mode, process=None, no_viewport=False, context_limit=None):
+    def __init__(self, driver, runner, *, policy, backend, process=None, no_viewport=False, context_limit=None):
         self.driver = driver
         self.runner = runner
-        self.mode = mode
+        self.policy = policy
+        self.backend = backend
         self.process = process
         self.no_viewport = no_viewport
         self.context_limit = context_limit
 
     @property
     def obscura(self):
-        return self.runner if self.mode == "fast" else None
+        return self.runner if self.policy == "economy" else None
 
     async def new_context(self, *, session=None, identity=None, proxy=None, **kwargs):
         if session is not None:
@@ -79,7 +83,7 @@ class LaunchedBrowser:
 
 
 async def launch(
-    mode="fast",
+    policy="economy",
     *,
     executable=None,
     identity=None,
@@ -88,13 +92,14 @@ async def launch(
     cdp_port=None,
     stealth=True,
 ):
-    """Launch one backend for ``mode``: fast (Obscura), stealth (Camoufox) or chromium.
+    """Launch the backend of one policy: economy (obscura_forged) or stealth (camoufox).
 
-    There is no cross-backend fallback: if the requested backend cannot start,
-    the error is raised to the caller.
+    ``chromium`` is a plain browser for recording and tooling only. There is no
+    cross-backend fallback: if the requested backend cannot start, the error is
+    raised to the caller.
     """
-    if mode not in {"fast", "stealth", "chromium"}:
-        raise ValueError(f"Unknown mode {mode!r}; expected fast, stealth or chromium")
+    if policy not in {"economy", "stealth", "chromium"}:
+        raise ValueError(f"Unknown policy {policy!r}; expected economy, stealth or chromium")
     process = psutil.Process()
     existing = set(process.children())
     driver = await async_playwright().start()
@@ -102,16 +107,16 @@ async def launch(
     try:
         children = set(process.children()) - existing
         driver_process = children.pop() if len(children) == 1 else None
-        if mode == "fast":
+        if policy == "economy":
             if executable is None:
-                raise ValueError("Fast mode requires the Obscura executable")
-            runner = await ObscuraRunner.launch(
+                raise ValueError("Economy policy requires the Obscura executable")
+            runner = await ObscuraForgedRunner.launch(
                 driver, str(executable), stealth=stealth, connections=connections,
                 identity=identity, proxy=proxy,
             )
-        elif mode == "stealth":
+        elif policy == "stealth":
             if executable is None:
-                raise ValueError("Stealth mode requires the Camoufox executable")
+                raise ValueError("Stealth policy requires the Camoufox executable")
             from camoufox_runner import CamoufoxRunner
             runner = await CamoufoxRunner.launch(
                 driver, executable, identity=identity, proxy=proxy
@@ -126,10 +131,11 @@ async def launch(
         return LaunchedBrowser(
             driver,
             runner,
-            mode=mode,
+            policy=policy,
+            backend=runner.backend,
             process=driver_process,
-            no_viewport=mode == "stealth",
-            context_limit=1 if mode == "stealth" else None,
+            no_viewport=policy == "stealth",
+            context_limit=1 if policy == "stealth" else None,
         )
     except BaseException:
         try:
@@ -157,11 +163,11 @@ class BrowserRuntime:
         restart_contexts=0,
         restart_seconds=0,
         sessions=None,
-        mode=None,
+        policy=None,
     ):
         self.opener = opener
         self.sessions = sessions
-        self.mode = mode
+        self.policy = policy if policy is not None else (sessions.policy if sessions is not None else None)
         self.idle = idle
         self.limit = limit
         self.poll = poll
@@ -333,6 +339,29 @@ class BrowserRuntime:
                         await self.stop()
                 self.condition.notify_all()
 
+    async def warmup(self, url):
+        """Visit the target site's homepage/about before the session's first call."""
+        if self.sessions is None or not self.sessions.needs_warmup():
+            return []
+        targets = warmup_urls(url)
+        if not targets:
+            return []
+        parts = urlsplit(url)
+        origin = (parts.scheme, parts.netloc)
+        visited = []
+        async with self.context(origin) as context:
+            for target in targets:
+                page = await context.new_page()
+                try:
+                    await page.goto(target, timeout=15_000)
+                    visited.append(target)
+                finally:
+                    with suppress(PlaywrightError):
+                        await page.close()
+        if self.sessions.session is not None and self.sessions.session.burned is None:
+            self.sessions.mark_warmed()
+        return visited
+
     @asynccontextmanager
     async def context(self, origin, *, inspect_document=None):
         session = self.sessions.current() if self.sessions is not None else None
@@ -346,7 +375,7 @@ class BrowserRuntime:
                     await context.add_cookies(session.cookies)
             request_context = None
             try:
-                if instance.mode == "fast":
+                if instance.policy == "economy":
                     # Using the browser context's HTTP client waits on CDP during
                     # a paused Obscura navigation. An independent client can
                     # fetch and inspect the response before the browser sees it.
