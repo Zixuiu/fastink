@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 import psutil
 
-import device_profile
+import fingerprint
 
 
 # Old-space cap is configurable so low-memory deployments can tighten it without
@@ -57,8 +57,25 @@ class ObscuraServer:
         self.process = process
         self.directory = directory
 
+    @staticmethod
+    def environment(identity=None):
+        """Process environment carrying the session DeviceProfile into the engine.
+
+        The engine reads ``FASTINK_DEVICE_PROFILE`` once and installs the
+        navigator / screen accessors, locale and timezone natively, so the
+        identity is fixed per process instead of being re-derived per page.
+        """
+        env = dict(os.environ)
+        if identity is not None:
+            profile = fingerprint.native_profile(identity)
+            env["FASTINK_DEVICE_PROFILE"] = json.dumps(profile, separators=(",", ":"))
+            env["TZ"] = identity["timezone"]
+            env["OBSCURA_TIMEZONE"] = identity["timezone"]
+            env["OBSCURA_FINGERPRINT_SEED"] = str(identity["canvas_seed"])
+        return env
+
     @classmethod
-    async def launch(cls, executable, *, stealth=True, connections=1):
+    async def launch(cls, executable, *, stealth=True, connections=1, identity=None):
         directory = TemporaryDirectory(prefix="fastink-obscura-")
         ready = Path(directory.name, "ready.json")
         arguments = [
@@ -77,6 +94,7 @@ class ObscuraServer:
                 *arguments,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
+                env=cls.environment(identity),
             )
         except BaseException:
             directory.cleanup()
@@ -127,8 +145,10 @@ class ObscuraForgedRunner:
 
     @classmethod
     async def launch(cls, driver, executable, *, stealth=True, connections=1, identity=None, proxy=None):
+        if identity is None:
+            identity = fingerprint.generate_identity()
         server, endpoint = await ObscuraServer.launch(
-            executable, stealth=stealth, connections=connections
+            executable, stealth=stealth, connections=connections, identity=identity
         )
         browsers = []
         try:
@@ -146,16 +166,16 @@ class ObscuraForgedRunner:
     async def new_context(self, *, identity=None, proxy=None, **kwargs):
         identity = identity if identity is not None else self.identity
         if identity is None:
-            identity = device_profile.generate_identity()
+            identity = fingerprint.generate_identity()
         proxy = proxy if proxy is not None else self.proxy
         browser = self.browsers[self.next_browser % len(self.browsers)]
         self.next_browser += 1
-        options = device_profile.context_options(identity)
+        options = fingerprint.context_options(identity)
         if proxy is not None:
             options["proxy"] = proxy
         options.update(kwargs)
         context = await browser.new_context(**options)
-        await context.add_init_script(device_profile.init_script(identity))
+        await context.add_init_script(fingerprint.init_script(identity))
         return context
 
     def is_connected(self):

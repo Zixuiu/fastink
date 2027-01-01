@@ -8,7 +8,7 @@ another engine: a missing camoufox package or a failed launch raises.
 import asyncio
 from contextlib import suppress
 
-import device_profile
+import fingerprint
 
 
 CAMOUFOX_PREFS = {
@@ -47,8 +47,8 @@ class CamoufoxRunner:
             raise RuntimeError(
                 "Stealth policy requires the camoufox package (pip install camoufox)"
             ) from error
-        identity = identity if identity is not None else device_profile.generate_identity()
-        options = {"geoip": False, "firefox_user_prefs": CAMOUFOX_PREFS}
+        identity = identity if identity is not None else fingerprint.generate_identity()
+        options = {"geoip": False, "canvas_noise": True, "firefox_user_prefs": CAMOUFOX_PREFS}
         try:
             from camoufox.addons import DefaultAddons
             options["exclude_addons"] = [DefaultAddons.UBO]
@@ -67,12 +67,15 @@ class CamoufoxRunner:
     async def new_context(self, *, identity=None, proxy=None, **kwargs):
         identity = identity if identity is not None else self.identity
         proxy = proxy if proxy is not None else self.proxy
-        options = device_profile.context_options(identity)
+        options = fingerprint.context_options(identity)
+        if kwargs.get("no_viewport"):
+            for key in ("viewport", "screen", "device_scale_factor"):
+                options.pop(key, None)
         if proxy is not None:
             options["proxy"] = proxy
         options.update(kwargs)
         context = await self._new_context(self.browser, os=identity["os"], **options)
-        await context.add_init_script(device_profile.init_script(identity))
+        await context.add_init_script(fingerprint.init_script(identity))
         return context
 
     def is_connected(self):
