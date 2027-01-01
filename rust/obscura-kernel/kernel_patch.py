@@ -4647,6 +4647,9 @@ def main():
         rc = apply_cdp_attribution(str(root))
         if rc:
             return rc
+        rc = apply_identity(str(root))
+        if rc:
+            return rc
         rc = apply_tier3(str(root))
         if rc:
             return rc
@@ -4662,6 +4665,9 @@ def main():
         if rc:
             return rc
         rc = apply_cdp_attribution(str(root))
+        if rc:
+            return rc
+        rc = apply_identity(str(root))
         if rc:
             return rc
         rc = apply_tier3(str(root))
@@ -5379,6 +5385,325 @@ pub(crate) fn emit_runtime_network_events(''')
                 fh.write(src)
             print(f"patched CDP attribution tests: {test_path}")
     return 0
+
+
+# ---- identity persona: one seed drives a coherent Firefox-on-<OS> identity ----
+# The stealth wire profile is Firefox (wreq Firefox TLS/HTTP2 emulation), so
+# every JS surface answers like Firefox on the claimed OS: no window.chrome,
+# no Chrome-only navigator APIs, Mozilla WebGL strings and Firefox extension
+# list, the claimed OS's core fonts really present, and a window geometry that
+# fits inside the claimed screen with a matching devicePixelRatio. All values
+# come from the per-context fingerprint seed (_fpRand), so one seed = one
+# coherent identity across reloads and frames.
+IDENTITY_JS = r"""
+/* ---- obscura identity persona: one seed drives a coherent browser ---- */
+var _obscuraPersonaCache = null;
+var _obscuraPersonaSeed = -1;
+var _obscuraPersonaKey = '';
+var _obscuraScreenPools = {
+  Windows: [[1920,1080,1040,1],[1366,768,728,1],[1536,864,824,1.25],[1440,900,860,1],[1680,1050,1010,1],[2560,1440,1400,1.25],[1600,900,860,1],[1920,1080,1040,1.25],[1280,720,680,1],[2560,1080,1040,1],[3840,2160,2120,1.5]],
+  macOS: [[1440,900,875,2],[1728,1117,1092,2],[1512,982,957,2],[2560,1440,1415,2],[1920,1080,1055,1]],
+  Linux: [[1920,1080,1080,1],[1366,768,768,1],[2560,1440,1440,1],[1920,1200,1200,1],[1920,1080,1080,1.25]]
+};
+var _obscuraWindowChrome = { Windows: [16, 87], macOS: [0, 28], Linux: [0, 74] };
+function _obscuraIsFirefox() { return /Firefox\//.test(globalThis.__obscura_ua || ''); }
+function _obscuraPersona(vw, vh) {
+  var pw = Number.isFinite(vw) && vw > 0 ? vw : (Number.isFinite(globalThis.__obscura_viewport_w) && globalThis.__obscura_viewport_w > 0 ? globalThis.__obscura_viewport_w : 1280);
+  var ph = Number.isFinite(vh) && vh > 0 ? vh : (Number.isFinite(globalThis.__obscura_viewport_h) && globalThis.__obscura_viewport_h > 0 ? globalThis.__obscura_viewport_h : 720);
+  var key = _fpSeed + ':' + pw + 'x' + ph;
+  if (_obscuraPersonaCache !== null && _obscuraPersonaSeed === _fpSeed && _obscuraPersonaKey === key) return _obscuraPersonaCache;
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var pool = _obscuraScreenPools[plat] || _obscuraScreenPools.Windows;
+  var chrome = _obscuraWindowChrome[plat] || _obscuraWindowChrome.Windows;
+  var fit = [];
+  for (var i = 0; i < pool.length; i++) {
+    if (pool[i][0] >= pw + chrome[0] && pool[i][2] >= ph + chrome[1]) fit.push(pool[i]);
+  }
+  if (!fit.length) fit = pool;
+  var screen = fit[Math.floor(_fpRand(300) * fit.length)];
+  var hwPool = plat === 'macOS' ? [8, 10, 16] : [4, 6, 8, 8, 12, 16];
+  var hw = hwPool[Math.floor(_fpRand(400) * hwPool.length)];
+  var memPool = hw <= 4 ? [4] : (plat === 'macOS' ? [8] : [8, 8, 16]);
+  var downlink = [1.5, 2.3, 3.4, 5.0, 7.5, 10][Math.floor(_fpRand(404) * 6)];
+  var rtt = [25, 50, 75, 100][Math.floor(_fpRand(405) * 4)];
+  _obscuraPersonaCache = {
+    screen: screen, availH: screen[2], dpr: screen[3], hw: hw,
+    mem: memPool[Math.floor(_fpRand(401) * memPool.length)],
+    outerW: pw + chrome[0], outerH: ph + chrome[1],
+    connection: { downlink: downlink, rtt: rtt, effectiveType: '4g', saveData: false },
+    firefox: _obscuraIsFirefox()
+  };
+  _obscuraPersonaKey = key;
+  _obscuraPersonaSeed = _fpSeed;
+  return _obscuraPersonaCache;
+}
+function _obscuraFamilySurface() {
+  if (!globalThis.__obscura_stealth) return;
+  var nav = globalThis.navigator;
+  var proto = Object.getPrototypeOf(nav);
+  function defGetter(key, fn) {
+    try { _markNative(fn); Object.defineProperty(proto, key, { get: fn, set: undefined, enumerable: true, configurable: true }); } catch (e) {}
+  }
+  defGetter('globalPrivacyControl', function() { return false; });
+  if (!_obscuraIsFirefox()) return;
+  try { delete globalThis.chrome; } catch (e) {}
+  try { delete nav.connection; } catch (e) {}
+  try { delete nav.getBattery; } catch (e) {}
+  try { delete nav.userAgentData; } catch (e) {}
+  defGetter('oscpu', function() {
+    var p = globalThis.__obscura_ua_platform || 'Windows';
+    return p === 'macOS' ? 'Intel Mac OS X 10.15' : p === 'Linux' ? 'Linux x86_64' : p === 'Android' ? undefined : 'Windows NT 10.0; Win64; x64';
+  });
+  defGetter('buildID', function() { return '20181001000000'; });
+  defGetter('vendorSub', function() { return ''; });
+  try { Object.defineProperty(nav, 'doNotTrack', { value: 'unspecified', enumerable: true, configurable: true, writable: false }); } catch (e) {}
+  var serial = {
+    requestPort: _markNative(function requestPort() { return Promise.reject(new DOMException('No port selected.', 'NotFoundError')); }),
+    getPorts: _markNative(function getPorts() { return Promise.resolve([]); }),
+    addEventListener: _markNative(function addEventListener() {}),
+    removeEventListener: _markNative(function removeEventListener() {}),
+    dispatchEvent: _markNative(function dispatchEvent() { return true; }),
+  };
+  try { Object.defineProperty(serial, Symbol.toStringTag, { value: 'Serial', configurable: true }); } catch (e) {}
+  defGetter('serial', function() { return serial; });
+}
+"""
+
+IDENTITY_ANCHOR_FP_CACHE = """var _fpCache = null;
+// Parenthesized helpers retain compiled bytecode in the startup snapshot.
+const _getFp = (function _getFp() {"""
+
+IDENTITY_ANCHOR_APP_VERSION = """  defGetter('appVersion', function() {
+    return (globalThis.__obscura_ua ||
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+      "(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36").replace('Mozilla/', '');
+  });"""
+
+IDENTITY_NEW_APP_VERSION = """  defGetter('appVersion', function() {
+    var ua = globalThis.__obscura_ua ||
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+      "(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
+    if (_obscuraIsFirefox()) {
+      var fp = globalThis.__obscura_ua_platform || 'Windows';
+      return fp === 'macOS' ? '5.0 (Macintosh)' : fp === 'Linux' ? '5.0 (X11; Ubuntu)' : fp === 'Android' ? '5.0 (Android 13)' : '5.0 (Windows)';
+    }
+    return ua.replace('Mozilla/', '');
+  });"""
+
+IDENTITY_ANCHOR_SCREEN_PICK = "    screen: screenPool[Math.floor(_fpRand(300) * screenPool.length)],"
+IDENTITY_NEW_SCREEN_PICK = "    screen: _obscuraPersona().screen,"
+
+IDENTITY_ANCHOR_APPLY_SCREEN = """function _applyScreenSize(w, h, emulated) {
+  var isLinux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  var availHeight = (emulated || isLinux) ? h : h - 40;
+  if (globalThis.screen instanceof Screen) {
+    globalThis.screen._setSize(w, h, w, availHeight);
+  } else {
+    globalThis.screen = new Screen(w, h, w, availHeight);
+  }
+  _updateOrientation(globalThis.screen);
+  if (!globalThis.visualViewport || globalThis.visualViewport.scale === 1) {
+    globalThis.outerWidth = Math.max(w, globalThis.innerWidth);
+    globalThis.outerHeight = Math.max(globalThis.screen.availHeight, globalThis.innerHeight);
+  }
+}"""
+
+IDENTITY_NEW_APPLY_SCREEN = """function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
+  var isLinux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  var availHeight = (emulated || isLinux) ? h : h - 40;
+  if (Number.isFinite(availHeightOverride) && availHeightOverride > 0 && availHeightOverride <= h) availHeight = availHeightOverride;
+  if (globalThis.screen instanceof Screen) {
+    globalThis.screen._setSize(w, h, w, availHeight);
+  } else {
+    globalThis.screen = new Screen(w, h, w, availHeight);
+  }
+  _updateOrientation(globalThis.screen);
+  if (Number.isFinite(dprOverride) && dprOverride > 0) globalThis.devicePixelRatio = dprOverride;
+  if (!globalThis.visualViewport || globalThis.visualViewport.scale === 1) {
+    globalThis.outerWidth = Math.max(w, globalThis.innerWidth);
+    globalThis.outerHeight = Math.max(globalThis.screen.availHeight, globalThis.innerHeight);
+  }
+}"""
+
+IDENTITY_ANCHOR_INIT = """  _applyScreenSize(sw, sh, !!globalThis.__obscura_screen_emulated);
+  globalThis.visualViewport = { width:vw, height:vh, offsetLeft:0, offsetTop:0, scale:1, addEventListener(){}, removeEventListener(){} };
+  globalThis.innerWidth = vw; globalThis.innerHeight = vh;
+  globalThis.outerWidth = Math.max(sw, vw);
+  globalThis.outerHeight = Math.max(globalThis.screen.availHeight, vh);
+
+  var hwValues = globalThis.__obscura_stealth ? [4, 6, 8, 12, 16] : [2, 4, 6, 8, 12, 16];
+  globalThis.__obscura_hw = hwValues[Math.floor(_fpRand(400) * hwValues.length)];
+  var memValues = globalThis.__obscura_stealth ? [4, 8] : [0.25, 0.5, 1, 2, 4, 8];
+  globalThis.__obscura_mem = memValues[Math.floor(_fpRand(401) * memValues.length)];"""
+
+IDENTITY_NEW_INIT = """  var _persona = globalThis.__obscura_stealth ? _obscuraPersona(vw, vh) : null;
+  _applyScreenSize(sw, sh, !!globalThis.__obscura_screen_emulated,
+    _persona ? _persona.availH : undefined, _persona ? _persona.dpr : undefined);
+  globalThis.visualViewport = { width:vw, height:vh, offsetLeft:0, offsetTop:0, scale:1, addEventListener(){}, removeEventListener(){} };
+  globalThis.innerWidth = vw; globalThis.innerHeight = vh;
+  if (_persona) {
+    globalThis.outerWidth = _persona.outerW;
+    globalThis.outerHeight = _persona.outerH;
+    globalThis.screenX = 0; globalThis.screenY = 0;
+  } else {
+    globalThis.outerWidth = Math.max(sw, vw);
+    globalThis.outerHeight = Math.max(globalThis.screen.availHeight, vh);
+  }
+
+  if (_persona) {
+    globalThis.__obscura_hw = _persona.hw;
+    globalThis.__obscura_mem = _persona.mem;
+  } else {
+    var hwValues = [2, 4, 6, 8, 12, 16];
+    globalThis.__obscura_hw = hwValues[Math.floor(_fpRand(400) * hwValues.length)];
+    var memValues = [0.25, 0.5, 1, 2, 4, 8];
+    globalThis.__obscura_mem = memValues[Math.floor(_fpRand(401) * memValues.length)];
+  }
+  _obscuraFamilySurface();"""
+
+IDENTITY_ANCHOR_NETINFO = """  get downlink() { return 10; }
+  get downlinkMax() { return Infinity; }
+  get effectiveType() { return '4g'; }
+  get rtt() { return 50; }
+  get saveData() { return false; }
+  get type() { return 'wifi'; }"""
+
+IDENTITY_NEW_NETINFO = """  get downlink() { return _obscuraPersona().connection.downlink; }
+  get downlinkMax() { return Infinity; }
+  get effectiveType() { return _obscuraPersona().connection.effectiveType; }
+  get rtt() { return _obscuraPersona().connection.rtt; }
+  get saveData() { return false; }
+  get type() { return 'wifi'; }"""
+
+IDENTITY_ANCHOR_BATTERY = """  getBattery() {
+    var b = {
+      charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1,"""
+
+IDENTITY_NEW_BATTERY = """  getBattery() {
+    var _charging = _fp('batteryCharging');
+    var b = {
+      charging: _charging, chargingTime: _charging ? 0 : Infinity, dischargingTime: _charging ? Infinity : Math.floor(2400 + _fpRand(250) * 7200), level: Math.floor(_fp('batteryLevel') * 100) / 100,"""
+
+IDENTITY_ANCHOR_PERMISSIONS = """    if (n === 'geolocation' || n === 'camera' || n === 'microphone' || n === 'midi') return Promise.resolve({state: 'prompt', onchange: null});
+    return Promise.resolve({state: 'granted', onchange: null});"""
+
+IDENTITY_NEW_PERMISSIONS = """    if (n === 'geolocation' || n === 'camera' || n === 'microphone' || n === 'midi') return Promise.resolve({state: 'prompt', onchange: null});
+    if (n === 'accelerometer' || n === 'gyroscope' || n === 'magnetometer' || n === 'ambient-light-sensor' || n === 'clipboard-write' || n === 'local-fonts') return Promise.resolve({state: 'granted', onchange: null});
+    return Promise.resolve({state: 'prompt', onchange: null});"""
+
+IDENTITY_ANCHOR_DEVICE_MEMORY = "  defGetter('deviceMemory', function() { return globalThis.__obscura_mem || 8; });"
+IDENTITY_NEW_DEVICE_MEMORY = "  defGetter('deviceMemory', function() { return _obscuraIsFirefox() ? undefined : (globalThis.__obscura_mem || 8); });"
+
+IDENTITY_ANCHOR_AUDIO_COMP = """  createDynamicsCompressor() {
+    return this._mk({ threshold:this._ap(-24, -100, 0), knee:this._ap(30, 0, 40), ratio:this._ap(12, 1, 20), attack:this._ap(0.003, 0, 1), release:this._ap(0.25, 0, 1), reduction:0 });
+  }"""
+
+IDENTITY_NEW_AUDIO_COMP = """  createDynamicsCompressor() {
+    return this._mk({ threshold:this._ap(_fp('compThreshold'), -100, 0), knee:this._ap(_fp('compKnee'), 0, 40), ratio:this._ap(_fp('compRatio'), 1, 20), attack:this._ap(0.003, 0, 1), release:this._ap(0.25, 0, 1), reduction:0 });
+  }"""
+
+IDENTITY_ANCHOR_OFFLINE_COMP = """    this.threshold = _newAudioParam(context, -24, -100, 0);
+    this.knee = _newAudioParam(context, 30, 0, 40);
+    this.ratio = _newAudioParam(context, 12, 1, 20);"""
+
+IDENTITY_NEW_OFFLINE_COMP = """    this.threshold = _newAudioParam(context, _fp('compThreshold'), -100, 0);
+    this.knee = _newAudioParam(context, _fp('compKnee'), 0, 40);
+    this.ratio = _newAudioParam(context, _fp('compRatio'), 1, 20);"""
+
+IDENTITY_ANCHOR_FONTS = """  var out = [];
+  for (var i = 0; i < pool.length; i++) if (_fpRand(7000 + i) < 0.5) out.push(pool[i]);
+  if (!out.length) out.push(pool[0]);"""
+
+IDENTITY_NEW_FONTS = """  var out = [];
+  for (var i = 0; i < pool.length; i++) out.push(pool[i]);"""
+
+IDENTITY_ANCHOR_WEBGL_VENDOR = """function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return _fp('gpu'); }"""
+
+IDENTITY_NEW_WEBGL_VENDOR = """function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return _fp('gpu'); }
+function _obscuraWebGLVendorParam() { return _obscuraIsFirefox() ? 'Mozilla' : 'WebKit'; }
+function _obscuraWebGLRendererParam() { return _obscuraIsFirefox() ? 'Mozilla' : 'WebKit WebGL'; }"""
+
+IDENTITY_ANCHOR_WEBGL_EXT_LIST = "function _obscuraWebGLExtensionList(version) { return version === 2 ? _obscuraWebGLExtensions2 : _obscuraWebGLExtensions1; }"
+
+IDENTITY_NEW_WEBGL_EXT_LIST = """var _obscuraWebGLExtensions1FF = ["ANGLE_instanced_arrays","EXT_blend_minmax","EXT_clip_control","EXT_color_buffer_half_float","EXT_depth_clamp","EXT_float_blend","EXT_frag_depth","EXT_polygon_offset_clamp","EXT_shader_texture_lod","EXT_sRGB","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","OES_element_index_uint","OES_fbo_render_mipmap","OES_standard_derivatives","OES_texture_float","OES_texture_float_linear","OES_texture_half_float","OES_texture_half_float_linear","OES_vertex_array_object","WEBGL_color_buffer_float","WEBGL_compressed_texture_astc","WEBGL_compressed_texture_etc","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_depth_texture","WEBGL_draw_buffers","WEBGL_lose_context"];
+var _obscuraWebGLExtensions2FF = ["EXT_clip_control","EXT_color_buffer_float","EXT_depth_clamp","EXT_float_blend","EXT_polygon_offset_clamp","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","EXT_texture_norm16","OES_draw_buffers_indexed","OES_texture_float_linear","OVR_multiview2","WEBGL_compressed_texture_astc","WEBGL_compressed_texture_etc","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_lose_context"];
+function _obscuraWebGLExtensionList(version) {
+  if (_obscuraIsFirefox()) return version === 2 ? _obscuraWebGLExtensions2FF : _obscuraWebGLExtensions1FF;
+  return version === 2 ? _obscuraWebGLExtensions2 : _obscuraWebGLExtensions1;
+}"""
+
+IDENTITY_ANCHOR_WEBGL_VERSION = """        if (pname === 0x1F00) return 'WebKit';
+        if (pname === 0x1F01) return 'WebKit WebGL';
+        if (pname === 0x9245) return _obscuraWebGLVendor();
+        if (pname === 0x9246) return _obscuraWebGLRenderer();
+        if (pname === 0x1F02) return s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)';
+        if (pname === 0x8B8C) return s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)';"""
+
+IDENTITY_NEW_WEBGL_VERSION = """        if (pname === 0x1F00) return _obscuraWebGLVendorParam();
+        if (pname === 0x1F01) return _obscuraWebGLRendererParam();
+        if (pname === 0x9245) return _obscuraWebGLVendor();
+        if (pname === 0x9246) return _obscuraWebGLRenderer();
+        if (pname === 0x0D33) return 16384;
+        if (pname === 0x84E8) return 16384;
+        if (pname === 0x0D3A) return s.owner.intArray([32767, 32767]);
+        if (pname === 0x846D) return s.owner.floatArray([1, 1024]);
+        if (pname === 0x1F02) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL 2.0' : 'WebGL 1.0') : (s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)');
+        if (pname === 0x8B8C) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL GLSL ES 3.00' : 'WebGL GLSL ES 1.0') : (s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)');"""
+
+IDENTITY_ANCHOR_DEVICES = """function _obscuraDevices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;"""
+
+IDENTITY_NEW_DEVICES = """function _obscuraDevices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  if (_obscuraIsFirefox()) return [{ deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' }];
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;"""
+
+IDENTITY_ANCHOR_DEV_SURFACE = """  _wMethod(MediaDevices.prototype, 'enumerateDevices', function enumerateDevices() {
+    return Promise.resolve([
+      { deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' },
+      { deviceId: 'comms', kind: 'audioinput', label: '', groupId: 'comms' },
+      { deviceId: 'default', kind: 'audiooutput', label: '', groupId: 'default' },
+      { deviceId: '', kind: 'videoinput', label: '', groupId: '' }
+    ].map(_makeMediaDevice));
+  });"""
+
+IDENTITY_NEW_DEV_SURFACE = """  _wMethod(MediaDevices.prototype, 'enumerateDevices', function enumerateDevices() {
+    return Promise.resolve(_obscuraDevices().map(_makeMediaDevice));
+  });"""
+
+IDENTITY_BOOTSTRAP_PATCHES = [
+    ("identity helpers", IDENTITY_ANCHOR_FP_CACHE, IDENTITY_JS + "\n" + IDENTITY_ANCHOR_FP_CACHE),
+    ("identity media devices", IDENTITY_ANCHOR_DEVICES, IDENTITY_NEW_DEVICES),
+    ("identity media devices surface", IDENTITY_ANCHOR_DEV_SURFACE, IDENTITY_NEW_DEV_SURFACE),
+    ("identity screen pick", IDENTITY_ANCHOR_SCREEN_PICK, IDENTITY_NEW_SCREEN_PICK),
+    ("identity apply screen", IDENTITY_ANCHOR_APPLY_SCREEN, IDENTITY_NEW_APPLY_SCREEN),
+    ("identity page init", IDENTITY_ANCHOR_INIT, IDENTITY_NEW_INIT),
+    ("identity appVersion", IDENTITY_ANCHOR_APP_VERSION, IDENTITY_NEW_APP_VERSION),
+    ("identity deviceMemory", IDENTITY_ANCHOR_DEVICE_MEMORY, IDENTITY_NEW_DEVICE_MEMORY),
+    ("identity network info", IDENTITY_ANCHOR_NETINFO, IDENTITY_NEW_NETINFO),
+    ("identity battery", IDENTITY_ANCHOR_BATTERY, IDENTITY_NEW_BATTERY),
+    ("identity permissions", IDENTITY_ANCHOR_PERMISSIONS, IDENTITY_NEW_PERMISSIONS),
+    ("identity audio compressor", IDENTITY_ANCHOR_AUDIO_COMP, IDENTITY_NEW_AUDIO_COMP),
+    ("identity offline compressor", IDENTITY_ANCHOR_OFFLINE_COMP, IDENTITY_NEW_OFFLINE_COMP),
+    ("identity fonts", IDENTITY_ANCHOR_FONTS, IDENTITY_NEW_FONTS),
+    ("identity webgl params", IDENTITY_ANCHOR_WEBGL_VENDOR, IDENTITY_NEW_WEBGL_VENDOR),
+    ("identity webgl extension list", IDENTITY_ANCHOR_WEBGL_EXT_LIST, IDENTITY_NEW_WEBGL_EXT_LIST),
+]
+IDENTITY_WEBGL_PATCHES = [
+    ("identity webgl family strings", IDENTITY_ANCHOR_WEBGL_VERSION, IDENTITY_NEW_WEBGL_VERSION),
+]
+IDENTITY_MARKERS = ("_obscuraPersona",)
+IDENTITY_WEBGL_MARKERS = ("_obscuraWebGLVendorParam",)
+
+
+def apply_identity(src_root):
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"), IDENTITY_BOOTSTRAP_PATCHES, IDENTITY_MARKERS)
+    if rc:
+        return rc
+    return apply(os.path.join(src_root, "crates/obscura-js/js/webgl.js"), IDENTITY_WEBGL_PATCHES, IDENTITY_WEBGL_MARKERS)
 
 
 if __name__ == "__main__":
