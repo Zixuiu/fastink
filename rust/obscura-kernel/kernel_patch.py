@@ -3611,18 +3611,24 @@ fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
 // in the order Firefox emits them. wreq's OrigHeaderMap also restores the
 // original Title-Case spelling (hyper lowercases header names otherwise).
 #[cfg(feature = "stealth")]
-fn firefox_orig_header_order() -> wreq::header::OrigHeaderMap {
+fn firefox_orig_header_order(scripted: bool) -> wreq::header::OrigHeaderMap {
+    // Firefox puts Referer before Connection on scripted fetch/XHR and after
+    // Connection on document-owned subresources (measured against Camoufox).
+    let middle: &[&'static str] = if scripted {
+        &["Referer", "Connection", "Origin", "Cookie"]
+    } else {
+        &["Connection", "Referer", "Origin", "Cookie"]
+    };
     let mut order = wreq::header::OrigHeaderMap::new();
-    for name in [
+    let mut names: Vec<&'static str> = vec![
         "Host",
         "User-Agent",
         "Accept",
         "Accept-Language",
         "Accept-Encoding",
-        "Connection",
-        "Referer",
-        "Origin",
-        "Cookie",
+    ];
+    names.extend_from_slice(middle);
+    names.extend_from_slice(&[
         "Upgrade-Insecure-Requests",
         "Sec-Fetch-Dest",
         "Sec-Fetch-Mode",
@@ -3632,7 +3638,8 @@ fn firefox_orig_header_order() -> wreq::header::OrigHeaderMap {
         "Content-Type",
         "Content-Length",
         "te",
-    ] {
+    ]);
+    for name in names {
         order.insert(name);
     }
     order
@@ -3642,8 +3649,12 @@ fn firefox_orig_header_order() -> wreq::header::OrigHeaderMap {
 // first plus an explicit keep-alive Connection, and never `te`. HTTPS uses
 // HTTP/2, which forbids Connection/Host and carries `te: trailers`.
 #[cfg(feature = "stealth")]
-fn with_firefox_wire_headers(req: wreq::RequestBuilder, url: &Url) -> wreq::RequestBuilder {
-    let req = req.orig_headers(firefox_orig_header_order());
+fn with_firefox_wire_headers(
+    req: wreq::RequestBuilder,
+    url: &Url,
+    scripted: bool,
+) -> wreq::RequestBuilder {
+    let req = req.orig_headers(firefox_orig_header_order(scripted));
     if url.scheme() == "http" {
         let authority = match url.port() {
             Some(port) => format!("{}:{}", url.host_str().unwrap_or(""), port),
@@ -3674,7 +3685,7 @@ fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
             (
                 """            if let Some(bytes) = &body {
                 if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
-                """            req = with_firefox_wire_headers(req, &current_url);
+                """            req = with_firefox_wire_headers(req, &current_url, false);
             if let Some(bytes) = &body {
                 if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
             ),
@@ -3692,7 +3703,7 @@ fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
         if url.scheme() == "http" && !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
             req = req.header("priority", "u=4");
         }
-        req = with_firefox_wire_headers(req, url);
+        req = with_firefox_wire_headers(req, url, true);
         if !body.is_empty() {""",
             ),
         ],
@@ -4635,6 +4646,104 @@ def apply_tier3(src_root):
     return 0
 
 
+# ---- Wire header leaks (subresource semantics, Referer, empty placeholders) ----
+# 1. The wreq profile default template no longer carries the navigation headers
+#    (see NET_PATCHES), so recipe defaults are clean; ops.rs still inserts empty
+#    "sec-fetch-user"/"upgrade-insecure-requests" placeholders to mask them. Drop
+#    empty values so fetch/XHR do not send blank headers.
+# 2. Scripted fetch/XHR only got an origin-level Referer because the JS fetch
+#    path passed document_url for Script requests only; Firefox sends the full
+#    document URL same-origin (origin cross-origin).
+# 3. Parser-fetched classic <script src> went through the plain HTTP client
+#    (Chrome UA + sec-ch-ua) instead of the stealth client, unlike stylesheets.
+
+WIRE_PATCHES = {
+    "crates/obscura-net/src/wreq_client.rs": [
+        (
+            """            for (k, v) in effective_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+                if k.eq_ignore_ascii_case("origin") {
+                    continue;
+                }
+                req = req.header(k.as_str(), v.as_str());
+            }""",
+            """            for (k, v) in effective_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+                if k.eq_ignore_ascii_case("origin") || v.is_empty() {
+                    continue;
+                }
+                req = req.header(k.as_str(), v.as_str());
+            }""",
+        ),
+        (
+            """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
+            """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            if v.is_empty() {
+                continue;
+            }
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
+        ),
+    ],
+    "crates/obscura-js/src/ops.rs": [
+        (
+            """        let document_url = (resource_type == ResourceType::Script)
+            .then(|| script_document_url(&gs.url, gs.about_base_url.as_deref())).flatten();""",
+            """        let document_url = script_document_url(&gs.url, gs.about_base_url.as_deref());""",
+        ),
+    ],
+    "crates/obscura-browser/src/page.rs": [
+        (
+            """                    let request = ResourceRequest::subresource(ResourceType::Script, &initiator);
+                    match client
+                        .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                        .await
+                    {""",
+            """                    let request = ResourceRequest::subresource(ResourceType::Script, &initiator);
+                    #[cfg(feature = "stealth")]
+                    let fetched = match &page.stealth_client {
+                        Some(stealth) => stealth
+                            .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                            .await,
+                        None => client
+                            .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                            .await,
+                    };
+                    #[cfg(not(feature = "stealth"))]
+                    let fetched = client
+                        .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                        .await;
+                    match fetched {""",
+        ),
+    ],
+}
+
+
+DEBUGGER_PATCHES = {
+    "crates/obscura-cdp/src/dispatch.rs": [
+        (
+            """        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector" | "Debugger"
+        | "Profiler" | "HeapProfiler" | "Overlay" | "Audits" => Ok(json!({})),""",
+            """        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector"
+        | "Profiler" | "HeapProfiler" | "Overlay" | "Audits" => Ok(json!({})),
+        // Obscura has no V8 inspector session, so there is no paused state, no
+        // call frames and no script registry to break on. `enable` stays an
+        // accepted no-op so CDP clients can connect, but stateful Debugger
+        // calls now fail loudly instead of returning `{}` and making a
+        // conditional breakpoint look installed while Debugger.paused is
+        // never emitted.
+        "Debugger" if method == "Debugger.enable" => Ok(json!({ "debuggerId": "obscura-no-inspector" })),
+        "Debugger" => Err(format!(
+            "{} is not supported: Obscura has no V8 inspector session (Debugger.paused is never emitted)",
+            method
+        )),""",
+        ),
+    ],
+}
+
+
 def apply_net(src_root):
     for rel, spec in NET_PATCHES.items():
         path = os.path.join(src_root, rel)
@@ -4651,6 +4760,25 @@ def apply_net(src_root):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
         print(f"patched network layer: {path}")
+    for rel, patches in {**WIRE_PATCHES, **DEBUGGER_PATCHES}.items():
+        path = os.path.join(src_root, rel)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        changed = False
+        for anchor, repl in patches:
+            if repl in src:
+                continue
+            if src.count(anchor) != 1:
+                print(f"FAIL wire anchor in {path}: found {src.count(anchor)} times")
+                return 1
+            src = src.replace(anchor, repl)
+            changed = True
+        if changed:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            print(f"patched wire headers: {path}")
+        else:
+            print(f"already patched: {path}")
     for rel, replacements in NET_REPLACE_ALL.items():
         path = os.path.join(src_root, rel)
         with open(path, "r", encoding="utf-8") as fh:
