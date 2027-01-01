@@ -5249,6 +5249,9 @@ def main():
         rc = apply_v8_behavior(str(root))
         if rc:
             return rc
+        rc = apply_residual(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -5294,6 +5297,9 @@ def main():
         if rc:
             return rc
         rc = apply_v8_behavior(str(root))
+        if rc:
+            return rc
+        rc = apply_residual(str(root))
         if rc:
             return rc
     else:
@@ -10592,6 +10598,799 @@ def apply_webgl_identity(src_root):
                            "webgl-swiftshader feature")
         if rc:
             return rc
+RESIDUAL_JS = r'''
+/* ---- CAPY-307: residual engine-layer gaps (performance surface, native
+ * call disguise, constructor details) ---- */
+(function _obscuraResidualGaps() {
+  const G = globalThis;
+  if (!G || typeof _markNative !== 'function') return;
+  const nameOf = function (fn, name) {
+    try { Object.defineProperty(fn, 'name', { value: name, configurable: true }); } catch (e) {}
+    return fn;
+  };
+  const asGetter = function (fn, key) {
+    try { Object.defineProperty(fn, 'name', { value: 'get ' + key, configurable: true }); } catch (e) {}
+    try { _markNativeGetter(fn, key); } catch (e) {}
+    return fn;
+  };
+  const asSetter = function (fn, key) {
+    try { Object.defineProperty(fn, 'name', { value: 'set ' + key, configurable: true }); } catch (e) {}
+    try { _markNativeSetter(fn, key); } catch (e) {}
+    return fn;
+  };
+  const isNative = function (fn) {
+    try { return Function.prototype.toString.call(fn).indexOf('[native code]') !== -1; } catch (e) { return true; }
+  };
+  const defineGetter = function (target, key, fn) {
+    Object.defineProperty(target, key, { get: asGetter(fn, key), set: undefined, enumerable: true, configurable: true });
+  };
+
+  /* ---- performance surface ---- */
+  (function () {
+    const perf = G.performance;
+    const PerformanceCtor = G.Performance;
+    if (!perf || !PerformanceCtor || !PerformanceCtor.prototype) return;
+    const proto = PerformanceCtor.prototype;
+
+    // timeOrigin is an integer millisecond timestamp.
+    try {
+      const desc = Object.getOwnPropertyDescriptor(perf, 'timeOrigin');
+      if (desc && !desc.get) {
+        const fixed = Math.floor(Number(desc.value) || Date.now());
+        Object.defineProperty(perf, 'timeOrigin', {
+          get: asGetter(function () { return fixed; }, 'timeOrigin'),
+          set: undefined, enumerable: true, configurable: true,
+        });
+      }
+    } catch (e) {}
+    const origin = function () {
+      const raw = Number(perf.timeOrigin);
+      return Number.isFinite(raw) ? Math.floor(raw) : Math.floor(Date.now());
+    };
+
+    // performance.now lives on Performance.prototype and reports as native.
+    try {
+      if (!Object.prototype.hasOwnProperty.call(proto, 'now')) {
+        const impl = perf.now;
+        const protoNow = _markNative(nameOf(function now() { return impl.call(perf); }, 'now'));
+        Object.defineProperty(proto, 'now', { value: protoNow, writable: true, enumerable: true, configurable: true });
+        delete perf.now;
+      }
+    } catch (e) {}
+
+    const entryProto = G.PerformanceEntry && G.PerformanceEntry.prototype;
+    const makeEntry = function (fields, tag) {
+      const entry = entryProto ? Object.create(entryProto) : {};
+      Object.defineProperty(entry, Symbol.toStringTag, { value: tag, configurable: true });
+      for (const key of Object.keys(fields)) {
+        Object.defineProperty(entry, key, { value: fields[key], enumerable: true, configurable: true });
+      }
+      Object.defineProperty(entry, 'toJSON', {
+        value: _markNative(nameOf(function toJSON() {
+          const out = {};
+          for (const key of Object.keys(this)) out[key] = this[key];
+          return out;
+        }, 'toJSON')),
+        writable: true, enumerable: true, configurable: true,
+      });
+      return entry;
+    };
+    const navigationEntry = function () {
+      const elapsed = Math.max(0, Math.round(perf.now ? perf.now() : 0));
+      const duration = Math.max(elapsed, 140);
+      const nav = perf.navigation || { type: 0, redirectCount: 0 };
+      const kind = ['navigate', 'reload', 'back_forward'][nav.type | 0] || 'navigate';
+      const dcl = Math.round(duration * 0.55);
+      const interactive = Math.round(duration * 0.5);
+      return makeEntry({
+        name: String((G.location && G.location.href) || ''),
+        entryType: 'navigation',
+        startTime: 0,
+        duration: duration,
+        redirectCount: nav.redirectCount | 0,
+        type: kind,
+        unloadEventStart: 0,
+        unloadEventEnd: 0,
+        domInteractive: interactive,
+        domContentLoadedEventStart: interactive,
+        domContentLoadedEventEnd: dcl,
+        loadEventStart: duration,
+        loadEventEnd: duration,
+        fetchStart: 0,
+        domainLookupStart: 0,
+        domainLookupEnd: 0,
+        connectStart: 0,
+        connectEnd: 7,
+        secureConnectionStart: 2,
+        requestStart: 9,
+        responseStart: 31,
+        responseEnd: 38,
+        nextHopProtocol: 'h2',
+        workerStart: 0,
+        redirectStart: 0,
+        redirectEnd: 0,
+        transferSize: 21500,
+        encodedBodySize: 19800,
+        decodedBodySize: 47000,
+        responseStatus: 200,
+        serverTiming: [],
+        deliveryType: 'cache',
+        renderBlockingStatus: 'blocking',
+      }, 'PerformanceNavigationTiming');
+    };
+    const resourceEntries = function () {
+      const out = [];
+      const doc = G.document;
+      if (!doc || typeof doc.getElementsByTagName !== 'function') return out;
+      const tags = [['script', 'script'], ['link', 'link'], ['img', 'img'], ['iframe', 'iframe'], ['video', 'video'], ['audio', 'audio']];
+      let index = 0;
+      for (const pair of tags) {
+        let list;
+        try { list = doc.getElementsByTagName(pair[0]); } catch (e) { continue; }
+        for (let i = 0; i < list.length && index < 64; i++) {
+          const el = list[i];
+          let url = el.currentSrc || el.src || el.href || '';
+          if (!url && el.getAttribute) url = el.getAttribute('src') || el.getAttribute('href') || '';
+          if (!url) continue;
+          const start = 24 + index * 9;
+          const duration = 11 + ((index * 17) % 43);
+          index++;
+          out.push(makeEntry({
+            name: String(url),
+            entryType: 'resource',
+            startTime: start,
+            duration: duration,
+            initiatorType: pair[1] === 'link' ? 'link' : pair[1],
+            nextHopProtocol: 'h2',
+            workerStart: 0,
+            redirectStart: 0,
+            redirectEnd: 0,
+            fetchStart: start,
+            domainLookupStart: start,
+            domainLookupEnd: start + 1,
+            connectStart: start + 1,
+            connectEnd: start + 4,
+            secureConnectionStart: start + 2,
+            requestStart: start + 5,
+            responseStart: start + duration - 4,
+            responseEnd: start + duration,
+            transferSize: 4000 + ((index * 733) % 21000),
+            encodedBodySize: 3800 + ((index * 641) % 19000),
+            decodedBodySize: 9000 + ((index * 1877) % 52000),
+            responseStatus: 200,
+            serverTiming: [],
+            deliveryType: 'cache',
+            renderBlockingStatus: pair[1] === 'link' ? 'blocking' : 'non-blocking',
+          }, 'PerformanceResourceTiming'));
+        }
+      }
+      return out;
+    };
+    const extras = function () { return [navigationEntry()].concat(resourceEntries()); };
+    const sorted = function (list) {
+      return list.sort(function (a, b) { return (a.startTime || 0) - (b.startTime || 0); });
+    };
+    const originalGetEntries = proto.getEntries;
+    const originalGetEntriesByType = proto.getEntriesByType;
+    const originalGetEntriesByName = proto.getEntriesByName;
+    if (typeof originalGetEntries === 'function') {
+      proto.getEntries = _markNative(nameOf(function getEntries() {
+        return sorted(originalGetEntries.call(this).concat(extras()));
+      }, 'getEntries'));
+    }
+    if (typeof originalGetEntriesByType === 'function') {
+      proto.getEntriesByType = _markNative(nameOf(function getEntriesByType(type) {
+        const base = originalGetEntriesByType.call(this, type);
+        const wanted = String(type);
+        const extra = extras().filter(function (entry) { return entry.entryType === wanted; });
+        return sorted(base.concat(extra));
+      }, 'getEntriesByType'));
+    }
+    if (typeof originalGetEntriesByName === 'function') {
+      proto.getEntriesByName = _markNative(nameOf(function getEntriesByName(name, type) {
+        const base = originalGetEntriesByName.call(this, name, type);
+        const wanted = String(name);
+        const extra = extras().filter(function (entry) {
+          return entry.name === wanted && (type === undefined || entry.entryType === String(type));
+        });
+        return sorted(base.concat(extra));
+      }, 'getEntriesByName'));
+    }
+    if (!proto.toJSON) {
+      proto.toJSON = _markNative(nameOf(function toJSON() {
+        return { timeOrigin: origin() };
+      }, 'toJSON'));
+    }
+    try {
+      if (!('eventCounts' in perf)) {
+        const counts = new Map();
+        const countsGetter = function (type) { return counts.get(String(type)) || 0; };
+        const api = {
+          get: countsGetter,
+          has: function (type) { return counts.has(String(type)); },
+          entries: function () { return counts.entries(); },
+          keys: function () { return counts.keys(); },
+          values: function () { return counts.values(); },
+          forEach: function (callback, thisArg) {
+            counts.forEach(function (value, key) { callback.call(thisArg, value, key, api); });
+          },
+        };
+        Object.defineProperty(api, Symbol.toStringTag, { value: 'EventCounts', configurable: true });
+        Object.defineProperty(api, 'size', {
+          get: asGetter(function () { return counts.size; }, 'size'),
+          enumerable: true, configurable: true,
+        });
+        for (const key of ['get', 'has', 'entries', 'keys', 'values', 'forEach']) {
+          Object.defineProperty(api, key, {
+            value: _markNative(nameOf(api[key], key)),
+            writable: true, enumerable: true, configurable: true,
+          });
+        }
+        Object.defineProperty(api, Symbol.iterator, { value: api.entries, configurable: true });
+        Object.defineProperty(perf, 'eventCounts', {
+          get: asGetter(function () { return api; }, 'eventCounts'),
+          enumerable: true, configurable: true,
+        });
+      }
+    } catch (e) {}
+    try {
+      if (G.PerformanceObserver) {
+        Object.defineProperty(G.PerformanceObserver, 'supportedEntryTypes', {
+          get: function () { return ['mark', 'measure', 'navigation', 'resource']; },
+          configurable: true,
+        });
+      }
+    } catch (e) {}
+  })();
+
+  /* ---- window event target methods: native name, Firefox arity ---- */
+  try {
+    G.addEventListener = _markNative(nameOf(function addEventListener(type, listener) {
+      _eventTargetAdd(G, type, listener, arguments[2]);
+    }, 'addEventListener'));
+    G.removeEventListener = _markNative(nameOf(function removeEventListener(type, listener) {
+      _eventTargetRemove(G, type, listener, arguments[2]);
+    }, 'removeEventListener'));
+    G.dispatchEvent = _markNative(nameOf(function dispatchEvent(event) {
+      return _eventTargetDispatch(G, event, true);
+    }, 'dispatchEvent'));
+  } catch (e) {}
+
+  /* ---- fetch: native name and arity ---- */
+  try {
+    const rawFetch = G.fetch;
+    if (typeof rawFetch === 'function' && rawFetch.name !== 'fetch') {
+      G.fetch = _markNative(nameOf(function fetch(input) {
+        return rawFetch(input, arguments.length > 1 ? arguments[1] : {});
+      }, 'fetch'));
+    }
+  } catch (e) {}
+
+  /* ---- Navigator brand and the window.clientInformation alias ---- */
+  try {
+    if (G.Navigator && G.Navigator.prototype) {
+      Object.defineProperty(G.Navigator.prototype, Symbol.toStringTag, { value: 'Navigator', configurable: true });
+    }
+    if (!('clientInformation' in G)) {
+      Object.defineProperty(G, 'clientInformation', {
+        get: asGetter(function () { return G.navigator; }, 'clientInformation'),
+        enumerable: true, configurable: true,
+      });
+    }
+  } catch (e) {}
+
+  /* ---- SubtleCrypto: methods belong on the prototype ---- */
+  try {
+    const subtle = G.crypto && G.crypto.subtle;
+    const SubtleCryptoCtor = G.SubtleCrypto;
+    if (subtle && SubtleCryptoCtor && SubtleCryptoCtor.prototype) {
+      const proto = SubtleCryptoCtor.prototype;
+      Object.defineProperty(proto, Symbol.toStringTag, { value: 'SubtleCrypto', configurable: true });
+      for (const key of Object.getOwnPropertyNames(subtle)) {
+        if (key === 'constructor' || Object.prototype.hasOwnProperty.call(proto, key)) continue;
+        const desc = Object.getOwnPropertyDescriptor(subtle, key);
+        if (!desc || desc.get || desc.set || typeof desc.value !== 'function') continue;
+        Object.defineProperty(proto, key, {
+          value: _markNative(nameOf(desc.value, key)),
+          writable: true, enumerable: true, configurable: true,
+        });
+        try { delete subtle[key]; } catch (e) {}
+      }
+    }
+  } catch (e) {}
+
+  /* ---- Audio constructors: tags and the BaseAudioContext chain ---- */
+  try {
+    const AudioCtor = G.AudioContext;
+    const OfflineCtor = G.OfflineAudioContext;
+    if (AudioCtor && OfflineCtor) {
+      const tag = function (ctor, string) {
+        if (!ctor || !ctor.prototype) return;
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: string, configurable: true });
+      };
+      tag(AudioCtor, 'AudioContext');
+      tag(OfflineCtor, 'OfflineAudioContext');
+      if (!G.BaseAudioContext) {
+        const Base = function BaseAudioContext() { throw new TypeError('Illegal constructor'); };
+        Base.prototype = Object.create(G.EventTarget ? G.EventTarget.prototype : Object.prototype);
+        Object.defineProperty(Base.prototype, 'constructor', { value: Base, writable: true, configurable: true });
+        Object.defineProperty(Base.prototype, Symbol.toStringTag, { value: 'BaseAudioContext', configurable: true });
+        G.BaseAudioContext = _markNative(Base);
+        for (const ctor of [AudioCtor, OfflineCtor]) {
+          const parent = Object.getPrototypeOf(ctor.prototype);
+          if (parent && parent !== G.Object.prototype && parent !== Base.prototype) {
+            Object.setPrototypeOf(Base.prototype, parent);
+          }
+          Object.setPrototypeOf(ctor.prototype, Base.prototype);
+        }
+      }
+    }
+  } catch (e) {}
+
+  /* ---- Sweep: anything still showing JavaScript source reports as native ---- */
+  (function () {
+    const sweep = function (target) {
+      if (!target || (typeof target !== 'object' && typeof target !== 'function')) return;
+      let names;
+      try { names = Object.getOwnPropertyNames(target); } catch (e) { return; }
+      for (const key of names) {
+        if (key === 'constructor' || key === 'prototype') continue;
+        let desc;
+        try { desc = Object.getOwnPropertyDescriptor(target, key); } catch (e) { continue; }
+        if (!desc) continue;
+        try {
+          if (typeof desc.value === 'function') {
+            if (!isNative(desc.value)) {
+              if (!desc.value.name && key.charAt(0) !== '_') {
+                Object.defineProperty(desc.value, 'name', { value: key, configurable: true });
+              }
+              _markNative(desc.value);
+            }
+          } else {
+            if (typeof desc.get === 'function' && !isNative(desc.get)) {
+              Object.defineProperty(desc.get, 'name', { value: 'get ' + key, configurable: true });
+              _markNativeGetter(desc.get, key);
+            }
+            if (typeof desc.set === 'function' && !isNative(desc.set)) {
+              Object.defineProperty(desc.set, 'name', { value: 'set ' + key, configurable: true });
+              _markNativeSetter(desc.set, key);
+            }
+          }
+        } catch (e) {}
+      }
+    };
+    sweep(G);
+    const names = ['Document', 'HTMLElement', 'Element', 'Node', 'Navigator', 'Screen', 'EventTarget', 'Event',
+      'HTMLCanvasElement', 'CanvasRenderingContext2D', 'WebGLRenderingContext', 'WebGL2RenderingContext',
+      'Location', 'History', 'Storage', 'HTMLInputElement', 'MouseEvent', 'KeyboardEvent',
+      'XMLHttpRequest', 'HTMLDocument', 'DOMRect', 'DOMRectReadOnly', 'DOMRectReadOnly', 'SVGElement',
+      'AudioContext', 'OfflineAudioContext', 'BaseAudioContext', 'SubtleCrypto', 'Crypto', 'Performance',
+      'PerformanceEntry', 'PerformanceObserver', 'PerformanceObserverEntryList', 'Window'];
+    for (const name of names) {
+      const ctor = G[name];
+      if (typeof ctor === 'function' && ctor.prototype) sweep(ctor.prototype);
+    }
+  })();
+})();
+'''
+
+RESIDUAL_JS_MARKERS = ("_obscuraResidualGaps",)
+RESIDUAL_JS_ANCHOR = "(function _markBuiltinsNative() {"
+
+# innerText: rows and cells are laid out as flex boxes, so their styled
+# display must still be the table role the text walker breaks on; text inside
+# <pre> keeps its authored whitespace.
+RESIDUAL_BOOTSTRAP_PATCHES = [
+    (
+        "innerText table and pre",
+        """function _collectInnerText(node, items, inheritedVisibility = 'visible', styleOf = getComputedStyle) {
+  if (node.nodeType === 3) {
+    if (inheritedVisibility === 'visible') items.push(node.data ?? '');
+    return;
+  }
+  if (node.nodeType !== 1) return;
+
+  const style = styleOf(node);
+  const display = style.display;
+  if (display === 'none') return;
+  const visibility = style.visibility || inheritedVisibility;
+  if (visibility === 'visible' && node.tagName === 'BR') {
+    items.push('\\n');
+    return;
+  }
+  const breaks = visibility === 'visible'
+    ? (node.tagName === 'P' ? 2 : (_innerTextBlockDisplays.has(display) ? 1 : 0))
+    : 0;
+  if (breaks) items.push(breaks);
+  for (const child of node.childNodes) {
+    _collectInnerText(child, items, visibility, styleOf);
+  }
+  if (visibility !== 'visible') return;
+  if (display === 'table-cell') items.push('\\t');
+  if (display === 'table-row') items.push('\\n');
+  if (breaks) items.push(breaks);
+}""",
+        """function _collectInnerText(node, items, inheritedVisibility = 'visible', styleOf = getComputedStyle, preformatted = false) {
+  if (node.nodeType === 3) {
+    if (inheritedVisibility === 'visible') {
+      const text = node.data ?? '';
+      items.push(preformatted ? { pre: text } : text);
+    }
+    return;
+  }
+  if (node.nodeType !== 1) return;
+
+  const style = styleOf(node);
+  const tag = node.tagName;
+  // Rows and cells lay out as flex boxes internally; their styled display is
+  // still the table role that breaks rows and separates cells.
+  let display = style.display;
+  if (tag === 'TD' || tag === 'TH') display = 'table-cell';
+  else if (tag === 'TR') display = 'table-row';
+  else if (tag === 'TABLE') display = 'table';
+  if (display === 'none') return;
+  const visibility = style.visibility || inheritedVisibility;
+  if (visibility === 'visible' && tag === 'BR') {
+    items.push('\\n');
+    return;
+  }
+  const herePreformatted = preformatted || tag === 'PRE' || tag === 'TEXTAREA';
+  const breaks = visibility === 'visible'
+    ? (tag === 'P' ? 2 : (_innerTextBlockDisplays.has(display) ? 1 : 0))
+    : 0;
+  if (breaks) items.push(breaks);
+  for (const child of node.childNodes) {
+    _collectInnerText(child, items, visibility, styleOf, herePreformatted);
+  }
+  if (visibility !== 'visible') return;
+  if (display === 'table-cell') items.push('\\t');
+  if (display === 'table-row') items.push('\\n');
+  if (breaks) items.push(breaks);
+}""",
+    ),
+    (
+        "innerText preformatted assembly",
+        """  let result = '';
+  let pendingBreaks = 0;
+  for (const item of items) {
+    if (typeof item === 'number') {
+      pendingBreaks = Math.max(pendingBreaks, item);
+      continue;
+    }
+    const text = item === '\\n' || item === '\\t'
+      ? item
+      : String(item).replace(/[\\t\\n\\f\\r ]+/g, ' ');
+    if (!text || (pendingBreaks && text === ' ')) continue;
+    if (pendingBreaks && result) result += '\\n'.repeat(pendingBreaks);
+    pendingBreaks = 0;
+    result += text;
+  }
+  return result.replace(/ +/g, ' ').replace(/ *\\n */g, '\\n')
+    .replace(/^[ \\n\\t]+|[ \\n\\t]+$/g, '');""",
+        """  const verbatim = [];
+  let result = '';
+  let pendingBreaks = 0;
+  for (const item of items) {
+    if (typeof item === 'number') {
+      pendingBreaks = Math.max(pendingBreaks, item);
+      continue;
+    }
+    if (item && typeof item === 'object') {
+      if (pendingBreaks && result) result += '\\n'.repeat(pendingBreaks);
+      pendingBreaks = 0;
+      verbatim.push(item.pre);
+      result += '\\ue000' + (verbatim.length - 1) + '\\ue001';
+      continue;
+    }
+    const text = item === '\\n' || item === '\\t'
+      ? item
+      : String(item).replace(/[\\t\\n\\f\\r ]+/g, ' ');
+    if (!text || (pendingBreaks && text === ' ')) continue;
+    if (pendingBreaks && result) result += '\\n'.repeat(pendingBreaks);
+    pendingBreaks = 0;
+    result += text;
+  }
+  result = result.replace(/ +/g, ' ').replace(/ *\\n */g, '\\n')
+    .replace(/\\t+(?=\\n)/g, '').replace(/^[ \\n\\t]+|[ \\n\\t]+$/g, '');
+  if (verbatim.length) {
+    result = result.replace(/\\ue000(\\d+)\\ue001/g, (_, index) => verbatim[+index]);
+  }
+  return result;""",
+    ),
+]
+
+# `computed_display` never reported the table role of a cell box: `td`/`th`
+# fall through to the internal flex container and answer "block", which is
+# what made innerText separate cells with newlines.
+RESIDUAL_RUST_PATCHES = [
+    (
+        "crates/obscura-render/src/paint.rs",
+        "table cell computed display",
+        """    } else if let Some(display) = style.table_row_display {""",
+        """    } else if style.is_table_cell_box {
+        "table-cell"
+    } else if let Some(display) = style.table_row_display {""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text table roles and preformatted text",
+        """        let mut parents_visible = vec![true];
+        let mut pending: Vec<Step> =
+            dom.children(NodeId::new(nid)).into_iter().rev().map(Step::Visit).collect();
+        while let Some(step) = pending.pop() {
+            let id = match step {
+                Step::Visit(id) => id,
+                Step::Close(open) => {
+                    parents_visible.pop();""",
+        """        let mut parents_visible = vec![true];
+        let mut parents_pre = vec![false];
+        let mut pending: Vec<Step> =
+            dom.children(NodeId::new(nid)).into_iter().rev().map(Step::Visit).collect();
+        while let Some(step) = pending.pop() {
+            let id = match step {
+                Step::Visit(id) => id,
+                Step::Close(open) => {
+                    parents_visible.pop();
+                    parents_pre.pop();""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text tag roles",
+        """            let tag = dom.with_node(id, |node| match &node.data {
+                NodeData::Text { contents } => {
+                    if parents_visible.last().copied().unwrap_or(true) {
+                        text.push(contents);
+                    }
+                    None
+                }
+                // `tagName === 'BR'` / `'P'`, without building the name.
+                NodeData::Element { name, .. } => Some((tag_name_is(name, "BR"), tag_name_is(name, "P"))),
+                _ => None,
+            })?;
+            let Some((is_br, is_p)) = tag else { continue };
+            let (display, visibility) = match cascade.as_mut() {
+                Some(cache) => cache.cascade.resolve_display_and_visibility(dom, id),
+                None => prepared.and_then(|prepared| prepared.computed_display_and_visibility(id)),
+            }?;
+            if display == "none" {
+                continue;
+            }
+            let visible = visibility == "visible";
+            if visible && is_br {
+                text.push("\\n");
+                continue;
+            }""",
+        """            let tag = dom.with_node(id, |node| match &node.data {
+                NodeData::Text { contents } => {
+                    if parents_visible.last().copied().unwrap_or(true) {
+                        if parents_pre.last().copied().unwrap_or(false) {
+                            text.push_raw(contents);
+                        } else {
+                            text.push(contents);
+                        }
+                    }
+                    None
+                }
+                // `tagName === 'BR'` / `'P'`, without building the name.
+                NodeData::Element { name, .. } => Some((
+                    tag_name_is(name, "BR"),
+                    tag_name_is(name, "P"),
+                    tag_name_is(name, "TD") || tag_name_is(name, "TH"),
+                    tag_name_is(name, "TR"),
+                    tag_name_is(name, "TABLE"),
+                    tag_name_is(name, "PRE") || tag_name_is(name, "TEXTAREA"),
+                )),
+                _ => None,
+            })?;
+            let Some((is_br, is_p, is_cell, is_row, is_table, is_pre)) = tag else { continue };
+            let (computed_display, visibility) = match cascade.as_mut() {
+                Some(cache) => cache.cascade.resolve_display_and_visibility(dom, id),
+                None => prepared.and_then(|prepared| prepared.computed_display_and_visibility(id)),
+            }?;
+            if computed_display == "none" {
+                continue;
+            }
+            // Rows and cells are internal flex boxes; the display they report
+            // is still the table role innerText breaks and separates on.
+            let display = if is_cell {
+                "table-cell"
+            } else if is_row {
+                "table-row"
+            } else if is_table {
+                "table"
+            } else {
+                computed_display
+            };
+            let visible = visibility == "visible";
+            if visible && is_br {
+                text.push("\\n");
+                continue;
+            }""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text pre tracking",
+        """            text.require_breaks(breaks);
+            parents_visible.push(visible);
+            pending.push(Step::Close(Open { visible, display, breaks }));""",
+        """            text.require_breaks(breaks);
+            parents_visible.push(visible);
+            parents_pre.push(parents_pre.last().copied().unwrap_or(false) || is_pre);
+            pending.push(Step::Close(Open { visible, display, breaks }));""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text verbatim spans",
+        """#[cfg(feature = "render")]
+#[derive(Default)]
+struct InnerText {
+    result: String,
+    /// Line breaks owed before the next text, the largest requested so far.
+    pending_breaks: u8,
+}""",
+        """#[cfg(feature = "render")]
+#[derive(Default)]
+struct InnerText {
+    result: String,
+    /// Line breaks owed before the next text, the largest requested so far.
+    pending_breaks: u8,
+    /// Byte ranges of `result` copied from preformatted text: kept as authored.
+    verbatim: Vec<(usize, usize)>,
+}""",
+    ),
+    (
+        "crates/obscura-js/src/ops.rs",
+        "inner text raw push and finish",
+        """    /// Collapse runs of spaces, drop spaces around newlines, and trim.
+    fn finish(self) -> String {
+        let mut out = String::with_capacity(self.result.len());
+        let mut chars = self.result.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                ' ' => {
+                    while chars.peek() == Some(&' ') {
+                        chars.next();
+                    }
+                    // A space run directly before a newline belongs to it.
+                    if chars.peek() != Some(&'\\n') {
+                        out.push(' ');
+                    }
+                }
+                '\\n' => {
+                    out.push('\\n');
+                    while chars.peek() == Some(&' ') {
+                        chars.next();
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        out.trim_matches([' ', '\\n', '\\t']).to_owned()
+    }""",
+        """    /// One text node inside a preformatted element: kept exactly as authored.
+    fn push_raw(&mut self, item: &str) {
+        if item.is_empty() {
+            return;
+        }
+        if self.pending_breaks > 0 && !self.result.is_empty() {
+            for _ in 0..self.pending_breaks {
+                self.result.push('\\n');
+            }
+        }
+        self.pending_breaks = 0;
+        let start = self.result.len();
+        self.result.push_str(item);
+        self.verbatim.push((start, self.result.len()));
+    }
+
+    /// Collapse runs of spaces, drop spaces around newlines, and trim. The
+    /// verbatim ranges of preformatted text pass through untouched.
+    fn finish(self) -> String {
+        let bytes = self.result.as_bytes();
+        let mut out = String::with_capacity(self.result.len());
+        let mut spans = self.verbatim.into_iter().peekable();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let next_span = spans.peek().copied();
+            if let Some((start, end)) = next_span {
+                if i == start {
+                    out.push_str(&self.result[start..end]);
+                    i = end;
+                    spans.next();
+                    continue;
+                }
+                if i > start {
+                    spans.next();
+                    continue;
+                }
+            }
+            let c = self.result[i..].chars().next().unwrap();
+            match c {
+                ' ' => {
+                    let mut j = i;
+                    while j < bytes.len() && bytes[j] == b' ' {
+                        j += 1;
+                    }
+                    // A space run directly before a newline belongs to it.
+                    if self.result[j..].chars().next() != Some('\\n') {
+                        out.push(' ');
+                    }
+                    i = j;
+                }
+                '\\t' => {
+                    // A tab directly before a line break belongs to it.
+                    let next = self.result[i + 1..].chars().next();
+                    if next.is_some() && next != Some('\\n') {
+                        out.push('\\t');
+                    }
+                    i += 1;
+                }
+                '\\n' => {
+                    out.push('\\n');
+                    let mut j = i + 1;
+                    while j < bytes.len() && bytes[j] == b' ' {
+                        j += 1;
+                    }
+                    i = j;
+                }
+                other => {
+                    out.push(other);
+                    i += other.len_utf8();
+                }
+            }
+        }
+        out.trim_matches([' ', '\\n', '\\t']).to_owned()
+    }""",
+    ),
+    (
+        "crates/obscura-js/src/inner_text_tests.rs",
+        "inner text test keeps preformatted spacing",
+        """    assert!(!body.contains("  "), "runs of spaces are collapsed: {body:?}");""",
+        """    // <pre> keeps the spacing it was authored with; the rest still collapses.
+    assert!(body.contains("  pre   formatted\n  text  "), "preformatted text keeps its spacing: {body:?}");
+    let collapsed = body.replace("  pre   formatted\n  text  ", "");
+    assert!(!collapsed.contains("  "), "runs of spaces are collapsed: {collapsed:?}");""",
+    ),
+]
+
+
+def apply_residual(src_root):
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    for name, anchor, repl in RESIDUAL_BOOTSTRAP_PATCHES:
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor residual {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched residual {name} in {path}")
+    if not all(marker in src for marker in RESIDUAL_JS_MARKERS):
+        count = src.count(RESIDUAL_JS_ANCHOR)
+        if count != 1:
+            print(f"FAIL anchor residual js in {path}: found {count} times")
+            return 1
+        src = src.replace(RESIDUAL_JS_ANCHOR, RESIDUAL_JS.strip("\n") + "\n" + RESIDUAL_JS_ANCHOR)
+        print(f"patched residual js in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    for relative, name, anchor, repl in RESIDUAL_RUST_PATCHES:
+        path = os.path.join(src_root, relative)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        if repl in src:
+            print(f"already patched: {path} ({name})")
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor residual {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print(f"patched residual {name} in {path}")
     return 0
 
 
