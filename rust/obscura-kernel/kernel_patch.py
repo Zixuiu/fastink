@@ -4811,6 +4811,614 @@ def legacy_main(argv):
     return 0
 
 
+SKIA_HELPERS_JS = r'''const _skiaInit = __obscuraCore.ops.op_canvas_skia_init;
+const _skiaDraw = __obscuraCore.ops.op_canvas_skia_draw;
+const _skiaImage = __obscuraCore.ops.op_canvas_skia_image;
+const _skiaPutImage = __obscuraCore.ops.op_canvas_skia_put_image;
+const _skiaFinalize = __obscuraCore.ops.op_canvas_skia_finalize;
+const _skiaGlyphPath = __obscuraCore.ops.op_canvas_skia_glyph_path;
+const _skiaActive = typeof _skiaDraw === 'function' && typeof _skiaInit === 'function'
+  && typeof _skiaImage === 'function' && typeof _skiaPutImage === 'function'
+  && typeof _skiaFinalize === 'function' && typeof _skiaGlyphPath === 'function';
+if (_skiaActive) { try { globalThis.__obscura_skia_canvas = true; } catch (e) {} }
+const _skiaModeCodes = {
+  'source-over':0,'source-in':1,'source-out':2,'source-atop':3,'destination-over':4,
+  'destination-in':5,'destination-out':6,'destination-atop':7,'lighter':8,'copy':9,
+  'xor':10,'multiply':11,'screen':12,'overlay':13,'darken':14,'lighten':15,
+  'color-dodge':16,'color-burn':17,'hard-light':18,'soft-light':19,'difference':20,
+  'exclusion':21,'hue':22,'saturation':23,'color':24,'luminosity':25,
+};
+function _skiaModeCode(mode) {
+  const code = _skiaModeCodes[mode];
+  return code === undefined ? 0 : code;
+}
+function _skiaPathArray(path) {
+  const out = [];
+  for (let i = 0; i < path.length; i++) {
+    const seg = path[i];
+    if (seg.t === 'M') out.push(0, seg.x, seg.y);
+    else if (seg.t === 'L') out.push(1, seg.x, seg.y);
+    else if (seg.t === 'Z') out.push(4);
+    else if (seg.t === 'R') {
+      out.push(0, seg.x, seg.y, 1, seg.right, seg.y, 1, seg.right, seg.bottom, 1, seg.x, seg.bottom, 4);
+    } else if (seg.t === 'A') {
+      const cx = seg.x, cy = seg.y, r = seg.r, k = 0.5522847498307936 * r;
+      out.push(0, cx + r, cy,
+        3, cx + r, cy + k, cx + k, cy + r, cx, cy + r,
+        3, cx - k, cy + r, cx - r, cy + k, cx - r, cy,
+        3, cx - r, cy - k, cx - k, cy - r, cx, cy - r,
+        3, cx + k, cy - r, cx + r, cy - k, cx + r, cy,
+        4);
+    }
+  }
+  return out;
+}
+function _skiaClipArray(clip) {
+  if (!clip) return null;
+  if (!clip.shapes) return new Float32Array([clip.left, clip.top, clip.right, clip.bottom, 0]);
+  const shapes = [];
+  for (let s = clip.shapes; s; s = s.previous) shapes.push(s);
+  const out = [clip.left, clip.top, clip.right, clip.bottom, shapes.length];
+  for (const s of shapes) {
+    const floats = s._skiaFloats || (s._skiaFloats = _skiaPathArray(s.rawPath || []));
+    out.push(s.evenOdd ? 1 : 0, floats.length);
+    for (let i = 0; i < floats.length; i++) out.push(floats[i]);
+  }
+  return new Float32Array(out);
+}
+function _skiaPaintFor(ctx, style) {
+  if (style && typeof style === 'object' && Array.isArray(style._stops)) {
+    const stops = style._stops.slice().sort((a, b) => a.o - b.o);
+    if (!stops.length) return [0, 0, 0, 0, 0];
+    const [a,b,c,d,e,f] = ctx._matrix;
+    const out = [];
+    if (style._kind === 'radial') {
+      const cx = a*style._x1 + c*style._y1 + e, cy = b*style._x1 + d*style._y1 + f;
+      const r = (style._r1 || 0) * Math.sqrt(Math.abs(a*d - b*c));
+      out.push(2, cx, cy, r, stops.length);
+    } else {
+      const x0 = a*style._x0 + c*style._y0 + e, y0 = b*style._x0 + d*style._y0 + f;
+      const x1 = a*style._x1 + c*style._y1 + e, y1 = b*style._x1 + d*style._y1 + f;
+      out.push(1, x0, y0, x1, y1, stops.length);
+    }
+    for (const s of stops) {
+      const col = ctx._parseColor(s.c);
+      out.push(s.o, col[0], col[1], col[2], col[3]);
+    }
+    return out;
+  }
+  const col = ctx._parseColor(style);
+  return [0, col[0], col[1], col[2], col[3]];
+}
+function _canvasTextAlignment(ctx) {
+  if (ctx.textAlign === 'center') return 0.5;
+  if (ctx.textAlign === 'left') return 0;
+  if (ctx.textAlign === 'right') return 1;
+  return (ctx.textAlign === 'end') !== (ctx.direction === 'rtl') ? 1 : 0;
+}
+'''
+
+SKIA_CLASS_HELPERS_JS = r'''  _skiaCall(kind, pathArray, paintArray, paramsArray) {
+    if (!this._w || !this._h) return;
+    const node = _canvasSurfaceNode(this.canvas)._nid;
+    const bytes = _skiaDraw(node, _realmFrameId, kind,
+      Float32Array.from(pathArray), Float32Array.from(paintArray),
+      Float32Array.from(paramsArray),
+      _skiaClipArray(this._clip) || new Float32Array(0));
+    if (bytes && bytes.length) this._buf.set(bytes);
+  }
+  _skiaFill(path, style, evenOdd) {
+    this._skiaCall(0, _skiaPathArray(path), _skiaPaintFor(this, style),
+      [_skiaModeCode(this._operation), this.globalAlpha, evenOdd ? 1 : 0]);
+    this._markPaintDamage();
+  }
+  _skiaStrokePath(path, style) {
+    const lw = Math.max(0, +this.lineWidth);
+    if (!(lw > 0) || !Number.isFinite(lw)) return;
+    const m = this._matrix;
+    const scale = (Math.hypot(m[0], m[1]) + Math.hypot(m[2], m[3])) / 2 || 1;
+    this._skiaCall(1, _skiaPathArray(path), _skiaPaintFor(this, style),
+      [_skiaModeCode(this._operation), this.globalAlpha, lw * scale, 0, 0, 10, 0]);
+    this._markPaintDamage();
+  }
+  _finalizePixels() {
+    if (!_skiaActive || !this._w || !this._h) return;
+    const node = _canvasSurfaceNode(this.canvas)._nid;
+    const noise = globalThis.__obscura_stealth && typeof _obNoiseSeed === 'function' ? 1 : 0;
+    const seed = noise ? _obNoiseSeed('canvas') : 0;
+    const bytes = _skiaFinalize(node, _realmFrameId, seed, noise);
+    if (bytes && bytes.length) this._buf.set(bytes);
+  }
+'''
+
+# ---- Canvas2D tiny-skia rasterizer + seeded alpha noise (FastInk §1.4) ----
+def _install_canvas_skia_module(src_root):
+    source = Path(__file__).with_name("canvas_skia.rs").read_text()
+    target = Path(src_root) / "crates/obscura-js/src/canvas_skia.rs"
+    if not target.exists() or target.read_text() != source:
+        target.write_text(source)
+        print(f"installed canvas_skia.rs in {target}")
+
+
+def apply_skia_canvas(src_root):
+    """Real tiny-skia Canvas2D rasterization plus the final seeded noise pass."""
+    root = Path(src_root)
+    _install_canvas_skia_module(src_root)
+
+    runtime = root / "crates/obscura-js/src/runtime.rs"
+    src = runtime.read_text()
+    if "mod canvas_skia;" not in src:
+        anchor = '#[cfg(all(feature = "native-webgl", target_os = "linux"))]\n#[path = "native_canvas.rs"]\npub(crate) mod native_canvas;\n'
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor canvas_skia module in {runtime}: {src.count(anchor)}")
+            return 1
+        src = src.replace(
+            anchor,
+            anchor + '#[cfg(feature = "render")]\n#[path = "canvas_skia.rs"]\npub(crate) mod canvas_skia;\n',
+            1,
+        )
+        runtime.write_text(src)
+        print(f"patched canvas_skia module in {runtime}")
+
+    ops = root / "crates/obscura-js/src/ops.rs"
+    src = ops.read_text()
+    if "pub(crate) canvas_skia:" not in src:
+        anchor = '    #[cfg(feature = "render")]\n    pub(crate) canvas_surfaces: HashMap<NodeId, CanvasBackingSurface>,\n'
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor canvas_skia field in {ops}: {src.count(anchor)}")
+            return 1
+        src = src.replace(
+            anchor,
+            anchor + '    /// tiny-skia backed Canvas2D surfaces for the same nodes.\n    #[cfg(feature = "render")]\n    pub(crate) canvas_skia: HashMap<NodeId, crate::runtime::canvas_skia::SkiaSurface>,\n',
+            1,
+        )
+    if "canvas_skia: HashMap::new()" not in src:
+        anchor = '            #[cfg(feature = "render")]\n            canvas_surfaces: HashMap::new(),\n'
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor canvas_skia init in {ops}: {src.count(anchor)}")
+            return 1
+        src = src.replace(
+            anchor,
+            anchor + '            #[cfg(feature = "render")]\n            canvas_skia: HashMap::new(),\n',
+            1,
+        )
+    if "op_canvas_skia_glyph_path()" not in src:
+        anchor = '        op_canvas_register_surface(),\n        op_canvas_paint_damage(),\n'
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor skia glyph op in {ops}: {src.count(anchor)}")
+            return 1
+        src = src.replace(anchor, anchor + '        op_canvas_skia_glyph_path(),\n', 1)
+    if "const SKIA" not in src:
+        anchor = '    #[cfg(not(feature = "render"))]\n    const RENDER: &[OpDecl] = &[];\n'
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor skia table in {ops}: {src.count(anchor)}")
+            return 1
+        src = src.replace(
+            anchor,
+            anchor + '\n    #[cfg(feature = "render")]\n    const SKIA: &[OpDecl] = crate::runtime::canvas_skia::declarations();\n    #[cfg(not(feature = "render"))]\n    const SKIA: &[OpDecl] = &[];\n',
+            1,
+        )
+        old = '        let mut ops = [op_frame_preload_scripts(); BASE.len() + WEBGL.len() + RENDER.len() + 1];\n        let tables = [BASE, WEBGL, RENDER];'
+        if src.count(old) != 1:
+            print(f"FAIL anchor skia registration in {ops}: {src.count(old)}")
+            return 1
+        src = src.replace(
+            old,
+            '        let mut ops = [op_frame_preload_scripts(); BASE.len() + WEBGL.len() + RENDER.len() + SKIA.len() + 1];\n        let tables = [BASE, WEBGL, RENDER, SKIA];',
+            1,
+        )
+    if "pub(crate) fn canvas_shape_text(" not in src:
+        src = src.replace('fn canvas_shape_text(\n', 'pub(crate) fn canvas_shape_text(\n', 1)
+    if "fn op_canvas_skia_glyph_path(" not in src:
+        anchor = '/// Retain the JavaScript-owned Canvas2D pixel buffer without copying it.'
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor skia glyph path in {ops}: {src.count(anchor)}")
+            return 1
+        glyph_op = '''/// Glyph outlines in canvas device pixels, for the tiny-skia rasterizer.
+#[cfg(feature = "render")]
+#[op2]
+#[buffer]
+fn op_canvas_skia_glyph_path(
+    state: &OpState,
+    #[string] font: &str,
+    #[string] text: &str,
+    #[string] baseline: &str,
+    #[buffer] values: &mut [f32],
+    nid: u32,
+    #[string] inherited_align: &str,
+    frame_id: u32,
+) -> Vec<f32> {
+    if values.len() != 16 {
+        return Vec::new();
+    }
+    let shared = frame_state(state, frame_id);
+    let run = canvas_shape_text(
+        &mut shared.borrow_mut(), NodeId::new(nid), font, text, values, inherited_align, true,
+    );
+    let anchor = run.anchor(values[0], baseline);
+    let matrix = [values[5], values[6], values[7], values[8], values[9], values[10]];
+    let Some(path) = run.outline_path(anchor, matrix, values[1], values[2]) else {
+        return Vec::new();
+    };
+    crate::runtime::canvas_skia::encode_path(&path)
+}
+
+'''
+        src = src.replace(anchor, glyph_op + anchor, 1)
+    ops.write_text(src)
+    print(f"patched canvas_skia ops in {ops}")
+
+    cargo = root / "crates/obscura-js/Cargo.toml"
+    src = cargo.read_text()
+    if "tiny-skia" not in src:
+        anchor = "obscura-render = { workspace = true, optional = true }"
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor canvas_skia dependency in {cargo}: {src.count(anchor)}")
+            return 1
+        src = src.replace(anchor, anchor + "\ntiny-skia = { workspace = true }", 1)
+        cargo.write_text(src)
+        print(f"patched canvas_skia dependency in {cargo}")
+
+    text = root / "crates/obscura-render/src/inline/canvas_text.rs"
+    src = text.read_text()
+    if "pub fn outline_path(" not in src:
+        old = '''    /// The transform already incorporates the draw point. Stroke in user
+    /// space, then crop the transformed coverage to the destination bitmap.
+    pub fn rasterize(
+        self,
+        (dx, dy): (f32, f32),
+        matrix: [f32; 6],
+        max_width: f32,
+        stroke_width: f32,
+        canvas: (u32, u32),
+    ) -> Option<Coverage> {
+        let mut path = self.path?;
+        if max_width <= 0.0 || !matrix.iter().all(|n| n.is_finite()) {
+            return None;
+        }
+        let fit = if self.width > max_width {
+            max_width / self.width
+        } else {
+            1.0
+        };
+        let [a, b, c, d, e, f] = matrix;
+        let transform = Transform::from_row(a * fit, b * fit, c, d, e, f).pre_translate(-dx, dy);
+        if stroke_width > 0.0 {
+            let stroke = Stroke {
+                width: stroke_width,
+                ..Stroke::default()
+            };
+            let scale = a.hypot(b).max(c.hypot(d)).clamp(1.0, 32.0);
+            path = path.stroke(&stroke, scale)?;
+        }
+        let path = path.transform(transform)?;
+        let bounds = path.bounds();'''
+        new = '''    /// Glyph outlines in device pixels, with the draw point and matrix baked
+    /// in, for the tiny-skia canvas rasterizer.
+    pub fn outline_path(
+        self,
+        (dx, dy): (f32, f32),
+        matrix: [f32; 6],
+        max_width: f32,
+        stroke_width: f32,
+    ) -> Option<Path> {
+        let mut path = self.path?;
+        if max_width <= 0.0 || !matrix.iter().all(|n| n.is_finite()) {
+            return None;
+        }
+        let fit = if self.width > max_width {
+            max_width / self.width
+        } else {
+            1.0
+        };
+        let [a, b, c, d, e, f] = matrix;
+        let transform = Transform::from_row(a * fit, b * fit, c, d, e, f).pre_translate(-dx, dy);
+        if stroke_width > 0.0 {
+            let stroke = Stroke {
+                width: stroke_width,
+                ..Stroke::default()
+            };
+            let scale = a.hypot(b).max(c.hypot(d)).clamp(1.0, 32.0);
+            path = path.stroke(&stroke, scale)?;
+        }
+        path.transform(transform)
+    }
+
+    /// The transform already incorporates the draw point. Stroke in user
+    /// space, then crop the transformed coverage to the destination bitmap.
+    pub fn rasterize(
+        self,
+        anchor: (f32, f32),
+        matrix: [f32; 6],
+        max_width: f32,
+        stroke_width: f32,
+        canvas: (u32, u32),
+    ) -> Option<Coverage> {
+        let path = self.outline_path(anchor, matrix, max_width, stroke_width)?;
+        let bounds = path.bounds();'''
+        if src.count(old) != 1:
+            print(f"FAIL anchor canvas_text outline in {text}: {src.count(old)}")
+            return 1
+        src = src.replace(old, new, 1)
+        text.write_text(src)
+        print(f"patched canvas_text outline in {text}")
+
+    boot = root / "crates/obscura-js/js/bootstrap.js"
+    src = boot.read_text()
+    edits = [
+        (
+            "skia helpers",
+            """const _canvasGlyphRun = __obscuraCore.ops.op_canvas_glyph_run;
+const _canvasMeasureText = __obscuraCore.ops.op_canvas_measure_text;
+""",
+            SKIA_HELPERS_JS,
+        ),
+        (
+            "skia paint text",
+            """  const [a,b,c,d,e,f] = ctx._matrix;
+  if (a*d === b*c) return;
+  const values = new Float32Array([
+    _canvasTextAlignment(ctx),limit,line,ctx._w,ctx._h,""",
+            """  const [a,b,c,d,e,f] = ctx._matrix;
+  if (a*d === b*c) return;
+  if (_skiaActive && typeof _skiaGlyphPath === 'function') {
+    const values = new Float32Array([
+      _canvasTextAlignment(ctx),limit,line,ctx._w,ctx._h,
+      a,b,c,d,e+a*x+c*y,f+b*x+d*y,0,
+      ctx._letterSpacing.amount,ctx._letterSpacing.unit,ctx._wordSpacing.amount,ctx._wordSpacing.unit,
+    ]);
+    const font = typeof _obscuraRestrictFont === 'function' ? _obscuraRestrictFont(ctx.font) : ctx.font;
+    const floats = _skiaGlyphPath(font, text, ctx.textBaseline, values,
+      _canvasSurfaceNode(ctx.canvas)._nid, ctx.direction === 'inherit' ? ctx.textAlign : '', _realmFrameId);
+    if (!floats || !floats.length || !ctx._w || !ctx._h) return;
+    const style = stroke ? ctx.strokeStyle : ctx.fillStyle;
+    ctx._skiaCall(0, floats, _skiaPaintFor(ctx, style),
+      [_skiaModeCode(ctx._operation), ctx.globalAlpha, 0]);
+    ctx._markPaintDamage();
+    return;
+  }
+  const values = new Float32Array([
+    _canvasTextAlignment(ctx),limit,line,ctx._w,ctx._h,""",
+        ),
+        (
+            "skia class helpers",
+            """  _compositeLayer(draw) {""",
+            SKIA_CLASS_HELPERS_JS,
+        ),
+        (
+            "skia resize init",
+            """      if (!register(_canvasSurfaceNode(this.canvas)._nid, this._w, this._h, bytes, _realmFrameId)) {
+        throw new RangeError('Canvas backing store allocation failed');
+      }
+    }
+  }""",
+            """      if (!register(_canvasSurfaceNode(this.canvas)._nid, this._w, this._h, bytes, _realmFrameId)) {
+        throw new RangeError('Canvas backing store allocation failed');
+      }
+    }
+    if (_skiaActive && this._w && this._h) {
+      _skiaInit(_canvasSurfaceNode(this.canvas)._nid, _realmFrameId, this._w, this._h);
+    }
+  }""",
+        ),
+        (
+            "skia rects",
+            """  fillRect(x, y, w, h) {
+    x = +x; y = +y; w = +w; h = +h;
+    if (!w || !h || ![x,y,w,h].every(Number.isFinite) || !_canvasInverse(this._matrix)) return;
+    this._compositeLayer(() => this._rectRows(this._matrix, x, y, w, h, this._paintSpan(this.fillStyle)));
+    this._markPaintDamage();
+  }
+  clearRect(x, y, w, h) {
+    this._rectRows(this._matrix, +x, +y, +w, +h, (py, start, end) => {
+      const offset = py * this._w;
+      this._buf.fill(0, (offset + start) * 4, (offset + end) * 4);
+    });
+    this._markPaintDamage();
+  }
+  strokeRect(x, y, w, h) {
+    x = +x; y = +y; w = +w; h = +h;
+    if (w < 0) { x += w; w = -w; }
+    if (h < 0) { y += h; h = -h; }
+    const lw = +this.lineWidth, half = lw/2, m = this._matrix;
+    if (![x,y,w,h,lw].every(Number.isFinite) || (!w && !h) || lw <= 0) return;
+""",
+            """  fillRect(x, y, w, h) {
+    x = +x; y = +y; w = +w; h = +h;
+    if (!w || !h || ![x,y,w,h].every(Number.isFinite) || !_canvasInverse(this._matrix)) return;
+    if (_skiaActive) {
+      const path = [];
+      _canvasAppendRect(path, this._matrix, x, y, w, h);
+      this._skiaFill(path, this.fillStyle, false);
+      return;
+    }
+    this._compositeLayer(() => this._rectRows(this._matrix, x, y, w, h, this._paintSpan(this.fillStyle)));
+    this._markPaintDamage();
+  }
+  clearRect(x, y, w, h) {
+    if (_skiaActive) {
+      x = +x; y = +y; w = +w; h = +h;
+      if (![x,y,w,h].every(Number.isFinite)) return;
+      const path = [];
+      _canvasAppendRect(path, this._matrix, x, y, w, h);
+      this._skiaCall(2, _skiaPathArray(path), [0,0,0,0,0], [0, 1, 0]);
+      this._markPaintDamage();
+      return;
+    }
+    this._rectRows(this._matrix, +x, +y, +w, +h, (py, start, end) => {
+      const offset = py * this._w;
+      this._buf.fill(0, (offset + start) * 4, (offset + end) * 4);
+    });
+    this._markPaintDamage();
+  }
+  strokeRect(x, y, w, h) {
+    x = +x; y = +y; w = +w; h = +h;
+    if (w < 0) { x += w; w = -w; }
+    if (h < 0) { y += h; h = -h; }
+    const lw = +this.lineWidth, half = lw/2, m = this._matrix;
+    if (![x,y,w,h,lw].every(Number.isFinite) || (!w && !h) || lw <= 0) return;
+    if (_skiaActive) {
+      const path = [];
+      _canvasAppendRect(path, m, x, y, w, h);
+      this._skiaStrokePath(path, this.strokeStyle);
+      return;
+    }
+""",
+        ),
+        (
+            "skia getImageData finalize",
+            """    const result = new _canvasImageData(w, h);
+    const data = _getCanvasImageData(result).data;
+    const left = Math.max(0, x), right = Math.min(this._w, x + w);""",
+            """    const result = new _canvasImageData(w, h);
+    const data = _getCanvasImageData(result).data;
+    if (_skiaActive) this._finalizePixels();
+    const left = Math.max(0, x), right = Math.min(this._w, x + w);""",
+        ),
+        (
+            "skia putImageData",
+            """    if (left >= right || top >= bottom) return;
+    for (let row = top; row < bottom; row++) {
+      const start = (row * width + left) * 4;
+      const pixels = new Uint8ClampedArray(buffer, offset + start, (right - left) * 4);
+      this._buf.set(pixels, ((row + dy) * this._w + left + dx) * 4);
+    }
+    this._markPaintDamage();""",
+            """    if (left >= right || top >= bottom) return;
+    if (_skiaActive) {
+      const regionWidth = right - left, regionHeight = bottom - top;
+      const region = new Uint8Array(regionWidth * regionHeight * 4);
+      for (let row = 0; row < regionHeight; row++) {
+        const start = ((top + row) * width + left) * 4;
+        region.set(new Uint8Array(buffer, offset + start, regionWidth * 4), row * regionWidth * 4);
+      }
+      const node = _canvasSurfaceNode(this.canvas)._nid;
+      const bytes = _skiaPutImage(node, _realmFrameId, left + dx, top + dy,
+        regionWidth, regionHeight, region);
+      if (bytes && bytes.length) this._buf.set(bytes);
+      this._markPaintDamage();
+      return;
+    }
+    for (let row = top; row < bottom; row++) {
+      const start = (row * width + left) * 4;
+      const pixels = new Uint8ClampedArray(buffer, offset + start, (right - left) * 4);
+      this._buf.set(pixels, ((row + dy) * this._w + left + dx) * 4);
+    }
+    this._markPaintDamage();""",
+        ),
+        (
+            "skia drawImage",
+            """    if (sx >= src._w || sy >= src._h || sx+sw <= 0 || sy+sh <= 0) return;
+    // Sample destination pixel centers so magnification and rotation leave no holes.
+    const pixels = src === this ? src._buf.slice() : src._buf;""",
+            """    if (sx >= src._w || sy >= src._h || sx+sw <= 0 || sy+sh <= 0) return;
+    if (_skiaActive && src._buf && src._buf.length >= src._w * src._h * 4) {
+      const source = src === this ? this._buf.slice() : src._buf;
+      const view = new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+      const m = this._matrix;
+      const params = Float32Array.from([
+        _skiaModeCode(this._operation), this.globalAlpha, this.imageSmoothingEnabled ? 1 : 0,
+        sx, sy, sw, sh, dx, dy, dw, dh,
+        m[0], m[1], m[2], m[3], m[4], m[5],
+      ]);
+      const node = _canvasSurfaceNode(this.canvas)._nid;
+      const bytes = _skiaImage(node, _realmFrameId, src._w, src._h, view, params,
+        _skiaClipArray(this._clip) || new Float32Array(0));
+      if (bytes && bytes.length) this._buf.set(bytes);
+      this._markPaintDamage();
+      return;
+    }
+    // Sample destination pixel centers so magnification and rotation leave no holes.
+    const pixels = src === this ? src._buf.slice() : src._buf;""",
+        ),
+        (
+            "skia fill",
+            """  fill(rule = 'nonzero') {
+    if (typeof rule !== 'string') return;
+    if (rule !== 'nonzero' && rule !== 'evenodd') throw new TypeError('Invalid CanvasFillRule');
+    if (!this._path.length) return;
+    this._compositeLayer(() => this._fillPath(this._path, this.fillStyle, rule === 'evenodd'));
+    if (this._pathArc) _obscuraNoisePath(this, this._path);
+    this._markPaintDamage();
+  }
+  stroke() {
+    if (!this._path.length) return;
+    const [a,b,c,d] = this._matrix;
+    if (a*d === b*c) return;
+    const lw = Math.max(0, +this.lineWidth);
+""",
+            """  fill(rule = 'nonzero') {
+    if (typeof rule !== 'string') return;
+    if (rule !== 'nonzero' && rule !== 'evenodd') throw new TypeError('Invalid CanvasFillRule');
+    if (!this._path.length) return;
+    if (_skiaActive) {
+      this._skiaFill(this._path, this.fillStyle, rule === 'evenodd');
+      return;
+    }
+    this._compositeLayer(() => this._fillPath(this._path, this.fillStyle, rule === 'evenodd'));
+    if (this._pathArc) _obscuraNoisePath(this, this._path);
+    this._markPaintDamage();
+  }
+  stroke() {
+    if (!this._path.length) return;
+    const [a,b,c,d] = this._matrix;
+    if (a*d === b*c) return;
+    const lw = Math.max(0, +this.lineWidth);
+    if (_skiaActive) {
+      this._skiaStrokePath(this._path, this.strokeStyle);
+      return;
+    }
+""",
+        ),
+        (
+            "skia clip raw path",
+            """    } else {
+      const shape = _canvasPathGeometry(this._path);
+      top = Math.max(top, shape.top);
+      bottom = Math.min(bottom, shape.bottom);
+      shape.evenOdd = rule === 'evenodd';""",
+            """    } else {
+      const shape = _canvasPathGeometry(this._path);
+      top = Math.max(top, shape.top);
+      bottom = Math.min(bottom, shape.bottom);
+      shape.rawPath = this._path.slice();
+      shape.evenOdd = rule === 'evenodd';""",
+        ),
+        (
+            "skia dataURL finalize",
+            """function _canvasDataURL(canvas) {
+  let ctx = canvas._ctx;
+  if (ctx && typeof ctx._snapshotForCanvas === 'function') ctx = ctx._snapshotForCanvas();
+  if (ctx && ctx._buf) {""",
+            """function _canvasDataURL(canvas) {
+  let ctx = canvas._ctx;
+  if (ctx && typeof ctx._snapshotForCanvas === 'function') ctx = ctx._snapshotForCanvas();
+  if (ctx && typeof ctx._finalizePixels === 'function') ctx._finalizePixels();
+  if (ctx && ctx._buf) {""",
+        ),
+        (
+            "skia legacy noise skip",
+            """function _obscuraNoisePixels(data, w, h) {
+  var n = w * h;""",
+            """function _obscuraNoisePixels(data, w, h) {
+  if (typeof __obscuraCore === 'object' && __obscuraCore && __obscuraCore.ops
+      && typeof __obscuraCore.ops.op_canvas_skia_finalize === 'function') return;
+  var n = w * h;""",
+        ),
+    ]
+    for name, anchor, repl in edits:
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {boot}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl, 1)
+        print(f"patched {name} in {boot}")
+    boot.write_text(src)
+    return 0
+
+
 def main():
     if len(sys.argv) > 1 and Path(sys.argv[1]).is_dir():
         root = Path(sys.argv[1]).resolve()
@@ -4854,6 +5462,9 @@ def main():
         rc = apply_forged_noise(str(root))
         if rc:
             return rc
+        rc = apply_skia_canvas(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -4893,6 +5504,9 @@ def main():
         if rc:
             return rc
         rc = apply_forged_noise(str(root))
+        if rc:
+            return rc
+        rc = apply_skia_canvas(str(root))
         if rc:
             return rc
     else:

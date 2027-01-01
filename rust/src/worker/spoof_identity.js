@@ -381,6 +381,7 @@
     origGetImageData = C2DProto.getImageData;
     var noisyGetImageData = mark(function getImageData(x, y, w, h) {
       var image = origGetImageData.apply(this, arguments);
+      if (g.__obscura_skia_canvas) return image;
       try { perturbPixels(image.data, image.width, image.height, I.canvas_noise_seed); } catch (e) {}
       return image;
     }, 'getImageData');
@@ -389,6 +390,7 @@
   if (g.HTMLCanvasElement && g.HTMLCanvasElement.prototype.toDataURL) {
     var origToDataURL = g.HTMLCanvasElement.prototype.toDataURL;
     var noisyToDataURL = mark(function toDataURL(type, quality) {
+      if (g.__obscura_skia_canvas) return origToDataURL.apply(this, arguments);
       try {
         if (origGetImageData && this.width > 0 && this.height > 0 && this.width <= 4096 && this.height <= 4096) {
           var copy = document.createElement('canvas');
