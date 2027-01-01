@@ -351,3 +351,95 @@ Caveats:
   on; use them for diagnostics, not as a stealth default.
 - WASM tracking is on by default because it only wraps constructors/entry
   points and keeps metadata.
+
+## Identity persona: one seed = one coherent Firefox-on-claimed-OS identity (backfill B)
+
+The stealth wire profile is Firefox (`wreq` Firefox emulation, Firefox 159 UA,
+no `sec-ch-ua`), so the JS surfaces have to answer like Firefox on the claimed
+OS, not like Chrome. `kernel_patch.py`'s `apply_identity` group (marker
+`_obscuraPersona`) derives a single persona from the context seed and drives
+every surface from it.
+
+| Surface | Behaviour under `--stealth` |
+| --- | --- |
+| `_obscuraPersona()` | one seeded persona: platform screen pool entry `[w, h, availH, dpr]`, `hardwareConcurrency` (`4/6/8/12/16`), memory tied to core count, connection downlink/rtt, window chrome per OS |
+| window geometry | the screen is chosen so the real layout viewport fits inside it; `outerWidth = innerWidth + border` (16 Windows / 0 macOS-Linux), `outerHeight = innerHeight + chrome` (87 / 28 / 74), `devicePixelRatio` from the screen pool, `availHeight` from the pool (`h - 40` Windows fallback) |
+| `window.chrome` | deleted under a Firefox UA (`typeof window.chrome === 'undefined'`) |
+| Chrome-only navigator APIs | `navigator.deviceMemory`, `connection`, `userAgentData`, `getBattery` removed under a Firefox UA |
+| Firefox navigator APIs | `oscpu` from the claimed OS, `buildID` `20181001000000`, `doNotTrack` `unspecified`, `globalPrivacyControl` `false`, `vendorSub` `''`, Firefox-form `appVersion` (`5.0 (Windows)` / `5.0 (X11; Ubuntu)` / `5.0 (Macintosh)`), `navigator.serial` |
+| WebGL parameters | `VENDOR`/`RENDERER` `Mozilla` (Firefox) or `WebKit`/`WebKit WebGL` (Chrome), Firefox `WebGL 1.0` / `WebGL GLSL ES 1.0` version strings, `UNMASKED_*` still the seeded per-platform ANGLE GPU, `MAX_TEXTURE_SIZE`/`MAX_RENDERBUFFER_SIZE` 16384, `MAX_VIEWPORT_DIMS` 32767x32767, `ALIASED_POINT_SIZE_RANGE` 1-1024 |
+| WebGL extensions | Firefox 159 list (32 WebGL1 / 20 WebGL2 names, hash-identical to Camoufox's Firefox) for a Firefox UA, the Chrome list otherwise; extension objects come from the same table |
+| `mediaDevices.enumerateDevices()` | Firefox: one `audioinput`; Chrome: the per-platform device table |
+| battery / connection / permissions | battery level and charging state, connection downlink/rtt seeded; unknown permission names now answer `prompt` (only accelerometer/gyro/magnetometer/ALS/clipboard-write/local-fonts stay `granted`) |
+| AudioContext | compressor threshold/knee/ratio come from the seed in both the realtime and the `OfflineAudioContext` compressor |
+| fonts | `document.fonts.check` answers the full per-platform font pool (Windows core fonts Arial/Tahoma/Verdana/Segoe UI/Times New Roman always present) |
+
+Seed behaviour (matrix probe, `OBSCURA_FINGERPRINT_SEED`): two runs with seed
+123 produce identical values on all 98 stable items; seed 456 changes 20 items
+(screen, hardwareConcurrency, locale/timezone, canvas, audio, WebGL GPU).
+
+Measured with the CAPY-270 comparison harness (`matrix_run.py`, same probe and
+rules as `out/report.md`), `--stealth` Windows before → after:
+
+| Rule | Before | After |
+| --- | --- | --- |
+| R03 window.chrome vs UA family | 矛盾 (`object`) | 通过 (`undefined`) |
+| R04 Chrome-only APIs under Firefox UA | 矛盾 (`deviceMemory=8`, `connection=4g…`) | 通过 (none) |
+| R11 WebGL vendor vs UA family | 矛盾 (`WebKit`) | 通过 (`Mozilla`) |
+| R12 claimed-OS core fonts | 矛盾 (7/60 fonts, no Arial/Segoe UI/Times New Roman) | 通过 (16/16 pool, core all present) |
+| R05 Firefox-only APIs | 通过 (none) | 通过 (`oscpu`, `buildID`) |
+| R01/R02/R09/R13/R17/R18/R20 | 通过 | 通过 |
+| R14/R15 | 矛盾 | 矛盾 (HTTP/1.1 header layer, not JS) |
+
+## WebGL2 + WebRTC mDNS candidates (backfill B2)
+
+`apply_identity` left two holes in the Firefox persona: `getContext('webgl2')`
+returned `null` and `RTCPeerConnection` never produced an ICE candidate. The
+`apply_webgl2` group (marker `_obscuraWebGLFFParams`) closes both.
+
+### WebGL2
+
+The WebGL2 gap was in the helper, not in the engine: the helper shipped in the
+published `obscura-x86_64-linux-webgl-preview` bundle predates WebGL2 support.
+`build.sh` already builds `obscura-webgl-helper` from source, so
+`webgl_runtime.sh` now installs that locally built helper over the downloaded
+one; `getContext('webgl2')` then works and SwiftShader renders through the same
+helper.
+
+With the context available, the rest of the WebGL2 surface was patched:
+
+| Surface | Behaviour under `--stealth` (Firefox UA) |
+| --- | --- |
+| `WebGL2RenderingContext` constants | adds the 140 WebGL2-only enum constants that were missing (553 total, same as Firefox); `RGB8`/`RGBA8` removed from `WebGLRenderingContext` |
+| `getParameter()` | Firefox limits for the implementation-defined parameters (`MAX_COMBINED_TEXTURE_IMAGE_UNITS` 192, `MAX_VERTEX_TEXTURE_IMAGE_UNITS` 32, `MAX_VARYING_VECTORS` 32, `MAX_CUBE_MAP_TEXTURE_SIZE` 16384, `MAX_DRAW_BUFFERS`/`MAX_COLOR_ATTACHMENTS` 8, `SAMPLES`/`SAMPLE_BUFFERS` 4/1, `DEPTH_BITS` 24, `SUBPIXEL_BITS` 8, stencil masks 255, `STENCIL_FAIL` 7680, `IMPLEMENTATION_COLOR_READ_*` RGBA/UNSIGNED_BYTE, `MAX_VIEWPORT_DIMS` 16384x16384, `ALIASED_POINT_SIZE_RANGE` 1-256) and the WebGL2-only queries the helper never answers (`MAX_3D_TEXTURE_SIZE` 2048, `MAX_ARRAY_TEXTURE_LAYERS` 2048, `MAX_ELEMENT_INDEX` 4294967295, `MAX_SERVER_WAIT_TIMEOUT` 2^63-1, uniform block limits, pack/unpack row lengths 0, `DRAW_BUFFER6/7` 0, `READ_BUFFER` BACK, `MAX_CLIENT_WAIT_TIMEOUT_WEBGL` 1e9) |
+| `getShaderPrecisionFormat()` | Firefox numbers: float 127/127/23, int 24/24/0 for both shader stages |
+| `getContextAttributes()` | Firefox default dictionary (`alpha/depth/antialias/premultipliedAlpha` true, `stencil/preserveDrawingBuffer/failIfMajorPerformanceCaveat` false, `powerPreference` `default`, no `desynchronized`) |
+| `drawingBufferColorSpace` / `unpackColorSpace` | present on `WebGL2RenderingContext`, default `srgb` |
+| extension objects | `Symbol.toStringTag` is the extension's own spec name (`[object EXT_texture_norm16]`) like Firefox instead of the Chrome class name; extensions without a def entry still get the tag; `EXT_texture_filter_anisotropic.getParameter(MAX_TEXTURE_MAX_ANISOTROPY_EXT)` returns 16 |
+
+### WebRTC
+
+`RTCPeerConnection` was a bare stub: `createOffer()` returned an empty SDP, so
+`pc.localDescription.sdp` had no `a=candidate` line at all. It now behaves like
+Firefox with mDNS obfuscation (the default there):
+
+- `createOffer()`/`createAnswer()` return a Firefox SDP skeleton
+  (`o=mozilla...THIS_IS_SDPARTA-99.0`, `a=group:BUNDLE 0`,
+  `a=ice-options:trickle`, `m=application 9 UDP/DTLS/SCTP webrtc-datachannel`,
+  `setup:actpass`, `sctp-port:5000`, `max-message-size:1073741823`), with the
+  session id, ice-ufrag/pwd and DTLS fingerprint drawn from the context seed.
+- `setLocalDescription()` gathers two `.local` mDNS host candidates in the same
+  order Firefox emits them: `candidate:0 1 UDP 2122252543 <uuid>.local <port>
+  typ host` and `candidate:1 1 TCP 2105524479 <uuid>.local 9 typ host tcptype
+  active`, then the end-of-candidates candidate (`candidate: ""`) and finally
+  `candidate === null`; `iceGatheringState` moves `new → gathering → complete`
+  with the matching events. No IPv4/IPv6 address ever appears.
+- `RTCIceCandidate` parses the candidate string (foundation, component,
+  priority, address, protocol, port, type, `tcpType`, `toJSON()`),
+  `RTCSessionDescription` exposes `type`/`sdp`, and the peer connection
+  implements the Firefox prototype surface (`getConfiguration`,
+  `addTransceiver`, `getStats`, …).
+
+The UUID, port, ufrag, pwd, fingerprint and session id are derived from
+`_fpRand`, so the same `OBSCURA_FINGERPRINT_SEED` reproduces the same WebRTC
+identity.

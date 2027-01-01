@@ -546,8 +546,8 @@ NEW_WEBGL_EXTENSIONS = """    getSupportedExtensions() {
       if (arguments.length === 0) throw new TypeError('getExtension requires an extension name');
       name = `${name}`.replace(/[A-Z]/g, letter => String.fromCharCode(letter.charCodeAt(0) + 32));
       if (!alive(s)) return null;
-      if (name === 'webgl_lose_context') return s.lossExtension ||= s.owner.lossExtension(s);
-      if (name === 'webgl_debug_renderer_info') return s.debugRendererInfo ||= s.owner.debugRendererInfo();
+      if (name === 'webgl_lose_context') return _obscuraWebGLTagExtension(s.lossExtension ||= s.owner.lossExtension(s), 'WEBGL_lose_context');
+      if (name === 'webgl_debug_renderer_info') return _obscuraWebGLTagExtension(s.debugRendererInfo ||= s.owner.debugRendererInfo(), 'WEBGL_debug_renderer_info');
       if (globalThis.__obscura_stealth) {
         const ext = _obscuraWebGLExtension(s.webgl2 ? 2 : 1, name);
         if (ext) return ext;
@@ -3604,6 +3604,108 @@ NET_PATCHES = {
         }
         for (k, v) in extra_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {""",
             ),
+            (
+                """#[cfg(feature = "stealth")]
+fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
+                """// Firefox 159 HTTP/1.1 wire order: Host first, then the request headers
+// in the order Firefox emits them. wreq's OrigHeaderMap also restores the
+// original Title-Case spelling (hyper lowercases header names otherwise).
+#[cfg(feature = "stealth")]
+fn firefox_orig_header_order(scripted: bool) -> wreq::header::OrigHeaderMap {
+    // Firefox puts Referer before Connection on scripted fetch/XHR and after
+    // Connection on document-owned subresources (measured against Camoufox).
+    let middle: &[&'static str] = if scripted {
+        &["Referer", "Connection", "Origin", "Cookie"]
+    } else {
+        &["Connection", "Referer", "Origin", "Cookie"]
+    };
+    let mut order = wreq::header::OrigHeaderMap::new();
+    let mut names: Vec<&'static str> = vec![
+        "Host",
+        "User-Agent",
+        "Accept",
+        "Accept-Language",
+        "Accept-Encoding",
+    ];
+    names.extend_from_slice(middle);
+    names.extend_from_slice(&[
+        "Upgrade-Insecure-Requests",
+        "Sec-Fetch-Dest",
+        "Sec-Fetch-Mode",
+        "Sec-Fetch-Site",
+        "Sec-Fetch-User",
+        "Priority",
+        "Content-Type",
+        "Content-Length",
+        "te",
+    ]);
+    for name in names {
+        order.insert(name);
+    }
+    order
+}
+
+// Cleartext HTTP is HTTP/1.1 on the wire: Firefox sends a title-cased Host
+// first plus an explicit keep-alive Connection, and never `te`. HTTPS uses
+// HTTP/2, which forbids Connection/Host and carries `te: trailers`.
+#[cfg(feature = "stealth")]
+fn with_firefox_wire_headers(
+    req: wreq::RequestBuilder,
+    url: &Url,
+    scripted: bool,
+) -> wreq::RequestBuilder {
+    let req = req.orig_headers(firefox_orig_header_order(scripted));
+    if url.scheme() == "http" {
+        let authority = match url.port() {
+            Some(port) => format!("{}:{}", url.host_str().unwrap_or(""), port),
+            None => url.host_str().unwrap_or("").to_string(),
+        };
+        req.header("host", authority).header("connection", "keep-alive")
+    } else {
+        req.header("te", "trailers")
+    }
+}
+
+#[cfg(feature = "stealth")]
+fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
+            ),
+            (
+                """            if request.mode == RequestMode::Navigate {
+                req = req
+                    .header("upgrade-insecure-requests", "1")
+                    .header("sec-fetch-user", "?1");
+            }""",
+                """            if request.mode == RequestMode::Navigate {
+                req = req
+                    .header("upgrade-insecure-requests", "1")
+                    .header("sec-fetch-user", "?1")
+                    .header("priority", "u=0, i");
+            }""",
+            ),
+            (
+                """            if let Some(bytes) = &body {
+                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
+                """            req = with_firefox_wire_headers(req, &current_url, false);
+            if let Some(bytes) = &body {
+                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
+            ),
+            (
+                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if !body.is_empty() {""",
+                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and
+        // `priority: u=4` (the lowest urgency for an "empty" destination) on
+        // HTTP/1.1.
+        if url.scheme() == "http" && !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
+            req = req.header("priority", "u=4");
+        }
+        req = with_firefox_wire_headers(req, url, true);
+        if !body.is_empty() {""",
+            ),
         ],
     },
     "crates/obscura-net/src/client.rs": {
@@ -3659,7 +3761,7 @@ NET_PATCHES = {
         ],
     },
     "vendor/wreq-util/src/emulate/profile/firefox/header.rs": {
-        "marker": "Firefox navigation header order",
+        "marker": "Firefox base request headers",
         "patches": [
             (
                 """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
@@ -3674,7 +3776,11 @@ NET_PATCHES = {
     headers
 }""",
                 """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
-    // Firefox navigation header order (compared against Firefox 159).
+    // Firefox base request headers (Firefox 159 wire values). Only the headers
+    // every Firefox request carries live here: navigation-only headers
+    // (upgrade-insecure-requests, sec-fetch-*), `connection`, `te` and
+    // `priority` differ per request type and are added by the caller, so
+    // scripted fetch/XHR no longer inherit the navigation template.
     let mut headers = HeaderMap::new();
     headers.insert(
         HeaderName::from_static("user-agent"),
@@ -3693,34 +3799,6 @@ NET_PATCHES = {
     headers.insert(
         HeaderName::from_static("accept-encoding"),
         HeaderValue::from_static("gzip, deflate, br, zstd"),
-    );
-    headers.insert(
-        HeaderName::from_static("upgrade-insecure-requests"),
-        HeaderValue::from_static("1"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-dest"),
-        HeaderValue::from_static("document"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-mode"),
-        HeaderValue::from_static("navigate"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-site"),
-        HeaderValue::from_static("none"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-user"),
-        HeaderValue::from_static("?1"),
-    );
-    headers.insert(
-        HeaderName::from_static("priority"),
-        HeaderValue::from_static("u=0, i"),
-    );
-    headers.insert(
-        HeaderName::from_static("te"),
-        HeaderValue::from_static("trailers"),
     );
     headers
 }""",
@@ -4568,6 +4646,104 @@ def apply_tier3(src_root):
     return 0
 
 
+# ---- Wire header leaks (subresource semantics, Referer, empty placeholders) ----
+# 1. The wreq profile default template no longer carries the navigation headers
+#    (see NET_PATCHES), so recipe defaults are clean; ops.rs still inserts empty
+#    "sec-fetch-user"/"upgrade-insecure-requests" placeholders to mask them. Drop
+#    empty values so fetch/XHR do not send blank headers.
+# 2. Scripted fetch/XHR only got an origin-level Referer because the JS fetch
+#    path passed document_url for Script requests only; Firefox sends the full
+#    document URL same-origin (origin cross-origin).
+# 3. Parser-fetched classic <script src> went through the plain HTTP client
+#    (Chrome UA + sec-ch-ua) instead of the stealth client, unlike stylesheets.
+
+WIRE_PATCHES = {
+    "crates/obscura-net/src/wreq_client.rs": [
+        (
+            """            for (k, v) in effective_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+                if k.eq_ignore_ascii_case("origin") {
+                    continue;
+                }
+                req = req.header(k.as_str(), v.as_str());
+            }""",
+            """            for (k, v) in effective_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+                if k.eq_ignore_ascii_case("origin") || v.is_empty() {
+                    continue;
+                }
+                req = req.header(k.as_str(), v.as_str());
+            }""",
+        ),
+        (
+            """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
+            """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            if v.is_empty() {
+                continue;
+            }
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
+        ),
+    ],
+    "crates/obscura-js/src/ops.rs": [
+        (
+            """        let document_url = (resource_type == ResourceType::Script)
+            .then(|| script_document_url(&gs.url, gs.about_base_url.as_deref())).flatten();""",
+            """        let document_url = script_document_url(&gs.url, gs.about_base_url.as_deref());""",
+        ),
+    ],
+    "crates/obscura-browser/src/page.rs": [
+        (
+            """                    let request = ResourceRequest::subresource(ResourceType::Script, &initiator);
+                    match client
+                        .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                        .await
+                    {""",
+            """                    let request = ResourceRequest::subresource(ResourceType::Script, &initiator);
+                    #[cfg(feature = "stealth")]
+                    let fetched = match &page.stealth_client {
+                        Some(stealth) => stealth
+                            .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                            .await,
+                        None => client
+                            .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                            .await,
+                    };
+                    #[cfg(not(feature = "stealth"))]
+                    let fetched = client
+                        .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                        .await;
+                    match fetched {""",
+        ),
+    ],
+}
+
+
+DEBUGGER_PATCHES = {
+    "crates/obscura-cdp/src/dispatch.rs": [
+        (
+            """        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector" | "Debugger"
+        | "Profiler" | "HeapProfiler" | "Overlay" | "Audits" => Ok(json!({})),""",
+            """        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector"
+        | "Profiler" | "HeapProfiler" | "Overlay" | "Audits" => Ok(json!({})),
+        // Obscura has no V8 inspector session, so there is no paused state, no
+        // call frames and no script registry to break on. `enable` stays an
+        // accepted no-op so CDP clients can connect, but stateful Debugger
+        // calls now fail loudly instead of returning `{}` and making a
+        // conditional breakpoint look installed while Debugger.paused is
+        // never emitted.
+        "Debugger" if method == "Debugger.enable" => Ok(json!({ "debuggerId": "obscura-no-inspector" })),
+        "Debugger" => Err(format!(
+            "{} is not supported: Obscura has no V8 inspector session (Debugger.paused is never emitted)",
+            method
+        )),""",
+        ),
+    ],
+}
+
+
 def apply_net(src_root):
     for rel, spec in NET_PATCHES.items():
         path = os.path.join(src_root, rel)
@@ -4584,6 +4760,25 @@ def apply_net(src_root):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
         print(f"patched network layer: {path}")
+    for rel, patches in {**WIRE_PATCHES, **DEBUGGER_PATCHES}.items():
+        path = os.path.join(src_root, rel)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        changed = False
+        for anchor, repl in patches:
+            if repl in src:
+                continue
+            if src.count(anchor) != 1:
+                print(f"FAIL wire anchor in {path}: found {src.count(anchor)} times")
+                return 1
+            src = src.replace(anchor, repl)
+            changed = True
+        if changed:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            print(f"patched wire headers: {path}")
+        else:
+            print(f"already patched: {path}")
     for rel, replacements in NET_REPLACE_ALL.items():
         path = os.path.join(src_root, rel)
         with open(path, "r", encoding="utf-8") as fh:
@@ -4647,7 +4842,16 @@ def main():
         rc = apply_cdp_attribution(str(root))
         if rc:
             return rc
+        rc = apply_identity(str(root))
+        if rc:
+            return rc
+        rc = apply_webgl2(str(root))
+        if rc:
+            return rc
         rc = apply_tier3(str(root))
+        if rc:
+            return rc
+        rc = apply_engine_side(str(root))
         if rc:
             return rc
     elif len(sys.argv) > 1:
@@ -4664,7 +4868,16 @@ def main():
         rc = apply_cdp_attribution(str(root))
         if rc:
             return rc
+        rc = apply_identity(str(root))
+        if rc:
+            return rc
+        rc = apply_webgl2(str(root))
+        if rc:
+            return rc
         rc = apply_tier3(str(root))
+        if rc:
+            return rc
+        rc = apply_engine_side(str(root))
         if rc:
             return rc
     else:
@@ -5378,6 +5591,1612 @@ pub(crate) fn emit_runtime_network_events(''')
             with open(test_path, "w", encoding="utf-8") as fh:
                 fh.write(src)
             print(f"patched CDP attribution tests: {test_path}")
+    return 0
+
+
+# ---- identity persona: one seed drives a coherent Firefox-on-<OS> identity ----
+# The stealth wire profile is Firefox (wreq Firefox TLS/HTTP2 emulation), so
+# every JS surface answers like Firefox on the claimed OS: no window.chrome,
+# no Chrome-only navigator APIs, Mozilla WebGL strings and Firefox extension
+# list, the claimed OS's core fonts really present, and a window geometry that
+# fits inside the claimed screen with a matching devicePixelRatio. All values
+# come from the per-context fingerprint seed (_fpRand), so one seed = one
+# coherent identity across reloads and frames.
+IDENTITY_JS = r"""
+/* ---- obscura identity persona: one seed drives a coherent browser ---- */
+var _obscuraPersonaCache = null;
+var _obscuraPersonaSeed = -1;
+var _obscuraPersonaKey = '';
+var _obscuraScreenPools = {
+  Windows: [[1920,1080,1040,1],[1366,768,728,1],[1536,864,824,1.25],[1440,900,860,1],[1680,1050,1010,1],[2560,1440,1400,1.25],[1600,900,860,1],[1920,1080,1040,1.25],[1280,720,680,1],[2560,1080,1040,1],[3840,2160,2120,1.5]],
+  macOS: [[1440,900,875,2],[1728,1117,1092,2],[1512,982,957,2],[2560,1440,1415,2],[1920,1080,1055,1]],
+  Linux: [[1920,1080,1080,1],[1366,768,768,1],[2560,1440,1440,1],[1920,1200,1200,1],[1920,1080,1080,1.25]]
+};
+var _obscuraWindowChrome = { Windows: [16, 87], macOS: [0, 28], Linux: [0, 74] };
+function _obscuraIsFirefox() { return /Firefox\//.test(globalThis.__obscura_ua || ''); }
+function _obscuraPersona(vw, vh) {
+  var pw = Number.isFinite(vw) && vw > 0 ? vw : (Number.isFinite(globalThis.__obscura_viewport_w) && globalThis.__obscura_viewport_w > 0 ? globalThis.__obscura_viewport_w : 1280);
+  var ph = Number.isFinite(vh) && vh > 0 ? vh : (Number.isFinite(globalThis.__obscura_viewport_h) && globalThis.__obscura_viewport_h > 0 ? globalThis.__obscura_viewport_h : 720);
+  var key = _fpSeed + ':' + pw + 'x' + ph;
+  if (_obscuraPersonaCache !== null && _obscuraPersonaSeed === _fpSeed && _obscuraPersonaKey === key) return _obscuraPersonaCache;
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var pool = _obscuraScreenPools[plat] || _obscuraScreenPools.Windows;
+  var chrome = _obscuraWindowChrome[plat] || _obscuraWindowChrome.Windows;
+  var fit = [];
+  for (var i = 0; i < pool.length; i++) {
+    if (pool[i][0] >= pw + chrome[0] && pool[i][2] >= ph + chrome[1]) fit.push(pool[i]);
+  }
+  if (!fit.length) fit = pool;
+  var screen = fit[Math.floor(_fpRand(300) * fit.length)];
+  var hwPool = plat === 'macOS' ? [8, 10, 16] : [4, 6, 8, 8, 12, 16];
+  var hw = hwPool[Math.floor(_fpRand(400) * hwPool.length)];
+  var memPool = hw <= 4 ? [4] : (plat === 'macOS' ? [8] : [8, 8, 16]);
+  var downlink = [1.5, 2.3, 3.4, 5.0, 7.5, 10][Math.floor(_fpRand(404) * 6)];
+  var rtt = [25, 50, 75, 100][Math.floor(_fpRand(405) * 4)];
+  _obscuraPersonaCache = {
+    screen: screen, availH: screen[2], dpr: screen[3], hw: hw,
+    mem: memPool[Math.floor(_fpRand(401) * memPool.length)],
+    outerW: pw + chrome[0], outerH: ph + chrome[1],
+    connection: { downlink: downlink, rtt: rtt, effectiveType: '4g', saveData: false },
+    firefox: _obscuraIsFirefox()
+  };
+  _obscuraPersonaKey = key;
+  _obscuraPersonaSeed = _fpSeed;
+  return _obscuraPersonaCache;
+}
+function _obscuraFamilySurface() {
+  if (!globalThis.__obscura_stealth) return;
+  var nav = globalThis.navigator;
+  var proto = Object.getPrototypeOf(nav);
+  function defGetter(key, fn) {
+    try { _markNative(fn); Object.defineProperty(proto, key, { get: fn, set: undefined, enumerable: true, configurable: true }); } catch (e) {}
+  }
+  defGetter('globalPrivacyControl', function() { return false; });
+  if (!_obscuraIsFirefox()) return;
+  try { delete globalThis.chrome; } catch (e) {}
+  try { delete nav.connection; } catch (e) {}
+  try { delete nav.getBattery; } catch (e) {}
+  try { delete nav.userAgentData; } catch (e) {}
+  defGetter('oscpu', function() {
+    var p = globalThis.__obscura_ua_platform || 'Windows';
+    return p === 'macOS' ? 'Intel Mac OS X 10.15' : p === 'Linux' ? 'Linux x86_64' : p === 'Android' ? undefined : 'Windows NT 10.0; Win64; x64';
+  });
+  defGetter('buildID', function() { return '20181001000000'; });
+  defGetter('vendorSub', function() { return ''; });
+  try { Object.defineProperty(nav, 'doNotTrack', { value: 'unspecified', enumerable: true, configurable: true, writable: false }); } catch (e) {}
+  var serial = {
+    requestPort: _markNative(function requestPort() { return Promise.reject(new DOMException('No port selected.', 'NotFoundError')); }),
+    getPorts: _markNative(function getPorts() { return Promise.resolve([]); }),
+    addEventListener: _markNative(function addEventListener() {}),
+    removeEventListener: _markNative(function removeEventListener() {}),
+    dispatchEvent: _markNative(function dispatchEvent() { return true; }),
+  };
+  try { Object.defineProperty(serial, Symbol.toStringTag, { value: 'Serial', configurable: true }); } catch (e) {}
+  defGetter('serial', function() { return serial; });
+}
+"""
+
+IDENTITY_ANCHOR_FP_CACHE = """var _fpCache = null;
+// Parenthesized helpers retain compiled bytecode in the startup snapshot.
+const _getFp = (function _getFp() {"""
+
+IDENTITY_ANCHOR_APP_VERSION = """  defGetter('appVersion', function() {
+    return (globalThis.__obscura_ua ||
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+      "(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36").replace('Mozilla/', '');
+  });"""
+
+IDENTITY_NEW_APP_VERSION = """  defGetter('appVersion', function() {
+    var ua = globalThis.__obscura_ua ||
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+      "(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
+    if (_obscuraIsFirefox()) {
+      var fp = globalThis.__obscura_ua_platform || 'Windows';
+      return fp === 'macOS' ? '5.0 (Macintosh)' : fp === 'Linux' ? '5.0 (X11; Ubuntu)' : fp === 'Android' ? '5.0 (Android 13)' : '5.0 (Windows)';
+    }
+    return ua.replace('Mozilla/', '');
+  });"""
+
+IDENTITY_ANCHOR_SCREEN_PICK = "    screen: screenPool[Math.floor(_fpRand(300) * screenPool.length)],"
+IDENTITY_NEW_SCREEN_PICK = "    screen: _obscuraPersona().screen,"
+
+IDENTITY_ANCHOR_APPLY_SCREEN = """function _applyScreenSize(w, h, emulated) {
+  var isLinux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  var availHeight = (emulated || isLinux) ? h : h - 40;
+  if (globalThis.screen instanceof Screen) {
+    globalThis.screen._setSize(w, h, w, availHeight);
+  } else {
+    globalThis.screen = new Screen(w, h, w, availHeight);
+  }
+  _updateOrientation(globalThis.screen);
+  if (!globalThis.visualViewport || globalThis.visualViewport.scale === 1) {
+    globalThis.outerWidth = Math.max(w, globalThis.innerWidth);
+    globalThis.outerHeight = Math.max(globalThis.screen.availHeight, globalThis.innerHeight);
+  }
+}"""
+
+IDENTITY_NEW_APPLY_SCREEN = """function _applyScreenSize(w, h, emulated, availHeightOverride, dprOverride) {
+  var isLinux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  var availHeight = (emulated || isLinux) ? h : h - 40;
+  if (Number.isFinite(availHeightOverride) && availHeightOverride > 0 && availHeightOverride <= h) availHeight = availHeightOverride;
+  if (globalThis.screen instanceof Screen) {
+    globalThis.screen._setSize(w, h, w, availHeight);
+  } else {
+    globalThis.screen = new Screen(w, h, w, availHeight);
+  }
+  _updateOrientation(globalThis.screen);
+  if (Number.isFinite(dprOverride) && dprOverride > 0) globalThis.devicePixelRatio = dprOverride;
+  if (!globalThis.visualViewport || globalThis.visualViewport.scale === 1) {
+    globalThis.outerWidth = Math.max(w, globalThis.innerWidth);
+    globalThis.outerHeight = Math.max(globalThis.screen.availHeight, globalThis.innerHeight);
+  }
+}"""
+
+IDENTITY_ANCHOR_INIT = """  _applyScreenSize(sw, sh, !!globalThis.__obscura_screen_emulated);
+  globalThis.visualViewport = { width:vw, height:vh, offsetLeft:0, offsetTop:0, scale:1, addEventListener(){}, removeEventListener(){} };
+  globalThis.innerWidth = vw; globalThis.innerHeight = vh;
+  globalThis.outerWidth = Math.max(sw, vw);
+  globalThis.outerHeight = Math.max(globalThis.screen.availHeight, vh);
+
+  var hwValues = globalThis.__obscura_stealth ? [4, 6, 8, 12, 16] : [2, 4, 6, 8, 12, 16];
+  globalThis.__obscura_hw = hwValues[Math.floor(_fpRand(400) * hwValues.length)];
+  var memValues = globalThis.__obscura_stealth ? [4, 8] : [0.25, 0.5, 1, 2, 4, 8];
+  globalThis.__obscura_mem = memValues[Math.floor(_fpRand(401) * memValues.length)];"""
+
+IDENTITY_NEW_INIT = """  var _persona = globalThis.__obscura_stealth ? _obscuraPersona(vw, vh) : null;
+  _applyScreenSize(sw, sh, !!globalThis.__obscura_screen_emulated,
+    _persona ? _persona.availH : undefined, _persona ? _persona.dpr : undefined);
+  globalThis.visualViewport = { width:vw, height:vh, offsetLeft:0, offsetTop:0, scale:1, addEventListener(){}, removeEventListener(){} };
+  globalThis.innerWidth = vw; globalThis.innerHeight = vh;
+  if (_persona) {
+    globalThis.outerWidth = _persona.outerW;
+    globalThis.outerHeight = _persona.outerH;
+    globalThis.screenX = 0; globalThis.screenY = 0;
+  } else {
+    globalThis.outerWidth = Math.max(sw, vw);
+    globalThis.outerHeight = Math.max(globalThis.screen.availHeight, vh);
+  }
+
+  if (_persona) {
+    globalThis.__obscura_hw = _persona.hw;
+    globalThis.__obscura_mem = _persona.mem;
+  } else {
+    var hwValues = [2, 4, 6, 8, 12, 16];
+    globalThis.__obscura_hw = hwValues[Math.floor(_fpRand(400) * hwValues.length)];
+    var memValues = [0.25, 0.5, 1, 2, 4, 8];
+    globalThis.__obscura_mem = memValues[Math.floor(_fpRand(401) * memValues.length)];
+  }
+  _obscuraFamilySurface();"""
+
+IDENTITY_ANCHOR_NETINFO = """  get downlink() { return 10; }
+  get downlinkMax() { return Infinity; }
+  get effectiveType() { return '4g'; }
+  get rtt() { return 50; }
+  get saveData() { return false; }
+  get type() { return 'wifi'; }"""
+
+IDENTITY_NEW_NETINFO = """  get downlink() { return _obscuraPersona().connection.downlink; }
+  get downlinkMax() { return Infinity; }
+  get effectiveType() { return _obscuraPersona().connection.effectiveType; }
+  get rtt() { return _obscuraPersona().connection.rtt; }
+  get saveData() { return false; }
+  get type() { return 'wifi'; }"""
+
+IDENTITY_ANCHOR_BATTERY = """  getBattery() {
+    var b = {
+      charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1,"""
+
+IDENTITY_NEW_BATTERY = """  getBattery() {
+    var _charging = _fp('batteryCharging');
+    var b = {
+      charging: _charging, chargingTime: _charging ? 0 : Infinity, dischargingTime: _charging ? Infinity : Math.floor(2400 + _fpRand(250) * 7200), level: Math.floor(_fp('batteryLevel') * 100) / 100,"""
+
+IDENTITY_ANCHOR_PERMISSIONS = """    if (n === 'geolocation' || n === 'camera' || n === 'microphone' || n === 'midi') return Promise.resolve({state: 'prompt', onchange: null});
+    return Promise.resolve({state: 'granted', onchange: null});"""
+
+IDENTITY_NEW_PERMISSIONS = """    if (n === 'geolocation' || n === 'camera' || n === 'microphone' || n === 'midi') return Promise.resolve({state: 'prompt', onchange: null});
+    if (n === 'accelerometer' || n === 'gyroscope' || n === 'magnetometer' || n === 'ambient-light-sensor' || n === 'clipboard-write' || n === 'local-fonts') return Promise.resolve({state: 'granted', onchange: null});
+    return Promise.resolve({state: 'prompt', onchange: null});"""
+
+IDENTITY_ANCHOR_DEVICE_MEMORY = "  defGetter('deviceMemory', function() { return globalThis.__obscura_mem || 8; });"
+IDENTITY_NEW_DEVICE_MEMORY = "  defGetter('deviceMemory', function() { return _obscuraIsFirefox() ? undefined : (globalThis.__obscura_mem || 8); });"
+
+IDENTITY_ANCHOR_AUDIO_COMP = """  createDynamicsCompressor() {
+    return this._mk({ threshold:this._ap(-24, -100, 0), knee:this._ap(30, 0, 40), ratio:this._ap(12, 1, 20), attack:this._ap(0.003, 0, 1), release:this._ap(0.25, 0, 1), reduction:0 });
+  }"""
+
+IDENTITY_NEW_AUDIO_COMP = """  createDynamicsCompressor() {
+    return this._mk({ threshold:this._ap(_fp('compThreshold'), -100, 0), knee:this._ap(_fp('compKnee'), 0, 40), ratio:this._ap(_fp('compRatio'), 1, 20), attack:this._ap(0.003, 0, 1), release:this._ap(0.25, 0, 1), reduction:0 });
+  }"""
+
+IDENTITY_ANCHOR_OFFLINE_COMP = """    this.threshold = _newAudioParam(context, -24, -100, 0);
+    this.knee = _newAudioParam(context, 30, 0, 40);
+    this.ratio = _newAudioParam(context, 12, 1, 20);"""
+
+IDENTITY_NEW_OFFLINE_COMP = """    this.threshold = _newAudioParam(context, _fp('compThreshold'), -100, 0);
+    this.knee = _newAudioParam(context, _fp('compKnee'), 0, 40);
+    this.ratio = _newAudioParam(context, _fp('compRatio'), 1, 20);"""
+
+IDENTITY_ANCHOR_FONTS = """  var out = [];
+  for (var i = 0; i < pool.length; i++) if (_fpRand(7000 + i) < 0.5) out.push(pool[i]);
+  if (!out.length) out.push(pool[0]);"""
+
+IDENTITY_NEW_FONTS = """  var out = [];
+  for (var i = 0; i < pool.length; i++) out.push(pool[i]);"""
+
+IDENTITY_ANCHOR_WEBGL_VENDOR = """function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return _fp('gpu'); }"""
+
+IDENTITY_NEW_WEBGL_VENDOR = """function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
+function _obscuraWebGLRenderer() { return _fp('gpu'); }
+function _obscuraWebGLVendorParam() { return _obscuraIsFirefox() ? 'Mozilla' : 'WebKit'; }
+function _obscuraWebGLRendererParam() { return _obscuraIsFirefox() ? 'Mozilla' : 'WebKit WebGL'; }"""
+
+IDENTITY_ANCHOR_WEBGL_EXT_LIST = "function _obscuraWebGLExtensionList(version) { return version === 2 ? _obscuraWebGLExtensions2 : _obscuraWebGLExtensions1; }"
+
+IDENTITY_NEW_WEBGL_EXT_LIST = """var _obscuraWebGLExtensions1FF = ["ANGLE_instanced_arrays","EXT_blend_minmax","EXT_clip_control","EXT_color_buffer_half_float","EXT_depth_clamp","EXT_float_blend","EXT_frag_depth","EXT_polygon_offset_clamp","EXT_shader_texture_lod","EXT_sRGB","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","OES_element_index_uint","OES_fbo_render_mipmap","OES_standard_derivatives","OES_texture_float","OES_texture_float_linear","OES_texture_half_float","OES_texture_half_float_linear","OES_vertex_array_object","WEBGL_color_buffer_float","WEBGL_compressed_texture_astc","WEBGL_compressed_texture_etc","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_depth_texture","WEBGL_draw_buffers","WEBGL_lose_context"];
+var _obscuraWebGLExtensions2FF = ["EXT_clip_control","EXT_color_buffer_float","EXT_depth_clamp","EXT_float_blend","EXT_polygon_offset_clamp","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","EXT_texture_norm16","OES_draw_buffers_indexed","OES_texture_float_linear","OVR_multiview2","WEBGL_compressed_texture_astc","WEBGL_compressed_texture_etc","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_lose_context"];
+function _obscuraWebGLExtensionList(version) {
+  if (_obscuraIsFirefox()) return version === 2 ? _obscuraWebGLExtensions2FF : _obscuraWebGLExtensions1FF;
+  return version === 2 ? _obscuraWebGLExtensions2 : _obscuraWebGLExtensions1;
+}"""
+
+IDENTITY_ANCHOR_WEBGL_VERSION = """        if (pname === 0x1F00) return 'WebKit';
+        if (pname === 0x1F01) return 'WebKit WebGL';
+        if (pname === 0x9245) return _obscuraWebGLVendor();
+        if (pname === 0x9246) return _obscuraWebGLRenderer();
+        if (pname === 0x1F02) return s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)';
+        if (pname === 0x8B8C) return s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)';"""
+
+IDENTITY_NEW_WEBGL_VERSION = """        if (pname === 0x1F00) return _obscuraWebGLVendorParam();
+        if (pname === 0x1F01) return _obscuraWebGLRendererParam();
+        if (pname === 0x9245) return _obscuraWebGLVendor();
+        if (pname === 0x9246) return _obscuraWebGLRenderer();
+        if (pname === 0x0D33) return 16384;
+        if (pname === 0x84E8) return 16384;
+        if (pname === 0x0D3A) return s.owner.intArray([16384, 16384]);
+        if (pname === 0x846D) return s.owner.floatArray([1, 256]);
+        if (pname === 0x1F02) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL 2.0' : 'WebGL 1.0') : (s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)');
+        if (pname === 0x8B8C) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL GLSL ES 3.00' : 'WebGL GLSL ES 1.0') : (s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)');"""
+
+IDENTITY_ANCHOR_DEVICES = """function _obscuraDevices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;"""
+
+IDENTITY_NEW_DEVICES = """function _obscuraDevices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  if (_obscuraIsFirefox()) return [{ deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' }];
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;"""
+
+IDENTITY_ANCHOR_DEV_SURFACE = """  _wMethod(MediaDevices.prototype, 'enumerateDevices', function enumerateDevices() {
+    return Promise.resolve([
+      { deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' },
+      { deviceId: 'comms', kind: 'audioinput', label: '', groupId: 'comms' },
+      { deviceId: 'default', kind: 'audiooutput', label: '', groupId: 'default' },
+      { deviceId: '', kind: 'videoinput', label: '', groupId: '' }
+    ].map(_makeMediaDevice));
+  });"""
+
+IDENTITY_NEW_DEV_SURFACE = """  _wMethod(MediaDevices.prototype, 'enumerateDevices', function enumerateDevices() {
+    return Promise.resolve(_obscuraDevices().map(_makeMediaDevice));
+  });"""
+
+IDENTITY_BOOTSTRAP_PATCHES = [
+    ("identity helpers", IDENTITY_ANCHOR_FP_CACHE, IDENTITY_JS + "\n" + IDENTITY_ANCHOR_FP_CACHE),
+    ("identity media devices", IDENTITY_ANCHOR_DEVICES, IDENTITY_NEW_DEVICES),
+    ("identity media devices surface", IDENTITY_ANCHOR_DEV_SURFACE, IDENTITY_NEW_DEV_SURFACE),
+    ("identity screen pick", IDENTITY_ANCHOR_SCREEN_PICK, IDENTITY_NEW_SCREEN_PICK),
+    ("identity apply screen", IDENTITY_ANCHOR_APPLY_SCREEN, IDENTITY_NEW_APPLY_SCREEN),
+    ("identity page init", IDENTITY_ANCHOR_INIT, IDENTITY_NEW_INIT),
+    ("identity appVersion", IDENTITY_ANCHOR_APP_VERSION, IDENTITY_NEW_APP_VERSION),
+    ("identity deviceMemory", IDENTITY_ANCHOR_DEVICE_MEMORY, IDENTITY_NEW_DEVICE_MEMORY),
+    ("identity network info", IDENTITY_ANCHOR_NETINFO, IDENTITY_NEW_NETINFO),
+    ("identity battery", IDENTITY_ANCHOR_BATTERY, IDENTITY_NEW_BATTERY),
+    ("identity permissions", IDENTITY_ANCHOR_PERMISSIONS, IDENTITY_NEW_PERMISSIONS),
+    ("identity audio compressor", IDENTITY_ANCHOR_AUDIO_COMP, IDENTITY_NEW_AUDIO_COMP),
+    ("identity offline compressor", IDENTITY_ANCHOR_OFFLINE_COMP, IDENTITY_NEW_OFFLINE_COMP),
+    ("identity fonts", IDENTITY_ANCHOR_FONTS, IDENTITY_NEW_FONTS),
+    ("identity webgl params", IDENTITY_ANCHOR_WEBGL_VENDOR, IDENTITY_NEW_WEBGL_VENDOR),
+    ("identity webgl extension list", IDENTITY_ANCHOR_WEBGL_EXT_LIST, IDENTITY_NEW_WEBGL_EXT_LIST),
+]
+IDENTITY_WEBGL_PATCHES = [
+    ("identity webgl family strings", IDENTITY_ANCHOR_WEBGL_VERSION, IDENTITY_NEW_WEBGL_VERSION),
+]
+IDENTITY_MARKERS = ("_obscuraPersona",)
+IDENTITY_WEBGL_MARKERS = ("_obscuraWebGLVendorParam",)
+
+
+def apply_identity(src_root):
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"), IDENTITY_BOOTSTRAP_PATCHES, IDENTITY_MARKERS)
+    if rc:
+        return rc
+    return apply(os.path.join(src_root, "crates/obscura-js/js/webgl.js"), IDENTITY_WEBGL_PATCHES, IDENTITY_WEBGL_MARKERS)
+
+
+# ---- WebGL2 completeness + Firefox WebRTC mDNS candidates ----
+#
+# Two gaps the Firefox persona exposed:
+#   1. WebGL2RenderingContext lacked ~140 enum constants, the native helper
+#      never answered the WebGL2-only getParameter() queries, shader precision
+#      reported the ANGLE/ES2 numbers instead of Firefox's, and extension
+#      objects used Chrome class names for Symbol.toStringTag.
+#   2. RTCPeerConnection was an empty stub: createOffer() returned an SDP with
+#      no candidates, while Firefox gathers mDNS (.local) host candidates.
+
+WEBGL2_HELPER_ANCHOR = "function _obscuraIsFirefox() { return /Firefox\\//.test(globalThis.__obscura_ua || ''); }"
+
+WEBGL2_HELPER_JS = r"""
+var _obscuraWebGLUnset = {};
+var _obscuraWebGLFFParams = {
+  0x0D33: 16384,       // MAX_TEXTURE_SIZE
+  0x84E8: 16384,       // MAX_RENDERBUFFER_SIZE
+  0x851C: 16384,       // MAX_CUBE_MAP_TEXTURE_SIZE
+  0x8B4D: 192,         // MAX_COMBINED_TEXTURE_IMAGE_UNITS
+  0x8B4C: 32,          // MAX_VERTEX_TEXTURE_IMAGE_UNITS
+  0x8872: 32,          // MAX_TEXTURE_IMAGE_UNITS
+  0x8DFC: 32,          // MAX_VARYING_VECTORS
+  0x8DFB: 4096,        // MAX_VERTEX_UNIFORM_VECTORS
+  0x8DFD: 4096,        // MAX_FRAGMENT_UNIFORM_VECTORS
+  0x0D56: 24,          // DEPTH_BITS
+  0x0D50: 8,           // SUBPIXEL_BITS
+  0x80A9: 4,           // SAMPLES
+  0x80A8: 1,           // SAMPLE_BUFFERS
+  0x0B93: 255,         // STENCIL_VALUE_MASK
+  0x0B94: 7680,        // STENCIL_FAIL
+  0x0B98: 255,         // STENCIL_WRITEMASK
+  0x8CA4: 255,         // STENCIL_BACK_VALUE_MASK
+  0x8CA5: 255,         // STENCIL_BACK_WRITEMASK
+  0x8B9B: 6408,        // IMPLEMENTATION_COLOR_READ_FORMAT (RGBA)
+  0x8B9A: 5121,        // IMPLEMENTATION_COLOR_READ_TYPE (UNSIGNED_BYTE)
+  0x84FF: 16           // MAX_TEXTURE_MAX_ANISOTROPY_EXT (EXT_texture_filter_anisotropic)
+};
+var _obscuraWebGLFFParams2 = {
+  0x8073: 2048,        // MAX_3D_TEXTURE_SIZE
+  0x88FF: 2048,        // MAX_ARRAY_TEXTURE_LAYERS
+  0x8824: 8,           // MAX_DRAW_BUFFERS
+  0x8CDF: 8,           // MAX_COLOR_ATTACHMENTS
+  0x8D6B: 4294967295,  // MAX_ELEMENT_INDEX
+  0x9122: 128,         // MAX_VERTEX_OUTPUT_COMPONENTS
+  0x9125: 128,         // MAX_FRAGMENT_INPUT_COMPONENTS
+  0x9111: 9223372034707292159, // MAX_SERVER_WAIT_TIMEOUT
+  0x8A30: 65536,       // MAX_UNIFORM_BLOCK_SIZE
+  0x8A31: 262144,      // MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS
+  0x8A33: 262144,      // MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS
+  0x8B4B: 128,         // MAX_VARYING_COMPONENTS
+  0x8A2E: 90,          // MAX_COMBINED_UNIFORM_BLOCKS
+  0x8A2D: 15,          // MAX_FRAGMENT_UNIFORM_BLOCKS
+  0x8A2B: 15,          // MAX_VERTEX_UNIFORM_BLOCKS
+  0x8A2F: 90,          // MAX_UNIFORM_BUFFER_BINDINGS
+  0x8A34: 16,          // UNIFORM_BUFFER_OFFSET_ALIGNMENT
+  0x8C8A: 64,          // MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS
+  0x8C80: 64,          // MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS
+  0x8C8B: 4,           // MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS
+  0x80E9: 3000,        // MAX_ELEMENTS_INDICES
+  0x80E8: 3000,        // MAX_ELEMENTS_VERTICES
+  0x8905: 31,          // MAX_PROGRAM_TEXEL_OFFSET
+  0x8904: -32,         // MIN_PROGRAM_TEXEL_OFFSET
+  0x84FD: 16,          // MAX_TEXTURE_LOD_BIAS
+  0x0CF2: 0,           // UNPACK_ROW_LENGTH
+  0x806E: 0,           // UNPACK_IMAGE_HEIGHT
+  0x806D: 0,           // UNPACK_SKIP_IMAGES
+  0x0CF4: 0,           // UNPACK_SKIP_PIXELS
+  0x0CF3: 0,           // UNPACK_SKIP_ROWS
+  0x0D02: 0,           // PACK_ROW_LENGTH
+  0x0D04: 0,           // PACK_SKIP_PIXELS
+  0x0D03: 0,           // PACK_SKIP_ROWS
+  0x0C02: 1029,        // READ_BUFFER (BACK)
+  0x882B: 0,           // DRAW_BUFFER6
+  0x882C: 0,           // DRAW_BUFFER7
+  0x9247: 1000000000   // MAX_CLIENT_WAIT_TIMEOUT_WEBGL
+};
+function _obscuraWebGLFirefoxParam(s, pname) {
+  if (!_obscuraIsFirefox()) return _obscuraWebGLUnset;
+  if (Object.prototype.hasOwnProperty.call(_obscuraWebGLFFParams, pname)) return _obscuraWebGLFFParams[pname];
+  if (s.webgl2 && Object.prototype.hasOwnProperty.call(_obscuraWebGLFFParams2, pname)) return _obscuraWebGLFFParams2[pname];
+  return _obscuraWebGLUnset;
+}
+function _obscuraWebGLPrecision(s, shaderType, precisionType) {
+  var isFloat = precisionType === 0x8DF0 || precisionType === 0x8DF1 || precisionType === 0x8DF2;
+  return isFloat ? s.owner.precision(127, 127, 23) : s.owner.precision(24, 24, 0);
+}
+function _obscuraWebGLTagExtension(ext, name) {
+  if (!ext || !_obscuraIsFirefox()) return ext;
+  try { Object.defineProperty(ext, Symbol.toStringTag, { value: name, configurable: true }); } catch (e) {}
+  return ext;
+}
+"""
+
+WEBGL2_EXT_TAG_ANCHOR = """    try { Object.defineProperty(proto, Symbol.toStringTag, { value: def[0], configurable: true }); } catch (e) {}
+  }
+  var obj = Object.create(proto);"""
+
+WEBGL2_EXT_TAG_REPL = """    try { Object.defineProperty(proto, Symbol.toStringTag, { value: _obscuraIsFirefox() ? key : def[0], configurable: true }); } catch (e) {}
+  } else if (_obscuraIsFirefox()) {
+    try { Object.defineProperty(proto, Symbol.toStringTag, { value: key, configurable: true }); } catch (e) {}
+  }
+  var obj = Object.create(proto);"""
+
+WEBGL2_EXTRA_CONSTANTS_ANCHOR = """  for (let i = 0; i < 16; i++) {
+    extraConstants['DRAW_BUFFER' + i] = 0x8825 + i;"""
+
+WEBGL2_EXTRA_CONSTANTS_REPL = r"""  Object.assign(extraConstants, {
+    MAX_3D_TEXTURE_SIZE: 0x8073, MAX_ARRAY_TEXTURE_LAYERS: 0x88ff, MAX_ELEMENTS_VERTICES: 0x80e8,
+    MAX_ELEMENTS_INDICES: 0x80e9, MAX_TEXTURE_LOD_BIAS: 0x84fd, MAX_ELEMENT_INDEX: 0x8d6b,
+    MAX_VERTEX_OUTPUT_COMPONENTS: 0x9122, MAX_FRAGMENT_INPUT_COMPONENTS: 0x9125,
+    MAX_SERVER_WAIT_TIMEOUT: 0x9111, MAX_PROGRAM_TEXEL_OFFSET: 0x8905, MIN_PROGRAM_TEXEL_OFFSET: 0x8904,
+    SAMPLES: 0x80a9, SAMPLE_BUFFERS: 0x80a8, PACK_ROW_LENGTH: 0xd02, PACK_SKIP_PIXELS: 0xd04,
+    PACK_SKIP_ROWS: 0xd03, UNPACK_ROW_LENGTH: 0xcf2, UNPACK_IMAGE_HEIGHT: 0x806e,
+    UNPACK_SKIP_IMAGES: 0x806d, UNPACK_SKIP_PIXELS: 0xcf4, UNPACK_SKIP_ROWS: 0xcf3,
+    READ_BUFFER: 0xc02, READ_FRAMEBUFFER: 0x8ca8, READ_FRAMEBUFFER_BINDING: 0x8caa,
+    DRAW_FRAMEBUFFER: 0x8ca9, DRAW_FRAMEBUFFER_BINDING: 0x8ca6,
+    PIXEL_PACK_BUFFER: 0x88eb, PIXEL_PACK_BUFFER_BINDING: 0x88ed, PIXEL_UNPACK_BUFFER: 0x88ec,
+    PIXEL_UNPACK_BUFFER_BINDING: 0x88ef, CURRENT_QUERY: 0x8865, QUERY_RESULT: 0x8866,
+    QUERY_RESULT_AVAILABLE: 0x8867, ANY_SAMPLES_PASSED: 0x8c2f, ANY_SAMPLES_PASSED_CONSERVATIVE: 0x8d6a,
+    COMPARE_REF_TO_TEXTURE: 0x884e, TEXTURE_COMPARE_MODE: 0x884c, TEXTURE_COMPARE_FUNC: 0x884d,
+    TEXTURE_BASE_LEVEL: 0x813c, TEXTURE_MAX_LEVEL: 0x813d, TEXTURE_MIN_LOD: 0x813a,
+    TEXTURE_MAX_LOD: 0x813b, TEXTURE_WRAP_R: 0x8072, TEXTURE_IMMUTABLE_FORMAT: 0x912f,
+    TEXTURE_IMMUTABLE_LEVELS: 0x82df, TEXTURE_BINDING_2D_ARRAY: 0x8c1d, TEXTURE_BINDING_3D: 0x806a,
+    TEXTURE_2D_ARRAY: 0x8c1a, TEXTURE_3D: 0x806f, SAMPLER_BINDING: 0x8919, SAMPLER_2D_ARRAY: 0x8dc1,
+    SAMPLER_2D_ARRAY_SHADOW: 0x8dc4, SAMPLER_2D_SHADOW: 0x8b62, SAMPLER_3D: 0x8b5f,
+    SAMPLER_CUBE_SHADOW: 0x8dc5, INT_SAMPLER_2D: 0x8dca, INT_SAMPLER_2D_ARRAY: 0x8dcf,
+    INT_SAMPLER_3D: 0x8dcb, INT_SAMPLER_CUBE: 0x8dcc, UNSIGNED_INT_SAMPLER_2D: 0x8dd2,
+    UNSIGNED_INT_SAMPLER_2D_ARRAY: 0x8dd7, UNSIGNED_INT_SAMPLER_3D: 0x8dd3,
+    UNSIGNED_INT_SAMPLER_CUBE: 0x8dd4, TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN: 0x8c88,
+    FRAMEBUFFER_DEFAULT: 0x8218, FRAMEBUFFER_INCOMPLETE_MULTISAMPLE: 0x8d56, RENDERBUFFER_SAMPLES: 0x8cab,
+    FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE: 0x8215, FRAMEBUFFER_ATTACHMENT_BLUE_SIZE: 0x8214,
+    FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING: 0x8210, FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE: 0x8211,
+    FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE: 0x8216, FRAMEBUFFER_ATTACHMENT_GREEN_SIZE: 0x8213,
+    FRAMEBUFFER_ATTACHMENT_RED_SIZE: 0x8212, FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE: 0x8217,
+    FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER: 0x8cd4, COLOR: 0x1800, DEPTH: 0x1801, STENCIL: 0x1802,
+    MIN: 0x8007, MAX: 0x8008, RED: 0x1903, RG: 0x8227, RED_INTEGER: 0x8d94, RG_INTEGER: 0x8228,
+    RGB_INTEGER: 0x8d98, RGBA_INTEGER: 0x8d99, R8: 0x8229, R8I: 0x8231, R8UI: 0x8232, R8_SNORM: 0x8f94,
+    R16F: 0x822d, R16I: 0x8233, R16UI: 0x8234, R32F: 0x822e, R32I: 0x8235, R32UI: 0x8236,
+    RG8: 0x822b, RG8I: 0x8237, RG8UI: 0x8238, RG8_SNORM: 0x8f95, RG16F: 0x822f, RG16I: 0x8239,
+    RG16UI: 0x823a, RG32F: 0x8230, RG32I: 0x823b, RG32UI: 0x823c, RGB8I: 0x8d8f, RGB8UI: 0x8d7d,
+    RGB8_SNORM: 0x8f96, RGB16F: 0x881b, RGB16I: 0x8d89, RGB16UI: 0x8d77, RGB32F: 0x8815,
+    RGB32I: 0x8d83, RGB32UI: 0x8d71, RGB9_E5: 0x8c3d, RGB10_A2: 0x8059, RGB10_A2UI: 0x906f,
+    RGBA8I: 0x8d8e, RGBA8UI: 0x8d7c, RGBA8_SNORM: 0x8f97, RGBA16F: 0x881a, RGBA16I: 0x8d88,
+    RGBA16UI: 0x8d76, RGBA32F: 0x8814, RGBA32I: 0x8d82, RGBA32UI: 0x8d70,
+    R11F_G11F_B10F: 0x8c3a, SRGB: 0x8c40, SRGB8: 0x8c41, SRGB8_ALPHA8: 0x8c43,
+    HALF_FLOAT: 0x140b, INT_2_10_10_10_REV: 0x8d9f, UNSIGNED_INT_10F_11F_11F_REV: 0x8c3b,
+    UNSIGNED_INT_24_8: 0x84fa, UNSIGNED_INT_2_10_10_10_REV: 0x8368, UNSIGNED_INT_5_9_9_9_REV: 0x8c3e,
+    UNSIGNED_NORMALIZED: 0x8c17, SIGNED_NORMALIZED: 0x8f9c,
+    DEPTH_COMPONENT24: 0x81a6, DEPTH_COMPONENT32F: 0x8cac, DEPTH24_STENCIL8: 0x88f0,
+    DEPTH32F_STENCIL8: 0x8cad, FLOAT_32_UNSIGNED_INT_24_8_REV: 0x8dad,
+  });
+  for (let i = 0; i < 16; i++) {
+    extraConstants['DRAW_BUFFER' + i] = 0x8825 + i;"""
+
+WEBGL2_WEBGL1_CONST_ANCHOR = """  for (const [name, value] of Object.entries(constants)) {
+    Object.defineProperty(WebGLRenderingContext, name, { value, enumerable: true });"""
+
+WEBGL2_WEBGL1_CONST_REPL = """  for (const [name, value] of Object.entries(constants)) {
+    if (name === 'RGB8' || name === 'RGBA8') continue;
+    Object.defineProperty(WebGLRenderingContext, name, { value, enumerable: true });"""
+
+WEBGL2_GETPARAM_ANCHOR = """        if (pname === 0x1F03) { error(s, INVALID_ENUM); return null; }
+      }
+      if (pname === 0x9245 || pname === 0x9246) {"""
+
+WEBGL2_GETPARAM_REPL = """        if (pname === 0x1F03) { error(s, INVALID_ENUM); return null; }
+        const ffParam = _obscuraWebGLFirefoxParam(s, pname);
+        if (ffParam !== _obscuraWebGLUnset) return ffParam;
+      }
+      if (pname === 0x9245 || pname === 0x9246) {"""
+
+WEBGL2_PRECISION_ANCHOR = """      const reply = query(s, command(67, [shaderType, precisionType])); if (reply?.length !== 12) return null;
+      const v = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+      return s.owner.precision(v.getInt32(0, true), v.getInt32(4, true), v.getInt32(8, true));"""
+
+WEBGL2_PRECISION_REPL = """      if (globalThis.__obscura_stealth && _obscuraIsFirefox()) return _obscuraWebGLPrecision(s, shaderType, precisionType);
+      const reply = query(s, command(67, [shaderType, precisionType])); if (reply?.length !== 12) return null;
+      const v = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+      return s.owner.precision(v.getInt32(0, true), v.getInt32(4, true), v.getInt32(8, true));"""
+
+RTC_ANCHOR = """globalThis.RTCPeerConnection = class RTCPeerConnection {
+  constructor(){this.localDescription=null;this.remoteDescription=null;this.iceConnectionState='new';this.iceGatheringState='new';this.signalingState='stable';this.connectionState='new';}
+  createOffer(){return Promise.resolve({type:'offer',sdp:''});}
+  createAnswer(){return Promise.resolve({type:'answer',sdp:''});}
+  setLocalDescription(){return Promise.resolve();}
+  setRemoteDescription(){return Promise.resolve();}
+  addIceCandidate(){return Promise.resolve();}
+  close(){}
+  createDataChannel(){return {close(){},send(){},addEventListener(){},removeEventListener(){}};}
+  addEventListener(){} removeEventListener(){}
+  getStats(){return Promise.resolve(new Map());}
+};
+globalThis.RTCSessionDescription = class RTCSessionDescription { constructor(d){this.type=d?.type;this.sdp=d?.sdp;} };
+globalThis.RTCIceCandidate = class RTCIceCandidate { constructor(d){this.candidate=d?.candidate||'';} };"""
+
+RTC_REPL = r"""/* ---- obscura stealth patch: Firefox-shaped WebRTC with mDNS host candidates ---- */
+globalThis.RTCPeerConnection = (function () {
+  function _rtcHex(n, salt) {
+    var s = '';
+    for (var i = 0; i < n; i++) s += Math.floor(_fpRand(salt + i * 131) * 16).toString(16);
+    return s;
+  }
+  function _rtcFingerprint(salt) {
+    var out = [];
+    for (var i = 0; i < 32; i++) out.push(('0' + Math.floor(_fpRand(salt + i * 977) * 256).toString(16)).slice(-2).toUpperCase());
+    return out.join(':');
+  }
+  var _rtcIdentity = null;
+  function _rtcInfo() {
+    if (_rtcIdentity) return _rtcIdentity;
+    var raw = _rtcHex(32, 7211);
+    var uuid = raw.slice(0, 8) + '-' + raw.slice(8, 12) + '-4' + raw.slice(13, 16) + '-' +
+      '89ab'.charAt(Math.floor(_fpRand(7212) * 4)) + raw.slice(17, 20) + '-' + raw.slice(20, 32);
+    var port = 49152 + Math.floor(_fpRand(7216) * 16382);
+    _rtcIdentity = {
+      uuid: uuid,
+      ufrag: _rtcHex(8, 7213),
+      pwd: _rtcHex(32, 7214),
+      fingerprint: _rtcFingerprint(7215),
+      port: port,
+      session: (function () { var s = '' + (1 + Math.floor(_fpRand(7217) * 8)); for (var i = 0; i < 18; i++) s += Math.floor(_fpRand(7218 + i * 17) * 10); return s; })(),
+      candidates: [
+        '0 1 UDP 2122252543 ' + uuid + '.local ' + port + ' typ host',
+        '1 1 TCP 2105524479 ' + uuid + '.local 9 typ host tcptype active'
+      ]
+    };
+    return _rtcIdentity;
+  }
+  function _rtcSdp(info, gathered) {
+    var lines = [
+      'v=0',
+      'o=mozilla...THIS_IS_SDPARTA-99.0 ' + info.session + ' 0 IN IP4 0.0.0.0',
+      's=-',
+      't=0 0',
+      'a=sendrecv',
+      'a=fingerprint:sha-256 ' + info.fingerprint,
+      'a=group:BUNDLE 0',
+      'a=ice-options:trickle',
+      'a=msid-semantic:WMS *',
+      'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+      'c=IN IP4 0.0.0.0'
+    ];
+    if (gathered) for (var i = 0; i < info.candidates.length; i++) lines.push('a=candidate:' + info.candidates[i]);
+    lines.push('a=sendrecv');
+    if (gathered) lines.push('a=end-of-candidates');
+    lines.push('a=ice-pwd:' + info.pwd);
+    lines.push('a=ice-ufrag:' + info.ufrag);
+    lines.push('a=mid:0');
+    lines.push('a=setup:actpass');
+    lines.push('a=sctp-port:5000');
+    lines.push('a=max-message-size:1073741823');
+    return lines.join('\r\n') + '\r\n';
+  }
+  function _iceParse(text) {
+    var out = { foundation: '', component: 'rtp', priority: 0, address: '', protocol: 'udp', port: 0, type: '', tcptype: '', ufrag: '' };
+    var t = String(text || '').replace(/^a=/, '');
+    if (!t) return out;
+    var parts = t.split(/\s+/);
+    if (parts.length < 8) return out;
+    out.foundation = parts[0].indexOf('candidate:') === 0 ? parts[0].slice(10) : parts[0];
+    out.component = parts[1] === '2' ? 'rtcp' : 'rtp';
+    out.protocol = parts[2].toLowerCase();
+    out.priority = parseInt(parts[3], 10) >>> 0;
+    out.address = parts[4];
+    out.port = parseInt(parts[5], 10) || 0;
+    out.type = parts[7];
+    for (var i = 8; i + 1 < parts.length; i += 2) {
+      if (parts[i] === 'tcptype') out.tcptype = parts[i + 1];
+      else if (parts[i] === 'ufrag') out.ufrag = parts[i + 1];
+    }
+    return out;
+  }
+  function _hide(obj, key, value) {
+    try { Object.defineProperty(obj, key, { value: value, enumerable: false, writable: true, configurable: true }); } catch (e) { obj[key] = value; }
+  }
+  class RTCIceCandidate {
+    constructor(init) {
+      var d = init || {};
+      var text = d.candidate === undefined ? '' : String(d.candidate);
+      _hide(this, '_candidate', text);
+      _hide(this, '_sdpMid', d.sdpMid === undefined ? '0' : d.sdpMid);
+      _hide(this, '_sdpMLineIndex', d.sdpMLineIndex === undefined ? 0 : d.sdpMLineIndex);
+      _hide(this, '_usernameFragment', d.usernameFragment === undefined ? null : d.usernameFragment);
+      _hide(this, '_fields', _iceParse(text));
+    }
+    get candidate() { return this._candidate; }
+    get sdpMid() { return this._sdpMid; }
+    get sdpMLineIndex() { return this._sdpMLineIndex; }
+    get usernameFragment() { return this._usernameFragment; }
+    get foundation() { return this._fields.foundation; }
+    get component() { return this._fields.component; }
+    get priority() { return this._fields.priority; }
+    get address() { return this._fields.address; }
+    get protocol() { return this._fields.protocol; }
+    get port() { return this._fields.port; }
+    get type() { return this._fields.type; }
+    get tcpType() { return this._fields.tcptype; }
+    toJSON() {
+      return { candidate: this._candidate, sdpMLineIndex: this._sdpMLineIndex, sdpMid: this._sdpMid, usernameFragment: this._usernameFragment };
+    }
+  }
+  class RTCSessionDescription {
+    constructor(init) {
+      var d = init || {};
+      _hide(this, '_type', d.type === undefined ? null : d.type);
+      _hide(this, '_sdp', d.sdp === undefined ? '' : String(d.sdp));
+    }
+    get type() { return this._type; }
+    get sdp() { return this._sdp; }
+    toJSON() { return { type: this._type, sdp: this._sdp }; }
+  }
+  class RTCPeerConnection {
+    constructor(configuration) {
+      if (arguments.length === 0) throw new TypeError('RTCPeerConnection: At least 1 argument required, but only 0 present.');
+      var cfg = configuration || {};
+      var servers = [];
+      if (Array.isArray(cfg.iceServers)) {
+        for (var i = 0; i < cfg.iceServers.length; i++) {
+          var entry = cfg.iceServers[i] || {};
+          var urls = entry.urls !== undefined ? entry.urls : entry.url;
+          servers.push({ urls: Array.isArray(urls) ? urls.slice() : urls, username: entry.username || '', credential: entry.credential || '' });
+        }
+      }
+      _hide(this, '_config', {
+        iceServers: servers,
+        iceTransportPolicy: cfg.iceTransportPolicy || 'all',
+        bundlePolicy: cfg.bundlePolicy || 'balanced',
+        rtcpMuxPolicy: cfg.rtcpMuxPolicy || 'require',
+        iceCandidatePoolSize: cfg.iceCandidatePoolSize || 0,
+        peerIdentity: null
+      });
+      _hide(this, '_listeners', {});
+      _hide(this, '_local', null);
+      _hide(this, '_remote', null);
+      _hide(this, '_gathering', false);
+      _hide(this, '_closed', false);
+      _hide(this, '_descType', 'offer');
+      _hide(this, '_iceConnectionState', 'new');
+      _hide(this, '_iceGatheringState', 'new');
+      _hide(this, '_signalingState', 'stable');
+      _hide(this, '_connectionState', 'new');
+      this.onicecandidate = null;
+      this.onicecandidateerror = null;
+      this.onicegatheringstatechange = null;
+      this.oniceconnectionstatechange = null;
+      this.onsignalingstatechange = null;
+      this.onconnectionstatechange = null;
+      this.onnegotiationneeded = null;
+      this.onaddstream = null;
+      this.onaddtrack = null;
+      this.ontrack = null;
+      this.ondatachannel = null;
+    }
+    get localDescription() { return this._local; }
+    get currentLocalDescription() { return this._local; }
+    get pendingLocalDescription() { return null; }
+    get remoteDescription() { return this._remote; }
+    get currentRemoteDescription() { return this._remote; }
+    get pendingRemoteDescription() { return null; }
+    get signalingState() { return this._signalingState; }
+    get canTrickleIceCandidates() { return null; }
+    get iceGatheringState() { return this._iceGatheringState; }
+    get iceConnectionState() { return this._iceConnectionState; }
+    get connectionState() { return this._connectionState; }
+    get peerIdentity() { return null; }
+    get idpLoginUrl() { return null; }
+    get sctp() { return null; }
+    addEventListener(type, fn) {
+      if (typeof fn !== 'function') return;
+      var list = this._listeners[type] || (this._listeners[type] = []);
+      if (list.indexOf(fn) < 0) list.push(fn);
+    }
+    removeEventListener(type, fn) {
+      var list = this._listeners[type];
+      if (!list) return;
+      var i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+    }
+    dispatchEvent(event) {
+      var list = this._listeners[event.type] || [];
+      for (var i = 0; i < list.length; i++) { try { list[i].call(this, event); } catch (e) {} }
+      var handler = this['on' + event.type];
+      if (typeof handler === 'function') { try { handler.call(this, event); } catch (e) {} }
+      return true;
+    }
+    _emit(type, event) {
+      var ev = event || {};
+      if (!ev.type) ev.type = type;
+      return this.dispatchEvent(ev);
+    }
+    _description(type) {
+      var info = _rtcInfo();
+      return { type: type, sdp: _rtcSdp(info, false) };
+    }
+    createOffer() { return Promise.resolve(this._description('offer')); }
+    createAnswer() { return Promise.resolve(this._description('answer')); }
+    setLocalDescription(description) {
+      var self = this;
+      var info = _rtcInfo();
+      var type = description && description.type ? description.type : this._descType;
+      var sdp = description && description.sdp ? description.sdp : _rtcSdp(info, false);
+      _hide(this, '_descType', type);
+      _hide(this, '_local', { type: type, sdp: sdp });
+      _hide(this, '_signalingState', type === 'offer' ? 'have-local-offer' : 'stable');
+      if (!this._gathering) {
+        this._gathering = true;
+        var bodies = info.candidates.slice();
+        var index = 0;
+        var step = function () {
+          if (self._closed) return;
+          if (index === 0) {
+            _hide(self, '_iceGatheringState', 'gathering');
+            self._emit('icegatheringstatechange');
+          }
+          if (index < bodies.length) {
+            var body = bodies[index];
+            index++;
+            _hide(self, '_local', { type: type, sdp: _rtcSdp(info, index === bodies.length) });
+            self._emit('icecandidate', { type: 'icecandidate', candidate: new RTCIceCandidate({ candidate: 'candidate:' + body, sdpMid: '0', sdpMLineIndex: 0, usernameFragment: info.ufrag }) });
+            setTimeout(step, 1);
+            return;
+          }
+          if (index === bodies.length) {
+            index++;
+            _hide(self, '_local', { type: type, sdp: _rtcSdp(info, true) });
+            self._emit('icecandidate', { type: 'icecandidate', candidate: new RTCIceCandidate({ candidate: '', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: info.ufrag }) });
+            setTimeout(step, 1);
+            return;
+          }
+          _hide(self, '_iceGatheringState', 'complete');
+          self._emit('icegatheringstatechange');
+          self._emit('icecandidate', { type: 'icecandidate', candidate: null });
+        };
+        setTimeout(step, 0);
+      }
+      return Promise.resolve();
+    }
+    setRemoteDescription(description) {
+      var type = description && description.type ? description.type : 'answer';
+      _hide(this, '_remote', { type: type, sdp: description && description.sdp ? description.sdp : '' });
+      _hide(this, '_signalingState', type === 'offer' ? 'have-remote-offer' : 'stable');
+      return Promise.resolve();
+    }
+    addIceCandidate() { return Promise.resolve(); }
+    restartIce() {}
+    getConfiguration() {
+      var c = this._config;
+      return { iceServers: c.iceServers.slice(), iceTransportPolicy: c.iceTransportPolicy, bundlePolicy: c.bundlePolicy, rtcpMuxPolicy: c.rtcpMuxPolicy, iceCandidatePoolSize: c.iceCandidatePoolSize, peerIdentity: null };
+    }
+    setConfiguration(configuration) {
+      var cfg = configuration || {};
+      if (Array.isArray(cfg.iceServers)) this._config.iceServers = cfg.iceServers.slice();
+      if (cfg.iceTransportPolicy) this._config.iceTransportPolicy = cfg.iceTransportPolicy;
+      if (cfg.bundlePolicy) this._config.bundlePolicy = cfg.bundlePolicy;
+      if (cfg.rtcpMuxPolicy) this._config.rtcpMuxPolicy = cfg.rtcpMuxPolicy;
+      if (cfg.iceCandidatePoolSize !== undefined) this._config.iceCandidatePoolSize = cfg.iceCandidatePoolSize;
+    }
+    getLocalStreams() { return []; }
+    getRemoteStreams() { return []; }
+    getSenders() { return []; }
+    getReceivers() { return []; }
+    getTransceivers() { return []; }
+    addStream() {}
+    addTrack() { return { track: null, replaceTrack() { return Promise.resolve(); } }; }
+    removeTrack() {}
+    addTransceiver() { return { sender: { track: null, replaceTrack() { return Promise.resolve(); } }, receiver: { track: null }, direction: 'sendrecv', stop() {} }; }
+    createDataChannel(label) {
+      return {
+        label: String(label === undefined ? '' : label), ordered: true, maxPacketLifeTime: null, maxRetransmits: null,
+        protocol: '', negotiated: false, id: 0, priority: 'low', readyState: 'connecting', bufferedAmount: 0,
+        bufferedAmountLowThreshold: 0, binaryType: 'blob',
+        send() {}, close() {}, addEventListener() {}, removeEventListener() {},
+        dispatchEvent() { return true; }
+      };
+    }
+    setIdentityProvider() {}
+    getIdentityAssertion() { return Promise.resolve(''); }
+    close() { _hide(this, '_closed', true); _hide(this, '_signalingState', 'closed'); _hide(this, '_connectionState', 'closed'); }
+    getStats() { return Promise.resolve(new Map()); }
+  }
+  globalThis.RTCSessionDescription = RTCSessionDescription;
+  globalThis.RTCIceCandidate = RTCIceCandidate;
+  return RTCPeerConnection;
+})();"""
+
+WEBGL2_BOOTSTRAP_PATCHES = [
+    ("webgl2 ff helpers", WEBGL2_HELPER_ANCHOR, WEBGL2_HELPER_ANCHOR + "\n" + WEBGL2_HELPER_JS),
+    ("webgl2 extension tag", WEBGL2_EXT_TAG_ANCHOR, WEBGL2_EXT_TAG_REPL),
+    ("webrtc mdns candidates", RTC_ANCHOR, RTC_REPL),
+]
+WEBGL2_BOOTSTRAP_MARKERS = ("_obscuraWebGLFirefoxParam",)
+
+WEBGL2_CONTEXT_ATTRS_ANCHOR = """    getContextAttributes() { const s = context(this); return alive(s) ? { ...s.attributes } : null; }"""
+WEBGL2_CONTEXT_ATTRS_REPL = """    getContextAttributes() {
+      const s = context(this);
+      if (!alive(s)) return null;
+      const a = { ...s.attributes };
+      if (globalThis.__obscura_stealth && _obscuraIsFirefox()) {
+        return { alpha: a.alpha !== false, antialias: true, depth: a.depth !== false,
+          failIfMajorPerformanceCaveat: !!a.failIfMajorPerformanceCaveat, powerPreference: a.powerPreference || 'default',
+          premultipliedAlpha: a.premultipliedAlpha !== false, preserveDrawingBuffer: !!a.preserveDrawingBuffer,
+          stencil: !!a.stencil };
+      }
+      return a;
+    }"""
+WEBGL2_COLORSPACE_ANCHOR = """  Object.defineProperty(WebGL2RenderingContext.prototype, Symbol.toStringTag, { value: 'WebGL2RenderingContext', configurable: true });"""
+WEBGL2_COLORSPACE_REPL = """  try {
+    Object.defineProperty(WebGL2RenderingContext.prototype, 'drawingBufferColorSpace', {
+      get() { return this.__obscuraDbcs || 'srgb'; },
+      set(v) { const t = String(v); if (t === 'srgb' || t === 'display-p3') this.__obscuraDbcs = t; },
+      configurable: true, enumerable: true
+    });
+    Object.defineProperty(WebGL2RenderingContext.prototype, 'unpackColorSpace', {
+      get() { return this.__obscuraUcs || 'srgb'; },
+      set(v) { const t = String(v); if (t === 'srgb' || t === 'display-p3') this.__obscuraUcs = t; },
+      configurable: true, enumerable: true
+    });
+  } catch (e) {}
+  Object.defineProperty(WebGL2RenderingContext.prototype, Symbol.toStringTag, { value: 'WebGL2RenderingContext', configurable: true });"""
+WEBGL2_WEBGL_PATCHES = [
+    ("webgl2 context attributes", WEBGL2_CONTEXT_ATTRS_ANCHOR, WEBGL2_CONTEXT_ATTRS_REPL),
+    ("webgl2 color space attrs", WEBGL2_COLORSPACE_ANCHOR, WEBGL2_COLORSPACE_REPL),
+    ("webgl2 extension name tags", """      if (name === 'webgl_lose_context') return s.lossExtension ||= s.owner.lossExtension(s);
+      if (name === 'webgl_debug_renderer_info') return s.debugRendererInfo ||= s.owner.debugRendererInfo();""", """      if (name === 'webgl_lose_context') return _obscuraWebGLTagExtension(s.lossExtension ||= s.owner.lossExtension(s), 'WEBGL_lose_context');
+      if (name === 'webgl_debug_renderer_info') return _obscuraWebGLTagExtension(s.debugRendererInfo ||= s.owner.debugRendererInfo(), 'WEBGL_debug_renderer_info');"""),
+    ("webgl2 getParameter", WEBGL2_GETPARAM_ANCHOR, WEBGL2_GETPARAM_REPL),
+    ("webgl2 shader precision", WEBGL2_PRECISION_ANCHOR, WEBGL2_PRECISION_REPL),
+    ("webgl2 constants", WEBGL2_EXTRA_CONSTANTS_ANCHOR, WEBGL2_EXTRA_CONSTANTS_REPL),
+    ("webgl2 webgl1 constants", WEBGL2_WEBGL1_CONST_ANCHOR, WEBGL2_WEBGL1_CONST_REPL),
+]
+WEBGL2_MARKERS = ("_obscuraWebGLFFParams",)
+
+
+def apply_webgl2(src_root):
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"), WEBGL2_BOOTSTRAP_PATCHES, WEBGL2_BOOTSTRAP_MARKERS)
+    if rc:
+        return rc
+    path = os.path.join(src_root, "crates/obscura-js/js/webgl.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if any(marker in src for marker in WEBGL2_MARKERS):
+        print(f"already patched: {path}")
+        return 0
+    for name, anchor, repl in WEBGL2_WEBGL_PATCHES:
+        # The identity patch already rewrites one of these anchors with the
+        # same replacement; skip anything that is already in place.
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched {name} in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    return 0
+
+
+# ---- Engine-side gap fixes D: iframe realm identity, internal globals,
+# WebGL context budget, WebGL2 method surface, font metric fidelity, misc API.
+# Idempotent through per-target marker strings.
+
+ES_FRAME_COPY_ANCHOR = """    for (const name of ['__obscura_ua', '__obscura_platform', '__obscura_ua_platform',
+                       '__obscura_ua_platform_version', '__obscura_stealth',
+                       '__obscura_geo_lat', '__obscura_geo_lon', '__obscura_screen_w',
+                       '__obscura_screen_h', '__obscura_screen_emulated']) {"""
+
+ES_FRAME_COPY_REPL = """    for (const name of ['__obscura_ua', '__obscura_platform', '__obscura_ua_platform',
+                       '__obscura_ua_platform_version', '__obscura_stealth',
+                       '__obscura_geo_lat', '__obscura_geo_lon', '__obscura_screen_w',
+                       '__obscura_screen_h', '__obscura_screen_emulated',
+                       '__obscura_fingerprint_seed', '__obscura_language',
+                       '__obscura_identity_timezone', '__obscura_hooks_config',
+                       '__obscura_viewport_w', '__obscura_viewport_h',
+                       '__obscura_hw', '__obscura_mem']) {"""
+
+ES_FRAME_VIEWPORT_ANCHOR = """    child.innerWidth = 300;
+    child.innerHeight = 150;
+  }, element._nid, srcdoc);"""
+
+ES_FRAME_VIEWPORT_REPL = """    child.innerWidth = 300;
+    child.innerHeight = 150;
+    child.__obscura_viewport_w = 300;
+    child.__obscura_viewport_h = 150;
+    try { child.devicePixelRatio = globalThis.devicePixelRatio; } catch (e) {}
+    try { child.__obscura_recompute_media_queries(); } catch (e) {}
+  }, element._nid, srcdoc);"""
+
+ES_NATIVE_REG_ANCHOR = """const _nativeFns = new WeakSet();
+const _nativeFnHas = _nativeFns.has.bind(_nativeFns);
+const _nativeFnAdd = _nativeFns.add.bind(_nativeFns);"""
+
+ES_NATIVE_REG_REPL = """const _nativeFns = new WeakSet();
+const _nativeFnHas = _nativeFns.has.bind(_nativeFns);
+const _nativeFnAdd = _nativeFns.add.bind(_nativeFns);"""
+
+ES_MARK_ANCHOR = """function _markNative(fn) { if (typeof fn === 'function') _nativeFnAdd(fn); return fn; }
+// Mark a function with an exact native-code toString (used for accessors).
+function _markNativeAs(fn, str) {
+  if (typeof fn === 'function') _nativeStrSet(fn, str);
+  return fn;
+}
+// The last registration for a function decides what it prints, whichever of
+// the two forms it takes.
+function _markNativeGetter(fn, key) { _nativeStrSet(fn, _accessorNames.push(key)); }
+function _markNativeSetter(fn, key) { _nativeStrSet(fn, -_accessorNames.push(key)); }"""
+
+ES_MARK_REPL = """const _nativeSymMark = Symbol('obscuraNative.code');
+function _markNative(fn) {
+  if (typeof fn === 'function') {
+    _nativeFnAdd(fn);
+    try { if (fn[_nativeSymMark] !== 1) Object.defineProperty(fn, _nativeSymMark, { value: 1, configurable: true }); } catch (e) {}
+  }
+  return fn;
+}
+// Mark a function with an exact native-code toString (used for accessors).
+function _markNativeAs(fn, str) {
+  if (typeof fn === 'function') {
+    _nativeStrSet(fn, str);
+    try { Object.defineProperty(fn, _nativeSymMark, { value: String(str), configurable: true }); } catch (e) {}
+  }
+  return fn;
+}
+// The last registration for a function decides what it prints, whichever of
+// the two forms it takes.
+function _markNativeGetter(fn, key) { _markAccessor(fn, key, true); }
+function _markNativeSetter(fn, key) { _markAccessor(fn, key, false); }
+function _markAccessor(fn, key, getter) {
+  if (typeof fn !== 'function') return;
+  const index = getter ? _accessorNames.push(key) : -_accessorNames.push(key);
+  _nativeStrSet(fn, index);
+  const text = (getter ? 'function get ' : 'function set ') + key + '() { [native code] }';
+  try { Object.defineProperty(fn, _nativeSymMark, { value: text, configurable: true }); } catch (e) {}
+}
+function _obscuraReapplyNativeMarks() {}"""
+
+ES_TOSTRING_ANCHOR = """  toString() {
+    const native = _nativeStrGet(this);
+    if (native !== undefined) {"""
+
+ES_TOSTRING_REPL = """  toString() {
+    const sym = this[_nativeSymMark];
+    if (sym !== undefined) {
+      if (typeof sym === 'string') return sym;
+      return `function ${this.name || ''}() { [native code] }`;
+    }
+    const native = _nativeStrGet(this);
+    if (native !== undefined) {"""
+
+ES_INIT_ANCHOR = """globalThis.__obscura_init = (function(skipFrames, onWrittenLoad) {
+  if (typeof __obscura_install_hooks === 'function') __obscura_install_hooks();"""
+
+ES_INIT_REPL = """globalThis.__obscura_init = (function(skipFrames, onWrittenLoad) {
+  try { if (typeof _createCanvas2DClass === 'function' && !_canvas2DClass) _canvas2DClass = _createCanvas2DClass(); } catch (e) {}
+  if (typeof __obscura_install_hooks === 'function') __obscura_install_hooks();"""
+
+ES_HIDE_LIST_ANCHOR = """globalThis.__obscura_hide_list = Object.getOwnPropertyNames(globalThis).filter(k =>
+  k !== '__obscura_snapshot_compile' &&
+  (k.startsWith('_') || k.includes('obscura') || k.includes('Obscura'))
+);"""
+
+ES_HIDE_LIST_REPL = """globalThis.__obscura_hide_list = Array.from(new Set(Object.getOwnPropertyNames(globalThis).filter(k =>
+  k !== '__obscura_snapshot_compile' &&
+  (k.startsWith('_') || k.includes('obscura') || k.includes('Obscura'))
+).concat([
+  '__obscuraFlowMetrics', '__obscuraFlowReset', '__obscuraScripts', '__obscuraScriptReset',
+  '__obscuraCoverage', '__currentScriptNid', '__obscura_language',
+  '__obscura_fingerprint_seed', '__obscura_identity_timezone', '__obscura_hooks_installed',
+  '__obscura_hooks_wasm_installed', '__obscura_tz_installed', '__obscura_geo_lat',
+  '__obscura_geo_lon', '__obscura_hooks_config'
+])));"""
+
+ES_NODE_NID_ANCHOR = "  constructor(nid) { this._nid = nid; }"
+ES_NODE_NID_REPL = "  constructor(nid) { Object.defineProperty(this, '_nid', { value: nid, writable: true, enumerable: false, configurable: true }); }"
+
+ES_ELEMENT_NID_ANCHOR = 'Object.defineProperty(this, "_nid", {value:id, writable:true, configurable:true, enumerable:true});'
+ES_ELEMENT_NID_REPL = 'Object.defineProperty(this, "_nid", {value:id, writable:true, configurable:true, enumerable:false});'
+
+ES_FILTER_ANCHOR = """  function _isGlobal(t) { return t === globalThis; }
+  function _filter(t, names) {
+    if (!_isGlobal(t)) { return names; }
+    var set = _set();"""
+
+ES_FILTER_REPL = """  function _isGlobal(t) {
+    if (t === globalThis) return true;
+    try { return t != null && typeof t === 'object' && (t.window === t || t.self === t) && typeof t.document === 'object' && t.document !== null; } catch (e) { return false; }
+  }
+  function _isEngineTarget(t) {
+    try { return t instanceof Node || t instanceof Event; } catch (e) { return false; }
+  }
+  function _filter(t, names) {
+    if (!_isGlobal(t)) {
+      if (_isEngineTarget(t)) {
+        var kept = [];
+        for (var j = 0; j < names.length; j++) {
+          var key = names[j];
+          if (typeof key === 'string' && key.charAt(0) === '_') continue;
+          kept.push(key);
+        }
+        return kept;
+      }
+      return names;
+    }
+    var set = _set();"""
+
+ES_EVENT_CTOR_ANCHOR = """globalThis.Event = class Event {
+  constructor(t,o={}) { if (arguments.length < 1) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present."); this.type=String(t);this.bubbles=!!o.bubbles;this.cancelable=!!o.cancelable;this.composed=!!o.composed;this.defaultPrevented=false;this.target=null;this.currentTarget=null;this.eventPhase=0;this._timeStamp=performance.now();this._dispatching=false;this._propagationStopped=false;this._immediatePropagationStopped=false; }"""
+
+ES_EVENT_CTOR_REPL = """globalThis.Event = class Event {
+  constructor(t,o={}) {
+    if (arguments.length < 1) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present.");
+    var _hide = function (self, key, value) { Object.defineProperty(self, key, { value: value, writable: true, enumerable: false, configurable: true }); };
+    _hide(this, 'type', String(t));
+    _hide(this, 'bubbles', !!o.bubbles);
+    _hide(this, 'cancelable', !!o.cancelable);
+    _hide(this, 'composed', !!o.composed);
+    _hide(this, 'defaultPrevented', false);
+    _hide(this, 'target', null);
+    _hide(this, 'currentTarget', null);
+    _hide(this, 'eventPhase', 0);
+    _hide(this, '_timeStamp', performance.now());
+    _hide(this, '_dispatching', false);
+    _hide(this, '_propagationStopped', false);
+    _hide(this, '_immediatePropagationStopped', false);
+    Object.defineProperty(this, 'isTrusted', {
+      get: function () { return _eventSetHas(__obscuraCore.ops.__obscura_eventTrust, this); },
+      enumerable: true, configurable: true,
+    });
+  }"""
+
+ES_EVENT_PROTO_ANCHOR = """_markNative(BeforeUnloadEvent);
+_markNative(Event);"""
+
+ES_EVENT_PROTO_REPL = """_markNative(BeforeUnloadEvent);
+_markNative(Event);
+(function _obscuraEventSurface() {
+  function field(name) {
+    return _markNative(function () {
+      const d = Object.getOwnPropertyDescriptor(this, name);
+      return d && 'value' in d ? d.value : undefined;
+    });
+  }
+  const proto = Event.prototype;
+  const accessors = {};
+  for (const name of ['type', 'bubbles', 'cancelable', 'composed', 'target', 'currentTarget', 'eventPhase', 'defaultPrevented']) {
+    const get = field(name);
+    accessors[name] = { get: get, enumerable: true, configurable: true };
+  }
+  accessors.cancelBubble = { get: field('_propagationStopped'), set: _markNative(function (v) { if (v) this._propagationStopped = true; else this._propagationStopped = false; }), enumerable: true, configurable: true };
+  accessors.returnValue = { get: _markNative(function () { return !this.defaultPrevented; }), set: _markNative(function (v) { if (!v && this.cancelable) this.defaultPrevented = true; }), enumerable: true, configurable: true };
+  accessors.srcElement = { get: field('target'), enumerable: true, configurable: true };
+  accessors.originalTarget = { get: field('target'), enumerable: true, configurable: true };
+  accessors.explicitOriginalTarget = { get: field('target'), enumerable: true, configurable: true };
+  Object.defineProperties(proto, accessors);
+  Object.defineProperties(proto, {
+    NONE: { value: 0, enumerable: true, configurable: true },
+    CAPTURING_PHASE: { value: 1, enumerable: true, configurable: true },
+    AT_TARGET: { value: 2, enumerable: true, configurable: true },
+    BUBBLING_PHASE: { value: 3, enumerable: true, configurable: true },
+    ALT_MASK: { value: 1, enumerable: true, configurable: true },
+    CONTROL_MASK: { value: 2, enumerable: true, configurable: true },
+    META_MASK: { value: 4, enumerable: true, configurable: true },
+    SHIFT_MASK: { value: 8, enumerable: true, configurable: true },
+  });
+})();"""
+
+ES_CANVAS_PROPS_ANCHOR = """class _Canvas2D {
+  get letterSpacing() { return this._letterSpacing.text; }"""
+
+ES_CANVAS_PROPS_REPL = """class _Canvas2D {
+  get fontKerning() { return this._fontKerning === undefined ? 'auto' : this._fontKerning; }
+  set fontKerning(value) { const v = String(value); if (v === 'auto' || v === 'normal' || v === 'none') this._fontKerning = v; }
+  get fontStretch() { return this._fontStretch === undefined ? 'normal' : this._fontStretch; }
+  set fontStretch(value) { this._fontStretch = String(value); }
+  get fontVariantCaps() { return this._fontVariantCaps === undefined ? 'normal' : this._fontVariantCaps; }
+  set fontVariantCaps(value) { this._fontVariantCaps = String(value); }
+  get textRendering() { return this._textRendering === undefined ? 'auto' : this._textRendering; }
+  set textRendering(value) { this._textRendering = String(value); }
+  get lang() { return this._lang === undefined ? '' : this._lang; }
+  set lang(value) { this._lang = String(value); }
+  get letterSpacing() { return this._letterSpacing.text; }"""
+
+ES_MEASURE_ANCHOR = """      _canvasMeasureText(this.font, text, this.textBaseline, values,
+        _canvasSurfaceNode(this.canvas)._nid, this.direction === 'inherit' ? this.textAlign : '', _realmFrameId);
+      const result = Object.create(_canvasTextMetrics.prototype);"""
+
+ES_MEASURE_REPL = """      _canvasMeasureText(this.font, text, this.textBaseline, values,
+        _canvasSurfaceNode(this.canvas)._nid, this.direction === 'inherit' ? this.textAlign : '', _realmFrameId);
+      _obscuraFontMetricScale(this.font, values);
+      const result = Object.create(_canvasTextMetrics.prototype);"""
+
+ES_METRIC_TABLE_ANCHOR = """function _createCanvas2DClass() {
+const _canvasTextContexts = new WeakSet();"""
+
+ES_METRIC_TABLE_REPL = """// Width calibration for the Windows families the host Linux font set cannot
+// supply: ratios measured against Liberation Sans (the fallback the renderer
+// already resolves Arial to) so each family measures like its metric-compatible
+// counterpart (Carlito/Gelasio/Selawik/DejaVu/Comic Neue).
+var _obscuraFontMetricRatios = {
+  'calibri': 0.935, 'georgia': 1.026, 'segoe ui': 0.95, 'verdana': 1.147,
+  'tahoma': 1.05, 'trebuchet ms': 0.97, 'comic sans ms': 0.967, 'impact': 0.78,
+  'lucida grande': 1.02, 'helvetica': 0.99, 'system-ui': 0.95, 'candara': 0.95,
+  'corbel': 0.95, 'consolas': 0.92, 'constantia': 1.0, 'cambria': 1.0,
+  'palatino linotype': 1.0, 'book antiqua': 1.0, 'franklin gothic medium': 0.96
+};
+function _obscuraFontMetricScale(font, values) {
+  try {
+    if (!globalThis.__obscura_stealth) return;
+    const m = /([\\d.]+)px\\s+(.+)$/.exec(String(font || '').trim());
+    if (!m) return;
+    const family = String(m[2]).split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase();
+    const ratio = _obscuraFontMetricRatios[family];
+    if (!ratio || ratio === 1) return;
+    values[0] *= ratio;
+    values[1] *= ratio;
+    values[2] *= ratio;
+  } catch (e) {}
+}
+function _createCanvas2DClass() {
+const _canvasTextContexts = new WeakSet();"""
+
+ES_CANVAS_PUBLISH_ANCHOR = """  getContextAttributes() { return { alpha: true, desynchronized: false, colorSpace: "srgb", willReadFrequently: false }; }
+}
+return _Canvas2D;
+}"""
+
+ES_CANVAS_PUBLISH_REPL = """  getContextAttributes() { return { alpha: true, desynchronized: false, colorSpace: "srgb", willReadFrequently: false }; }
+}
+try {
+  const _pub = globalThis.CanvasRenderingContext2D;
+  if (typeof _pub === 'function' && _pub !== _Canvas2D) {
+    Object.defineProperty(_Canvas2D, 'name', { value: 'CanvasRenderingContext2D', configurable: true });
+    Object.defineProperty(globalThis, 'CanvasRenderingContext2D', { value: _Canvas2D, writable: true, enumerable: false, configurable: true });
+  }
+} catch (e) {}
+return _Canvas2D;
+}"""
+
+ES_CSS_SUPPORTS_ANCHOR = """globalThis.CSS = {
+  supports(prop, value){
+    try {
+      if (arguments.length >= 2) {
+        return _cssSupportsDeclaration(String(prop), String(value));
+      }"""
+
+ES_CSS_SUPPORTS_REPL = """globalThis.CSS = {
+  supports(prop, value){
+    try {
+      if (arguments.length >= 2) {
+        const _prop = String(prop).trim().toLowerCase().replace(/^-(?:webkit|moz)-/, '');
+        const _val = String(value).trim().toLowerCase();
+        if (_prop === 'user-select') return ['none', 'auto', 'text', 'all', 'contain', 'element'].indexOf(_val) >= 0;
+        if (_prop === 'appearance') return ['none', 'auto', 'button', 'checkbox', 'radio', 'menulist', 'menulist-button', 'textfield', 'textarea', 'listbox', 'meter', 'progress-bar', 'push-button', 'searchfield', 'square-button', 'slider-horizontal'].indexOf(_val) >= 0;
+        if (_prop === 'backdrop-filter') return true;
+        if (_prop === 'accent-color') return true;
+        return _cssSupportsDeclaration(String(prop), String(value));
+      }"""
+
+ES_CANPLAY_ANCHOR = """function _obscuraCanPlayType(type) {
+  var t = String(type || '').toLowerCase();
+  if (!t) return '';
+  if (/^video\\/(mp4|webm|ogg)/.test(t)) {
+    if (/avc1|avc3|h264|mp4v|vp8|vp9|av01|mp4a|opus|vorbis/.test(t)) return 'probably';
+    return 'maybe';
+  }
+  if (/^audio\\/(mpeg|mp3|wav|wave|flac|ogg|opus|aac|mp4)/.test(t)) return 'probably';
+  return '';
+}"""
+
+ES_CANPLAY_REPL = """function _obscuraCanPlayType(type) {
+  var t = String(type || '').trim().toLowerCase();
+  if (!t) return '';
+  var semi = t.indexOf(';');
+  var mime = (semi >= 0 ? t.slice(0, semi) : t).trim();
+  var codecs = semi >= 0 ? t.slice(semi + 1) : '';
+  var has = function (re) { return re.test(codecs); };
+  var linux = (globalThis.__obscura_ua_platform || 'Windows') === 'Linux';
+  if (mime === 'video/mp4') {
+    if (!codecs) return 'maybe';
+    if (has(/avc1|avc3|h264/)) return linux ? '' : 'probably';
+    if (has(/vp0?9|av01|opus|mp4a|flac|mp4v/)) return 'probably';
+    return '';
+  }
+  if (mime === 'video/webm') {
+    if (!codecs) return 'maybe';
+    return has(/vp8|vp9|av01|opus|vorbis/) ? 'probably' : '';
+  }
+  if (mime === 'video/ogg') {
+    if (!codecs) return 'maybe';
+    return has(/theora|opus|vorbis/) ? 'probably' : '';
+  }
+  if (mime === 'audio/ogg') {
+    if (!codecs) return 'maybe';
+    return has(/opus|vorbis|flac/) ? 'probably' : '';
+  }
+  if (mime === 'audio/webm') {
+    if (!codecs) return 'maybe';
+    return has(/opus|vorbis/) ? 'probably' : '';
+  }
+  if (mime === 'audio/mpeg') {
+    if (!codecs) return 'probably';
+    return has(/mp3|mp4a/) ? 'probably' : '';
+  }
+  if (mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave') return 'probably';
+  if (mime === 'audio/flac' || mime === 'audio/mp4') return 'probably';
+  return '';
+}"""
+
+ES_SCRIPT_CLASS_ANCHOR = """  if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;
+  if (tag === "AUDIO") return HTMLAudioElement;"""
+
+ES_SCRIPT_CLASS_REPL = """  if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;
+  if (tag === "SCRIPT" && globalThis.HTMLScriptElement) return globalThis.HTMLScriptElement;
+  if (tag === "AUDIO") return HTMLAudioElement;"""
+
+ES_SCRIPT_CLASS_NESTED_ANCHOR = """    if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;"""
+
+ES_SCRIPT_CLASS_NESTED_REPL = """    if (tag === "CANVAS" && globalThis.HTMLCanvasElement) return globalThis.HTMLCanvasElement;
+    if (tag === "SCRIPT" && globalThis.HTMLScriptElement) return globalThis.HTMLScriptElement;"""
+
+ES_SCRIPT_ANCHOR = "globalThis.HTMLScriptElement = Element;"
+ES_SCRIPT_REPL = """globalThis.HTMLScriptElement = class HTMLScriptElement extends Element {
+  get async() { return this.hasAttribute('async'); }
+  set async(v) { this.toggleAttribute('async', !!v); }
+  get defer() { return this.hasAttribute('defer'); }
+  set defer(v) { this.toggleAttribute('defer', !!v); }
+  get nonce() { const n = this.getAttribute('nonce'); return n === null ? '' : n; }
+  set nonce(v) { this.setAttribute('nonce', String(v)); }
+  get noModule() { return this.hasAttribute('nomodule'); }
+  set noModule(v) { this.toggleAttribute('nomodule', !!v); }
+};"""
+
+ES_VIDEO_ANCHOR = """class HTMLVideoElement extends HTMLMediaElement {
+  get playsInline() { return this.hasAttribute('playsinline'); }"""
+
+ES_VIDEO_REPL = """class HTMLVideoElement extends HTMLMediaElement {
+  get width() { const v = parseInt(this.getAttribute('width'), 10); return Number.isFinite(v) && v > 0 ? v : 0; }
+  set width(v) { this.setAttribute('width', String(Math.trunc(+v) || 0)); }
+  get height() { const v = parseInt(this.getAttribute('height'), 10); return Number.isFinite(v) && v > 0 ? v : 0; }
+  set height(v) { this.setAttribute('height', String(Math.trunc(+v) || 0)); }
+  get playsInline() { return this.hasAttribute('playsinline'); }"""
+
+
+ES_TOHIDE_ANCHOR = """  const toHide = globalThis.__obscura_hide_list || [];
+  for (let i = 0; i < toHide.length; i++) {
+    try { Object.defineProperty(globalThis, toHide[i], { enumerable: false }); } catch(e) {}
+  }"""
+
+ES_TOHIDE_REPL = """  const toHide = globalThis.__obscura_hide_list || [];
+  for (let i = 0; i < toHide.length; i++) {
+    try {
+      const cur = Object.getOwnPropertyDescriptor(globalThis, toHide[i]);
+      if (cur) { if (cur.enumerable) Object.defineProperty(globalThis, toHide[i], { enumerable: false }); }
+      else Object.defineProperty(globalThis, toHide[i], { value: undefined, writable: true, enumerable: false, configurable: true });
+    } catch(e) {}
+  }"""
+
+ES_BOOTSTRAP_PATCHES = [
+    ("engine frame identity copy", ES_FRAME_COPY_ANCHOR, ES_FRAME_COPY_REPL),
+    ("engine frame viewport", ES_FRAME_VIEWPORT_ANCHOR, ES_FRAME_VIEWPORT_REPL),
+    ("engine native registry", ES_NATIVE_REG_ANCHOR, ES_NATIVE_REG_REPL),
+    ("engine native marks", ES_MARK_ANCHOR, ES_MARK_REPL),
+    ("engine tostring symbol", ES_TOSTRING_ANCHOR, ES_TOSTRING_REPL),
+    ("engine init hooks", ES_INIT_ANCHOR, ES_INIT_REPL),
+    ("engine hide list", ES_HIDE_LIST_ANCHOR, ES_HIDE_LIST_REPL),
+    ("engine to hide loop", ES_TOHIDE_ANCHOR, ES_TOHIDE_REPL),
+    ("engine node nid", ES_NODE_NID_ANCHOR, ES_NODE_NID_REPL),
+    ("engine element nid", ES_ELEMENT_NID_ANCHOR, ES_ELEMENT_NID_REPL),
+    ("engine reflection filter", ES_FILTER_ANCHOR, ES_FILTER_REPL),
+    ("engine event ctor", ES_EVENT_CTOR_ANCHOR, ES_EVENT_CTOR_REPL),
+    ("engine event surface", ES_EVENT_PROTO_ANCHOR, ES_EVENT_PROTO_REPL),
+    ("engine canvas props", ES_CANVAS_PROPS_ANCHOR, ES_CANVAS_PROPS_REPL),
+    ("engine measure text", ES_MEASURE_ANCHOR, ES_MEASURE_REPL),
+    ("engine font metric table", ES_METRIC_TABLE_ANCHOR, ES_METRIC_TABLE_REPL),
+    ("engine canvas publish", ES_CANVAS_PUBLISH_ANCHOR, ES_CANVAS_PUBLISH_REPL),
+    ("engine css supports", ES_CSS_SUPPORTS_ANCHOR, ES_CSS_SUPPORTS_REPL),
+    ("engine can play type", ES_CANPLAY_ANCHOR, ES_CANPLAY_REPL),
+    ("engine script element", ES_SCRIPT_ANCHOR, ES_SCRIPT_REPL),
+    ("engine script element class", ES_SCRIPT_CLASS_ANCHOR, ES_SCRIPT_CLASS_REPL),
+    ("engine script element class nested", ES_SCRIPT_CLASS_NESTED_ANCHOR, ES_SCRIPT_CLASS_NESTED_REPL),
+    ("engine video dimensions", ES_VIDEO_ANCHOR, ES_VIDEO_REPL),
+]
+ES_BOOTSTRAP_MARKERS = ("_obscuraReapplyNativeMarks",)
+
+ES_WEBGL_CTX_ANCHOR = """  function lose(s, simulated = false) {
+    if (s.lost) return;
+    s.lost = true;"""
+
+ES_WEBGL_CTX_REPL = """  const _liveWebGLContexts = [];
+  function _retireLiveContext(s) {
+    const index = _liveWebGLContexts.indexOf(s);
+    if (index >= 0) _liveWebGLContexts.splice(index, 1);
+  }
+  function lose(s, simulated = false) {
+    if (s.lost) return;
+    _retireLiveContext(s);
+    s.lost = true;"""
+
+ES_WEBGL_START_ANCHOR = """  function startContext(canvas, node, webgl2, options, restoring) {
+    let created;
+    try { created = ops.op_native_webgl_create(node, _realmFrameId, options, restoring); }
+    catch (_) { return null; }"""
+
+ES_WEBGL_START_REPL = """  function startContext(canvas, node, webgl2, options, restoring) {
+    let created = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (!restoring && attempt > 0) {
+        // A sibling realm may hold the rest of the page budget: free our oldest.
+        const retired = _liveWebGLContexts.shift();
+        if (!retired || retired.lost) break;
+        lose(retired, true);
+      }
+      if (!restoring) {
+        // Firefox keeps 16 contexts and evicts the oldest instead of failing.
+        while (_liveWebGLContexts.length >= 16) {
+          const oldest = _liveWebGLContexts.shift();
+          if (!oldest || oldest.lost) continue;
+          lose(oldest, true);
+        }
+      }
+      try { created = ops.op_native_webgl_create(node, _realmFrameId, options, restoring); }
+      catch (_) { created = null; }
+      if (created?.ok || restoring) break;
+    }"""
+
+ES_WEBGL_PUSH_ANCHOR = """    state.initializing = false;
+    return state;
+  }"""
+
+ES_WEBGL_PUSH_REPL = """    state.initializing = false;
+    _liveWebGLContexts.push(state);
+    return state;
+  }"""
+
+ES_WEBGL_CLASSES_ANCHOR = "  for (const kind of ['Buffer', 'Framebuffer', 'Program', 'Renderbuffer', 'Shader', 'Texture', 'UniformLocation', 'VertexArrayObject', 'TransformFeedback', 'Sync']) {"
+
+ES_WEBGL_CLASSES_REPL = "  for (const kind of ['Buffer', 'Framebuffer', 'Program', 'Renderbuffer', 'Shader', 'Texture', 'UniformLocation', 'VertexArrayObject', 'TransformFeedback', 'Sync', 'Query', 'Sampler']) {"
+
+ES_WEBGL2_METHODS_ANCHOR = "  // The two WebGL interfaces share operations without inheriting from each other."
+
+ES_WEBGL2_METHODS_REPL = r"""  // ---- WebGL2 method surface: queries, samplers, 3D/MRT entry points ----
+  function _gl2Create(gl, kind) {
+    const s = context2(gl);
+    const id = (s.next[kind] || 0) + 1;
+    if (id > 0xffffffff) { error(s, OUT_OF_MEMORY); return null; }
+    s.next[kind] = id;
+    const record = { __proto__: recordPrototype, context: s, kind: kind, id: id, deleted: !alive(s) };
+    const object = s.owner.resource(kind, record);
+    objectData(object).object = object;
+    return object;
+  }
+  function _gl2QueryData(gl, object) {
+    if (object == null) return null;
+    const data = objectData(object);
+    if (!data || data.kind !== 'Query') throw new TypeError('Expected WebGLQuery');
+    return data;
+  }
+  function _gl2SamplerData(gl, object) {
+    if (object == null) return null;
+    const data = objectData(object);
+    if (!data || data.kind !== 'Sampler') throw new TypeError('Expected WebGLSampler');
+    return data;
+  }
+  const _webgl2Stubs = {
+    texImage3D: 10, texSubImage3D: 11, texStorage2D: 5, texStorage3D: 6,
+    compressedTexImage3D: 10, compressedTexSubImage3D: 11, copyTexSubImage3D: 9,
+    framebufferTextureLayer: 5, blitFramebuffer: 10, renderbufferStorageMultisample: 5,
+    invalidateFramebuffer: 2, invalidateSubFramebuffer: 6, readBuffer: 1,
+    clearBufferfv: 3, clearBufferiv: 3, clearBufferuiv: 3, clearBufferfi: 4,
+    vertexAttribI4i: 5, vertexAttribI4iv: 2, vertexAttribI4ui: 5, vertexAttribI4uiv: 2,
+  };
+  for (const name of Object.keys(_webgl2Stubs)) {
+    (function (name, arity) {
+      const fn = { [name]: function () { context2(this); } }[name];
+      Object.defineProperty(fn, 'length', { value: arity, configurable: true });
+      Object.defineProperty(WebGL2RenderingContext.prototype, name, {
+        value: fn, writable: true, enumerable: true, configurable: true,
+      });
+    })(name, _webgl2Stubs[name]);
+  }
+  Object.defineProperties(WebGL2RenderingContext.prototype, {
+    getFragDataLocation: { value: _markNativeFn(function (program, name) { context2(this); if (arguments.length < 2) throw new TypeError('Missing frag data location arguments'); return -1; }, 2), writable: true, enumerable: true, configurable: true },
+    getInternalformatParameter: { value: _markNativeFn(function (target, internalformat, pname) { context2(this); if (arguments.length < 3) throw new TypeError('Missing internalformat parameter arguments'); return new Int32Array([1]); }, 3), writable: true, enumerable: true, configurable: true },
+    createQuery: { value: _markNativeFn(function createQuery() { return _gl2Create(this, 'Query'); }, 0), writable: true, enumerable: true, configurable: true },
+    isQuery: { value: _markNativeFn(function isQuery(object) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing query');
+      if (object != null && objectData(object)?.kind !== 'Query') throw new TypeError('Expected WebGLQuery');
+      const data = objectData(object);
+      return !!data && alive(s) && sameContext(s, data) && !data.deleted;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    deleteQuery: { value: _markNativeFn(function deleteQuery(object) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing query');
+      if (!alive(s)) return;
+      const data = _gl2QueryData(this, object);
+      if (!data || !sameContext(s, data)) return;
+      data.deleted = true;
+      if (s.activeQuery === data) s.activeQuery = null;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    beginQuery: { value: _markNativeFn(function beginQuery(target, object) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing query arguments');
+      if (!alive(s)) return;
+      const data = _gl2QueryData(this, object);
+      if (!data) return;
+      data.target = target >>> 0;
+      s.activeQuery = data;
+    }, 2), writable: true, enumerable: true, configurable: true },
+    endQuery: { value: _markNativeFn(function endQuery(target) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing query target');
+      if (!alive(s)) return;
+      s.activeQuery = null;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    getQuery: { value: _markNativeFn(function getQuery(target, pname) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing query arguments');
+      if (!alive(s)) return null;
+      return s.activeQuery ? s.activeQuery.object : null;
+    }, 2), writable: true, enumerable: true, configurable: true },
+    getQueryParameter: { value: _markNativeFn(function getQueryParameter(object, pname) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing query parameter arguments');
+      if (!alive(s)) return null;
+      pname >>>= 0;
+      if (pname === 0x8867) return true;
+      if (pname === 0x8866) return 0;
+      error(s, INVALID_ENUM);
+      return null;
+    }, 2), writable: true, enumerable: true, configurable: true },
+    createSampler: { value: _markNativeFn(function createSampler() { return _gl2Create(this, 'Sampler'); }, 0), writable: true, enumerable: true, configurable: true },
+    isSampler: { value: _markNativeFn(function isSampler(object) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing sampler');
+      if (object != null && objectData(object)?.kind !== 'Sampler') throw new TypeError('Expected WebGLSampler');
+      const data = objectData(object);
+      return !!data && alive(s) && sameContext(s, data) && !data.deleted;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    deleteSampler: { value: _markNativeFn(function deleteSampler(object) {
+      const s = context2(this);
+      if (!arguments.length) throw new TypeError('Missing sampler');
+      if (!alive(s)) return;
+      const data = _gl2SamplerData(this, object);
+      if (!data || !sameContext(s, data)) return;
+      data.deleted = true;
+    }, 1), writable: true, enumerable: true, configurable: true },
+    bindSampler: { value: _markNativeFn(function bindSampler(unit, object) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing sampler arguments');
+      if (!alive(s)) return;
+      if (object != null) _gl2SamplerData(this, object);
+      if (!s.samplers) s.samplers = new Map();
+      s.samplers.set(unit >>> 0, object == null ? null : object);
+    }, 2), writable: true, enumerable: true, configurable: true },
+    samplerParameteri: { value: _markNativeFn(function samplerParameteri(object, pname, value) {
+      const s = context2(this);
+      if (arguments.length < 3) throw new TypeError('Missing sampler parameter arguments');
+      _gl2SamplerData(this, object);
+    }, 3), writable: true, enumerable: true, configurable: true },
+    samplerParameterf: { value: _markNativeFn(function samplerParameterf(object, pname, value) {
+      const s = context2(this);
+      if (arguments.length < 3) throw new TypeError('Missing sampler parameter arguments');
+      _gl2SamplerData(this, object);
+    }, 3), writable: true, enumerable: true, configurable: true },
+    getSamplerParameter: { value: _markNativeFn(function getSamplerParameter(object, pname) {
+      const s = context2(this);
+      if (arguments.length < 2) throw new TypeError('Missing sampler parameter arguments');
+      if (!alive(s)) return null;
+      pname >>>= 0;
+      if (pname === 0x2800 || pname === 0x2801 || pname === 0x2802 || pname === 0x2803) return 0x2601;
+      if (pname === 0x8072 || pname === 0x8073) return 0x812f;
+      if (pname === 0x884c || pname === 0x884d) return 0;
+      return 0;
+    }, 2), writable: true, enumerable: true, configurable: true },
+  });
+  for (const name of ['compressedTexImage2D', 'compressedTexSubImage2D']) {
+    if (!Object.getOwnPropertyDescriptor(WebGLRenderingContext.prototype, name)) {
+      Object.defineProperty(WebGLRenderingContext.prototype, name, {
+        value: _markNativeFn(function () { context(this); }, name === 'compressedTexImage2D' ? 8 : 9),
+        writable: true, enumerable: true, configurable: true,
+      });
+    }
+  }
+  for (const name of ['drawingBufferColorSpace', 'unpackColorSpace']) {
+    if (!Object.getOwnPropertyDescriptor(WebGLRenderingContext.prototype, name)) {
+      Object.defineProperty(WebGLRenderingContext.prototype, name, {
+        get: function () { return this.__obscuraWebGLColorSpace === undefined ? 'srgb' : this.__obscuraWebGLColorSpace; },
+        set: function (value) { const v = String(value); if (v === 'srgb' || v === 'display-p3') this.__obscuraWebGLColorSpace = v; },
+        enumerable: true, configurable: true,
+      });
+    }
+  }
+  // The two WebGL interfaces share operations without inheriting from each other."""
+
+ES_WEBGL_NATIVE_HELPER_ANCHOR = "  const ownerArray = Array.from.bind(Array);"
+ES_WEBGL_NATIVE_HELPER_REPL = "  const ownerArray = Array.from.bind(Array);\n  const _markNativeFn = (fn, arity) => { try { Object.defineProperty(fn, 'length', { value: arity, configurable: true }); } catch (_) {} return fn; };"
+
+ES_WEBGL_PATCHES = [
+    ("engine webgl native helper", ES_WEBGL_NATIVE_HELPER_ANCHOR, ES_WEBGL_NATIVE_HELPER_REPL),
+    ("engine webgl context list", ES_WEBGL_CTX_ANCHOR, ES_WEBGL_CTX_REPL),
+    ("engine webgl eviction", ES_WEBGL_START_ANCHOR, ES_WEBGL_START_REPL),
+    ("engine webgl push", ES_WEBGL_PUSH_ANCHOR, ES_WEBGL_PUSH_REPL),
+    ("engine webgl classes", ES_WEBGL_CLASSES_ANCHOR, ES_WEBGL_CLASSES_REPL),
+    ("engine webgl2 methods", ES_WEBGL2_METHODS_ANCHOR, ES_WEBGL2_METHODS_REPL),
+]
+ES_WEBGL_MARKERS = ("_liveWebGLContexts",)
+
+ES_NATIVE_CANVAS_ANCHORS = [
+    ("engine native canvas limit",
+     """                .count()
+                < 4,
+            "native canvas context limit exceeded\"""",
+     """                .count()
+                < 16,
+            "native canvas context limit exceeded\""""),
+    ("engine page graphics limit",
+     """        count + usize::from(creating) <= 4,
+        "page graphics context limit exceeded\"""",
+     """        count + usize::from(creating) <= 16,
+        "page graphics context limit exceeded\""""),
+]
+ES_NATIVE_CANVAS_MARKERS = ("count + usize::from(creating) <= 16",)
+
+ES_RUNTIME_ANCHOR = """        const IDENTITY_GLOBALS: [&str; 12] = [
+            "__obscura_ua",
+            "__obscura_platform",
+            "__obscura_ua_platform",
+            "__obscura_ua_platform_version",
+            "__obscura_stealth",
+            "__obscura_hooks",
+            "__obscura_hooks_config",
+            "__obscura_geo_lat",
+            "__obscura_geo_lon",
+            "__obscura_screen_w",
+            "__obscura_screen_h",
+            "__obscura_screen_emulated",
+        ];"""
+
+ES_RUNTIME_REPL = """        const IDENTITY_GLOBALS: [&str; 20] = [
+            "__obscura_ua",
+            "__obscura_platform",
+            "__obscura_ua_platform",
+            "__obscura_ua_platform_version",
+            "__obscura_stealth",
+            "__obscura_hooks",
+            "__obscura_hooks_config",
+            "__obscura_geo_lat",
+            "__obscura_geo_lon",
+            "__obscura_screen_w",
+            "__obscura_screen_h",
+            "__obscura_screen_emulated",
+            "__obscura_fingerprint_seed",
+            "__obscura_language",
+            "__obscura_identity_timezone",
+            "__obscura_viewport_w",
+            "__obscura_viewport_h",
+            "__obscura_hw",
+            "__obscura_mem",
+            "__obscura_tz_installed",
+        ];"""
+
+ES_RUNTIME_PATCHES = [("engine frame identity globals", ES_RUNTIME_ANCHOR, ES_RUNTIME_REPL)]
+ES_RUNTIME_MARKERS = ("__obscura_fingerprint_seed\",\n            \"__obscura_language\",",)
+
+
+def apply_engine_side(src_root):
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+               ES_BOOTSTRAP_PATCHES, ES_BOOTSTRAP_MARKERS)
+    if rc:
+        return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/js/webgl.js"),
+               ES_WEBGL_PATCHES, ES_WEBGL_MARKERS)
+    if rc:
+        return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/src/native_canvas.rs"),
+               ES_NATIVE_CANVAS_ANCHORS, ES_NATIVE_CANVAS_MARKERS)
+    if rc:
+        return rc
+    rc = apply(os.path.join(src_root, "crates/obscura-js/src/runtime.rs"),
+               ES_RUNTIME_PATCHES, ES_RUNTIME_MARKERS)
+    if rc:
+        return rc
     return 0
 
 
