@@ -9717,6 +9717,16 @@ def _ensure_patch(path, marker, anchor, repl, label):
     return 0
 
 
+SNAPSHOT_SCREEN_ANCHOR = """        const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, name);
+        if (!descriptor) throw Error('Missing snapshot member: ' + constructor.name + '.' + String(name));"""
+SNAPSHOT_SCREEN_REPL = """        const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, name);
+        if (!descriptor) {
+          // Screen getters are installed natively at runtime by the device-profile patch.
+          if (constructor === Screen) continue;
+          throw Error('Missing snapshot member: ' + constructor.name + '.' + String(name));
+        }"""
+
+
 def apply_webgl_identity(src_root):
     """Give every build a software-rendering WebGL identity.
 
@@ -9753,6 +9763,11 @@ def apply_webgl_identity(src_root):
         with open(runtime, "w", encoding="utf-8") as fh:
             fh.write(src)
         print(f"patched webgl identity global list in {runtime}")
+    rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/build.rs"), "constructor === Screen",
+                       SNAPSHOT_SCREEN_ANCHOR, SNAPSHOT_SCREEN_REPL,
+                       "snapshot compiler tolerates native Screen getters")
+    if rc:
+        return rc
     rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
                        "__obscura_webgl_vendor", WEBGL_IDENTITY_BOOTSTRAP_ANCHOR,
                        WEBGL_IDENTITY_BOOTSTRAP_REPL, "webgl gpu env override")

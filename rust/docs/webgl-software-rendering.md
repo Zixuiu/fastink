@@ -36,7 +36,7 @@ chromium --headless=new --no-sandbox --use-angle=swiftshader --enable-unsafe-swi
 
 **可选 feature `webgl-swiftshader`（默认关）**：`cargo build --features ...,webgl-swiftshader`
 才会真跑 SwiftShader helper（`OBSCURA_WEBGL_ENABLE=1` + `OBSCURA_WEBGL_SWIFTSHADER=1`），
-此时 `UNMASKED_*` 写 profile 里给的低端集显身份（`SWIFTSHADER_GPUS`，如 `Google Inc. (Intel)` /
+此时 `UNMASKED_*` 写 profile 里给的低端集显身份（`LOW_POWER_GPUS`，如 `Google Inc. (Intel)` /
 `ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)`），
 **不会**声称高端独显；
 profile 的 `webgl.mode=swiftshader` 会被 `validate_profile` 拒绝除低端集显以外的 GPU。
