@@ -3409,11 +3409,6 @@ HOOKS_JS_PATCHES = [
         "    if (failure) this.#reportError(scope, failure[0], failure[1], failure[2]);",
     ),
     (
-        "worker eval source record",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const _hookCtx",
-        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { if (__obscura_hooks && __obscura_hooks.config && __obscura_hooks.config.eval) __obscura_hooks.recordEval('worker-eval', String(source)); } catch (_he) {}\n      const _hookCtx",
-    ),
-    (
         "worker bootstrap context",
         "      const failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);",
         "      const _hookCtx = typeof _obscuraHooksEnterWorker === 'function' ? _obscuraHooksEnterWorker(scope) : null;\n"
@@ -3421,6 +3416,11 @@ HOOKS_JS_PATCHES = [
         "      try {\n"
         "        failure = __obscuraCore.ops.op_worker_invoke(scope, _workerEvaluate, source);\n"
         "      } finally { if (typeof _obscuraHooksLeaveWorker === 'function') _obscuraHooksLeaveWorker(_hookCtx); }",
+    ),
+    (
+        "worker eval source record",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      const _hookCtx",
+        "      _workerEvaluate ??= new _workerFunction('source', 'with (this) { eval(source); }');\n      try { if (__obscura_hooks && __obscura_hooks.config && __obscura_hooks.config.eval) __obscura_hooks.recordEval('worker-eval', String(source)); } catch (_he) {}\n      const _hookCtx",
     ),
 ]
 
@@ -3604,6 +3604,108 @@ NET_PATCHES = {
         }
         for (k, v) in extra_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {""",
             ),
+            (
+                """#[cfg(feature = "stealth")]
+fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
+                """// Firefox 159 HTTP/1.1 wire order: Host first, then the request headers
+// in the order Firefox emits them. wreq's OrigHeaderMap also restores the
+// original Title-Case spelling (hyper lowercases header names otherwise).
+#[cfg(feature = "stealth")]
+fn firefox_orig_header_order(scripted: bool) -> wreq::header::OrigHeaderMap {
+    // Firefox puts Referer before Connection on scripted fetch/XHR and after
+    // Connection on document-owned subresources (measured against Camoufox).
+    let middle: &[&'static str] = if scripted {
+        &["Referer", "Connection", "Origin", "Cookie"]
+    } else {
+        &["Connection", "Referer", "Origin", "Cookie"]
+    };
+    let mut order = wreq::header::OrigHeaderMap::new();
+    let mut names: Vec<&'static str> = vec![
+        "Host",
+        "User-Agent",
+        "Accept",
+        "Accept-Language",
+        "Accept-Encoding",
+    ];
+    names.extend_from_slice(middle);
+    names.extend_from_slice(&[
+        "Upgrade-Insecure-Requests",
+        "Sec-Fetch-Dest",
+        "Sec-Fetch-Mode",
+        "Sec-Fetch-Site",
+        "Sec-Fetch-User",
+        "Priority",
+        "Content-Type",
+        "Content-Length",
+        "te",
+    ]);
+    for name in names {
+        order.insert(name);
+    }
+    order
+}
+
+// Cleartext HTTP is HTTP/1.1 on the wire: Firefox sends a title-cased Host
+// first plus an explicit keep-alive Connection, and never `te`. HTTPS uses
+// HTTP/2, which forbids Connection/Host and carries `te: trailers`.
+#[cfg(feature = "stealth")]
+fn with_firefox_wire_headers(
+    req: wreq::RequestBuilder,
+    url: &Url,
+    scripted: bool,
+) -> wreq::RequestBuilder {
+    let req = req.orig_headers(firefox_orig_header_order(scripted));
+    if url.scheme() == "http" {
+        let authority = match url.port() {
+            Some(port) => format!("{}:{}", url.host_str().unwrap_or(""), port),
+            None => url.host_str().unwrap_or("").to_string(),
+        };
+        req.header("host", authority).header("connection", "keep-alive")
+    } else {
+        req.header("te", "trailers")
+    }
+}
+
+#[cfg(feature = "stealth")]
+fn is_tracker_blocked(url: &Url, block_trackers: bool) -> bool {""",
+            ),
+            (
+                """            if request.mode == RequestMode::Navigate {
+                req = req
+                    .header("upgrade-insecure-requests", "1")
+                    .header("sec-fetch-user", "?1");
+            }""",
+                """            if request.mode == RequestMode::Navigate {
+                req = req
+                    .header("upgrade-insecure-requests", "1")
+                    .header("sec-fetch-user", "?1")
+                    .header("priority", "u=0, i");
+            }""",
+            ),
+            (
+                """            if let Some(bytes) = &body {
+                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
+                """            req = with_firefox_wire_headers(req, &current_url, false);
+            if let Some(bytes) = &body {
+                if method == wreq::Method::POST && !effective_headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {""",
+            ),
+            (
+                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if !body.is_empty() {""",
+                """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and
+        // `priority: u=4` (the lowest urgency for an "empty" destination) on
+        // HTTP/1.1.
+        if url.scheme() == "http" && !headers.keys().any(|k| k.eq_ignore_ascii_case("priority")) {
+            req = req.header("priority", "u=4");
+        }
+        req = with_firefox_wire_headers(req, url, true);
+        if !body.is_empty() {""",
+            ),
         ],
     },
     "crates/obscura-net/src/client.rs": {
@@ -3659,7 +3761,7 @@ NET_PATCHES = {
         ],
     },
     "vendor/wreq-util/src/emulate/profile/firefox/header.rs": {
-        "marker": "Firefox navigation header order",
+        "marker": "Firefox base request headers",
         "patches": [
             (
                 """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
@@ -3674,7 +3776,11 @@ NET_PATCHES = {
     headers
 }""",
                 """pub fn header_initializer_with_zstd(ua: &'static str) -> HeaderMap {
-    // Firefox navigation header order (compared against Firefox 159).
+    // Firefox base request headers (Firefox 159 wire values). Only the headers
+    // every Firefox request carries live here: navigation-only headers
+    // (upgrade-insecure-requests, sec-fetch-*), `connection`, `te` and
+    // `priority` differ per request type and are added by the caller, so
+    // scripted fetch/XHR no longer inherit the navigation template.
     let mut headers = HeaderMap::new();
     headers.insert(
         HeaderName::from_static("user-agent"),
@@ -3693,34 +3799,6 @@ NET_PATCHES = {
     headers.insert(
         HeaderName::from_static("accept-encoding"),
         HeaderValue::from_static("gzip, deflate, br, zstd"),
-    );
-    headers.insert(
-        HeaderName::from_static("upgrade-insecure-requests"),
-        HeaderValue::from_static("1"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-dest"),
-        HeaderValue::from_static("document"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-mode"),
-        HeaderValue::from_static("navigate"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-site"),
-        HeaderValue::from_static("none"),
-    );
-    headers.insert(
-        HeaderName::from_static("sec-fetch-user"),
-        HeaderValue::from_static("?1"),
-    );
-    headers.insert(
-        HeaderName::from_static("priority"),
-        HeaderValue::from_static("u=0, i"),
-    );
-    headers.insert(
-        HeaderName::from_static("te"),
-        HeaderValue::from_static("trailers"),
     );
     headers
 }""",
@@ -4568,6 +4646,104 @@ def apply_tier3(src_root):
     return 0
 
 
+# ---- Wire header leaks (subresource semantics, Referer, empty placeholders) ----
+# 1. The wreq profile default template no longer carries the navigation headers
+#    (see NET_PATCHES), so recipe defaults are clean; ops.rs still inserts empty
+#    "sec-fetch-user"/"upgrade-insecure-requests" placeholders to mask them. Drop
+#    empty values so fetch/XHR do not send blank headers.
+# 2. Scripted fetch/XHR only got an origin-level Referer because the JS fetch
+#    path passed document_url for Script requests only; Firefox sends the full
+#    document URL same-origin (origin cross-origin).
+# 3. Parser-fetched classic <script src> went through the plain HTTP client
+#    (Chrome UA + sec-ch-ua) instead of the stealth client, unlike stylesheets.
+
+WIRE_PATCHES = {
+    "crates/obscura-net/src/wreq_client.rs": [
+        (
+            """            for (k, v) in effective_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+                if k.eq_ignore_ascii_case("origin") {
+                    continue;
+                }
+                req = req.header(k.as_str(), v.as_str());
+            }""",
+            """            for (k, v) in effective_headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+                if k.eq_ignore_ascii_case("origin") || v.is_empty() {
+                    continue;
+                }
+                req = req.header(k.as_str(), v.as_str());
+            }""",
+        ),
+        (
+            """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
+            """        for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent")) {
+            if v.is_empty() {
+                continue;
+            }
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // Scripted fetch()/XHR: Firefox sends no priority header on HTTP/2 and""",
+        ),
+    ],
+    "crates/obscura-js/src/ops.rs": [
+        (
+            """        let document_url = (resource_type == ResourceType::Script)
+            .then(|| script_document_url(&gs.url, gs.about_base_url.as_deref())).flatten();""",
+            """        let document_url = script_document_url(&gs.url, gs.about_base_url.as_deref());""",
+        ),
+    ],
+    "crates/obscura-browser/src/page.rs": [
+        (
+            """                    let request = ResourceRequest::subresource(ResourceType::Script, &initiator);
+                    match client
+                        .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                        .await
+                    {""",
+            """                    let request = ResourceRequest::subresource(ResourceType::Script, &initiator);
+                    #[cfg(feature = "stealth")]
+                    let fetched = match &page.stealth_client {
+                        Some(stealth) => stealth
+                            .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                            .await,
+                        None => client
+                            .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                            .await,
+                    };
+                    #[cfg(not(feature = "stealth"))]
+                    let fetched = client
+                        .fetch_resource_with_callbacks(&parsed, request, Some(&cbs))
+                        .await;
+                    match fetched {""",
+        ),
+    ],
+}
+
+
+DEBUGGER_PATCHES = {
+    "crates/obscura-cdp/src/dispatch.rs": [
+        (
+            """        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector" | "Debugger"
+        | "Profiler" | "HeapProfiler" | "Overlay" | "Audits" => Ok(json!({})),""",
+            """        "Log" | "Performance" | "Security" | "CSS" | "ServiceWorker" | "Inspector"
+        | "Profiler" | "HeapProfiler" | "Overlay" | "Audits" => Ok(json!({})),
+        // Obscura has no V8 inspector session, so there is no paused state, no
+        // call frames and no script registry to break on. `enable` stays an
+        // accepted no-op so CDP clients can connect, but stateful Debugger
+        // calls now fail loudly instead of returning `{}` and making a
+        // conditional breakpoint look installed while Debugger.paused is
+        // never emitted.
+        "Debugger" if method == "Debugger.enable" => Ok(json!({ "debuggerId": "obscura-no-inspector" })),
+        "Debugger" => Err(format!(
+            "{} is not supported: Obscura has no V8 inspector session (Debugger.paused is never emitted)",
+            method
+        )),""",
+        ),
+    ],
+}
+
+
 def apply_net(src_root):
     for rel, spec in NET_PATCHES.items():
         path = os.path.join(src_root, rel)
@@ -4584,6 +4760,25 @@ def apply_net(src_root):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
         print(f"patched network layer: {path}")
+    for rel, patches in {**WIRE_PATCHES, **DEBUGGER_PATCHES}.items():
+        path = os.path.join(src_root, rel)
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        changed = False
+        for anchor, repl in patches:
+            if repl in src:
+                continue
+            if src.count(anchor) != 1:
+                print(f"FAIL wire anchor in {path}: found {src.count(anchor)} times")
+                return 1
+            src = src.replace(anchor, repl)
+            changed = True
+        if changed:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            print(f"patched wire headers: {path}")
+        else:
+            print(f"already patched: {path}")
     for rel, replacements in NET_REPLACE_ALL.items():
         path = os.path.join(src_root, rel)
         with open(path, "r", encoding="utf-8") as fh:
@@ -6249,7 +6444,26 @@ def apply_webgl2(src_root):
     rc = apply(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"), WEBGL2_BOOTSTRAP_PATCHES, WEBGL2_BOOTSTRAP_MARKERS)
     if rc:
         return rc
-    return apply(os.path.join(src_root, "crates/obscura-js/js/webgl.js"), WEBGL2_WEBGL_PATCHES, WEBGL2_MARKERS)
+    path = os.path.join(src_root, "crates/obscura-js/js/webgl.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if any(marker in src for marker in WEBGL2_MARKERS):
+        print(f"already patched: {path}")
+        return 0
+    for name, anchor, repl in WEBGL2_WEBGL_PATCHES:
+        # The identity patch already rewrites one of these anchors with the
+        # same replacement; skip anything that is already in place.
+        if repl in src:
+            continue
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched {name} in {path}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    return 0
 
 
 if __name__ == "__main__":
