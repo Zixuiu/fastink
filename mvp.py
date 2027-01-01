@@ -216,9 +216,9 @@ def running_server(port, handler):
 async def main(args):
     base = Path(__file__).with_name(f"baseline.{args.engine}.json")
     baseline = json.loads(base.read_text()) if base.is_file() and not args.capture else {}
-    mode = "stealth" if args.camoufox_executable is not None else "chromium"
+    policy = "stealth" if args.camoufox_executable is not None else "chromium"
     runtime = BrowserRuntime(
-        lambda: launch(mode, executable=args.camoufox_executable),
+        lambda: launch(policy, executable=args.camoufox_executable),
         idle=args.idle,
         limit=args.rss_mib * 1024**2,
     )
