@@ -681,20 +681,53 @@ impl Page {
         Ok(result.pointer("/result/value").cloned().unwrap_or(Value::Null))
     }
 
-    pub async fn click_challenge_frame(&self) -> bool {
+    /// True once the origin has issued a Cloudflare clearance cookie into
+    /// this session's cookie jar.
+    pub async fn clearance_cookie(&self) -> bool {
+        let Ok(result) = self
+            .cdp
+            .call("Network.getAllCookies", json!({}), Some(&self.session))
+            .await
+        else {
+            return false;
+        };
+        result
+            .get("cookies")
+            .and_then(Value::as_array)
+            .is_some_and(|cookies| {
+                cookies.iter().any(|cookie| {
+                    cookie.get("name").and_then(Value::as_str) == Some("cf_clearance")
+                        && cookie
+                            .get("value")
+                            .and_then(Value::as_str)
+                            .is_some_and(|value| !value.is_empty())
+                })
+            })
+    }
+
+    /// Dispatches the pointer sequence onto the Turnstile checkbox inside the
+    /// challenge iframe, then falls back to the top document for widgets that
+    /// render inline.
+    pub async fn click_turnstile(&self) -> Value {
         let contexts = self.contexts.lock().await.clone();
-        for (id, origin) in contexts {
-            if origin.contains("challenges.cloudflare.com") {
-                let _ = self
-                    .evaluate_in_context(
-                        id,
-                        &js::click_any("input[type=\"checkbox\"], [role=\"checkbox\"], button, label"),
-                    )
-                    .await;
-                return true;
+        let mut order: Vec<Option<i64>> = contexts
+            .iter()
+            .filter(|(_, origin)| origin.contains("challenges.cloudflare.com"))
+            .map(|(id, _)| Some(*id))
+            .collect();
+        order.push(None);
+        for context_id in order {
+            let result = match context_id {
+                Some(id) => self.evaluate_in_context(id, js::TURNSTILE_CLICK).await,
+                None => self.evaluate(js::TURNSTILE_CLICK).await,
+            };
+            if let Ok(value) = result {
+                if value.get("clicked").and_then(Value::as_bool) == Some(true) {
+                    return value;
+                }
             }
         }
-        false
+        json!({"clicked": false})
     }
 
     pub async fn aria_snapshot(&self) -> Result<String, WorkerError> {

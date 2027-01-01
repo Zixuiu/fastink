@@ -43,6 +43,15 @@ pub fn challenges_session(status: StatusCode) -> bool {
 /// The caller-facing signal that the chosen policy keeps getting challenged.
 pub const BLOCKED_CHALLENGE: &str = "BLOCKED_CHALLENGE";
 
+/// The worker's clean answer for a rendered page that is still a challenge.
+pub const CHALLENGE_DETECTED: &str = crate::challenge::CHALLENGE_DETECTED;
+
+fn conflict_challenge(body: &Value) -> bool {
+    body.get("error")
+        .and_then(Value::as_str)
+        .is_some_and(|error| error == BLOCKED_CHALLENGE || error == CHALLENGE_DETECTED)
+}
+
 /// A render reply that should burn the session and be reported as an error.
 pub fn burns_session(status: StatusCode, body: &Value) -> bool {
     if status == StatusCode::OK {
@@ -51,9 +60,7 @@ pub fn burns_session(status: StatusCode, body: &Value) -> bool {
             .and_then(Value::as_bool)
             .unwrap_or(false);
     }
-    if status == StatusCode::CONFLICT
-        && body.get("error").and_then(Value::as_str) == Some(BLOCKED_CHALLENGE)
-    {
+    if status == StatusCode::CONFLICT && conflict_challenge(body) {
         return true;
     }
     challenges_session(status)
@@ -63,6 +70,12 @@ pub fn burns_session(status: StatusCode, body: &Value) -> bool {
 pub fn is_blocked_challenge(status: StatusCode, body: &Value) -> bool {
     status == StatusCode::CONFLICT
         && body.get("error").and_then(Value::as_str) == Some(BLOCKED_CHALLENGE)
+}
+
+/// True when the worker answered with the per-render challenge signal.
+pub fn is_challenge_detected(status: StatusCode, body: &Value) -> bool {
+    status == StatusCode::CONFLICT
+        && body.get("error").and_then(Value::as_str) == Some(CHALLENGE_DETECTED)
 }
 
 #[cfg(test)]
@@ -96,6 +109,19 @@ mod tests {
         assert!(!burns_session(
             StatusCode::INTERNAL_SERVER_ERROR,
             &json!({})
+        ));
+    }
+
+    #[test]
+    fn worker_challenge_detected_is_a_burn_and_a_clean_pass_through() {
+        let reply = json!({"error": "CHALLENGE_DETECTED", "challenge_detected": true});
+        assert!(burns_session(StatusCode::CONFLICT, &reply));
+        assert!(is_challenge_detected(StatusCode::CONFLICT, &reply));
+        assert!(!is_blocked_challenge(StatusCode::CONFLICT, &reply));
+        assert!(!is_challenge_detected(StatusCode::OK, &reply));
+        assert!(!is_challenge_detected(
+            StatusCode::CONFLICT,
+            &json!({"error": "BLOCKED_CHALLENGE"})
         ));
     }
 }

@@ -153,6 +153,24 @@ impl Reply {
             .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
     }
 
+    /// True when the HTTP reply is a challenge page that should stop the
+    /// request before rendering: a denial status, a `cf-mitigated: challenge`
+    /// header, or a vendor challenge marker in the body. A 200 page that only
+    /// embeds a Turnstile widget is not a block: it reaches the renderer,
+    /// which judges the widget from its live token field.
+    pub fn blocked_page(&self) -> bool {
+        if self.challenge || DENIED_STATUSES.contains(&self.status.as_u16()) {
+            return true;
+        }
+        self.challenge_page()
+    }
+
+    /// True when the raw body carries a hard challenge marker (Cloudflare
+    /// interstitial, PerimeterX, DataDome).
+    pub fn challenge_page(&self) -> bool {
+        !crate::challenge::hard_markers(&String::from_utf8_lossy(&self.body)).is_empty()
+    }
+
     /// True when the body embeds a Turnstile or reCAPTCHA widget that a
     /// token from L2 can be injected into.
     pub fn captcha_challenge(&self) -> bool {

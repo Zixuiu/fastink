@@ -98,3 +98,14 @@ obscura fetch --stealth --wait 15 --timeout 30 --dump html "https://nopecha.com/
 5. CDP `Debugger.setPauseOnExceptions('all')` 抓异常上下文 → Obscura 的 Debugger 域没有发出 `paused` 事件。
 
 探针脚本留在临时机 `~/.capy/work/fi/`（`p31` 固定脚本重放、`p33/p35/p38` 抛错条件插桩、`p26` 请求头回显、`p28/p40` API 面差集、`p41` window getter 陷阱），细报告见 CAPY-234。
+
+## 2027-01-01 阶段 6：交互挑战三层（单引擎进程内）
+
+全部在 `fastink-engine` 进程里做，不换身份、不换档、不换引擎；上层不假装能过整页质询。
+
+1. **检测层（渲染后）**：`rust/src/challenge.rs` 扫渲染结果 HTML 的挑战标记（`cf-challenge` / `cf-browser-verification` / `challenge-platform` / `cf-chl`、Turnstile 的 `challenges.cloudflare.com/turnstile` 或空的 `cf-turnstile-response` 字段、`px-captcha`、DataDome 的 `captcha-delivery` / `datadome-captcha`），再看 `document.title`。命中就由 worker 返回 409 `{"error":"CHALLENGE_DETECTED","challenge_detected":true}`，服务层烧会话并原样透传（带 `backend_used`/`session_id`/`identity_hash`），**不返回假 HTML**。
+2. **轻量自解（只在 `policy=stealth` 试；`policy=economy` 直接 409）**：`rust/src/worker/challenge.rs`。先派真实指针事件序列到 Turnstile checkbox——`rust/src/worker/js.rs::TURNSTILE_CLICK` 先在开放 shadow root 里找 `input[type=checkbox]`/`[role=checkbox]`/`label`/`button`，再用 `document.elementFromPoint(x, y)` 在挑战 iframe 的上下文里网格命中（closed shadow root 拿不到节点，命中测试是唯一入口），然后按 `pointerover → pointerenter → pointermove → pointerdown → mousedown → pointerup → mouseup → click → pointerout → pointerleave` 全序列派发（`composed: true` 跨 shadow 边界），不是只派 `click()`。之后 15 秒内每 500ms 轮询 `Network.getAllCookies` 里的 `cf_clearance`（或 token 字段变非空）；cookie 出现就用同一会话、同一 profile、同一 context 重跑原请求再走一遍检测层；失败返回 409 `CHALLENGE_DETECTED`。
+   - **layout 依赖点**：`elementFromPoint` 要真实盒子几何（CAPY-317 taffy layout）。没 layout 时它返回 `null`，JS 回落到开放 shadow root 的 DOM 查找，找不到就 `clicked=false`，自解老实失败返回 409，不会瞎点坐标。
+3. **Kasada / DataDome / Shape / PerimeterX**：明确不做自解，检测到就返回干净的 409。README 已留一行：「已知缺口，需要真人或商业打码，不在本项目范围」。
+
+实测数据与验收结果见 CAPY-331 报告（`reports/CAPY-331.md`）。

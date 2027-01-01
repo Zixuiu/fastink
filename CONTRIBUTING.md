@@ -26,6 +26,7 @@ FastInk 是一个 **单二进制、单引擎** 的反检测渲染服务。下面
 
 - **BrowserOxide 已经证明这条路能走通**：从零写的 Rust 引擎（不背 Gecko、不背任何现成浏览器二进制）能过 **118/126** 项检测。所以"不拉真实浏览器就过不了检测"不成立。
 - **Kasada 是这条路的共同开放缺口**：BrowserOxide 也过不去，我们也过不去。文档和 benchmark 里必须如实写「不过」、写 0%，不许写成"接近通过"、不许把那一行从表里删掉、不许换算成别的口径美化。
+- **Kasada / DataDome / Shape 已知缺口，需要真人或商业打码，不在本项目范围**：渲染后检测到挑战一律返回干净的 409 `CHALLENGE_DETECTED`（`challenge_detected=true`），不返回假 HTML。Cloudflare Turnstile 走三层：检测层 → stealth 档轻量自解（真实指针事件序列 + 等 `cf_clearance` 后同身份重跑）→ 失败照实返回 409。
 - 补缺口的方式是补引擎本身（TLS/JA4/Client Hints 对齐、布局、V8 行为、WebGL 软件渲染等），而不是拿真实浏览器兜底。
 
 ## 版本表要一起动
