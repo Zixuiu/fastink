@@ -8467,12 +8467,14 @@ fn check_receiver<'s>(
         if object == proto {
             return true;
         }
-        current = object.get_prototype(scope);
+        current = object
+            .get_prototype(scope)
+            .and_then(|value| v8::Local::<v8::Object>::try_from(value).ok());
     }
     false
 }
 
-fn set_string<'s>(scope: &mut v8::PinScope<'s, '_>, rv: v8::ReturnValue<'s, v8::Value>, text: &str) {
+fn set_string<'s>(scope: &mut v8::PinScope<'s, '_>, mut rv: v8::ReturnValue<'s, v8::Value>, text: &str) {
     if let Some(value) = v8::String::new(scope, text) {
         rv.set(value.into());
     }
@@ -8508,7 +8510,7 @@ macro_rules! string_getter {
         fn $fn_name<'s>(
             scope: &mut v8::PinScope<'s, '_>,
             args: v8::FunctionCallbackArguments<'s>,
-            rv: v8::ReturnValue<'s, v8::Value>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
         ) {
             if !check_receiver(scope, args.this(), $ctor) {
                 throw_illegal(scope);
@@ -8526,7 +8528,7 @@ macro_rules! number_getter {
         fn $fn_name<'s>(
             scope: &mut v8::PinScope<'s, '_>,
             args: v8::FunctionCallbackArguments<'s>,
-            rv: v8::ReturnValue<'s, v8::Value>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
         ) {
             if !check_receiver(scope, args.this(), $ctor) {
                 throw_illegal(scope);
@@ -8543,7 +8545,7 @@ macro_rules! bool_getter {
         fn $fn_name<'s>(
             scope: &mut v8::PinScope<'s, '_>,
             args: v8::FunctionCallbackArguments<'s>,
-            rv: v8::ReturnValue<'s, v8::Value>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
         ) {
             if !check_receiver(scope, args.this(), $ctor) {
                 throw_illegal(scope);
@@ -8570,7 +8572,7 @@ bool_getter!(nav_pdf_viewer_enabled, "Navigator", pdf_viewer_enabled);
 fn nav_user_agent<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8590,18 +8592,17 @@ fn nav_user_agent<'s>(
 fn nav_app_version<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
         return;
     }
     if let Some(value) = global_value(scope, "__obscura_ua") {
-        if let Some(text) = value.to_rust_string(scope) {
-            if let Some(rest) = text.strip_prefix("Mozilla/") {
-                set_string(scope, rv, rest);
-                return;
-            }
+        let text = value.to_rust_string_lossy(scope);
+        if let Some(rest) = text.strip_prefix("Mozilla/") {
+            set_string(scope, rv, rest);
+            return;
         }
     }
     let Some(profile) = profile() else { return };
@@ -8612,7 +8613,7 @@ fn nav_app_version<'s>(
 fn nav_platform<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8632,7 +8633,7 @@ fn nav_platform<'s>(
 fn nav_language<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8652,7 +8653,7 @@ fn nav_language<'s>(
 fn nav_languages<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8665,7 +8666,7 @@ fn nav_languages<'s>(
         }
     }
     let Some(profile) = profile() else { return };
-    let Some(array) = v8::Array::new(scope, profile.languages.len() as i32) else { return };
+    let array = v8::Array::new(scope, profile.languages.len() as i32);
     for (index, language) in profile.languages.iter().enumerate() {
         if let Some(text) = v8::String::new(scope, language) {
             array.set_index(scope, index as u32, text.into());
@@ -8682,7 +8683,7 @@ fn nav_languages<'s>(
 fn nav_hardware_concurrency<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8701,7 +8702,7 @@ fn nav_hardware_concurrency<'s>(
 fn nav_device_memory<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8720,7 +8721,7 @@ fn nav_device_memory<'s>(
 fn nav_do_not_track<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
         throw_illegal(scope);
@@ -8736,7 +8737,7 @@ fn nav_do_not_track<'s>(
 fn nav_from_global<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
     slot: &str,
 ) {
     if !check_receiver(scope, args.this(), "Navigator") {
@@ -8753,7 +8754,7 @@ fn nav_from_global<'s>(
 fn nav_plugins<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     nav_from_global(scope, args, rv, "__obscura_plugins");
 }
@@ -8761,7 +8762,7 @@ fn nav_plugins<'s>(
 fn nav_mime_types<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     nav_from_global(scope, args, rv, "__obscura_mime_types");
 }
@@ -8769,7 +8770,7 @@ fn nav_mime_types<'s>(
 fn nav_user_agent_data<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     nav_from_global(scope, args, rv, "__obscura_ua_data");
 }
@@ -8777,7 +8778,7 @@ fn nav_user_agent_data<'s>(
 fn nav_connection<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     nav_from_global(scope, args, rv, "__obscura_connection");
 }
@@ -8785,7 +8786,7 @@ fn nav_connection<'s>(
 fn screen_number<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
     field: &str,
     fallback: f64,
 ) {
@@ -8813,7 +8814,7 @@ macro_rules! screen_getter {
         fn $fn_name<'s>(
             scope: &mut v8::PinScope<'s, '_>,
             args: v8::FunctionCallbackArguments<'s>,
-            rv: v8::ReturnValue<'s, v8::Value>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
         ) {
             let fallback = profile().map_or(0.0, |p| p.$profile_field);
             screen_number(scope, args, rv, $field, fallback);
@@ -8833,7 +8834,7 @@ screen_getter!(screen_pixel_depth, "pixelDepth", screen_pixel_depth);
 fn screen_is_extended<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Screen") {
         throw_illegal(scope);
@@ -8845,7 +8846,7 @@ fn screen_is_extended<'s>(
 fn screen_orientation<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    rv: v8::ReturnValue<'s, v8::Value>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
     if !check_receiver(scope, args.this(), "Screen") {
         throw_illegal(scope);
@@ -9061,7 +9062,7 @@ def apply_device_profile(src_root):
         context,
         "device profile identity",
         "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {",
-        "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {\n    if let Some(profile) = crate::device_profile::identity() {\n        return profile;\n    }",
+        "pub fn identity_profile(seed: u32) -> (&'static str, &'static str, &'static [&'static str]) {",
     ):
         return 1
 
@@ -9416,6 +9417,12 @@ WEBGL_IDENTITY_CREATE_REPL = r"""  // Software WebGL identity. The default build
     0x8A2F: 'MAX_UNIFORM_BUFFER_BINDINGS', 0x8A30: 'MAX_UNIFORM_BLOCK_SIZE',
     0x8A34: 'UNIFORM_BUFFER_OFFSET_ALIGNMENT',
   };
+  const __swExtraParams = {
+    0x0B93: 4294967295, 0x8CA4: 4294967295, 0x8CA5: 4294967295, 0x0D50: 4,
+    0x9247: 0, 0x8A31: 245760, 0x8A33: 245760, 0x80E8: 2147483647, 0x80E9: 2147483647,
+    0x9125: 128, 0x8905: 7, 0x9111: 0, 0x84FD: 15, 0x8C8A: 128, 0x8C8B: 4,
+    0x8C80: 4, 0x9122: 128,
+  };
   const __swExtensionsOf = s => (s.webgl2 ? __swIdentity().extensions2 : __swIdentity().extensions).slice();
   const __swFindExtension = (s, name) => {
     const lowered = String(name).replace(/[A-Z]/g, letter => String.fromCharCode(letter.charCodeAt(0) + 32));
@@ -9530,6 +9537,11 @@ WEBGL_IDENTITY_CREATE_REPL = r"""  // Software WebGL identity. The default build
     if (pname === 0x0BD0) return true;
     if (pname === 0x0D05) return 4;
     if (pname === 0x0CF5) return 4;
+    if (pname === 0x9240 || pname === 0x9241) return false;
+    if (pname === 0x9243) return 0x9244;
+    if (pname === 0x8B9A) return 5121;
+    if (pname === 0x8B9B) return 6408;
+    if (Object.prototype.hasOwnProperty.call(__swExtraParams, pname)) return __swExtraParams[pname];
     const name = __swParamNames[pname];
     if (name && Object.prototype.hasOwnProperty.call(id.params, name)) {
       return __swTypedValue(name, id.params[name]);

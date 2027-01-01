@@ -61,8 +61,32 @@ profile 的 `webgl.mode=swiftshader` 会被 `validate_profile` 拒绝除低端�
 `profile_to_identity()` 的 `webgl` 直接用这份字段；引擎侧（`webgl.js`）读
 `OBSCURA_WEBGL_IDENTITY`，读不到时退回内置的同款 SwiftShader 默认值。
 
-探针与实测数字：`python3 rust/obscura-kernel/webgl_identity_probe.py <obscura 二进制>`，
-默认跑一遍（after）和一遍 `OBSCURA_WEBGL_DISABLED=1`（before）。
+探针与实测：`python3 rust/obscura-kernel/webgl_identity_probe.py <obscura 二进制>`，
+默认跑一遍（after）和一遍 `OBSCURA_WEBGL_DISABLED=1`（before）。2027-01-01 在
+obscura `release-dist`（Linux，`--features render,stealth,native-webgl`）实测：
+
+| 项 | before（`OBSCURA_WEBGL_DISABLED=1`） | after（默认） |
+| --- | --- | --- |
+| `getContext('webgl')` | null | 对象（`[object WebGLRenderingContext]`，`isContextLost() === false`） |
+| `getContext('webgl2')` | null | 对象（`[object WebGL2RenderingContext]`） |
+| `VENDOR` / `RENDERER` | — | `WebKit` / `WebKit WebGL` |
+| `VERSION` / `SHADING_LANGUAGE_VERSION` | — | `WebGL 1.0 (OpenGL ES 2.0 Chromium)` / `WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)` |
+| `UNMASKED_VENDOR_WEBGL` | — | `Google Inc. (Google)` |
+| `UNMASKED_RENDERER_WEBGL` | — | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)` |
+| 扩展数（WebGL1 / WebGL2） | — | 36 / 30 |
+| `MAX_TEXTURE_SIZE` / `MAX_CUBE_MAP_TEXTURE_SIZE` / `MAX_RENDERBUFFER_SIZE` | — | 8192 / 16384 / 8192 |
+| `MAX_TEXTURE_IMAGE_UNITS` / `MAX_VERTEX_UNIFORM_VECTORS` / `MAX_FRAGMENT_UNIFORM_VECTORS` | — | 32 / 4096 / 4096 |
+| `MAX_VIEWPORT_DIMS` | — | `[8192, 8192]` |
+| `readPixels` 2×2（seed 固定） | — | `[0,0,123,255, 102,244,38,255, 39,64,228,255, 65,180,185,255]`（同 seed 重跑一致） |
+
+与真 Chromium 156 + SwiftShader 逐项比对（CreepJS 采集的全部 `gl.getParameter` 名字，WebGL1 + WebGL2）：
+**0 处差异**，`UNMASKED_*` 完全相同。CreepJS 的静态 `webglCapabilities` / `webglBrandCapabilities`
+表不含 Chrome 156 SwiftShader 这一组（真 Chromium 156 也得出同一组哈希 `-1073562396` / `8e1e1b3d`），
+属于 CreepJS 表没收录的新版 SwiftShader，不是引擎偏差。完整的 CreepJS 页面在本机 Obscura 构建里
+（WebGL 开/关都一样）跑不完、结果区不渲染，所以没有 CreepJS 整页数字。
+
+Node 侧另有一组针对 `webgl.js` 的直接断言（36 项，覆盖 webgl1/webgl2 参数、扩展、精度、readPixels、
+context attributes、`OBSCURA_WEBGL_DISABLED`、`OBSCURA_WEBGL_IDENTITY` 覆盖），全部通过。
 
 评估并落地 Obscura 的 WebGL 两条路线：真实软件渲染（ANGLE + SwiftShader）和伪装层的更完整假上下文。
 
