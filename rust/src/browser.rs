@@ -118,6 +118,9 @@ pub struct Config {
     pub restart_seconds: u64,
     pub reference: bool,
     pub engine_stealth: bool,
+    /// Profile difficulty tier handed to the worker; the lightweight
+    /// Turnstile self-solve runs only on the stealth tier.
+    pub policy: crate::session::Policy,
     pub spoof: Option<String>,
     pub cgroup: Option<Limit>,
     pub chromium_executable: Option<PathBuf>,
@@ -318,6 +321,7 @@ impl Browser {
         if config.engine_stealth {
             command.arg("--engine-stealth");
         }
+        command.arg("--policy").arg(config.policy.as_str());
         if let Some(spoof) = &config.spoof {
             command.arg("--spoof").arg(spoof);
         }

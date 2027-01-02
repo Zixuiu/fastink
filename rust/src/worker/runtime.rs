@@ -30,6 +30,9 @@ pub struct Settings {
     pub chromium_executable: Option<PathBuf>,
     pub engine_stealth: bool,
     pub spoof: Option<String>,
+    /// Profile difficulty tier; the lightweight Turnstile self-solve runs
+    /// only on the stealth tier.
+    pub policy: crate::session::Policy,
 }
 
 pub struct Instance {
@@ -529,8 +532,13 @@ impl Runtime {
                 .await
                 .ok();
                 let handle = TargetPage::cdp(page.clone());
-                let outcome =
-                    target_render(&handle, request, self.kind == Kind::Obscura, &self.counters).await;
+                let outcome = target_render(
+                    &handle,
+                    request,
+                    self.settings.policy.enterprise(),
+                    &self.counters,
+                )
+                .await;
                 if let Some(guard) = guard {
                     guard.stop(&page).await;
                 }
@@ -625,8 +633,12 @@ impl TargetPage {
         self.page.refs().await
     }
 
-    pub async fn click_challenge_frame(&self) -> bool {
-        self.page.click_challenge_frame().await
+    pub async fn clearance_cookie(&self) -> bool {
+        self.page.clearance_cookie().await
+    }
+
+    pub async fn click_turnstile(&self) -> Value {
+        self.page.click_turnstile().await
     }
 
     pub async fn close(&self) {
@@ -660,18 +672,26 @@ fn fixture_blocked(status: u16, body: &[u8]) -> bool {
         .any(|marker| lowered.contains(marker))
 }
 
+fn challenged_header(headers: &std::collections::HashMap<String, String>) -> bool {
+    header(headers, "cf-mitigated").is_some_and(|value| value.eq_ignore_ascii_case("challenge"))
+}
+
 async fn target_render(
     page: &TargetPage,
     request: &TargetRequest,
-    obscura: bool,
+    stealth: bool,
     counters: &Arc<Counters>,
 ) -> Result<Value, WorkerError> {
-    let response = page.goto(&request.url, Duration::from_secs(15)).await?;
-    if request.token.is_none()
-        && header(&response.headers, "cf-mitigated")
-            .is_some_and(|value| value.eq_ignore_ascii_case("challenge"))
-    {
-        return Err(WorkerError::Access("The origin denied access".into()));
+    let mut response = page.goto(&request.url, Duration::from_secs(15)).await?;
+    if let Some(token) = &request.token {
+        inject_token(page, token).await?;
+    } else if super::challenge::settle(page, stealth).await? {
+        // A cf_clearance cookie landed in this session's cookie jar: rerun the
+        // same request on the same profile, identity and context.
+        response = page.goto(&request.url, Duration::from_secs(15)).await?;
+    }
+    if super::challenge::probe(page).await?.detected() || challenged_header(&response.headers) {
+        return Err(WorkerError::Challenge);
     }
     let content_type = header(&response.headers, "content-type").unwrap_or("");
     let media = content_type
@@ -685,19 +705,6 @@ async fn target_render(
     }
     if response.status != 200 {
         return Err(WorkerError::Failure("ValueError".into()));
-    }
-    if let Some(token) = &request.token {
-        inject_token(page, token).await?;
-    } else {
-        super::turnstile::solve(page, if obscura { 1.0 } else { 40.0 }).await;
-        if super::turnstile::challenge_remaining(page).await? {
-            if super::turnstile::challenge_remaining(page).await? {
-                if obscura {
-                    return Err(WorkerError::Timeout);
-                }
-                return Err(WorkerError::Access("The origin denied access".into()));
-            }
-        }
     }
     if let Some(actions) = &request.actions {
         run_actions(page, actions).await?;
