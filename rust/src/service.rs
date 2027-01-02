@@ -745,11 +745,7 @@ fn sanitize_resource(raw: &str) -> String {
             }
             safe
         }
-        Err(_) => raw
-            .split(['?', '#'])
-            .next()
-            .unwrap_or_default()
-            .to_string(),
+        Err(_) => raw.split(['?', '#']).next().unwrap_or_default().to_string(),
     }
 }
 
@@ -2550,7 +2546,10 @@ mod tests {
             sanitize_resource("https://user:pass@example.com/path?access_token=SECRET#frag"),
             "https://example.com/path?<redacted>"
         );
-        assert_eq!(sanitize_resource("https://example.com/clean"), "https://example.com/clean");
+        assert_eq!(
+            sanitize_resource("https://example.com/clean"),
+            "https://example.com/clean"
+        );
         assert_eq!(sanitize_resource("fixture-name"), "fixture-name");
     }
 }

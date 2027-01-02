@@ -446,9 +446,7 @@ mod tests {
     #[test]
     fn azure_wireserver_and_reserved_ranges_stay_blocked_even_when_listed() {
         let policy = Policy::parse("168.63.129.16,168.63.129.0/24");
-        assert!(policy
-            .check_url(&url("http://168.63.129.16/"))
-            .is_err());
+        assert!(policy.check_url(&url("http://168.63.129.16/")).is_err());
         assert!(is_metadata_ip("168.63.129.16".parse().unwrap()));
         assert!(is_forbidden_ip("168.63.129.16".parse().unwrap()));
         assert!(is_forbidden_ip("192.88.99.1".parse().unwrap()));
