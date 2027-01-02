@@ -12,8 +12,7 @@ use tokio::time::timeout;
 
 use crate::browser::Reply;
 use crate::dispatch::{
-    after_fetch, burns_session, is_blocked_challenge, is_challenge_detected, HttpStep,
-    BLOCKED_CHALLENGE,
+    after_fetch, is_blocked_challenge, is_challenge_detected, HttpStep, BLOCKED_CHALLENGE,
 };
 use crate::extract::{valid_output, StaticExtractor};
 use crate::fixtures::Fixtures;
@@ -22,6 +21,7 @@ use crate::l1_http::{
     digest, fetch, fetch_with, main_digest, Client, FetchError, RequestOptions, Validators,
 };
 use crate::l2_cfsolve::{Outcome, Solver};
+use crate::resilience::BlockClass;
 use crate::session::{Backend, Policy, Session, SessionManager};
 use crate::stats::{Event, Stats};
 use crate::targets::{Action, Target, Targets};
@@ -482,19 +482,26 @@ impl Service {
             self.stats.count(Event::L2);
         }
         let mut result = session.engine.render_target(target, token).await;
-        let challenge_detected = burns_session(result.0, &result.1);
+        let block = BlockClass::from_response(result.0, &result.1);
+        let challenge_detected = block.is_some_and(BlockClass::burns_identity);
         let worker_blocked =
             is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
-        if challenge_detected {
-            let streak = self.sessions.burn(&session).await;
-            if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
-                result = blocked_challenge();
+        match block {
+            Some(class) if class.burns_identity() => {
+                let streak = self.sessions.burn_class(&session, class).await;
+                if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                    result = blocked_challenge();
+                }
             }
-        } else if result.0 == StatusCode::OK {
-            self.sessions.note_success();
-            self.stats.count(Event::BrowserHit);
-            if let Some(fields) = result.1.as_object_mut() {
-                fields.remove("main_sha256");
+            Some(class) => self.sessions.backoff(&session, class).await,
+            None => {
+                if result.0 == StatusCode::OK {
+                    self.sessions.note_success_in(&session);
+                    self.stats.count(Event::BrowserHit);
+                    if let Some(fields) = result.1.as_object_mut() {
+                        fields.remove("main_sha256");
+                    }
+                }
             }
         }
         self.stamp(&mut result.1, &session, challenge_detected);
@@ -570,17 +577,24 @@ impl Service {
         self.stats.count_backend(session.backend);
         session.count_render();
         let mut result = session.engine.render(fixture).await;
-        let challenge_detected = burns_session(result.0, &result.1);
+        let block = BlockClass::from_response(result.0, &result.1);
+        let challenge_detected = block.is_some_and(BlockClass::burns_identity);
         let worker_blocked =
             is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
-        if challenge_detected {
-            let streak = self.sessions.burn(&session).await;
-            if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
-                result = blocked_challenge();
+        match block {
+            Some(class) if class.burns_identity() => {
+                let streak = self.sessions.burn_class(&session, class).await;
+                if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                    result = blocked_challenge();
+                }
             }
-        } else if result.0 == StatusCode::OK {
-            self.sessions.note_success();
-            self.stats.count(Event::BrowserHit);
+            Some(class) => self.sessions.backoff(&session, class).await,
+            None => {
+                if result.0 == StatusCode::OK {
+                    self.sessions.note_success_in(&session);
+                    self.stats.count(Event::BrowserHit);
+                }
+            }
         }
         self.stamp(&mut result.1, &session, challenge_detected);
         self.log_render(
@@ -610,6 +624,17 @@ impl Service {
             return HttpResult::NotModified(reply.validators);
         }
         if reply.blocked() {
+            // A challenge page is reported the same way as on the target path:
+            // a clean 409 CHALLENGE_DETECTED. A plain denial stays 422.
+            if reply.challenge_page() || reply.denied_challenge() || reply.cloudflare_challenge() {
+                return HttpResult::Error((
+                    StatusCode::CONFLICT,
+                    json!({
+                        "error": crate::challenge::CHALLENGE_DETECTED,
+                        "challenge_detected": true,
+                    }),
+                ));
+            }
             return HttpResult::Error((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({"error": "The fixture denied access"}),
@@ -1104,6 +1129,34 @@ mod tests {
         let service = shared_service("http://127.0.0.1:1", &engine, Policy::Economy, Duration::from_secs(2400), None);
         service.warmup().await;
         assert_eq!(*engine.warmups.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn fixture_challenge_is_a_clean_409_and_denied_stays_422() {
+        let fixtures = Arc::new(crate::fixtures::load().unwrap());
+        let origin = spawn(
+            Router::new()
+                .fallback(crate::fixtures::serve)
+                .with_state(Arc::clone(&fixtures)),
+        )
+        .await;
+        let engine = MockEngine::new(None, None);
+        let mut service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
+        service.fixtures = fixtures;
+        let reply = service.render("challenge").await;
+        assert_eq!(reply.0, StatusCode::CONFLICT);
+        assert_eq!(reply.1["error"], "CHALLENGE_DETECTED");
+        assert_eq!(reply.1["challenge_detected"], true);
+        assert!(reply.1.get("snapshot").is_none());
+        let reply = service.render("denied").await;
+        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(engine.calls().is_empty());
     }
 
     #[tokio::test]

@@ -58,8 +58,9 @@ def fixture_stats(binary):
         assert get(origin, "/render/static")[0] == 200
         time.sleep(1.12)
         assert get(origin, "/render/static")[0] == 200
-        for name in ("denied", "challenge", "busy"):
+        for name in ("denied", "busy"):
             assert get(origin, f"/render/{name}")[0] == 422
+        assert get(origin, "/render/challenge")[0] == 409
         quiet = get(origin, "/stats")[1]
         with ThreadPoolExecutor(max_workers=2) as clients:
             statuses = list(clients.map(
