@@ -289,3 +289,70 @@ python3 tools/tls_acceptance.py \
 
 新增工具 `tools/tls_profile_diff.py`：把「只有元数据、没有 `.bin`」的 Stable 档案也纳入
 可复跑的对比，输出逐字段 diff；有 `.bin` 时仍以 `tls_fixture_diff.py` 的字节级门线为准。
+
+## 收尾：Client Hints 单一事实源、Chrome 120–148 fixture、HTTP/2 帧序（CAPY-381，2027-01-02）
+
+### 1. UA 与 Client Hints 单一事实源
+
+- **Python**：`profile_gen.wire_claim(spec, os, major, build, patch, platform_version, arch, bitness)`
+  现在是唯一生成器，一次产出 User-Agent + 全部 `Sec-CH-UA-*` + 4 个
+  `Sec-CH-Prefers-*`（`Sec-CH-Prefers-Color-Scheme: "dark"`、
+  `-Reduced-Motion` / `-Reduced-Data` / `-Reduced-Transparency: "no-preference"`）。
+  `generate_profile` 与 `reclaim_chrome_major` 只调它；`validate_profile` 校验
+  Prefers-* 与 UA / brands / OS 一致。
+- **Rust**：`device_profile::WireClaim::generate(...)` 同样一次产出 UA 与全部 hints，
+  `DeviceProfile` 带上四个 `sec_ch_prefers_*` 字段并参与校验；
+  `device-profile --seed N --wire-claim` 输出 `{chrome_major, user_agent, hints}` 供跨语言互校；
+  `to_compat_json` 的 `ua_client_hints` 带全 hint。
+- **会话与引擎**：`session::Identity` 新增 `ua_client_hints`（来自
+  `device_profile::wire_claim`），写进 `FASTINK_DEVICE_PROFILE.uaClientHints`；
+  引擎 `ua_data()`（`NavigatorUAData`）与 obscura-net 的 `chrome_client_hints` 都先读这份
+  map，只有引擎脱离设备档案单独运行时才回落 UA 推导。`getHighEntropyValues` 也返回
+  prefers 四项。
+- **跨语言互校**：`tools/wire_claim_crosscheck.py --device-profile-bin rust/target/release/device-profile --seeds 10 --versions 143,144,145,146,147,148`
+  实测结果：****70/70 通过**（Python 10 seed × 6 版本 = 60 条 + Rust 10 条）**（Python 10 seed × 6 版本 = 60 条 + Rust 10 条，每条检查 UA
+  大版本、brands、platform、full version、prefers 与 UA/CH 是否自洽）。
+- `CHROME_VERSIONS`（`profile_gen.py`、`rust/device-profile/src/lib.rs`、`rust/src/session.rs`）
+  扩到 143–148。
+
+### 2. TLS ClientHello fixture：Chrome 120 → 148（29 个）
+
+- `fixtures/tls/chrome-<major>.bin` 从 3 个扩到 **29 个**（Chrome for Testing 120–148 每个大版本一个），
+  每个带 `.json`（版本、JA4、sha256、cipher/extension/groups/sigalgs、JA4 变体）。
+  抓取用 `tools/tls_fixtures/capture_chrome_clienthello.py`；Chrome < 135 的握手会同时出现两种
+  JA4，用 `--allow-unstable` 取多数值并在 sidecar 里记下全部变体。
+- **JA4 分界**：Chrome 143–148 都是 `t13d1516h2_8daaf6152771_d8a2da3f94cd`（与当前 wreq
+  ClientHello 逐字节一致）；135–142 是同一 ClientHello 但 SHA 段不同；
+  120–134 的扩展/sigalgs 与 135+ 不同（`…_02713d6af862` 等），只作历史基线，
+  不纳入当前对齐口径。
+- `tools/tls_fixture_diff.py --all-fixtures`（obscura-net 实际握手 vs 29 个 fixture）：**14/29 PASS**（Chrome 135–148 共 14 个大版本逐字节相等，canonical `1b1879b829b20820`；120–134 共 15 个是历史基线，结构不同、按设计不通过）
+- `tools/tls_acceptance.py --profiles 10 --versions 143,144,145,146,147,148`
+  （10 seed × 6 版本 = 60 组合，JA4 相等 + 字节级相等 + UA/Sec-CH-UA*/Prefers 自洽）：
+  ****60/60 PASS****
+- 结论不变：对外仍声称 Chrome 143–148；159 见上一节（`wreq/btls` 无 `0x12e0`/`0xca34`/ML-DSA）。
+
+### 3. HTTP/2 帧序对齐
+
+`tools/http2_wire_probe.py` 新增逐帧检查：Chrome 143–148 首波帧 =
+`SETTINGS(1:65536;2:0;4:6291456;6:262144)` → 连接级 `WINDOW_UPDATE 15663105` →
+`HEADERS`（flags `0x25`：`END_STREAM|END_HEADERS|PRIORITY`，**无 padding**，
+priority `exclusive=true / depends_on=0 / weight=256`），没有独立 `PRIORITY` 帧、
+没有流级 `WINDOW_UPDATE`，伪头顺序 `m,a,s,p`。实测：**PASS**（ALPN h2、SETTINGS `1:65536;2:0;4:6291456;6:262144`、WINDOW_UPDATE 15663105、伪头 masp、首波帧 `SETTINGS→WINDOW_UPDATE→HEADERS`、HEADERS flags `0x25` 无 padding、priority exclusive/weight 256、无 PRIORITY 帧；头序与 sec-ch-ua 148 品牌表逐项一致）
+
+### 4. HTTP/3 仍默认关闭
+
+引擎不发 `Alt-Svc`、不主动协商 h3；HTTP/3 的 QUIC ClientHello / transport parameters
+与 `wreq` 的 HTTP/2 对齐是两套独立面，且当前 `wreq` 构建不含可用的 h3 emulation。
+强行 advertise h3 会出现「UA 说是 Chrome、路径却是未对齐的 QUIC 指纹」的不一致，
+因此按原设计保持关闭。
+
+### 5. 本轮前 / 后数字
+
+| 门线 | 改动前（main） | 改动后 |
+| --- | --- | --- |
+| TLS fixtures | 3 个（145–147） | **29 个（120–148）** |
+| `tls_fixture_diff --all-fixtures` | 3/3 PASS | 14/29 PASS（135–148 全过，120–134 为历史基线） |
+| `tls_acceptance`（10 seed × 声称版本） | 30/30（145–147） | 60/60 PASS（10 seed × 143–148） |
+| UA/CH 单一事实源 | Python `_wire_claim` + Rust 分散推导，无 Prefers-*，无跨语言互校 | `wire_claim`/`WireClaim` 唯一生成器 + `uaClientHints` 贯通会话/引擎/HTTP 客户端 + `wire_claim_crosscheck.py` 70/70 |
+| HTTP/2 帧序探针 | 只查 SETTINGS/WINDOW_UPDATE/伪头顺序/低熵 CH | 加查首波帧序、HEADERS flags/priority/无 padding、无 PRIORITY 帧 |
+| 引擎回归 | — | `cargo test --locked` __CARGOTEST__；v8 行为探针 __V8__；CreepJS __CREEP__ |
