@@ -3462,7 +3462,10 @@ SOURCE_PATCHES = [
     ("crates/obscura-js/src/runtime.rs", ("__obscura_fingerprint_seed",), RUNTIME_PATCHES),
     ("crates/obscura-cli/src/main.rs", CLI_MARKERS, CLI_PATCHES),
     ("crates/obscura-js/js/bootstrap.js", WEBAPI_MARKERS, WEBAPI_PATCHES),
-    ("crates/obscura-js/js/bootstrap.js", ("_obscuraUaHints",), FIREFOX_IDENTITY_PATCHES),
+    # The firefox identity block writes `_obscuraUaHints`, which the later
+    # device-profile step rewrites into `__obscura_ua_data`; either text means
+    # this patch already ran and must not be applied again.
+    ("crates/obscura-js/js/bootstrap.js", ("_obscuraUaHints", "__obscura_ua_data"), FIREFOX_IDENTITY_PATCHES),
     ("crates/obscura-cdp/src/domains/emulation.rs", EMULATION_MARKERS, EMULATION_PATCHES),
     ("crates/obscura-js/js/bootstrap.js", STORAGE_JS_MARKERS, STORAGE_JS_PATCHES),
     ("crates/obscura-js/src/ops.rs", AUX_OPS_MARKERS, AUX_OPS_PATCHES),
@@ -4461,7 +4464,7 @@ T3_WREQ_PATCHES = [
         "async fn send_get_with_connection_reset_retry(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) if error.is_connection_reset() => {\n            let Some(retry) = retry else {\n                return Err(error);\n            };\n            tracing::debug!(%url, \"retrying GET after connection reset\");\n            retry.send().await\n        }\n        Err(error) => {\n            if let (Some(host), Some(retry)) = (url.host_str(), retry) {\n                if crate::ipv6_fallback::should_fallback(host, &format!(\"{}: {}\", error, crate::client::error_chain(&error))) {\n                    crate::ipv6_fallback::mark_broken(host);\n                    tracing::debug!(%url, \"connect failed on IPv6, retrying over IPv4\");\n                    return retry.send().await;\n                }\n            }\n            Err(error)\n        }\n        result => result,\n    }\n}\n\n#[cfg(feature = \"stealth\")]\nasync fn send_with_ipv4_fallback(\n    request: wreq::RequestBuilder,\n    url: &Url,\n) -> Result<wreq::Response, wreq::Error> {\n    let retry = request.try_clone();\n    match request.send().await {\n        Err(error) => {\n            if let (Some(host), Some(retry)) = (url.host_str(), retry) {\n                if crate::ipv6_fallback::should_fallback(host, &format!(\"{}: {}\", error, crate::client::error_chain(&error))) {\n                    crate::ipv6_fallback::mark_broken(host);\n                    tracing::debug!(%url, \"connect failed on IPv6, retrying over IPv4\");\n                    return retry.send().await;\n                }\n            }\n            Err(error)\n        }\n        result => result,\n    }\n}",
     ),
 ]
-T3_WREQ_MARKERS = ("tier3 flow request",)
+T3_WREQ_MARKERS = ("crate::flow_metrics::record_response(url.as_str(), status.as_u16());",)
 
 T3_CLIENT_PATCHES = [
     (
@@ -4475,7 +4478,10 @@ T3_CLIENT_PATCHES = [
         "            let in_flight = InFlightGuard::new(&self.in_flight);\n            crate::flow_metrics::record_request(current_url.as_str());\n            let t3_retry = req_builder.try_clone();\n            let resp = match send_request(Some(self), req_builder).await {\n                Ok(resp) => resp,\n                Err(e) => {\n                    let retried = match (t3_retry, current_url.host_str()) {\n                        (Some(builder), Some(host))\n                            if crate::ipv6_fallback::should_fallback(host, &format!(\"{}: {}\", e, error_chain(&e))) =>\n                        {\n                            crate::ipv6_fallback::mark_broken(host);\n                            tracing::debug!(%current_url, \"connect failed on IPv6, retrying over IPv4\");\n                            send_request(Some(self), builder).await\n                        }\n                        _ => Err(e),\n                    };\n                    retried.map_err(|e| {\n                        crate::flow_metrics::record_error(current_url.as_str());\n                        request_error(&current_url, &e)\n                    })?\n                }\n            };\n\n            let status = resp.status();\n            crate::flow_metrics::record_response(current_url.as_str(), status.as_u16());",
     ),
 ]
-T3_CLIENT_MARKERS = ("tier3 client send ipv4",)
+T3_CLIENT_MARKERS = (
+    "crate::flow_metrics::record_response(current_url.as_str(), status.as_u16());",
+    "crate::ipv6_fallback::prefer_ipv4",
+)
 
 
 # ---- 12. session snapshot/restore (CLI) ----
@@ -9626,10 +9632,18 @@ def _install_device_profile_module(src_root):
     print("installed device_profile module")
 
 
-def _patch_once(path, name, anchor, replacement):
+def _patch_once(path, name, anchor, replacement, marker=None):
+    """Apply one anchored replacement, skipping when it already ran.
+
+    `marker` is the text that proves the step ran; it defaults to the
+    replacement itself. Pass it when a later step rewrites the replacement
+    text in place (for example the device-profile locale block that the
+    timezone step extends), so a re-run still recognises the applied state.
+    """
     with open(path, "r", encoding="utf-8") as fh:
         text = fh.read()
-    if replacement in text:
+    done_marker = replacement if marker is None else marker
+    if done_marker in text:
         return True
     if text.count(anchor) != 1:
         print(f"FAIL anchor {name} in {path}: found {text.count(anchor)} times")
@@ -9693,7 +9707,30 @@ def install_device_profile_crate(src_root):
     return 0
 
 
+def device_profile_applied(src_root):
+    markers = {
+        "crates/obscura-js/src/ops.rs": "fn op_install_device_profile(",
+        "crates/obscura-js/src/runtime.rs": 'std::env::set_var("TZ", &timezone);',
+        "crates/obscura-js/js/bootstrap.js": "__obscura_ua_data",
+        "crates/obscura-browser/src/context.rs": "obscura_js::device_profile::identity()",
+    }
+    for relative, marker in markers.items():
+        path = os.path.join(src_root, relative)
+        if not os.path.isfile(path):
+            return False
+        with open(path, "r", encoding="utf-8") as fh:
+            if marker not in fh.read():
+                return False
+    return all(
+        os.path.isfile(os.path.join(src_root, "crates/obscura-js/src", name))
+        for name in ("device_profile.rs",)
+    )
+
+
 def apply_device_profile(src_root):
+    if device_profile_applied(src_root):
+        print(f"already patched: device profile in {src_root}")
+        return 0
     _install_device_profile_module(src_root)
     install_device_profile_crate(src_root)
     # ops.rs: the binding-entry op
@@ -9739,6 +9776,7 @@ def apply_device_profile(src_root):
                     .unwrap_or_else(|| "en-US".to_string());
                 deno_core::v8::icu::set_default_locale(&locale);
             }''',
+        marker="deno_core::v8::icu::set_default_locale(&locale);",
     ):
         return 1
     if not _patch_once(
@@ -9763,6 +9801,7 @@ def apply_device_profile(src_root):
                 }
                 deno_core::v8::icu::set_default_locale(&locale);
             }''',
+        marker='std::env::set_var("TZ", &timezone);',
     ):
         return 1
     if not _patch_once(
@@ -10545,6 +10584,30 @@ SNAPSHOT_SCREEN_REPL = """        const descriptor = Object.getOwnPropertyDescri
         }"""
 
 
+OFFSCREEN_WEBGL_ANCHOR = """    getContext(type) {
+      const state = record(this);
+      if (arguments.length < 1) throw new TypeError('Missing context identifier');
+      if (`${type}` !== '2d' || !globalThis.document) return null;"""
+
+OFFSCREEN_WEBGL_REPL = """    getContext(type, options = undefined) {
+      const state = record(this);
+      if (arguments.length < 1) throw new TypeError('Missing context identifier');
+      const kind = `${type}`;
+      if (kind === 'webgl' || kind === 'experimental-webgl' || kind === 'webgl2') {
+        if (state.context) {
+          const Context2D = _canvas2DClass ??= _createCanvas2DClass();
+          if (state.context instanceof Context2D) return null;
+          return typeof __obscuraWebGL2Context === 'function' &&
+            __obscuraWebGL2Context(state.context) === (kind === 'webgl2') ? state.context : null;
+        }
+        if (typeof __obscuraCreateWebGL !== 'function') return null;
+        const gl = __obscuraCreateWebGL(this, options, kind === 'webgl2');
+        if (gl) state.context = gl;
+        return gl;
+      }
+      if (kind !== '2d' || !globalThis.document) return null;"""
+
+
 def apply_webgl_identity(src_root):
     """Give every build a software-rendering WebGL identity.
 
@@ -10584,6 +10647,11 @@ def apply_webgl_identity(src_root):
     rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
                        "__obscura_webgl_vendor", WEBGL_IDENTITY_BOOTSTRAP_ANCHOR,
                        WEBGL_IDENTITY_BOOTSTRAP_REPL, "webgl gpu env override")
+    if rc:
+        return rc
+    rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+                       "__obscuraCreateWebGL(this, options, kind === 'webgl2')",
+                       OFFSCREEN_WEBGL_ANCHOR, OFFSCREEN_WEBGL_REPL, "offscreen webgl getContext")
     if rc:
         return rc
     webgl = os.path.join(src_root, "crates/obscura-js/js/webgl.js")
