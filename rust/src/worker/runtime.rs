@@ -502,6 +502,36 @@ impl Runtime {
         }
     }
 
+    /// Run an action script (event dispatcher + action engine + verifier +
+    /// recovery) on a fresh page in a worker slot.
+    pub async fn run_actions(
+        self: &Arc<Self>,
+        request: &ActionScriptRequest,
+    ) -> Result<Value, WorkerError> {
+        let (index, instance) = self.acquire().await?;
+        let cdp = instance.cdp();
+        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+            let context = PageContext::new(&cdp).await?;
+            let outcome = async {
+                let page = context.new_page().await?;
+                let handle = TargetPage::cdp(page.clone());
+                let outcome = script_run(&handle, request).await;
+                page.close().await;
+                outcome
+            }
+            .await;
+            context.close().await;
+            outcome
+        })
+        .await;
+        self.note_closed_context(index).await;
+        self.release(index).await;
+        match outcome {
+            Ok(result) => result,
+            Err(_) => Err(WorkerError::Timeout),
+        }
+    }
+
     pub async fn render_target(self: &Arc<Self>, request: &TargetRequest) -> Result<Value, WorkerError> {
         let origin = Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let (index, instance) = self.acquire().await?;
@@ -713,6 +743,50 @@ impl TargetPage {
     pub async fn close(&self) {
         self.page.close().await
     }
+}
+
+impl crate::agent::PageDriver for TargetPage {
+    fn evaluate<'a>(
+        &'a self,
+        expression: &'a str,
+    ) -> crate::browser::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move { self.page.evaluate(expression).await })
+    }
+
+    fn input<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> crate::browser::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move { self.page.dispatch_input(method, params).await })
+    }
+}
+
+pub struct ActionScriptRequest {
+    pub url: Option<String>,
+    pub steps: Vec<crate::agent::Action>,
+}
+
+async fn script_run(
+    page: &TargetPage,
+    request: &ActionScriptRequest,
+) -> Result<Value, WorkerError> {
+    if let Some(url) = &request.url {
+        page.goto(url, Duration::from_secs(15)).await?;
+    }
+    let engine = crate::agent::ActionEngine::new(Arc::new(page.clone()));
+    let report = engine.script(&request.steps).await;
+    let state = page
+        .evaluate(
+            "({ url: String(location.href || ''), title: String(document.title || ''), \
+             scroll_y: Number(window.scrollY || 0), \
+             text: String(document.body ? document.body.innerText : '').slice(0, 4000) })",
+        )
+        .await
+        .unwrap_or(Value::Null);
+    let mut body = serde_json::to_value(&report).unwrap_or(Value::Null);
+    body["state"] = state;
+    Ok(body)
 }
 
 async fn fixture_snapshot(page: &TargetPage, url: &str) -> Result<Value, WorkerError> {

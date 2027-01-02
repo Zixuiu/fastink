@@ -66,6 +66,11 @@ enum TargetSpec {
         #[serde(default)]
         trace: bool,
     },
+    Actions {
+        #[serde(default)]
+        url: Option<String>,
+        steps: Vec<crate::agent::Action>,
+    },
     DomQuery {
         url: String,
         query: browser_core::LocatorQuery,
@@ -181,6 +186,11 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
                     allow_images,
                     trace,
                 })
+                .await
+        }
+        TargetSpec::Actions { url, steps } => {
+            runtime
+                .run_actions(&runtime::ActionScriptRequest { url, steps })
                 .await
         }
     };
