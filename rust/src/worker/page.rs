@@ -623,7 +623,13 @@ impl Page {
                 timeout,
             )
             .await
-            .map_err(|_| WorkerError::Failure("Error".into()))?;
+            .map_err(|error| {
+                if error.contains("timed out") {
+                    WorkerError::Failure("TimeoutError".into())
+                } else {
+                    WorkerError::Failure("Error".into())
+                }
+            })?;
         if navigation
             .get("errorText")
             .and_then(Value::as_str)
@@ -1102,7 +1108,12 @@ impl Page {
             .map_err(|_| WorkerError::Failure("Error".into()))?;
         let mut map = Map::new();
         for (index, entry) in entries.as_array().into_iter().flatten().enumerate() {
-            map.insert(format!("e{}", index + 1), entry.clone());
+            let id = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .map(String::from)
+                .unwrap_or_else(|| format!("e{}", index + 1));
+            map.insert(id, entry.clone());
         }
         Ok(Value::Object(map))
     }

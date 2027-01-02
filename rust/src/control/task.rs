@@ -125,7 +125,7 @@ pub struct SemanticElement {
     pub tag: Option<String>,
     #[serde(default, rename = "type")]
     pub input_type: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "dom_id")]
     pub id: Option<String>,
     #[serde(default)]
     pub placeholder: Option<String>,

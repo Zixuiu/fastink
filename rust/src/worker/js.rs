@@ -227,6 +227,14 @@ pub const REFS_SELECTOR: &str = "a[href], button, input:not([type=hidden]), text
 /// candidate actions, visibility/enabled/clickable flags and owning form.
 pub const REFS: &str = r#"(() => {
   const selector = "a[href], button, input:not([type=hidden]), textarea, select, [contenteditable=\"\"], [contenteditable=true], [role=button], [role=link], [role=textbox], [role=checkbox], [role=radio], [role=combobox], [role=searchbox], [role=switch]";
+  const state = window.__fastinkRefs && typeof window.__fastinkRefs === 'object'
+    ? window.__fastinkRefs
+    : (window.__fastinkRefs = { gen: 0, refs: {} });
+  for (const stale of document.querySelectorAll('[data-fastink-ref]')) {
+    stale.removeAttribute('data-fastink-ref');
+  }
+  state.gen = (Number(state.gen) || 0) + 1;
+  state.refs = {};
   const clean = (value) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
   const escapeSel = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, (c) => '\\' + c);
   const escapeAttr = (value) => String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -294,6 +302,11 @@ pub const REFS: &str = r#"(() => {
     if (name) return el.tagName.toLowerCase() + '[name="' + escapeAttr(name) + '"]';
     const aria = el.getAttribute('aria-label');
     if (aria) return el.tagName.toLowerCase() + '[aria-label="' + escapeAttr(aria) + '"]';
+    if (el.tagName === 'A' && el.hasAttribute('href')) {
+      try {
+        if (document.querySelectorAll('a[href]').length === 1) return 'a[href]';
+      } catch (error) {}
+    }
     const parts = [];
     let cur = el;
     while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
@@ -318,7 +331,10 @@ pub const REFS: &str = r#"(() => {
   const viewportH = window.innerHeight || 0;
   const docWidth = document.documentElement ? document.documentElement.scrollWidth || viewportW : viewportW;
   const docHeight = document.documentElement ? document.documentElement.scrollHeight || viewportH : viewportH;
-  return Array.from(document.querySelectorAll(selector)).map((el) => {
+  return Array.from(document.querySelectorAll(selector)).map((el, index) => {
+    const refId = 'e' + (index + 1);
+    el.setAttribute('data-fastink-ref', refId);
+    state.refs[refId] = { gen: state.gen };
     const tag = el.tagName.toLowerCase();
     const role = roleOf(el);
     let style = null;
@@ -347,12 +363,13 @@ pub const REFS: &str = r#"(() => {
       }
     } catch (error) {}
     return {
+      id: refId,
       role: role,
       name: nameOf(el, tag),
       text: clean(el.innerText || el.textContent).slice(0, 120),
       tag: tag,
       type: tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : null,
-      id: el.id || null,
+      dom_id: el.id || null,
       placeholder: el.getAttribute('placeholder') || null,
       href: tag === 'a' ? (el.getAttribute('href') || null) : null,
       selector: selectorOf(el),
