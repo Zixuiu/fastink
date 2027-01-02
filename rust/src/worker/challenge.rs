@@ -28,6 +28,8 @@ use crate::challenge::{self, ChallengeState};
 
 /// Total wait for the widget to answer after the click.
 pub const SOLVE_WINDOW: Duration = Duration::from_secs(15);
+/// Economy gives an embedded widget time to fill its own token without a click.
+pub const ECONOMY_WAIT_WINDOW: Duration = Duration::from_secs(10);
 const POLL_EVERY: Duration = Duration::from_millis(500);
 
 pub async fn probe(page: &TargetPage) -> Result<ChallengeState, WorkerError> {
@@ -72,9 +74,32 @@ pub async fn settle(page: &TargetPage, stealth: bool) -> Result<bool, WorkerErro
     if !state.detected() {
         return Ok(false);
     }
-    if !stealth || !self_solvable(&state) {
-        eprintln!("challenge detected markers={:?} title={} self_solve=no", state.markers, state.title_challenge);
+    if !self_solvable(&state) {
+        eprintln!(
+            "challenge detected markers={:?} title={} self_solve=no",
+            state.markers, state.title_challenge
+        );
         return Err(WorkerError::Challenge);
+    }
+    if !stealth {
+        // Economy never clicks or swaps identity: it only gives the embedded
+        // widget a window to issue its own token (the blob Worker path), then
+        // reports the challenge honestly.
+        eprintln!(
+            "challenge detected markers={:?} title={} self_solve=economy-wait",
+            state.markers, state.title_challenge
+        );
+        let deadline = Instant::now() + ECONOMY_WAIT_WINDOW;
+        loop {
+            tokio::time::sleep(POLL_EVERY).await;
+            let state = probe(page).await?;
+            if !state.detected() {
+                return Ok(false);
+            }
+            if Instant::now() >= deadline {
+                return Err(WorkerError::Challenge);
+            }
+        }
     }
     let click = page.click_turnstile().await;
     eprintln!(

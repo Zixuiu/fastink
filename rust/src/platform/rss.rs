@@ -3,6 +3,53 @@ mod unix {
     use std::collections::HashSet;
     use std::fs;
 
+    /// Proportional set size of the process tree: `/proc/<pid>/smaps_rollup`
+    /// `Pss:` when the kernel exposes it, else the process's `VmRSS`.
+    pub fn process_tree_pss(_backend_worker: Option<u32>) -> u64 {
+        let mut pending = vec![std::process::id()];
+        let mut seen = HashSet::new();
+        let mut kib = 0_u64;
+        while let Some(pid) = pending.pop() {
+            if !seen.insert(pid) {
+                continue;
+            }
+            let pss = fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
+                .ok()
+                .and_then(|rollup| {
+                    rollup
+                        .lines()
+                        .find_map(|line| line.strip_prefix("Pss:"))
+                        .and_then(|rest| rest.split_whitespace().next())
+                        .and_then(|amount| amount.parse::<u64>().ok())
+                })
+                .or_else(|| {
+                    fs::read_to_string(format!("/proc/{pid}/status"))
+                        .ok()
+                        .and_then(|status| {
+                            status
+                                .lines()
+                                .find_map(|line| line.strip_prefix("VmRSS:"))
+                                .and_then(|rest| rest.split_whitespace().next())
+                                .and_then(|amount| amount.parse::<u64>().ok())
+                        })
+                })
+                .unwrap_or(0);
+            kib += pss;
+            if let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) {
+                for task in tasks.flatten() {
+                    if let Ok(children) = fs::read_to_string(task.path().join("children")) {
+                        pending.extend(
+                            children
+                                .split_whitespace()
+                                .filter_map(|id| id.parse::<u32>().ok()),
+                        );
+                    }
+                }
+            }
+        }
+        kib * 1024
+    }
+
     pub fn process_tree_rss(backend_worker: Option<u32>) -> (u64, u64) {
         let mut pending = vec![(std::process::id(), false)];
         let mut seen = HashSet::new();
@@ -57,6 +104,11 @@ mod windows {
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
     };
+
+    /// Windows has no proportional set size; the working set stands in.
+    pub fn process_tree_pss(backend_worker: Option<u32>) -> u64 {
+        process_tree_rss(backend_worker).0
+    }
 
     pub fn process_tree_rss(backend_worker: Option<u32>) -> (u64, u64) {
         let children = process_children();
@@ -117,6 +169,6 @@ mod windows {
 }
 
 #[cfg(unix)]
-pub use unix::process_tree_rss;
+pub use unix::{process_tree_pss, process_tree_rss};
 #[cfg(windows)]
-pub use windows::process_tree_rss;
+pub use windows::{process_tree_pss, process_tree_rss};

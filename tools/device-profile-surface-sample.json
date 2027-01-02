@@ -1,0 +1,138 @@
+{
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+  "appVersion": "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+  "appName": "Netscape",
+  "appCodeName": "Mozilla",
+  "platform": "Linux x86_64",
+  "product": "Gecko",
+  "productSub": "20030107",
+  "vendor": "Google Inc.",
+  "vendorSub": "",
+  "language": "en-US",
+  "languages": ["en-US", "en"],
+  "hardwareConcurrency": 8,
+  "deviceMemory": 8,
+  "webglVendor": "Mesa",
+  "webglRenderer": "llvmpipe (LLVM 18.1.8, 256 bits)",
+  "webglExtensions": [],
+  "webglParams": {},
+  "maxTouchPoints": 0,
+  "webdriver": false,
+  "cookieEnabled": true,
+  "onLine": true,
+  "pdfViewerEnabled": true,
+  "doNotTrack": null,
+  "uaPlatform": "Linux",
+  "uaPlatformVersion": "6.5.0",
+  "locale": "en-US",
+  "timezone": "America/New_York",
+  "screen": {
+    "width": 1920,
+    "height": 1080,
+    "availWidth": 1920,
+    "availHeight": 1040,
+    "availLeft": 0,
+    "availTop": 0,
+    "left": 0,
+    "top": 0,
+    "outerWidth": 1920,
+    "outerHeight": 1040,
+    "colorDepth": 24,
+    "pixelDepth": 24,
+    "dpr": 1
+  },
+  "fingerprintSeed": 42,
+  "fonts": ["Arial", "DejaVu Sans", "Liberation Sans"],
+  "audio_noise_seed": 41,
+  "canvas_noise_seed": 39,
+  "audioFingerprint": 35.749972,
+  "connection": {
+    "effective_type": "4g",
+    "downlink": 10,
+    "rtt": 50,
+    "save_data": false
+  },
+  "permissions": {
+    "geolocation": "prompt",
+    "notifications": "prompt",
+    "camera": "prompt",
+    "microphone": "prompt",
+    "clipboard_read": "prompt"
+  },
+  "mediaDevices": {
+    "audioinput": 2,
+    "audiooutput": 1,
+    "videoinput": 1,
+    "labels_hidden": true
+  },
+  "storage": {
+    "quota_mb": 10240,
+    "usage": 0,
+    "persisted": false
+  },
+  "intl": {
+    "locale": "en-US",
+    "calendar": "gregory",
+    "numbering_system": "latn",
+    "hour_cycle": "h12",
+    "collation": "default",
+    "time_zone": "America/New_York"
+  },
+  "plugins": [
+    {
+      "name": "PDF Viewer",
+      "filename": "internal-pdf-viewer",
+      "description": "Portable Document Format",
+      "mime_types": [
+        {"type": "application/pdf", "suffixes": "pdf", "description": "Portable Document Format"},
+        {"type": "text/pdf", "suffixes": "pdf", "description": "Portable Document Format"}
+      ]
+    },
+    {
+      "name": "Chrome PDF Viewer",
+      "filename": "internal-pdf-viewer",
+      "description": "Portable Document Format",
+      "mime_types": [
+        {"type": "application/pdf", "suffixes": "pdf", "description": "Portable Document Format"}
+      ]
+    },
+    {
+      "name": "Chromium PDF Viewer",
+      "filename": "internal-pdf-viewer",
+      "description": "Portable Document Format",
+      "mime_types": []
+    },
+    {
+      "name": "Microsoft Edge PDF Viewer",
+      "filename": "internal-pdf-viewer",
+      "description": "Portable Document Format",
+      "mime_types": []
+    },
+    {
+      "name": "WebKit built-in PDF",
+      "filename": "internal-pdf-viewer",
+      "description": "Portable Document Format",
+      "mime_types": []
+    }
+  ],
+  "mimeTypes": [
+    {"type": "application/pdf", "suffixes": "pdf", "description": "Portable Document Format"},
+    {"type": "text/pdf", "suffixes": "pdf", "description": "Portable Document Format"}
+  ],
+  "battery": {
+    "charging": true,
+    "charging_time": 0,
+    "discharging_time": null,
+    "level": 1.0
+  },
+  "speechVoices": [
+    {
+      "name": "Google US English",
+      "lang": "en-US",
+      "local_service": true,
+      "default": true,
+      "voice_uri": "Google US English"
+    }
+  ],
+  "coherenceScore": 1.0
+}

@@ -3,3 +3,7 @@ __pycache__/
 .venv/
 .capy-managed.json
 /rust/target/
+/dist/
+/clients/rust/target/
+/clients/python/fastink/*.so
+/clients/python/build/

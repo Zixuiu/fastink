@@ -1,0 +1,63 @@
+{
+  "budget_probe": {
+    "budget": {
+      "max_age_seconds": 1800,
+      "max_renders": 25
+    },
+    "chaos_rate": 0.1,
+    "naive": {
+      "burned": 103,
+      "burned_rate": 0.103
+    },
+    "proxies": 4,
+    "requests": 1000,
+    "scheduler": {
+      "backoff_events": 103,
+      "backoff_total_ms": 1658700,
+      "burned": 40,
+      "burned_rate": 0.04,
+      "distinct_proxies": 4,
+      "distinct_sessions": 63,
+      "forbidden": 37,
+      "legal_blocked": 3,
+      "proactive_rotations": 22,
+      "rate_limited": 63,
+      "reputation_switches": 46,
+      "retries": 63
+    },
+    "seed": 6316048085628158210
+  },
+  "chaos_rate": 0.1,
+  "note": "production keeps 200 renders / 1800 s; budget_probe lowers max_renders to 25 so the proactive rotation path is reached inside 1000 requests",
+  "production": {
+    "budget": {
+      "max_age_seconds": 1800,
+      "max_renders": 200
+    },
+    "chaos_rate": 0.1,
+    "naive": {
+      "burned": 103,
+      "burned_rate": 0.103
+    },
+    "proxies": 4,
+    "requests": 1000,
+    "scheduler": {
+      "backoff_events": 103,
+      "backoff_total_ms": 1666700,
+      "burned": 40,
+      "burned_rate": 0.04,
+      "distinct_proxies": 4,
+      "distinct_sessions": 41,
+      "forbidden": 37,
+      "legal_blocked": 3,
+      "proactive_rotations": 0,
+      "rate_limited": 63,
+      "reputation_switches": 40,
+      "retries": 63
+    },
+    "seed": 6316048085628158210
+  },
+  "proxies": 4,
+  "requests": 1000,
+  "seed": 6316048085628158210
+}

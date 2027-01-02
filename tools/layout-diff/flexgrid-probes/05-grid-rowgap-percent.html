@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset=utf-8><style>
+body{margin:0;font:14px/20px sans-serif;width:1000px}
+.b{background:#eee;border:1px solid #333;box-sizing:border-box}
+.f{display:flex;flex-direction:column}
+</style></head><body>
+<div id=g1 class=b style="display:grid;width:400px;grid-template-columns:1fr 1fr;grid-auto-rows:50px;row-gap:10%;column-gap:10%">
+ <div>a</div><div>b</div><div>c</div><div>d</div><div>e</div>
+</div>
+<div id=g2 class=b style="display:grid;width:400px;padding:10px;border-width:4px;grid-template-columns:1fr 1fr;grid-template-rows:40px 60px;row-gap:20%;column-gap:5%">
+ <div>a</div><div>b</div><div>c</div><div>d</div>
+</div>
+<div id=g3 class=b style="display:grid;width:400px;grid-template-columns:1fr 1fr;grid-auto-rows:min-content;row-gap:10%">
+ <div>a</div><div>b</div><div style="height:30px">c</div><div>d</div>
+</div>
+<div id=g4 class=b style="display:grid;width:400px;height:400px;grid-template-columns:1fr 1fr;grid-auto-rows:50px;row-gap:10%">
+ <div>a</div><div>b</div><div>c</div><div>d</div>
+</div>
+<div id=g5 class="f b" style="width:400px;row-gap:10%">
+ <div style="height:50px">a</div><div style="height:50px">b</div><div style="height:50px">c</div>
+</div>
+<div id=g6 class=b style="display:grid;width:400px;grid-template-columns:1fr 1fr;row-gap:15%">
+ <div>one line</div><div>two<br>lines</div><div>three</div><div>four</div>
+</div>
+<div id=g7 style="width:400px">
+ <div class=b id=g7in style="display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:40px;row-gap:10%">
+  <div>a</div><div>b</div><div>c</div><div>d</div>
+ </div>
+ <p id=g7after style="margin:0">after</p>
+</div>
+</body></html>

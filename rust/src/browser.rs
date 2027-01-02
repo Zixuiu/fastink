@@ -3,6 +3,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::control::PageRequest;
 use crate::platform::{Group, Limit};
 use crate::targets::{Action, Target};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -36,11 +38,48 @@ pub trait Engine: Send + Sync {
         token: Option<String>,
     ) -> BoxFuture<'a, Reply>;
 
+    fn page<'a>(&'a self, _session: Option<String>, request: PageRequest) -> BoxFuture<'a, Reply> {
+        let action = request.action_name();
+        Box::pin(async move {
+            (
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"ok": false, "action": action, "reason": "page control unsupported by this engine"}),
+            )
+        })
+    }
+
     fn warmup<'a>(&'a self) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
 
+    /// Locate elements on a rendered page. Backends that cannot drive a live
+    /// page keep this default so existing implementations stay valid.
+    fn dom_query<'a>(
+        &'a self,
+        url: &'a str,
+        query: &'a browser_core::LocatorQuery,
+    ) -> BoxFuture<'a, Reply> {
+        let _ = (url, query);
+        Box::pin(async {
+            (
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"error": "dom_query is not supported by this backend"}),
+            )
+        })
+    }
+
     fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()>;
+
+    /// Retire the session: stop accepting new work, let in-flight jobs finish
+    /// (bounded), then shut the worker down.
+    fn retire<'a>(&'a self) -> BoxFuture<'a, ()> {
+        self.shutdown()
+    }
+
+    /// True once retirement started; new work must go to a fresh session.
+    fn is_retiring(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -126,6 +165,8 @@ pub struct Config {
     pub chromium_executable: Option<PathBuf>,
     pub identity: Option<crate::session::Identity>,
     pub proxy: Option<String>,
+    /// Persistent engine storage directory for this session's worker.
+    pub storage_dir: Option<PathBuf>,
 }
 
 pub struct Browser {
@@ -134,7 +175,12 @@ pub struct Browser {
     worker_pid: Arc<StdMutex<Option<u32>>>,
     stats: Arc<StdMutex<BrowserStats>>,
     slots: Arc<Semaphore>,
+    retiring: AtomicBool,
 }
+
+/// Upper bound a retiring session waits for its in-flight jobs to finish
+/// before the worker is torn down anyway.
+const RETIRE_GRACE: Duration = Duration::from_secs(55);
 
 struct Worker {
     input: mpsc::Sender<Job>,
@@ -155,7 +201,9 @@ struct PendingReply {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum JobTarget {
     Warmup,
-    Fixture { fixture: String },
+    Fixture {
+        fixture: String,
+    },
     Target {
         url: String,
         main_selector: String,
@@ -165,6 +213,16 @@ enum JobTarget {
         actions: Option<Vec<Action>>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         allow_images: bool,
+    },
+    Page {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(flatten)]
+        request: PageRequest,
+    },
+    DomQuery {
+        url: String,
+        query: browser_core::LocatorQuery,
     },
 }
 
@@ -197,12 +255,17 @@ impl Browser {
             ..BrowserStats::default()
         };
         Self {
-            slots: Arc::new(Semaphore::new(config.contexts)),
+            slots: Arc::new(Semaphore::new(config.contexts.max(1))),
             config,
             worker: Mutex::new(None),
             worker_pid: Arc::new(StdMutex::new(None)),
             stats: Arc::new(StdMutex::new(stats)),
+            retiring: AtomicBool::new(false),
         }
+    }
+
+    pub fn retiring(&self) -> bool {
+        self.retiring.load(Ordering::SeqCst)
     }
 
     pub fn obscura(&self) -> bool {
@@ -253,10 +316,43 @@ impl Browser {
             })
     }
 
+    pub async fn page(&self, session: Option<String>, request: PageRequest) -> Reply {
+        let job = JobTarget::Page { session, request };
+        timeout(Duration::from_secs(70), self.submit(job))
+            .await
+            .unwrap_or_else(|_| {
+                (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    json!({"error": "Page action timed out"}),
+                )
+            })
+    }
+
+    pub async fn dom_query(&self, url: &str, query: &browser_core::LocatorQuery) -> Reply {
+        let job = JobTarget::DomQuery {
+            url: url.to_owned(),
+            query: query.clone(),
+        };
+        timeout(Duration::from_secs(35), self.submit(job))
+            .await
+            .unwrap_or_else(|_| {
+                (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    json!({"error": "DOM query timed out"}),
+                )
+            })
+    }
+
     async fn submit(&self, target: JobTarget) -> Reply {
+        if self.retiring() {
+            return retired();
+        }
         let Ok(slot) = self.slots.clone().acquire_owned().await else {
             return unavailable();
         };
+        if self.retiring() {
+            return retired();
+        }
         let input = {
             let mut worker = self.worker.lock().await;
             if worker
@@ -285,9 +381,9 @@ impl Browser {
             .await
             .is_err()
         {
-            return unavailable();
+            return worker_crashed();
         }
-        response.await.unwrap_or_else(|_| unavailable())
+        response.await.unwrap_or_else(|_| worker_crashed())
     }
 
     fn start(&self) -> std::io::Result<Worker> {
@@ -336,6 +432,9 @@ impl Browser {
             command.env("FASTINK_DEVICE_PROFILE", identity.device_profile_json());
             command.env("TZ", &identity.timezone);
         }
+        if let Some(storage) = &config.storage_dir {
+            command.arg("--storage-dir").arg(storage);
+        }
         if let Some(proxy) = &config.proxy {
             command.env("FASTINK_PROXY", proxy);
             command.env("HTTP_PROXY", proxy);
@@ -369,9 +468,26 @@ impl Browser {
         Ok(Worker { input, task })
     }
 
+    /// Stop accepting new jobs, wait until every in-flight job released its
+    /// slot (bounded by `RETIRE_GRACE`), then shut the worker down. A request
+    /// whose 409 burns the session therefore no longer kills the renders that
+    /// share the session.
+    pub async fn retire(&self) {
+        if self.retiring.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let permits = self.config.contexts.max(1) as u32;
+        if timeout(RETIRE_GRACE, self.slots.clone().acquire_many_owned(permits))
+            .await
+            .is_err()
+        {
+            eprintln!("Browser retire grace expired with in-flight jobs");
+        }
+        self.shutdown().await;
+    }
+
     pub async fn shutdown(&self) {
         if let Some(Worker { input, task }) = self.worker.lock().await.take() {
-            // EOF tells Python to drain its render tasks and close Playwright.
             drop(input);
             let _ = task.await;
         }
@@ -405,13 +521,44 @@ impl Engine for Browser {
         })
     }
 
+    fn page<'a>(&'a self, session: Option<String>, request: PageRequest) -> BoxFuture<'a, Reply> {
+        Box::pin(async move { Browser::page(self, session, request).await })
+    }
+
+    fn dom_query<'a>(
+        &'a self,
+        url: &'a str,
+        query: &'a browser_core::LocatorQuery,
+    ) -> BoxFuture<'a, Reply> {
+        Box::pin(async move { Browser::dom_query(self, url, query).await })
+    }
+
     fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()> {
         Box::pin(async move { Browser::shutdown(self).await })
+    }
+
+    fn retire<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(async move { Browser::retire(self).await })
+    }
+
+    fn is_retiring(&self) -> bool {
+        Browser::retiring(self)
     }
 }
 
 fn unavailable() -> Reply {
     (StatusCode::BAD_GATEWAY, json!({"error": "RuntimeError"}))
+}
+
+fn retired() -> Reply {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"error": "SessionRetired"}),
+    )
+}
+
+fn worker_crashed() -> Reply {
+    (StatusCode::BAD_GATEWAY, json!({"error": "WorkerCrashed"}))
 }
 
 async fn run_worker(
@@ -424,10 +571,16 @@ async fn run_worker(
     let mut output =
         BufReader::new(child.stdout.take().expect("piped browser worker stdout")).lines();
     let mut next_id = 0_u64;
-    let mut replies = HashMap::new();
+    let mut replies: HashMap<u64, PendingReply> = HashMap::new();
     let history = stats.lock().unwrap().clone();
+    let mut reap = tokio::time::interval(Duration::from_millis(250));
     loop {
         tokio::select! {
+            _ = reap.tick() => {
+                // A caller that timed out drops its receiver: release the slot
+                // it occupied instead of holding it until the engine replies.
+                replies.retain(|_, reply| !reply.reply.is_closed());
+            }
             job = pending.recv() => {
                 let Some(job) = job else { break };
                 if job.response.reply.is_closed() {
@@ -470,6 +623,11 @@ async fn run_worker(
             }
         }
     }
+    // Every job still in flight lost its worker: answer it with an explicit
+    // crash marker so the service can classify it (Crashed) and retry.
+    for (_, reply) in replies.drain() {
+        let _ = reply.reply.send(worker_crashed());
+    }
     {
         let mut latest = stats.lock().unwrap();
         latest.running = false;
@@ -493,4 +651,49 @@ async fn run_worker(
         drop(group);
     }
     drop(replies);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn timed_out_job_releases_its_slot() {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg("cat > /dev/null")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true);
+        let child = command.spawn().expect("spawn silent worker");
+        let (pending, receiver) = mpsc::channel::<Job>(4);
+        let stats = Arc::new(StdMutex::new(BrowserStats::default()));
+        let task = tokio::spawn(run_worker(child, receiver, stats, None));
+        let slots = Arc::new(Semaphore::new(1));
+        let permit = slots.clone().acquire_owned().await.unwrap();
+        assert_eq!(slots.available_permits(), 0);
+        let (reply, response) = oneshot::channel();
+        pending
+            .send(Job {
+                target: JobTarget::Warmup,
+                response: PendingReply {
+                    reply,
+                    _slot: permit,
+                },
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(slots.available_permits(), 0, "in-flight job holds its slot");
+        drop(response);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert_eq!(
+            slots.available_permits(),
+            1,
+            "timed-out job must release its slot before the engine answers"
+        );
+        drop(pending);
+        let _ = timeout(Duration::from_secs(5), task).await;
+    }
 }

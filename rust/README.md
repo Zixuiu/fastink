@@ -52,6 +52,15 @@ cargo build --locked --release
 
 启动第一行日志会打印 `policy= backend= worker_slots= memory_limit_mib= session_ttl_seconds=`。
 
+同一个 `fastink-engine` 二进制还带两个客户端子命令（只是到运行中服务 `/render` 的 HTTP 请求，不启动引擎、不启动浏览器）：
+
+```sh
+./target/release/fastink-engine --policy economy render https://example.com -e http://127.0.0.1:8792
+./target/release/fastink-engine --policy economy mcp --endpoint http://127.0.0.1:8792   # stdio MCP
+```
+
+`render` 打印 `/render` 的 aria 快照文本（`--json` 打原始 JSON）；`mcp` 在 stdio 上说 MCP（`initialize` / `ping` / `tools/list` / `tools/call`，唯一工具 `render`），四字段与 `/render` 一致，挑战返回工具错误而不是页面内容。一条命令验收（起服务 → `/stats` → `/render` → MCP 握手 → `ldd` / `ps` 红线）见 `tools/single-binary-accept.sh`，口径见根目录 [README.md「单二进制怎么跑」](../README.md#单二进制怎么跑一条命令验收)。
+
 ## 会话
 
 一个会话 = 一套身份指纹 + 一个代理 + 一个 cookie jar + 一个引擎 context（一个 worker 槽位）。

@@ -2,7 +2,9 @@
 
 这份文档说清楚三件事：FastInk **做什么**、**明确不做什么**、以及做的时候**把谁当对手**。所有对外说法以这份文件为准；跟它冲突的宣传、文档或 benchmark 口径都算写错了。
 
-## 三句话边界
+## 定位与三句话边界
+
+**不收费、MIT 开源**：项目代码按 [MIT 许可证](LICENSE) 发布，没有付费版本；clone 下来跑 `scripts/reproduce.sh` 就能重跑 README 里所有通过率数字并写回 `bench/detection/results/**/*.json`。对外引用数字只引用 `results/` 下真实 JSON 里有的值，没有 JSON 出处的实测只放在过程文档里、不写成验收数字。
 
 1. **不破解验证码。** 不内置打码、不调用打码平台、不做交互挑战的自解（Turnstile 轻量自解是唯一的例外，见下面「明确不做」）。识别到没把握过的挑战，就返回干净的 `409 CHALLENGE_DETECTED`。
 2. **只是让合法爬虫看起来像真浏览器。** 目标是让**已经有权访问**的自动化流量（自家站点、书面授权的目标、公开数据）不再因为「环境自相矛盾」被误判成机器人——UA 说 Chrome 147 但 TLS 说 131、headless 标记没清掉、屏幕 0×0 这类低级破绽。它不是拿来躲风控、绕访问控制的。
@@ -22,6 +24,8 @@ FastInk 要解决的是**指纹不一致导致的误杀**，不是**对抗风控
 - **不模拟真人**：不做鼠标轨迹生成、不养号、不做批量注册 / 发帖 / 刷量。唯一的交互派发是 Cloudflare Turnstile 在 `policy=stealth` 下的轻量自解（真实指针事件序列 + 等 `cf_clearance` 后同身份重跑），失败照样返回 409；`policy=economy` 不自解，检测到就 409。
 - **不绕过访问控制**：不绕付费墙、不绕登录/权限、不撞库、不采集个人隐私。
 - **不追 Kasada / DataDome / Shape / PerimeterX**：检测到就返回 409；这几个缺口单独建了 `known-gap` issue 跟踪（见 README「已知缺口」）。
+- **只做 Chrome 身份档**：身份池（UA / Client Hints / TLS / HTTP/2 / profile 分布）只覆盖 Chrome 143–147，没有 Firefox / Safari 档（[#94](https://github.com/Zixuiu/fastink/issues/94)）。
+- **布局不是 Chrome 替代品**：排版对齐是元素级（2px 内）：94 站基线 33.2%（50 计分页、PASS 0）；34 站子集 44.9%（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比（[#95](https://github.com/Zixuiu/fastink/issues/95)，原始结果 `bench/layout-results/golden-2027-01-02-expanded.json`、`golden-2027-01-02-fg-r6.json`）。
 - **不做 Chromium 的替代品**：长尾 CSS、部分 Web API、媒体播放、字体光栅化与 Chrome 有差异。WPT 目标只定 60%，且当前还没实测，不对外宣称「和 Chrome 一样」。
 - **不换引擎兜底**：只有一个可执行文件 `fastink-engine`、一个引擎；不拉起 Camoufox / Firefox / Chromium / Playwright；被挑战拦住不换后端、不回退、不重试换身份。
 

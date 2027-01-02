@@ -1,0 +1,16 @@
+{
+  "benchmark": "humanize-v1",
+  "method": "two-sample Kolmogorov-Smirnov per feature; logistic-regression discriminator with 5-fold cross-validated ROC AUC",
+  "samples": {"real": 50, "synthetic": 50, "modalities": ["mouse", "keys", "scroll"]},
+  "features": {
+    "mouse": ["point_count","straightness","mean_turn_deg","max_deviation_norm","duration_ms","gap_median_ms","gap_p90_ms","ms_per_px"],
+    "keys": ["n","latency_median_ms","latency_log_sd","latency_p90_ms","hold_median_ms","hold_log_sd"],
+    "scroll": ["n","gap_median_ms","gap_p90_ms","duration_ms","direction_change_ratio"]
+  },
+  "ks": {
+    "mouse": {"ks": [{"feature":"point_count","ks_d":0.200000,"p_value":0.240800,"real_median":48.500000,"synthetic_median":41}, {"feature":"straightness","ks_d":0.220000,"p_value":0.154600,"real_median":1.065100,"synthetic_median":1.041400}, {"feature":"mean_turn_deg","ks_d":0.200000,"p_value":0.240800,"real_median":14.407600,"synthetic_median":15.333700}, {"feature":"max_deviation_norm","ks_d":0.120000,"p_value":0.840900,"real_median":0.104500,"synthetic_median":0.109300}, {"feature":"duration_ms","ks_d":0.160000,"p_value":0.507700,"real_median":850.500000,"synthetic_median":741.359500}, {"feature":"gap_median_ms","ks_d":0.100000,"p_value":0.954100,"real_median":17,"synthetic_median":17}, {"feature":"gap_p90_ms","ks_d":0.220000,"p_value":0.154600,"real_median":18,"synthetic_median":18}, {"feature":"ms_per_px","ks_d":0.160000,"p_value":0.507700,"real_median":2.974400,"synthetic_median":3.072900}], "ks_min_p": 0.154600, "ks_max_d": 0.220000, "cv_auc": 0.488200, "holdout_auc": 0.568900},
+    "keys": {"ks": [{"feature":"n","ks_d":0,"p_value":1,"real_median":120,"synthetic_median":120}, {"feature":"latency_median_ms","ks_d":0.120000,"p_value":0.840900,"real_median":167.250000,"synthetic_median":164.750000}, {"feature":"latency_log_sd","ks_d":0.180000,"p_value":0.358400,"real_median":0.577700,"synthetic_median":0.579100}, {"feature":"latency_p90_ms","ks_d":0.100000,"p_value":0.954100,"real_median":383,"synthetic_median":378}, {"feature":"hold_median_ms","ks_d":0.080000,"p_value":0.995800,"real_median":92.500000,"synthetic_median":92}, {"feature":"hold_log_sd","ks_d":0.140000,"p_value":0.677900,"real_median":0.250400,"synthetic_median":0.250200}], "ks_min_p": 0.358400, "ks_max_d": 0.180000, "cv_auc": 0.494800, "holdout_auc": 0.617800},
+    "scroll": {"ks": [{"feature":"n","ks_d":0.220000,"p_value":0.154600,"real_median":5,"synthetic_median":4.500000}, {"feature":"gap_median_ms","ks_d":0.300000,"p_value":0.017100,"real_median":93.250000,"synthetic_median":57}, {"feature":"gap_p90_ms","ks_d":0.160000,"p_value":0.507700,"real_median":140,"synthetic_median":167.500000}, {"feature":"duration_ms","ks_d":0.200000,"p_value":0.240800,"real_median":406,"synthetic_median":437.500000}, {"feature":"direction_change_ratio","ks_d":0.020000,"p_value":1,"real_median":0,"synthetic_median":0}], "ks_min_p": 0.017100, "ks_max_d": 0.300000, "cv_auc": 0.508000, "holdout_auc": 0.320000}
+  },
+  "classifier": {"model": "logistic_regression_l2", "l2": 0.1, "folds": 5, "repeats": 5, "cv_auc": {"mouse": 0.488200, "keys": 0.494800, "scroll": 0.508000}, "mean_cv_auc": 0.497000, "max_cv_auc": 0.508000, "pooled_cv_auc": 0.491800, "threshold": 0.6, "passed": true}
+}

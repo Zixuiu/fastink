@@ -12,10 +12,10 @@
 
 pub mod dataset;
 pub mod ffi;
-pub mod noise;
-pub mod tables;
 #[cfg(feature = "v8-bindings")]
 pub mod native_bindings;
+pub mod noise;
+pub mod tables;
 
 use std::collections::BTreeMap;
 
@@ -24,7 +24,23 @@ use serde_json::Value;
 
 use dataset::dataset;
 
-pub const CHROME_VERSIONS: &[(u32, u32)] = &[(143, 10), (144, 18), (145, 28), (146, 26), (147, 18)];
+pub const CHROME_VERSIONS: &[(u32, u32)] = &[
+    (143, 10),
+    (144, 18),
+    (145, 28),
+    (146, 26),
+    (147, 18),
+    (148, 12),
+];
+
+/// User preferences the engine renders with: dark colour scheme (CreepJS's
+/// prefersColorLight is a headless signal), no reduced motion/data/transparency.
+pub const PREFERS_HINTS: &[(&str, &str)] = &[
+    ("Sec-CH-Prefers-Color-Scheme", "\"dark\""),
+    ("Sec-CH-Prefers-Reduced-Motion", "\"no-preference\""),
+    ("Sec-CH-Prefers-Reduced-Data", "\"no-preference\""),
+    ("Sec-CH-Prefers-Reduced-Transparency", "\"no-preference\""),
+];
 
 const GREASE_CHARS: [&str; 11] = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
 const GREASE_VERSIONS: [&str; 3] = ["8", "99", "24"];
@@ -81,31 +97,117 @@ const WEBGL_EXTENSIONS: &[&str] = &[
 ];
 
 const WINDOWS_FONTS: &[&str] = &[
-    "Arial", "Arial Black", "Bahnschrift", "Calibri", "Cambria", "Cambria Math",
-    "Candara", "Comic Sans MS", "Consolas", "Constantia", "Corbel", "Courier New",
-    "Ebrima", "Franklin Gothic Medium", "Gabriola", "Gadugi", "Georgia",
-    "Impact", "Ink Free", "Javanese Text", "Leelawadee UI", "Lucida Console",
-    "Lucida Sans Unicode", "Microsoft Himalaya", "Microsoft Yi Baiti",
-    "Mongolian Baiti", "MV Boli", "Myanmar Text", "Nirmala UI", "Palatino Linotype",
-    "Segoe Print", "Segoe Script", "Segoe UI", "Sitka", "Sylfaen", "Symbol",
-    "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana", "Webdings", "Wingdings",
+    "Arial",
+    "Arial Black",
+    "Bahnschrift",
+    "Calibri",
+    "Cambria",
+    "Cambria Math",
+    "Candara",
+    "Comic Sans MS",
+    "Consolas",
+    "Constantia",
+    "Corbel",
+    "Courier New",
+    "Ebrima",
+    "Franklin Gothic Medium",
+    "Gabriola",
+    "Gadugi",
+    "Georgia",
+    "Impact",
+    "Ink Free",
+    "Javanese Text",
+    "Leelawadee UI",
+    "Lucida Console",
+    "Lucida Sans Unicode",
+    "Microsoft Himalaya",
+    "Microsoft Yi Baiti",
+    "Mongolian Baiti",
+    "MV Boli",
+    "Myanmar Text",
+    "Nirmala UI",
+    "Palatino Linotype",
+    "Segoe Print",
+    "Segoe Script",
+    "Segoe UI",
+    "Sitka",
+    "Sylfaen",
+    "Symbol",
+    "Tahoma",
+    "Times New Roman",
+    "Trebuchet MS",
+    "Verdana",
+    "Webdings",
+    "Wingdings",
 ];
 const MACOS_FONTS: &[&str] = &[
-    "American Typewriter", "Andale Mono", "Apple Braille", "Apple Color Emoji",
-    "Arial", "Arial Black", "Arial Hebrew", "Arial Unicode MS", "Avenir",
-    "Avenir Next", "Baskerville", "Chalkboard", "Cochin", "Comic Sans MS",
-    "Copperplate", "Courier", "Courier New", "Didot", "Futura", "Geneva",
-    "Georgia", "Helvetica", "Helvetica Neue", "Herculanum", "Hiragino Sans",
-    "Impact", "Lucida Grande", "Menlo", "Monaco", "Optima", "Palatino", "Papyrus",
-    "SF Pro Text", "Skia", "Snell Roundhand", "Tahoma", "Times", "Times New Roman",
-    "Trebuchet MS", "Verdana", "Zapfino",
+    "American Typewriter",
+    "Andale Mono",
+    "Apple Braille",
+    "Apple Color Emoji",
+    "Arial",
+    "Arial Black",
+    "Arial Hebrew",
+    "Arial Unicode MS",
+    "Avenir",
+    "Avenir Next",
+    "Baskerville",
+    "Chalkboard",
+    "Cochin",
+    "Comic Sans MS",
+    "Copperplate",
+    "Courier",
+    "Courier New",
+    "Didot",
+    "Futura",
+    "Geneva",
+    "Georgia",
+    "Helvetica",
+    "Helvetica Neue",
+    "Herculanum",
+    "Hiragino Sans",
+    "Impact",
+    "Lucida Grande",
+    "Menlo",
+    "Monaco",
+    "Optima",
+    "Palatino",
+    "Papyrus",
+    "SF Pro Text",
+    "Skia",
+    "Snell Roundhand",
+    "Tahoma",
+    "Times",
+    "Times New Roman",
+    "Trebuchet MS",
+    "Verdana",
+    "Zapfino",
 ];
 const LINUX_FONTS: &[&str] = &[
-    "Arial", "Cantarell", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif",
-    "FreeMono", "FreeSans", "FreeSerif", "Liberation Mono", "Liberation Sans",
-    "Liberation Serif", "Noto Color Emoji", "Noto Mono", "Noto Sans", "Noto Serif",
-    "Open Sans", "Roboto", "Ubuntu", "Ubuntu Condensed", "Ubuntu Mono",
-    "Times New Roman", "Courier New", "Verdana", "Georgia",
+    "Arial",
+    "Cantarell",
+    "DejaVu Sans",
+    "DejaVu Sans Mono",
+    "DejaVu Serif",
+    "FreeMono",
+    "FreeSans",
+    "FreeSerif",
+    "Liberation Mono",
+    "Liberation Sans",
+    "Liberation Serif",
+    "Noto Color Emoji",
+    "Noto Mono",
+    "Noto Sans",
+    "Noto Serif",
+    "Open Sans",
+    "Roboto",
+    "Ubuntu",
+    "Ubuntu Condensed",
+    "Ubuntu Mono",
+    "Times New Roman",
+    "Courier New",
+    "Verdana",
+    "Georgia",
 ];
 
 /// Minimum coherence score a profile needs to be accepted (`from_seed`).
@@ -212,15 +314,31 @@ pub struct SpeechVoiceProfile {
 /// The five built-in Chrome PDF plugins, as measured by the fingerprint
 /// baseline (`PDF Viewer`, `Chrome PDF Viewer`, ...).
 pub const CHROME_PLUGINS: [(&str, &str, &str); 5] = [
-    ("PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
-    ("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
-    ("Chromium PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+    (
+        "PDF Viewer",
+        "internal-pdf-viewer",
+        "Portable Document Format",
+    ),
+    (
+        "Chrome PDF Viewer",
+        "internal-pdf-viewer",
+        "Portable Document Format",
+    ),
+    (
+        "Chromium PDF Viewer",
+        "internal-pdf-viewer",
+        "Portable Document Format",
+    ),
     (
         "Microsoft Edge PDF Viewer",
         "internal-pdf-viewer",
         "Portable Document Format",
     ),
-    ("WebKit built-in PDF", "internal-pdf-viewer", "Portable Document Format"),
+    (
+        "WebKit built-in PDF",
+        "internal-pdf-viewer",
+        "Portable Document Format",
+    ),
 ];
 
 /// The two built-in PDF MIME types (`navigator.mimeTypes.length == 2`).
@@ -237,10 +355,18 @@ pub fn speech_voices_for(os: &str) -> Vec<SpeechVoiceProfile> {
     // Prefer the voice list that is characteristic for the OS: Chrome on
     // Windows enumerates the Microsoft voices, Chrome on Linux/macOS the
     // Google voice.
-    let preferred = if os == "windows" { "Microsoft" } else { "Google" };
+    let preferred = if os == "windows" {
+        "Microsoft"
+    } else {
+        "Google"
+    };
     let pick_row = |rows: &[tables::VoiceRow]| -> Option<Vec<tables::VoiceName>> {
         rows.iter()
-            .filter(|row| row.voices.iter().any(|voice| voice.name.contains(preferred)))
+            .filter(|row| {
+                row.voices
+                    .iter()
+                    .any(|voice| voice.name.contains(preferred))
+            })
             .max_by_key(|row| row.weight)
             .or_else(|| rows.iter().max_by_key(|row| row.weight))
             .map(|row| row.voices.clone())
@@ -281,6 +407,132 @@ pub struct WebGlProfile {
     pub params: BTreeMap<String, Value>,
 }
 
+/// The complete wire claim of one profile: User-Agent plus every
+/// `Sec-CH-UA-*` / `Sec-CH-Prefers-*` Client Hint, generated together.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WireClaim {
+    pub chrome_major: u32,
+    pub user_agent: String,
+    pub hints: BTreeMap<String, String>,
+}
+
+impl WireClaim {
+    /// The single generator of UA and Client Hints: both sides come from the
+    /// same `major`, so they can never disagree.
+    pub fn generate(
+        ua_template: &str,
+        os: &str,
+        major: u32,
+        build: u32,
+        patch: u32,
+        platform_version: &str,
+        arch: &str,
+        bitness: &str,
+    ) -> Self {
+        let user_agent = replace_chrome_major(ua_template, major);
+        let brands = brand_entries(major);
+        let brand_versions = brands.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>();
+        let full_version = format!("{major}.0.{build}.{patch}");
+        let full_versions = brands
+            .iter()
+            .map(|(brand, version)| {
+                if brand == "Chromium" || brand == "Google Chrome" {
+                    full_version.clone()
+                } else {
+                    format!("{version}.0.0.0")
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut hints = BTreeMap::new();
+        let mut put = |key: &str, value: String| {
+            hints.insert(key.to_string(), value);
+        };
+        put("Sec-CH-UA", brand_list(&brands, &brand_versions));
+        put("Sec-CH-UA-Mobile", "?0".to_string());
+        put(
+            "Sec-CH-UA-Platform",
+            format!("\"{}\"", ua_platform_value(os)),
+        );
+        put(
+            "Sec-CH-UA-Platform-Version",
+            format!("\"{platform_version}\""),
+        );
+        put("Sec-CH-UA-Arch", format!("\"{arch}\""));
+        put("Sec-CH-UA-Bitness", format!("\"{bitness}\""));
+        put("Sec-CH-UA-Model", "\"\"".to_string());
+        put("Sec-CH-UA-Full-Version", format!("\"{full_version}\""));
+        put(
+            "Sec-CH-UA-Full-Version-List",
+            brand_list(&brands, &full_versions),
+        );
+        put("Sec-CH-UA-Form-Factors", "\"Desktop\"".to_string());
+        for (key, value) in PREFERS_HINTS {
+            put(key, (*value).to_string());
+        }
+        if os == "windows" {
+            put("Sec-CH-UA-WoW64", "?0".to_string());
+        }
+        Self {
+            chrome_major: major,
+            user_agent,
+            hints,
+        }
+    }
+
+    pub fn hint(&self, key: &str) -> &str {
+        self.hints.get(key).map(String::as_str).unwrap_or("")
+    }
+}
+
+/// The wire claim (UA + every Client Hint) of an already sampled profile.
+pub fn wire_claim(profile: &DeviceProfile) -> WireClaim {
+    let mut hints = BTreeMap::new();
+    for (key, value) in [
+        ("Sec-CH-UA", &profile.sec_ch_ua),
+        ("Sec-CH-UA-Mobile", &profile.sec_ch_ua_mobile),
+        ("Sec-CH-UA-Platform", &profile.sec_ch_ua_platform),
+        (
+            "Sec-CH-UA-Platform-Version",
+            &profile.sec_ch_ua_platform_version,
+        ),
+        ("Sec-CH-UA-Arch", &profile.sec_ch_ua_arch),
+        ("Sec-CH-UA-Bitness", &profile.sec_ch_ua_bitness),
+        ("Sec-CH-UA-Model", &profile.sec_ch_ua_model),
+        ("Sec-CH-UA-Full-Version", &profile.sec_ch_ua_full_version),
+        (
+            "Sec-CH-UA-Full-Version-List",
+            &profile.sec_ch_ua_full_version_list,
+        ),
+        ("Sec-CH-UA-Form-Factors", &profile.sec_ch_ua_form_factors),
+        (
+            "Sec-CH-Prefers-Color-Scheme",
+            &profile.sec_ch_prefers_color_scheme,
+        ),
+        (
+            "Sec-CH-Prefers-Reduced-Motion",
+            &profile.sec_ch_prefers_reduced_motion,
+        ),
+        (
+            "Sec-CH-Prefers-Reduced-Data",
+            &profile.sec_ch_prefers_reduced_data,
+        ),
+        (
+            "Sec-CH-Prefers-Reduced-Transparency",
+            &profile.sec_ch_prefers_reduced_transparency,
+        ),
+    ] {
+        hints.insert(key.to_string(), value.clone());
+    }
+    if let Some(wow64) = &profile.sec_ch_ua_wow64 {
+        hints.insert("Sec-CH-UA-WoW64".to_string(), wow64.clone());
+    }
+    WireClaim {
+        chrome_major: profile.chrome_major,
+        user_agent: profile.ua.clone(),
+        hints,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceProfile {
     pub seed: u64,
@@ -297,6 +549,10 @@ pub struct DeviceProfile {
     pub sec_ch_ua_full_version_list: String,
     pub sec_ch_ua_form_factors: String,
     pub sec_ch_ua_wow64: Option<String>,
+    pub sec_ch_prefers_color_scheme: String,
+    pub sec_ch_prefers_reduced_motion: String,
+    pub sec_ch_prefers_reduced_data: String,
+    pub sec_ch_prefers_reduced_transparency: String,
     pub platform: String,
     pub hw_concurrency: u32,
     pub device_memory: u32,
@@ -427,7 +683,12 @@ fn platform_versions(os: &str) -> &'static [(u32, u32, u32, u32)] {
     // (major, minor, patch, weight)
     match os {
         "windows" => &[(15, 0, 0, 55), (10, 0, 0, 45)],
-        "macos" => &[(15, 2, 0, 35), (14, 5, 0, 35), (13, 6, 0, 20), (15, 0, 0, 10)],
+        "macos" => &[
+            (15, 2, 0, 35),
+            (14, 5, 0, 35),
+            (13, 6, 0, 20),
+            (15, 0, 0, 10),
+        ],
         _ => &[(6, 6, 0, 50), (5, 15, 0, 30), (6, 8, 0, 20)],
     }
 }
@@ -448,7 +709,12 @@ fn pick_platform_version(os: &str, rng: &mut Rng) -> String {
 
 fn zones_for_country(country: &str) -> &'static [&'static str] {
     match country {
-        "US" => &["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles"],
+        "US" => &[
+            "America/New_York",
+            "America/Chicago",
+            "America/Denver",
+            "America/Los_Angeles",
+        ],
         "CA" => &["America/Toronto", "America/Vancouver"],
         "AU" => &["Australia/Sydney"],
         "BR" => &["America/Sao_Paulo"],
@@ -562,7 +828,9 @@ fn replace_chrome_major(ua: &str, major: u32) -> String {
     };
     let digits_start = start + "Chrome/".len();
     let rest = &ua[digits_start..];
-    let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
     if end == 0 {
         return ua.to_string();
     }
@@ -612,7 +880,11 @@ impl DeviceProfile {
     /// network and gated by the same coherence score.
     pub fn enterprise(seed: u64) -> Result<DeviceProfile, String> {
         let mut rng = Rng::new(mix_seed(seed, 0xE17E_2A15E));
-        let os = if rng.below(2) == 0 { "windows" } else { "linux" };
+        let os = if rng.below(2) == 0 {
+            "windows"
+        } else {
+            "linux"
+        };
         let mut profile = Self::from_seed(seed, Some(os))?;
         const RENDERER: &str = "llvmpipe (LLVM 18.1.8, 256 bits)";
         profile.webgl.vendor = "Mesa".to_string();
@@ -687,8 +959,12 @@ impl DeviceProfile {
             return Err(format!("no user agent candidates for os {os:?}"));
         }
         let ua_values = candidates.iter().map(|(_, p)| *p).collect::<Vec<_>>();
-        let ua_indices = candidates.iter().map(|(i, _)| *i as u32).collect::<Vec<_>>();
-        let ua_index = dataset::weighted_pick(&ua_indices, &ua_values, &mut || rng.next_f64()) as usize;
+        let ua_indices = candidates
+            .iter()
+            .map(|(i, _)| *i as u32)
+            .collect::<Vec<_>>();
+        let ua_index =
+            dataset::weighted_pick(&ua_indices, &ua_values, &mut || rng.next_f64()) as usize;
         let sampled = net.sample(|| rng.next_f64(), ua_index);
 
         let ua_original = net
@@ -699,7 +975,6 @@ impl DeviceProfile {
         let os_name = dataset::os_of_user_agent(&ua_original).to_string();
 
         let major = weighted(CHROME_VERSIONS, &mut rng);
-        let ua = replace_chrome_major(&ua_original, major);
 
         let greedy = |name: &str| -> Option<u32> { sampled.get(name).copied() };
         let text_of = |name: &str| -> Option<String> {
@@ -707,18 +982,26 @@ impl DeviceProfile {
             net.node(name).and_then(|n| n.text(idx)).map(str::to_string)
         };
 
-        let platform = text_of("platform").filter(|p| matches_platform(p, &os_name)).unwrap_or_else(|| {
-            match os_name.as_str() {
-                "windows" => "Win32",
-                "macos" => "MacIntel",
-                _ => "Linux x86_64",
-            }
-            .to_string()
-        });
+        let platform = text_of("platform")
+            .filter(|p| matches_platform(p, &os_name))
+            .unwrap_or_else(|| {
+                match os_name.as_str() {
+                    "windows" => "Win32",
+                    "macos" => "MacIntel",
+                    _ => "Linux x86_64",
+                }
+                .to_string()
+            });
 
         let mut arch = text_of("cpu.arch")
             .filter(|a| a == "x86" || a == "arm")
-            .unwrap_or_else(|| if os_name == "macos" { "arm".to_string() } else { "x86".to_string() });
+            .unwrap_or_else(|| {
+                if os_name == "macos" {
+                    "arm".to_string()
+                } else {
+                    "x86".to_string()
+                }
+            });
         if os_name != "macos" {
             arch = "x86".to_string();
         }
@@ -727,27 +1010,35 @@ impl DeviceProfile {
         let platform_version = pick_platform_version(&os_name, &mut rng);
         let build = 7000 + rng.below(800) as u32;
         let patch = 10 + rng.below(220) as u32;
+        let claim = WireClaim::generate(
+            &ua_original,
+            &os_name,
+            major,
+            build,
+            patch,
+            &platform_version,
+            &arch,
+            &bitness,
+        );
+        let ua = claim.user_agent.clone();
+        let sec_ch_ua = claim.hint("Sec-CH-UA").to_string();
+        let sec_ch_ua_full_version_list = claim.hint("Sec-CH-UA-Full-Version-List").to_string();
+        let quoted_platform = claim.hint("Sec-CH-UA-Platform").to_string();
         let full_version = format!("{major}.0.{build}.{patch}");
-
-        let brands = brand_entries(major);
-        let brand_versions = brands.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>();
-        let sec_ch_ua = brand_list(&brands, &brand_versions);
-        let full_versions = brands
-            .iter()
-            .map(|(brand, version)| {
-                if brand == "Chromium" || brand == "Google Chrome" {
-                    full_version.clone()
-                } else {
-                    format!("{version}.0.0.0")
-                }
-            })
-            .collect::<Vec<_>>();
-        let sec_ch_ua_full_version_list = brand_list(&brands, &full_versions);
-        let quoted_platform = format!("\"{}\"", ua_platform_value(&os_name));
+        let sec_ch_prefers_color_scheme = claim.hint("Sec-CH-Prefers-Color-Scheme").to_string();
+        let sec_ch_prefers_reduced_motion = claim.hint("Sec-CH-Prefers-Reduced-Motion").to_string();
+        let sec_ch_prefers_reduced_data = claim.hint("Sec-CH-Prefers-Reduced-Data").to_string();
+        let sec_ch_prefers_reduced_transparency = claim
+            .hint("Sec-CH-Prefers-Reduced-Transparency")
+            .to_string();
 
         let screen_val = if naive {
             let count = net.node("screen").map(node_len).unwrap_or(0);
-            let pick = if count > 0 { rng.below(count as u64) as u32 } else { 0 };
+            let pick = if count > 0 {
+                rng.below(count as u64) as u32
+            } else {
+                0
+            };
             net.node("screen")
                 .and_then(|n| n.text(pick))
                 .as_deref()
@@ -762,17 +1053,44 @@ impl DeviceProfile {
                 .unwrap_or_else(|| serde_json::json!({}))
         };
         let screen = ScreenProfile {
-            w: screen_val.get("width").and_then(Value::as_u64).unwrap_or(1920) as u32,
-            h: screen_val.get("height").and_then(Value::as_u64).unwrap_or(1080) as u32,
-            avail_w: screen_val.get("availWidth").and_then(Value::as_u64).unwrap_or(1920) as u32,
-            avail_h: screen_val.get("availHeight").and_then(Value::as_u64).unwrap_or(1040) as u32,
-            avail_left: screen_val.get("availLeft").and_then(Value::as_i64).unwrap_or(0) as i32,
-            avail_top: screen_val.get("availTop").and_then(Value::as_i64).unwrap_or(0) as i32,
+            w: screen_val
+                .get("width")
+                .and_then(Value::as_u64)
+                .unwrap_or(1920) as u32,
+            h: screen_val
+                .get("height")
+                .and_then(Value::as_u64)
+                .unwrap_or(1080) as u32,
+            avail_w: screen_val
+                .get("availWidth")
+                .and_then(Value::as_u64)
+                .unwrap_or(1920) as u32,
+            avail_h: screen_val
+                .get("availHeight")
+                .and_then(Value::as_u64)
+                .unwrap_or(1040) as u32,
+            avail_left: screen_val
+                .get("availLeft")
+                .and_then(Value::as_i64)
+                .unwrap_or(0) as i32,
+            avail_top: screen_val
+                .get("availTop")
+                .and_then(Value::as_i64)
+                .unwrap_or(0) as i32,
             left: screen_val.get("left").and_then(Value::as_i64).unwrap_or(0) as i32,
             top: screen_val.get("top").and_then(Value::as_i64).unwrap_or(0) as i32,
-            depth: screen_val.get("colorDepth").and_then(Value::as_u64).unwrap_or(24) as u32,
-            pixel_depth: screen_val.get("pixelDepth").and_then(Value::as_u64).unwrap_or(24) as u32,
-            dpr: screen_val.get("devicePixelRatio").and_then(Value::as_f64).unwrap_or(1.0),
+            depth: screen_val
+                .get("colorDepth")
+                .and_then(Value::as_u64)
+                .unwrap_or(24) as u32,
+            pixel_depth: screen_val
+                .get("pixelDepth")
+                .and_then(Value::as_u64)
+                .unwrap_or(24) as u32,
+            dpr: screen_val
+                .get("devicePixelRatio")
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0),
         };
 
         let languages = text_of("navigator.languages")
@@ -853,7 +1171,15 @@ impl DeviceProfile {
                 text_of("deviceMemory")
                     .as_deref()
                     .and_then(parse_number)
-                    .map(|m| if m >= 16 { 16 } else if m >= 8 { 8 } else { 4 })
+                    .map(|m| {
+                        if m >= 16 {
+                            16
+                        } else if m >= 8 {
+                            8
+                        } else {
+                            4
+                        }
+                    })
                     .unwrap_or(sampled_memory)
             }
         };
@@ -861,25 +1187,34 @@ impl DeviceProfile {
         let webgl_data = if naive {
             let rows = tables::webgl_samples();
             let values = rows.iter().map(|s| s.index).collect::<Vec<_>>();
-            let probs = rows.iter().map(|s| s.weight.max(1) as f64).collect::<Vec<_>>();
+            let probs = rows
+                .iter()
+                .map(|s| s.weight.max(1) as f64)
+                .collect::<Vec<_>>();
             let pick = dataset::weighted_pick(&values, &probs, &mut || rng.next_f64());
-            rows.iter().find(|s| s.index == pick).cloned().map(|s| WebGlProfile {
-                vendor: s.vendor,
-                renderer: s.renderer,
-                version: s.version,
-                extensions: s.extensions,
-                params: s.params,
-            })
+            rows.iter()
+                .find(|s| s.index == pick)
+                .cloned()
+                .map(|s| WebGlProfile {
+                    vendor: s.vendor,
+                    renderer: s.renderer,
+                    version: s.version,
+                    extensions: s.extensions,
+                    params: s.params,
+                })
         } else {
             let webgl_index = greedy("webgl").unwrap_or(0);
             let webgl_node = net.node("webgl");
-            webgl_node.and_then(|n| n.webgl(webgl_index)).cloned().map(|s| WebGlProfile {
-                vendor: s.vendor,
-                renderer: s.renderer,
-                version: s.version,
-                extensions: s.extensions,
-                params: s.params,
-            })
+            webgl_node
+                .and_then(|n| n.webgl(webgl_index))
+                .cloned()
+                .map(|s| WebGlProfile {
+                    vendor: s.vendor,
+                    renderer: s.renderer,
+                    version: s.version,
+                    extensions: s.extensions,
+                    params: s.params,
+                })
         }
         .ok_or_else(|| "webgl sample table is empty".to_string())?;
         let webgl_params = webgl_data.params.clone();
@@ -951,8 +1286,12 @@ impl DeviceProfile {
                 0.0
             } else {
                 let indices = (0..rows.len() as u32).collect::<Vec<_>>();
-                let weights = rows.iter().map(|s| s.weight.max(1) as f64).collect::<Vec<_>>();
-                let pick = dataset::weighted_pick(&indices, &weights, &mut || rng.next_f64()) as usize;
+                let weights = rows
+                    .iter()
+                    .map(|s| s.weight.max(1) as f64)
+                    .collect::<Vec<_>>();
+                let pick =
+                    dataset::weighted_pick(&indices, &weights, &mut || rng.next_f64()) as usize;
                 rows[pick].value
             }
         };
@@ -974,6 +1313,10 @@ impl DeviceProfile {
             sec_ch_ua_full_version_list,
             sec_ch_ua_form_factors: "\"Desktop\"".to_string(),
             sec_ch_ua_wow64: wow64,
+            sec_ch_prefers_color_scheme,
+            sec_ch_prefers_reduced_motion,
+            sec_ch_prefers_reduced_data,
+            sec_ch_prefers_reduced_transparency,
             platform,
             hw_concurrency,
             device_memory,
@@ -1057,7 +1400,10 @@ impl DeviceProfile {
         if dataset::os_of_user_agent(&self.ua) != os || !self.ua.contains(marker) {
             score -= 0.45;
         }
-        if !self.ua.contains(&format!("Chrome/{}.0.0.0 Safari/537.36", self.chrome_major)) {
+        if !self
+            .ua
+            .contains(&format!("Chrome/{}.0.0.0 Safari/537.36", self.chrome_major))
+        {
             score -= 0.2;
         }
         if !CHROME_VERSIONS.iter().any(|(v, _)| *v == self.chrome_major) {
@@ -1125,7 +1471,11 @@ impl DeviceProfile {
         let fonts_ok = tables::font_table()
             .os
             .get(os)
-            .map(|table| self.fonts.iter().all(|font| table.frequency.contains_key(font)))
+            .map(|table| {
+                self.fonts
+                    .iter()
+                    .all(|font| table.frequency.contains_key(font))
+            })
             .unwrap_or(false);
         if !fonts_ok {
             score -= 0.25;
@@ -1152,7 +1502,10 @@ impl DeviceProfile {
         if !self.battery.charging || self.battery.level < 0.0 || self.battery.level > 1.0 {
             score -= 0.08;
         }
-        if self.connection.downlink <= 0.0 || self.connection.rtt == 0 || self.connection.effective_type.is_empty() {
+        if self.connection.downlink <= 0.0
+            || self.connection.rtt == 0
+            || self.connection.effective_type.is_empty()
+        {
             score -= 0.06;
         }
         if self.intl.locale != self.locale || self.intl.time_zone != self.timezone {
@@ -1186,7 +1539,10 @@ impl DeviceProfile {
         if dataset::os_of_user_agent(&self.ua) != self.os {
             problems.push("ua os disagrees with profile os".to_string());
         }
-        if !self.ua.contains(&format!("Chrome/{}.0.0.0 Safari/537.36", self.chrome_major)) {
+        if !self
+            .ua
+            .contains(&format!("Chrome/{}.0.0.0 Safari/537.36", self.chrome_major))
+        {
             problems.push("ua chrome major does not match chrome_major".to_string());
         }
         if !CHROME_VERSIONS.iter().any(|(v, _)| *v == self.chrome_major) {
@@ -1248,6 +1604,19 @@ impl DeviceProfile {
         if self.sec_ch_ua_form_factors != "\"Desktop\"" {
             problems.push("sec_ch_ua_form_factors must be Desktop".to_string());
         }
+        for (field, expected) in [
+            (&self.sec_ch_prefers_color_scheme, PREFERS_HINTS[0].1),
+            (&self.sec_ch_prefers_reduced_motion, PREFERS_HINTS[1].1),
+            (&self.sec_ch_prefers_reduced_data, PREFERS_HINTS[2].1),
+            (
+                &self.sec_ch_prefers_reduced_transparency,
+                PREFERS_HINTS[3].1,
+            ),
+        ] {
+            if field != expected {
+                problems.push("sec_ch_prefers_* does not match the prefers hint table".to_string());
+            }
+        }
         if !self.sec_ch_ua_platform_version.starts_with('"')
             || !self.sec_ch_ua_platform_version.ends_with('"')
         {
@@ -1270,7 +1639,10 @@ impl DeviceProfile {
             || self.screen.dpr <= 0.0
             || self.screen.dpr > 4.0
         {
-            problems.push(format!("screen dimensions are incoherent: {:?}", self.screen));
+            problems.push(format!(
+                "screen dimensions are incoherent: {:?}",
+                self.screen
+            ));
         }
         if !self.languages.iter().any(|l| l == &self.locale)
             && !self.locale.is_empty()
@@ -1341,15 +1713,30 @@ impl DeviceProfile {
     pub fn to_compat_json(&self) -> String {
         let mut hints = serde_json::Map::new();
         hints.insert("Sec-CH-UA".into(), Value::String(self.sec_ch_ua.clone()));
-        hints.insert("Sec-CH-UA-Mobile".into(), Value::String(self.sec_ch_ua_mobile.clone()));
-        hints.insert("Sec-CH-UA-Platform".into(), Value::String(self.sec_ch_ua_platform.clone()));
+        hints.insert(
+            "Sec-CH-UA-Mobile".into(),
+            Value::String(self.sec_ch_ua_mobile.clone()),
+        );
+        hints.insert(
+            "Sec-CH-UA-Platform".into(),
+            Value::String(self.sec_ch_ua_platform.clone()),
+        );
         hints.insert(
             "Sec-CH-UA-Platform-Version".into(),
             Value::String(self.sec_ch_ua_platform_version.clone()),
         );
-        hints.insert("Sec-CH-UA-Arch".into(), Value::String(self.sec_ch_ua_arch.clone()));
-        hints.insert("Sec-CH-UA-Bitness".into(), Value::String(self.sec_ch_ua_bitness.clone()));
-        hints.insert("Sec-CH-UA-Model".into(), Value::String(self.sec_ch_ua_model.clone()));
+        hints.insert(
+            "Sec-CH-UA-Arch".into(),
+            Value::String(self.sec_ch_ua_arch.clone()),
+        );
+        hints.insert(
+            "Sec-CH-UA-Bitness".into(),
+            Value::String(self.sec_ch_ua_bitness.clone()),
+        );
+        hints.insert(
+            "Sec-CH-UA-Model".into(),
+            Value::String(self.sec_ch_ua_model.clone()),
+        );
         hints.insert(
             "Sec-CH-UA-Full-Version".into(),
             Value::String(self.sec_ch_ua_full_version.clone()),
@@ -1364,6 +1751,26 @@ impl DeviceProfile {
         );
         if let Some(wow64) = &self.sec_ch_ua_wow64 {
             hints.insert("Sec-CH-UA-WoW64".into(), Value::String(wow64.clone()));
+        }
+        for (key, value) in [
+            (
+                "Sec-CH-Prefers-Color-Scheme",
+                &self.sec_ch_prefers_color_scheme,
+            ),
+            (
+                "Sec-CH-Prefers-Reduced-Motion",
+                &self.sec_ch_prefers_reduced_motion,
+            ),
+            (
+                "Sec-CH-Prefers-Reduced-Data",
+                &self.sec_ch_prefers_reduced_data,
+            ),
+            (
+                "Sec-CH-Prefers-Reduced-Transparency",
+                &self.sec_ch_prefers_reduced_transparency,
+            ),
+        ] {
+            hints.insert(key.into(), Value::String(value.clone()));
         }
         let screen = serde_json::json!({
             "width": self.screen.w,
@@ -1415,10 +1822,10 @@ impl DeviceProfile {
 /// Country/region pool used for the zone tables (kept in sync with
 /// `zones_for_country`).
 const ALL_REGIONS: &[&str] = &[
-    "US", "CA", "AU", "BR", "CN", "TW", "HK", "IN", "JP", "KR", "SG", "NZ", "MY", "ID", "PH",
-    "TH", "VN", "RU", "UA", "TR", "IL", "AE", "EG", "MA", "DZ", "TN", "KE", "NG", "PK", "BD",
-    "KZ", "GE", "BY", "GB", "IE", "DE", "FR", "ES", "PT", "IT", "NL", "BE", "CH", "AT", "SE",
-    "NO", "FI", "PL", "CZ", "HU", "RO", "SK", "SI", "LT", "EE", "MX", "CL", "CO", "AR",
+    "US", "CA", "AU", "BR", "CN", "TW", "HK", "IN", "JP", "KR", "SG", "NZ", "MY", "ID", "PH", "TH",
+    "VN", "RU", "UA", "TR", "IL", "AE", "EG", "MA", "DZ", "TN", "KE", "NG", "PK", "BD", "KZ", "GE",
+    "BY", "GB", "IE", "DE", "FR", "ES", "PT", "IT", "NL", "BE", "CH", "AT", "SE", "NO", "FI", "PL",
+    "CZ", "HU", "RO", "SK", "SI", "LT", "EE", "MX", "CL", "CO", "AR",
 ];
 
 /// Deterministic sub-seed: attempt 0 is the seed itself, later attempts mix in
@@ -1428,9 +1835,7 @@ fn mix_seed(seed: u64, attempt: u64) -> u64 {
     if attempt == 0 {
         return seed;
     }
-    let mut state = seed
-        ^ attempt.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        ^ 0xA076_1D64_78BD_642F;
+    let mut state = seed ^ attempt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA076_1D64_78BD_642F;
     state = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     state = (state ^ (state >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     state ^ (state >> 31)
@@ -1475,7 +1880,8 @@ fn matches_platform(platform: &str, os: &str) -> bool {
 fn webgl_vendor_family(vendor: &str) -> Option<&'static str> {
     if vendor.contains("Mesa") || vendor.contains("llvmpipe") || vendor.contains("SwiftShader") {
         Some("Software")
-    } else if vendor.contains("Google Inc. (Apple)") || vendor == "Apple Inc." || vendor == "Apple" {
+    } else if vendor.contains("Google Inc. (Apple)") || vendor == "Apple Inc." || vendor == "Apple"
+    {
         Some("Apple")
     } else if vendor.contains("Google Inc. (Intel") || vendor.contains("Intel") {
         Some("Intel")
@@ -1498,16 +1904,61 @@ fn timezone_plausible(timezone: &str, country: &str, _locale: &str) -> bool {
     // Locale without a two-letter region (for example `es-419`): accept any
     // zone from the shipping pool.
     const REGIONS: &[&str] = &[
-        "US", "CA", "AU", "BR", "CN", "TW", "HK", "IN", "JP", "KR", "SG", "NZ",
-        "MY", "ID", "PH", "TH", "VN", "RU", "UA", "TR", "IL", "AE", "EG", "MA",
-        "DZ", "TN", "KE", "NG", "PK", "BD", "KZ", "GE", "BY", "GB", "IE", "DE",
-        "FR", "ES", "PT", "IT", "NL", "BE", "CH", "AT", "SE", "NO", "FI", "PL",
-        "CZ", "HU", "RO", "SK", "SI", "LT", "EE", "MX", "CL", "CO", "AR",
+        "US", "CA", "AU", "BR", "CN", "TW", "HK", "IN", "JP", "KR", "SG", "NZ", "MY", "ID", "PH",
+        "TH", "VN", "RU", "UA", "TR", "IL", "AE", "EG", "MA", "DZ", "TN", "KE", "NG", "PK", "BD",
+        "KZ", "GE", "BY", "GB", "IE", "DE", "FR", "ES", "PT", "IT", "NL", "BE", "CH", "AT", "SE",
+        "NO", "FI", "PL", "CZ", "HU", "RO", "SK", "SI", "LT", "EE", "MX", "CL", "CO", "AR",
     ];
-    REGIONS.iter().any(|region| zones_for_country(region).contains(&timezone))
+    REGIONS
+        .iter()
+        .any(|region| zones_for_country(region).contains(&timezone))
 }
 
 /// Convenience wrapper for callers that want JSON in one step.
 pub fn generate_json(seed: u64, os: Option<&str>) -> Result<String, String> {
     DeviceProfile::from_seed(seed, os).map(|p| p.to_json())
+}
+
+#[cfg(test)]
+mod wire_claim_tests {
+    use super::*;
+
+    #[test]
+    fn wire_claim_matches_the_profile_fields() {
+        for seed in 1..=10u64 {
+            let profile = DeviceProfile::from_seed(seed, None).expect("coherent profile");
+            let claim = wire_claim(&profile);
+            assert_eq!(claim.user_agent, profile.ua);
+            assert_eq!(claim.chrome_major, profile.chrome_major);
+            assert_eq!(claim.hint("Sec-CH-UA"), profile.sec_ch_ua);
+            assert_eq!(claim.hint("Sec-CH-UA-Platform"), profile.sec_ch_ua_platform);
+            assert_eq!(claim.hint("Sec-CH-Prefers-Color-Scheme"), "\"dark\"");
+            assert_eq!(
+                claim.hint("Sec-CH-Prefers-Reduced-Motion"),
+                "\"no-preference\""
+            );
+            assert!(claim.user_agent.contains(&format!(
+                "Chrome/{}.0.0.0 Safari/537.36",
+                claim.chrome_major
+            )));
+        }
+    }
+
+    #[test]
+    fn wire_claim_covers_every_claimed_chrome_major() {
+        let template = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.0.0 Safari/537.36";
+        for major in 143..=148u32 {
+            let claim =
+                WireClaim::generate(template, "windows", major, 7512, 100, "15.0.0", "x86", "64");
+            assert!(claim
+                .user_agent
+                .contains(&format!("Chrome/{major}.0.0.0 Safari/537.36")));
+            assert!(claim
+                .hint("Sec-CH-UA")
+                .contains(&format!("\"Google Chrome\";v=\"{major}\"")));
+            assert_eq!(claim.hint("Sec-CH-UA-Platform"), "\"Windows\"");
+            assert_eq!(claim.hint("Sec-CH-UA-WoW64"), "?0");
+            assert_eq!(claim.hint("Sec-CH-Prefers-Color-Scheme"), "\"dark\"");
+        }
+    }
 }

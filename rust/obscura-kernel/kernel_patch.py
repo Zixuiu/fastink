@@ -329,6 +329,7 @@ function _obscuraNoiseAudio(buffer) {
   try {
     var noise = __obscuraCore.ops.op_obscura_audio_noise;
     if (typeof noise !== 'function') return;
+    if ((buffer.length || 0) < 4096) return;
     var nch = buffer.numberOfChannels || 1;
     for (var c = 0; c < nch; c++) {
       var ch = buffer.getChannelData(c);
@@ -4006,6 +4007,36 @@ impl ChromeWireIdentity {
             ),
         ],
     },
+    "crates/obscura-net/src/client.rs": {
+        "marker": "fastink_profile_client_hints",
+        "patches": [
+            (
+                """pub(crate) fn chrome_client_hints(ua: &str) -> (String, String, &'static str) {""",
+                """/// Low-entropy Client Hints from `FASTINK_DEVICE_PROFILE.uaClientHints`,
+/// the single source of truth the device profile generates together with the
+/// User-Agent. Only when the engine runs standalone (no device profile) do we
+/// fall back to deriving them from the UA.
+fn fastink_profile_client_hints() -> Option<(String, String, &'static str)> {
+    let raw = std::env::var("FASTINK_DEVICE_PROFILE").ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let hints = value.get("uaClientHints")?.as_object()?;
+    let brands = hints.get("Sec-CH-UA")?.as_str()?.to_string();
+    let platform = hints.get("Sec-CH-UA-Platform")?.as_str()?.to_string();
+    let mobile = if hints.get("Sec-CH-UA-Mobile").and_then(|v| v.as_str()) == Some("?1") {
+        "?1"
+    } else {
+        "?0"
+    };
+    Some((brands, platform, mobile))
+}
+
+pub(crate) fn chrome_client_hints(ua: &str) -> (String, String, &'static str) {
+    if let Some(hints) = fastink_profile_client_hints() {
+        return hints;
+    }""",
+            ),
+        ],
+    },
 }
 
 # The stock Chrome 132+ wreq-util presets already match Chrome 145-147 on the
@@ -5878,6 +5909,960 @@ def apply_clean_getimagedata(src_root):
     return 0
 
 
+# ---- Configurable SSRF allowlist (`OBSCURA_SSRF_ALLOWLIST`) ----
+# The SSRF deny-set blocks loopback / RFC1918 / link-local / CGNAT / cloud
+# metadata by default. Reaching one local service through a proxy or gateway
+# used to require lifting the whole guard for the process
+# (`--allow-private-network` / `OBSCURA_ALLOW_PRIVATE_NETWORK=1`). The
+# `OBSCURA_SSRF_ALLOWLIST` env var instead names the exact private destinations
+# that may be reached — comma-separated IPv4/IPv6 addresses, CIDR blocks, or
+# host names. Everything not listed stays blocked and the default (variable
+# unset/empty) is the unchanged deny-set; `is_forbidden_ip` consults the list so
+# every transport (reqwest, wreq stealth, renderer loader, JS fetch/XHR) shares
+# one policy, and the hostname check in the two `validate_*_url` functions
+# honours a listed host name as well.
+SSRF_ALLOWLIST_MODULE = r'''
+/// Env var that opts individual private destinations out of the SSRF deny-set:
+/// a comma-separated list of IPv4/IPv6 addresses (`127.0.0.1`, `::1`), CIDR
+/// blocks (`10.0.0.0/8`, `fd00::/8`) and host names (`localhost`,
+/// `proxy.internal`). Unset or empty keeps the default deny-set untouched; a
+/// matching entry only lifts the block for that exact destination, never for
+/// the rest of the private ranges.
+pub const SSRF_ALLOWLIST_ENV: &str = "OBSCURA_SSRF_ALLOWLIST";
+
+fn ssrf_allowlist_spec() -> Option<String> {
+    std::env::var(SSRF_ALLOWLIST_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn ssrf_parse_cidr(entry: &str) -> Option<(IpAddr, u8)> {
+    let (addr, prefix) = entry.split_once('/')?;
+    let addr: IpAddr = addr.trim().parse().ok()?;
+    let prefix: u8 = prefix.trim().parse().ok()?;
+    let max = match addr {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
+    };
+    if prefix > max {
+        return None;
+    }
+    Some((addr, prefix))
+}
+
+fn ssrf_cidr_contains(net: IpAddr, prefix: u8, ip: IpAddr) -> bool {
+    match (net, ip) {
+        (IpAddr::V4(net), IpAddr::V4(ip)) => {
+            let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+            (u32::from(net) & mask) == (u32::from(ip) & mask)
+        }
+        (IpAddr::V6(net), IpAddr::V6(ip)) => {
+            let mask = if prefix == 0 { 0 } else { u128::MAX << (128 - prefix) };
+            (u128::from(net) & mask) == (u128::from(ip) & mask)
+        }
+        _ => false,
+    }
+}
+
+/// Addresses a host-name allowlist entry currently resolves to, cached so the
+/// guard does not resolve on every request. A lookup failure simply leaves the
+/// entry matching no address.
+fn ssrf_host_entry_ips(entry: &str) -> Vec<IpAddr> {
+    use std::net::ToSocketAddrs;
+    use std::sync::Mutex;
+    static CACHE: Mutex<Vec<(String, Vec<IpAddr>)>> = Mutex::new(Vec::new());
+    if let Ok(cache) = CACHE.lock() {
+        if let Some((_, ips)) = cache.iter().find(|(name, _)| name == entry) {
+            return ips.clone();
+        }
+    }
+    let ips: Vec<IpAddr> = (entry, 0u16)
+        .to_socket_addrs()
+        .map(|addrs| addrs.map(|addr| addr.ip()).collect())
+        .unwrap_or_default();
+    if let Ok(mut cache) = CACHE.lock() {
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.push((entry.to_string(), ips.clone()));
+    }
+    ips
+}
+
+/// Unwrap IPv4-mapped IPv6 so allowlist CIDR matching sees the embedded v4.
+fn ssrf_unmapped(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        other => other,
+    }
+}
+
+/// Cloud metadata / link-local addresses that stay blocked even when listed
+/// in `OBSCURA_SSRF_ALLOWLIST`: 169.254.0.0/16 (AWS/GCP/Azure IMDS), the ECS
+/// task credentials address, Alibaba's metadata endpoint, Azure WireServer
+/// (168.63.129.16) and the IPv6 IMDS address.
+pub fn ssrf_always_forbidden_ip(ip: IpAddr) -> bool {
+    match ssrf_unmapped(ip) {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            (o[0] == 169 && o[1] == 254)
+                || matches!(
+                    (o[0], o[1], o[2], o[3]),
+                    (100, 100, 100, 200)
+                        | (192, 0, 0, 192)
+                        | (168, 63, 129, 16)
+                )
+        }
+        IpAddr::V6(v6) => {
+            v6.is_unicast_link_local()
+                || v6.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]
+        }
+    }
+}
+
+/// True when `ip` matches one entry of the `spec` allowlist (an IP, a CIDR
+/// block, or the resolution of a host name listed there).
+pub fn ssrf_allowlist_allows_ip_in(spec: &str, ip: IpAddr) -> bool {
+    let ip = ssrf_unmapped(ip);
+    if ssrf_always_forbidden_ip(ip) {
+        return false;
+    }
+    for entry in spec.split(',') {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some((net, prefix)) = ssrf_parse_cidr(entry) {
+            if ssrf_cidr_contains(net, prefix, ip) {
+                return true;
+            }
+            continue;
+        }
+        if let Ok(exact) = entry.parse::<IpAddr>() {
+            if exact == ip {
+                return true;
+            }
+            continue;
+        }
+        if ssrf_host_entry_ips(entry).iter().any(|resolved| *resolved == ip) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when `host` (a URL host name) is listed verbatim in `spec`.
+pub fn ssrf_allowlist_allows_host_in(spec: &str, host: &str) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    for entry in spec.split(',') {
+        let entry = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+        if entry.is_empty() || entry.contains('/') || entry.parse::<IpAddr>().is_ok() {
+            continue;
+        }
+        if entry == host {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when the `OBSCURA_SSRF_ALLOWLIST` env var lets `ip` through.
+pub fn ssrf_allowlist_allows_ip(ip: IpAddr) -> bool {
+    ssrf_allowlist_spec()
+        .map(|spec| ssrf_allowlist_allows_ip_in(&spec, ip))
+        .unwrap_or(false)
+}
+
+/// True when the `OBSCURA_SSRF_ALLOWLIST` env var lets `host` through.
+pub fn ssrf_allowlist_allows_host(host: &str) -> bool {
+    ssrf_allowlist_spec()
+        .map(|spec| ssrf_allowlist_allows_host_in(&spec, host))
+        .unwrap_or(false)
+}
+'''
+
+SSRF_ALLOWLIST_WRAPPER = '''
+pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if ssrf_always_forbidden_ip(ip) {
+        return true;
+    }
+    if ssrf_allowlist_allows_ip(ip) {
+        return false;
+    }
+    is_forbidden_ip_denied(ip)
+}
+
+fn is_forbidden_ip_denied(ip: IpAddr) -> bool {'''
+
+SSRF_ALLOWLIST_TESTS = r'''
+
+#[cfg(test)]
+mod ssrf_allowlist_tests {
+    use super::*;
+
+    fn v4(s: &str) -> IpAddr {
+        IpAddr::V4(s.parse().unwrap())
+    }
+
+    #[test]
+    fn metadata_and_link_local_stay_blocked_even_when_allowlisted() {
+        let spec = "169.254.169.254,169.254.0.0/16,0.0.0.0/0,168.63.129.16,100.100.100.200";
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("169.254.169.254")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("169.254.170.2")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("169.254.10.20")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("168.63.129.16")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("100.100.100.200")));
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "::ffff:169.254.169.254".parse().unwrap()
+        ));
+        assert!(ssrf_always_forbidden_ip(v4("169.254.169.254")));
+        assert!(ssrf_always_forbidden_ip(v4("168.63.129.16")));
+        assert!(!ssrf_always_forbidden_ip(v4("10.99.3.4")));
+    }
+
+    #[test]
+    fn ipv6_metadata_and_link_local_stay_blocked_even_when_allowlisted() {
+        let spec = "fd00:ec2::254,fe80::/10,::/0";
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "fd00:ec2::254".parse().unwrap()
+        ));
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "fe80::1".parse().unwrap()
+        ));
+        assert!(ssrf_always_forbidden_ip("fd00:ec2::254".parse().unwrap()));
+        assert!(ssrf_always_forbidden_ip("fe80::1".parse().unwrap()));
+        assert!(!ssrf_always_forbidden_ip("2001:4860:4860::8888".parse().unwrap()));
+    }
+
+    #[test]
+    fn default_without_allowlist_keeps_private_networks_blocked() {
+        assert!(!ssrf_allowlist_allows_ip_in("", v4("127.0.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in("", v4("10.1.2.3")));
+        assert!(!ssrf_allowlist_allows_host_in("", "localhost"));
+    }
+
+    #[test]
+    fn allowlist_matching_entry_lets_the_destination_through() {
+        let spec = "127.0.0.1,10.99.0.0/16,::1,fd00::/8,localhost";
+        assert!(ssrf_allowlist_allows_ip_in(spec, v4("127.0.0.1")));
+        assert!(ssrf_allowlist_allows_ip_in(spec, v4("10.99.42.7")));
+        assert!(ssrf_allowlist_allows_ip_in(spec, "::1".parse().unwrap()));
+        assert!(ssrf_allowlist_allows_ip_in(spec, "fd12::1".parse().unwrap()));
+        assert!(ssrf_allowlist_allows_host_in(spec, "localhost"));
+        assert!(ssrf_allowlist_allows_host_in(spec, "LOCALHOST."));
+    }
+
+    #[test]
+    fn allowlist_does_not_widen_to_unlisted_addresses() {
+        let spec = "10.99.0.0/16";
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("10.98.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("127.0.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("169.254.169.254")));
+        assert!(!ssrf_allowlist_allows_host_in(spec, "localhost"));
+        assert!(!ssrf_allowlist_allows_host_in(spec, "example.com"));
+    }
+
+    #[test]
+    fn hostname_entry_covers_what_it_resolves_to() {
+        let spec = "localhost";
+        assert!(ssrf_allowlist_allows_host_in(spec, "localhost"));
+        assert!(ssrf_allowlist_allows_ip_in(spec, v4("127.0.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("10.0.0.1")));
+    }
+
+    #[test]
+    fn env_allowlist_lifts_the_guard_only_for_listed_destinations() {
+        std::env::remove_var(SSRF_ALLOWLIST_ENV);
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+        assert!(is_forbidden_ip(v4("10.99.3.4")));
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+
+        std::env::set_var(SSRF_ALLOWLIST_ENV, "127.0.0.1,10.99.0.0/16");
+        assert!(!is_forbidden_ip(v4("127.0.0.1")));
+        assert!(!is_forbidden_ip(v4("10.99.3.4")));
+        assert!(!is_forbidden_ip("::ffff:10.99.3.4".parse().unwrap()));
+        assert!(is_forbidden_ip(v4("10.98.0.1")));
+        assert!(is_forbidden_ip(v4("192.168.1.1")));
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(!is_forbidden_ip(v4("1.1.1.1")));
+
+        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "169.254.169.254,169.254.0.0/16,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+
+        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "0.0.0.0/0,169.254.169.254,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(!is_forbidden_ip(v4("127.0.0.1")));
+
+        std::env::remove_var(SSRF_ALLOWLIST_ENV);
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+    }
+}
+'''
+
+SSRF_ALLOWLIST_CLIENT_DOMAIN_ANCHOR = '''                let lower_domain = domain.to_lowercase();
+                if lower_domain == "localhost"
+                    || lower_domain.ends_with(".localhost")
+                    || lower_domain == "127.0.0.1"
+                    || lower_domain == "::1"
+                {
+                    return Err(ObscuraNetError::Blocked(format!('''
+
+SSRF_ALLOWLIST_CLIENT_DOMAIN_REPL = '''                let lower_domain = domain.to_lowercase();
+                if !ssrf_allowlist_allows_host(&lower_domain)
+                    && (lower_domain == "localhost"
+                        || lower_domain.ends_with(".localhost")
+                        || lower_domain == "127.0.0.1"
+                        || lower_domain == "::1")
+                {
+                    return Err(ObscuraNetError::Blocked(format!('''
+
+SSRF_ALLOWLIST_OPS_DOMAIN_ANCHOR = '''                let lower_domain = domain.to_lowercase();
+                if lower_domain == "localhost"
+                    || lower_domain.ends_with(".localhost")
+                    || lower_domain == "127.0.0.1"
+                    || lower_domain == "::1"
+                {
+                    return Err(format!('''
+
+SSRF_ALLOWLIST_OPS_DOMAIN_REPL = '''                let lower_domain = domain.to_lowercase();
+                if !obscura_net::ssrf_allowlist_allows_host(&lower_domain)
+                    && (lower_domain == "localhost"
+                        || lower_domain.ends_with(".localhost")
+                        || lower_domain == "127.0.0.1"
+                        || lower_domain == "::1")
+                {
+                    return Err(format!('''
+
+
+def apply_ssrf_allowlist(src_root):
+    ssrf_path = os.path.join(src_root, "crates/obscura-ssrf/src/lib.rs")
+    with open(ssrf_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "SSRF_ALLOWLIST_ENV" not in src:
+        anchor = "pub fn is_forbidden_ip(ip: IpAddr) -> bool {"
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor ssrf allowlist in {ssrf_path}: found {src.count(anchor)} times")
+            return 1
+        src = src.replace(anchor, SSRF_ALLOWLIST_MODULE.strip("\n") + "\n" + SSRF_ALLOWLIST_WRAPPER, 1)
+        print(f"patched ssrf allowlist in {ssrf_path}")
+    if "fn ssrf_always_forbidden_ip" not in src:
+        old_guard = """/// True when `ip` matches one entry of the `spec` allowlist (an IP, a CIDR
+/// block, or the resolution of a host name listed there).
+pub fn ssrf_allowlist_allows_ip_in(spec: &str, ip: IpAddr) -> bool {
+    for entry in spec.split(',') {"""
+        new_guard = """/// Unwrap IPv4-mapped IPv6 so allowlist CIDR matching sees the embedded v4.
+fn ssrf_unmapped(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        other => other,
+    }
+}
+
+/// Cloud metadata / link-local addresses that stay blocked even when listed
+/// in `OBSCURA_SSRF_ALLOWLIST`: 169.254.0.0/16 (AWS/GCP/Azure IMDS), the ECS
+/// task credentials address, Alibaba's metadata endpoint, Azure WireServer
+/// (168.63.129.16) and the IPv6 IMDS address.
+pub fn ssrf_always_forbidden_ip(ip: IpAddr) -> bool {
+    match ssrf_unmapped(ip) {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            (o[0] == 169 && o[1] == 254)
+                || matches!(
+                    (o[0], o[1], o[2], o[3]),
+                    (100, 100, 100, 200)
+                        | (192, 0, 0, 192)
+                        | (168, 63, 129, 16)
+                )
+        }
+        IpAddr::V6(v6) => {
+            v6.is_unicast_link_local()
+                || v6.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]
+        }
+    }
+}
+
+/// True when `ip` matches one entry of the `spec` allowlist (an IP, a CIDR
+/// block, or the resolution of a host name listed there).
+pub fn ssrf_allowlist_allows_ip_in(spec: &str, ip: IpAddr) -> bool {
+    let ip = ssrf_unmapped(ip);
+    if ssrf_always_forbidden_ip(ip) {
+        return false;
+    }
+    for entry in spec.split(',') {"""
+        if src.count(old_guard) != 1:
+            print(f"FAIL anchor ssrf guarded allowlist in {ssrf_path}: found {src.count(old_guard)} times")
+            return 1
+        src = src.replace(old_guard, new_guard, 1)
+        print(f"upgraded ssrf allowlist metadata guard in {ssrf_path}")
+    old_wrapper = """pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if ssrf_allowlist_allows_ip(ip) {
+        return false;
+    }
+    is_forbidden_ip_denied(ip)
+}"""
+    new_wrapper = """pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if ssrf_always_forbidden_ip(ip) {
+        return true;
+    }
+    if ssrf_allowlist_allows_ip(ip) {
+        return false;
+    }
+    is_forbidden_ip_denied(ip)
+}"""
+    if src.count(old_wrapper) == 1:
+        src = src.replace(old_wrapper, new_wrapper, 1)
+        print(f"upgraded ssrf allowlist wrapper in {ssrf_path}")
+    if "mod ssrf_allowlist_tests" not in src:
+        src = src.rstrip("\n") + "\n" + SSRF_ALLOWLIST_TESTS.lstrip("\n")
+        print(f"patched ssrf allowlist tests in {ssrf_path}")
+    elif "metadata_and_link_local_stay_blocked_even_when_allowlisted" not in src:
+        marker = "\n#[cfg(test)]\nmod ssrf_allowlist_tests {"
+        idx = src.rfind(marker)
+        if idx != -1:
+            src = src[:idx].rstrip("\n") + "\n" + SSRF_ALLOWLIST_TESTS.lstrip("\n")
+            print(f"upgraded ssrf allowlist tests in {ssrf_path}")
+    if "ipv6_metadata_and_link_local_stay_blocked_even_when_allowlisted" not in src:
+        ipv6_test = """    #[test]
+    fn ipv6_metadata_and_link_local_stay_blocked_even_when_allowlisted() {
+        let spec = "fd00:ec2::254,fe80::/10,::/0";
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "fd00:ec2::254".parse().unwrap()
+        ));
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "fe80::1".parse().unwrap()
+        ));
+        assert!(ssrf_always_forbidden_ip("fd00:ec2::254".parse().unwrap()));
+        assert!(ssrf_always_forbidden_ip("fe80::1".parse().unwrap()));
+        assert!(!ssrf_always_forbidden_ip("2001:4860:4860::8888".parse().unwrap()));
+    }
+
+"""
+        test_anchor = """    #[test]
+    fn default_without_allowlist_keeps_private_networks_blocked() {"""
+        if src.count(test_anchor) == 1:
+            src = src.replace(test_anchor, ipv6_test + test_anchor, 1)
+            print(f"upgraded ssrf allowlist ipv6 tests in {ssrf_path}")
+    old_wildcard_test = """        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "169.254.169.254,169.254.0.0/16,0.0.0.0/0,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+"""
+    new_wildcard_test = """        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "169.254.169.254,169.254.0.0/16,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+
+        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "0.0.0.0/0,169.254.169.254,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(!is_forbidden_ip(v4("127.0.0.1")));
+"""
+    if src.count(old_wildcard_test) == 1:
+        src = src.replace(old_wildcard_test, new_wildcard_test, 1)
+        print(f"fixed wildcard allowlist assertion in {ssrf_path}")
+    with open(ssrf_path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-net/src/client.rs"),
+        "ssrf allowlist client re-export",
+        "pub use obscura_ssrf::{env_allows_private_network, is_forbidden_ip};",
+        "pub use obscura_ssrf::{env_allows_private_network, is_forbidden_ip, ssrf_allowlist_allows_host};",
+    ):
+        return 1
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-net/src/client.rs"),
+        "ssrf allowlist client localhost",
+        SSRF_ALLOWLIST_CLIENT_DOMAIN_ANCHOR,
+        SSRF_ALLOWLIST_CLIENT_DOMAIN_REPL,
+    ):
+        return 1
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-net/src/lib.rs"),
+        "ssrf allowlist net re-export",
+        "pub use client::{\n    env_allows_private_network, is_forbidden_ip, reqwest_proxy, validate_proxy_url,",
+        "pub use client::{\n    env_allows_private_network, is_forbidden_ip, reqwest_proxy, ssrf_allowlist_allows_host,\n    validate_proxy_url,",
+    ):
+        return 1
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-js/src/ops.rs"),
+        "ssrf allowlist ops localhost",
+        SSRF_ALLOWLIST_OPS_DOMAIN_ANCHOR,
+        SSRF_ALLOWLIST_OPS_DOMAIN_REPL,
+    ):
+        return 1
+    return 0
+
+
+WEBAPI_HEADERS_ANCHOR = '''if (typeof Headers === "undefined") {
+  globalThis.Headers = class Headers {
+    constructor(init={}) { this._h={}; if(init) { if(init instanceof Headers) { init.forEach((v,k)=>{this._h[k]=v;}); } else if(typeof init==="object") { for(const[k,v]of Object.entries(init)) this._h[k.toLowerCase()]=String(v); } } }
+    get(n) { return this._h[n.toLowerCase()]??null; }
+    set(n,v) { n=String(n).toLowerCase(); v=String(v); if(!_requestHeaderGuards.has(this)||!_isForbiddenRequestHeader(n,v)) this._h[n]=v; }
+    has(n) { return n.toLowerCase() in this._h; } delete(n) { delete this._h[n.toLowerCase()]; }
+    append(n,v) { n=String(n).toLowerCase(); v=String(v); if(!_requestHeaderGuards.has(this)||!_isForbiddenRequestHeader(n,v)) this._h[n]=v; }
+    forEach(cb) { for(const[k,v] of Object.entries(this._h)) cb(v,k,this); }
+    entries() { return Object.entries(this._h)[Symbol.iterator](); }
+    keys() { return Object.keys(this._h)[Symbol.iterator](); }
+    values() { return Object.values(this._h)[Symbol.iterator](); }
+    [Symbol.iterator]() { return this.entries(); }
+  };
+}'''
+
+WEBAPI_HEADERS_REPL = '''if (typeof Headers === "undefined") {
+  globalThis.Headers = class Headers {
+    constructor(init=undefined) {
+      this._h = {};
+      if (init == null) return;
+      const add = (k, v) => {
+        const name = String(k).toLowerCase();
+        const value = String(v);
+        if (_requestHeaderGuards.has(this) && _isForbiddenRequestHeader(name, value)) return;
+        if (Object.prototype.hasOwnProperty.call(this._h, name)) this._h[name] += ", " + value;
+        else this._h[name] = value;
+      };
+      if (init instanceof Headers) { init.forEach((v, k) => add(k, v)); return; }
+      if (typeof init !== "object") throw new TypeError("Failed to construct 'Headers': The provided value is not of type '(sequence<sequence<ByteString>> or record<ByteString, ByteString>)'.");
+      if (typeof init[Symbol.iterator] === "function" && typeof init !== "string") {
+        for (const pair of init) {
+          const kv = Array.from(pair);
+          if (kv.length !== 2) throw new TypeError("Failed to construct 'Headers': Invalid header pair.");
+          add(kv[0], kv[1]);
+        }
+        return;
+      }
+      for (const k of Object.keys(init)) add(k, init[k]);
+    }
+    get(n) { const k = String(n).toLowerCase(); return Object.prototype.hasOwnProperty.call(this._h, k) ? this._h[k] : null; }
+    set(n,v) { n=String(n).toLowerCase(); v=String(v); if(!_requestHeaderGuards.has(this)||!_isForbiddenRequestHeader(n,v)) this._h[n]=v; }
+    has(n) { return Object.prototype.hasOwnProperty.call(this._h, String(n).toLowerCase()); }
+    delete(n) { delete this._h[String(n).toLowerCase()]; }
+    append(n,v) {
+      n=String(n).toLowerCase(); v=String(v);
+      if(_requestHeaderGuards.has(this)&&_isForbiddenRequestHeader(n,v)) return;
+      if(Object.prototype.hasOwnProperty.call(this._h,n)) this._h[n] += ", " + v;
+      else this._h[n] = v;
+    }
+    getSetCookie() {
+      const raw = this._h["set-cookie"];
+      return raw ? raw.split(", ") : [];
+    }
+    forEach(cb) { for(const[k,v] of Object.entries(this._h)) cb(v,k,this); }
+    entries() { return Object.entries(this._h)[Symbol.iterator](); }
+    keys() { return Object.keys(this._h)[Symbol.iterator](); }
+    values() { return Object.values(this._h)[Symbol.iterator](); }
+    [Symbol.iterator]() { return this.entries(); }
+  };
+}'''
+
+WEBAPI_SC_ANCHOR = '''globalThis.structuredClone = globalThis.structuredClone || ((v, options) => {
+  if (options?.transfer !== undefined && Array.from(options.transfer).length) {
+    throw new DOMException("Failed to execute 'structuredClone': unsupported transfer.", "DataCloneError");
+  }
+  return _structuredClone(v, new Map());
+});'''
+
+WEBAPI_SC_REPL = '''globalThis.structuredClone = globalThis.structuredClone || ((v, options) => {
+  const transfer = options?.transfer !== undefined ? options.transfer : undefined;
+  if (transfer === undefined) return _structuredClone(v, new Map());
+  if (transfer === null || typeof transfer[Symbol.iterator] !== "function") {
+    throw new TypeError("Failed to execute 'structuredClone': The provided value is not of type 'sequence<Transferable>'.");
+  }
+  const map = new Map();
+  const detach = [];
+  const items = Array.from(transfer);
+  for (const item of items) {
+    if (ArrayBuffer.isView(item) || (typeof SharedArrayBuffer !== "undefined" && item instanceof SharedArrayBuffer)) {
+      throw new DOMException("Value being cloned is not transferable.", "DataCloneError");
+    }
+    if (__obscuraCore.isArrayBuffer(item)) {
+      let moved;
+      try {
+        moved = new Uint8Array(new Uint8Array(item)).buffer;
+      } catch (e) {
+        throw new DOMException("Failed to execute 'structuredClone': ArrayBuffer could not be transferred.", "DataCloneError");
+      }
+      map.set(item, moved);
+      detach.push(item);
+    } else if (typeof _messagePortState !== "undefined" && _messagePortState.has(item)) {
+      map.set(item, item);
+    } else {
+      throw new DOMException("Failed to execute 'structuredClone': Value being cloned is not transferable.", "DataCloneError");
+    }
+  }
+  const previous = _activeTransferMap;
+  _activeTransferMap = map;
+  let cloned;
+  try {
+    cloned = _structuredClone(v, new Map());
+  } finally {
+    _activeTransferMap = previous;
+  }
+  for (const item of detach) {
+    try {
+      if (typeof item.transfer === "function") item.transfer();
+      else if (typeof ArrayBuffer.prototype.detach === "function") ArrayBuffer.prototype.detach.call(item);
+    } catch (_) {}
+  }
+  return cloned;
+});'''
+
+WEBAPI_SC_HOOK_ANCHOR = '''  if (value === null || typeof value !== "object") return value;
+  if (_messagePortState.has(value)) {
+    throw new DOMException("Failed to execute 'structuredClone': MessagePort requires transfer.", "DataCloneError");
+  }
+  if (seen.has(value)) return seen.get(value);'''
+
+WEBAPI_SC_HOOK_REPL = '''  if (value === null || typeof value !== "object") return value;
+  if (typeof _activeTransferMap !== "undefined" && _activeTransferMap && _activeTransferMap.has(value)) {
+    return _activeTransferMap.get(value);
+  }
+  if (_messagePortState.has(value)) {
+    throw new DOMException("Failed to execute 'structuredClone': MessagePort requires transfer.", "DataCloneError");
+  }
+  if (seen.has(value)) return seen.get(value);'''
+
+WEBAPI_SC_VAR_ANCHOR = '''function _structuredClone(value, seen, crossRealm = false) {'''
+
+WEBAPI_SC_VAR_REPL = '''let _activeTransferMap = null;
+// Views whose backing buffer is transferred must point at the moved buffer.
+function _structuredClone(value, seen, crossRealm = false) {
+  if (typeof _activeTransferMap !== "undefined" && _activeTransferMap && _activeTransferMap.has(value)) {
+    return _activeTransferMap.get(value);
+  }'''
+
+WEBAPI_SC_VIEW_ANCHOR = '''  if (ArrayBuffer.isView(value)) {
+    if (value instanceof DataView || tag === '[object DataView]') {'''
+
+WEBAPI_SC_VIEW_REPL = '''  if (ArrayBuffer.isView(value)) {
+    if (typeof _activeTransferMap !== "undefined" && _activeTransferMap && _activeTransferMap.has(value.buffer)) {
+      const moved = _activeTransferMap.get(value.buffer);
+      const isView = value instanceof DataView || tag === '[object DataView]';
+      let copy;
+      if (isView) copy = new DataView(moved, value.byteOffset, Math.min(value.byteLength, Math.max(0, moved.byteLength - value.byteOffset)));
+      else copy = new value.constructor(moved, value.byteOffset, Math.min(value.length, Math.max(0, moved.byteLength - value.byteOffset) / (value.BYTES_PER_ELEMENT || 1)));
+      seen.set(value, copy);
+      return copy;
+    }
+    if (value instanceof DataView || tag === '[object DataView]') {'''
+
+WEBAPI_CODEC_JS = '''
+// ---- webapi gap: CompressionStream / DecompressionStream ----
+if (typeof CompressionStream === "undefined" || typeof DecompressionStream === "undefined") {
+  const codecBytes = (chunk) => {
+    if (chunk instanceof Uint8Array) return chunk;
+    if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk.slice(0));
+    if (ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength));
+    if (typeof chunk === "string") return new TextEncoder().encode(chunk);
+    return new Uint8Array(0);
+  };
+  const makeCodec = (kind, format) => {
+    const fmt = String(format).toLowerCase();
+    if (fmt !== "gzip" && fmt !== "deflate" && fmt !== "deflate-raw") {
+      throw new TypeError("Failed to construct '" + (kind === "compress" ? "CompressionStream" : "DecompressionStream") + "': Unsupported format: " + format);
+    }
+    let parts = [], total = 0;
+    const ts = new TransformStream({
+      transform(chunk, controller) {
+        const b = codecBytes(chunk);
+        const copy = new Uint8Array(b);
+        parts.push(copy);
+        total += copy.length;
+      },
+      flush(controller) {
+        const all = new Uint8Array(total);
+        let off = 0;
+        for (const p of parts) { all.set(p, off); off += p.length; }
+        const res = __obscuraCore.ops.op_stream_codec(kind, fmt, all);
+        controller.enqueue(res instanceof Uint8Array ? res : new Uint8Array(res || []));
+      },
+    });
+    this.readable = ts.readable;
+    this.writable = ts.writable;
+  };
+  if (typeof CompressionStream === "undefined") {
+    globalThis.CompressionStream = class CompressionStream {
+      constructor(format) { makeCodec.call(this, "compress", format); }
+    };
+  }
+  if (typeof DecompressionStream === "undefined") {
+    globalThis.DecompressionStream = class DecompressionStream {
+      constructor(format) { makeCodec.call(this, "decompress", format); }
+    };
+  }
+}
+
+// ---- webapi gap: Blob.stream, ReadableStream.from, HTMLDocument ----
+(function () {
+  if (typeof Blob === "function" && !Blob.prototype.stream) {
+    Blob.prototype.stream = (typeof _markNative === "function" ? _markNative : (x) => x)(function stream() {
+      const bytes = this._bytes || new Uint8Array(0);
+      return new ReadableStream({
+        start(controller) {
+          if (bytes.length) controller.enqueue(new Uint8Array(bytes));
+          controller.close();
+        },
+      });
+    });
+  }
+  if (typeof ReadableStream === "function" && !ReadableStream.from) {
+    ReadableStream.from = (typeof _markNative === "function" ? _markNative : (x) => x)(function from(iterable) {
+      return new ReadableStream({
+        async start(controller) {
+          try {
+            for await (const chunk of iterable) controller.enqueue(chunk);
+            controller.close();
+          } catch (error) {
+            controller.error(error);
+          }
+        },
+      });
+    });
+  }
+  if (typeof HTMLDocument === "undefined") {
+    globalThis.HTMLDocument = class HTMLDocument extends Document {
+      static [Symbol.hasInstance](value) {
+        if (typeof XMLDocument === "function" && value instanceof XMLDocument) return false;
+        try { return value instanceof Document; } catch (e) { return false; }
+      }
+    };
+  }
+})();
+
+// ---- webapi gap: XML DOMParser builds a real XMLDocument tree ----
+(function () {
+  if (typeof DOMParser !== "function") return;
+  const originalParse = DOMParser.prototype.parseFromString;
+  if (originalParse.__obscuraXmlPatched) return;
+  const decodeXml = (text) => String(text)
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&#(\\d+);/g, (m, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&amp;/g, "&");
+  function parseXmlDocument(source, mimeType) {
+    const src = String(source == null ? "" : source);
+    const doc = document.implementation.createDocument(null, null, null);
+    try { doc._contentType = mimeType; } catch (e) {}
+    const stack = [doc];
+    const top = () => stack[stack.length - 1];
+    const appendText = (raw) => {
+      if (!raw) return;
+      const parent = top();
+      if (parent === doc && !raw.trim()) return;
+      parent.appendChild(doc.createTextNode(decodeXml(raw)));
+    };
+    let i = 0;
+    while (i < src.length) {
+      const lt = src.indexOf("<", i);
+      if (lt < 0) { appendText(src.slice(i)); break; }
+      if (lt > i) appendText(src.slice(i, lt));
+      if (src.startsWith("<!--", lt)) {
+        const end = src.indexOf("-->", lt + 4);
+        const text = src.slice(lt + 4, end < 0 ? src.length : end);
+        top().appendChild(doc.createComment(text));
+        i = end < 0 ? src.length : end + 3;
+        continue;
+      }
+      if (src.startsWith("<![CDATA[", lt)) {
+        const end = src.indexOf("]]>", lt + 9);
+        const raw = src.slice(lt + 9, end < 0 ? src.length : end);
+        const parent = top();
+        try { parent.appendChild(doc.createCDATASection(raw)); }
+        catch (e) { parent.appendChild(doc.createTextNode(raw)); }
+        i = end < 0 ? src.length : end + 3;
+        continue;
+      }
+      if (src.startsWith("<?", lt)) { const end = src.indexOf("?>", lt + 2); i = end < 0 ? src.length : end + 2; continue; }
+      if (src.startsWith("<!", lt)) { const end = src.indexOf(">", lt + 2); i = end < 0 ? src.length : end + 1; continue; }
+      let j = lt + 1, quote = null;
+      while (j < src.length) {
+        const c = src[j];
+        if (quote) { if (c === quote) quote = null; }
+        else if (c === '"' || c === "'") quote = c;
+        else if (c === ">") break;
+        j++;
+      }
+      if (j >= src.length) break;
+      const raw = src.slice(lt + 1, j);
+      i = j + 1;
+      if (raw.startsWith("/")) {
+        if (stack.length > 1) stack.pop();
+        continue;
+      }
+      const selfClosing = /\\/\\s*$/.test(raw);
+      const body = selfClosing ? raw.replace(/\\/\\s*$/, "") : raw;
+      const nameMatch = /^\\s*([^\\s\\/]+)/.exec(body);
+      if (!nameMatch) continue;
+      const name = nameMatch[1];
+      const element = doc.createElementNS(null, name);
+      const rest = body.slice(nameMatch[0].length);
+      const attrRe = /\\s*([^\\s=\\/>]+)\\s*=\\s*(?:"([^"]*)"|'([^']*)')/g;
+      let m;
+      while ((m = attrRe.exec(rest)) !== null) {
+        try { element.setAttribute(m[1], decodeXml(m[2] !== undefined ? m[2] : m[3])); } catch (e) {}
+      }
+      top().appendChild(element);
+      if (!selfClosing) stack.push(element);
+    }
+    return doc;
+  }
+  const patched = function parseFromString(source, mimeType) {
+    const isXml = typeof mimeType === "string" && /xml/i.test(mimeType);
+    if (!isXml) return originalParse.call(this, source, mimeType);
+    const original = originalParse.call(this, source, mimeType);
+    if (original && original.querySelector && original.querySelector("parsererror")) return original;
+    try { return parseXmlDocument(source, mimeType); }
+    catch (e) { return original; }
+  };
+  patched.__obscuraXmlPatched = true;
+  DOMParser.prototype.parseFromString = (typeof _markNative === "function" ? _markNative : (x) => x)(patched);
+})();
+'''
+
+WEBAPI_RS_OP = '''
+/// Gzip/DEFLATE codec backing CompressionStream / DecompressionStream.
+#[op2]
+#[buffer]
+fn op_stream_codec(#[string] kind: &str, #[string] format: &str, #[buffer] data: &[u8]) -> Vec<u8> {
+    use std::io::{Read, Write};
+    let compress = kind == "compress";
+    let mut out: Vec<u8> = Vec::new();
+    let res: std::io::Result<()> = (|| {
+        match format {
+            "gzip" => {
+                if compress {
+                    let mut enc = flate2::write::GzEncoder::new(&mut out, flate2::Compression::default());
+                    enc.write_all(data)?;
+                    enc.finish()?;
+                } else {
+                    let mut dec = flate2::read::GzDecoder::new(data);
+                    dec.read_to_end(&mut out)?;
+                }
+            }
+            "deflate" => {
+                if compress {
+                    let mut enc = flate2::write::ZlibEncoder::new(&mut out, flate2::Compression::default());
+                    enc.write_all(data)?;
+                    enc.finish()?;
+                } else {
+                    let mut dec = flate2::read::ZlibDecoder::new(data);
+                    dec.read_to_end(&mut out)?;
+                }
+            }
+            "deflate-raw" => {
+                if compress {
+                    let mut enc = flate2::write::DeflateEncoder::new(&mut out, flate2::Compression::default());
+                    enc.write_all(data)?;
+                    enc.finish()?;
+                } else {
+                    let mut dec = flate2::read::DeflateDecoder::new(data);
+                    dec.read_to_end(&mut out)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    })();
+    match res {
+        Ok(()) => out,
+        Err(_) => Vec::new(),
+    }
+}
+
+'''
+
+
+def _append_once(path, marker, text):
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if marker in src:
+        return 0
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src + text)
+    return 0
+
+
+def apply_webapi_gaps(src_root):
+    root = Path(src_root)
+    boot = root / "crates/obscura-js/js/bootstrap.js"
+    ops_pre = root / "crates/obscura-js/src/ops.rs"
+    cargo_pre = root / "crates/obscura-js/Cargo.toml"
+    before = tuple(p.read_text(encoding="utf-8") for p in (boot, ops_pre, cargo_pre))
+    rc = _ensure_patch(str(boot), "getSetCookie()", WEBAPI_HEADERS_ANCHOR, WEBAPI_HEADERS_REPL, "Headers constructor/append")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(boot), "let _activeTransferMap = null;", WEBAPI_SC_VAR_ANCHOR, WEBAPI_SC_VAR_REPL, "structuredClone transfer variable")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(boot), "_activeTransferMap && _activeTransferMap.has(value)) {\n    return _activeTransferMap.get(value);", WEBAPI_SC_HOOK_ANCHOR, WEBAPI_SC_HOOK_REPL, "structuredClone transfer lookup")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(boot), "_activeTransferMap.has(value.buffer)", WEBAPI_SC_VIEW_ANCHOR, WEBAPI_SC_VIEW_REPL, "structuredClone transferred view")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(boot), "ArrayBuffer could not be transferred.", WEBAPI_SC_ANCHOR, WEBAPI_SC_REPL, "structuredClone transfer")
+    if rc:
+        return rc
+    _append_once(str(boot), "// ---- webapi gap: CompressionStream / DecompressionStream ----", WEBAPI_CODEC_JS)
+    ops = root / "crates/obscura-js/src/ops.rs"
+    rc = _ensure_patch(str(ops), "fn op_stream_codec", "#[op2]\n#[buffer]\nfn op_subtle_digest(", WEBAPI_RS_OP + "#[op2]\n#[buffer]\nfn op_subtle_digest(", "stream codec op")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(ops), "op_stream_codec(),", "        op_subtle_digest(),", "        op_subtle_digest(),\n        op_stream_codec(),", "stream codec op registration")
+    if rc:
+        return rc
+    cargo = root / "crates/obscura-js/Cargo.toml"
+    rc = _ensure_patch(str(cargo), 'flate2 = { version = "1"', 'getrandom = "0.2"', 'getrandom = "0.2"\nflate2 = { version = "1", default-features = false, features = ["rust_backend"] }', "flate2 dep")
+    if rc:
+        return rc
+    after = tuple(p.read_text(encoding="utf-8") for p in (boot, ops_pre, cargo_pre))
+    if after != before:
+        print("webapi gap patches applied")
+    return 0
+
+
 def main():
     if len(sys.argv) > 1 and Path(sys.argv[1]).is_dir():
         root = Path(sys.argv[1]).resolve()
@@ -5888,6 +6873,9 @@ def main():
         rc = apply_net(str(root))
         if rc:
             return rc
+        rc = apply_ssrf_allowlist(str(root))
+        if rc:
+            return rc
         rc = apply_fetch_headers(str(root))
         if rc:
             return rc
@@ -5930,6 +6918,9 @@ def main():
         rc = apply_skia_canvas(str(root))
         if rc:
             return rc
+        rc = apply_audio_offline(str(root))
+        if rc:
+            return rc
         rc = apply_clean_getimagedata(str(root))
         if rc:
             return rc
@@ -5940,6 +6931,15 @@ def main():
         if rc:
             return rc
         rc = apply_creepjs_navigator_lies(str(root))
+        if rc:
+            return rc
+        rc = apply_blob_local(str(root))
+        if rc:
+            return rc
+        rc = apply_device_profile_consumers(str(root))
+        if rc:
+            return rc
+        rc = apply_webapi_gaps(str(root))
         if rc:
             return rc
     elif len(sys.argv) > 1:
@@ -5950,6 +6950,9 @@ def main():
         rc = apply_net(str(root))
         if rc:
             return rc
+        rc = apply_ssrf_allowlist(str(root))
+        if rc:
+            return rc
         rc = apply_fetch_headers(str(root))
         if rc:
             return rc
@@ -5992,6 +6995,9 @@ def main():
         rc = apply_skia_canvas(str(root))
         if rc:
             return rc
+        rc = apply_audio_offline(str(root))
+        if rc:
+            return rc
         rc = apply_clean_getimagedata(str(root))
         if rc:
             return rc
@@ -6002,6 +7008,15 @@ def main():
         if rc:
             return rc
         rc = apply_creepjs_navigator_lies(str(root))
+        if rc:
+            return rc
+        rc = apply_blob_local(str(root))
+        if rc:
+            return rc
+        rc = apply_device_profile_consumers(str(root))
+        if rc:
+            return rc
+        rc = apply_webapi_gaps(str(root))
         if rc:
             return rc
     else:
@@ -9361,6 +10376,99 @@ function _obscuraMarkCanvasNatives() {
 """
 
 
+OFFLINE_AUDIO_NODE_ANCHOR = """const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+OFFLINE_AUDIO_NODE_REPL = """class _BiquadFilterNode extends _OfflineNode {
+  constructor(context, options = {}) {
+    if (!(context instanceof _OfflineAudioContext)) throw new TypeError("Expected an OfflineAudioContext");
+    super(context, 1, 1, options);
+    this.type = 'lowpass';
+    this.frequency = _newAudioParam(context, 350, 0, context.sampleRate / 2);
+    this.detune = _newAudioParam(context, 0, -153600, 153600);
+    this.Q = _newAudioParam(context, 1, 0.0001, 1000);
+    this.gain = _newAudioParam(context, 0, -40, 40);
+  }
+}
+globalThis.BiquadFilterNode = _BiquadFilterNode;
+
+const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+OFFLINE_AUDIO_METHODS_ANCHOR = """  createBufferSource() { return new _AudioBufferSourceNode(this); }
+  async startRendering() {"""
+
+OFFLINE_AUDIO_METHODS_REPL = """  createBufferSource() { return new _AudioBufferSourceNode(this); }
+  createBiquadFilter() { return new _BiquadFilterNode(this); }
+  createStereoPanner() { return new _GainNode(this); }
+  createConvolver() { return new _GainNode(this); }
+  createDelay(maxDelayTime = 1) { return new _GainNode(this); }
+  createWaveShaper() { return new _GainNode(this); }
+  createIIRFilter() { return new _GainNode(this); }
+  createScriptProcessor() { return new _GainNode(this); }
+  createPeriodicWave() { return { _real: new Float32Array(2), _imag: new Float32Array(2) }; }
+  createChannelSplitter(numberOfOutputs = 6) { return new _ChannelSplitter(this, {numberOfOutputs}); }
+  createChannelMerger(numberOfInputs = 6) { return new _ChannelMerger(this, {numberOfInputs}); }
+  get listener() { return this._listener || (this._listener = _obscuraAudioListener(this)); }
+  async startRendering() {"""
+
+
+def apply_audio_offline(src_root):
+    """Complete the offline audio graph surface (biquad filter, listener)."""
+    boot = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    rc = _ensure_patch(boot, "class _BiquadFilterNode extends _OfflineNode",
+                       OFFLINE_AUDIO_NODE_ANCHOR, OFFLINE_AUDIO_NODE_REPL,
+                       "offline biquad node")
+    if rc:
+        return rc
+    rc = _ensure_patch(boot, "createBiquadFilter() { return new _BiquadFilterNode(this); }",
+                       OFFLINE_AUDIO_METHODS_ANCHOR, OFFLINE_AUDIO_METHODS_REPL,
+                       "offline audio graph methods")
+    if rc:
+        return rc
+    rc = _ensure_patch(boot, "node._delayPos",
+                       OFFLINE_COMPRESSOR_DELAY_ANCHOR, OFFLINE_COMPRESSOR_DELAY_REPL,
+                       "offline compressor latency")
+    if rc:
+        return rc
+    rc = _ensure_patch(boot, "node._delay || (node._delay = channels.map",
+                       OFFLINE_COMPRESSOR_DELAY_HEAD_ANCHOR, OFFLINE_COMPRESSOR_DELAY_HEAD_REPL,
+                       "offline compressor delay state")
+    return rc
+
+
+OFFLINE_COMPRESSOR_DELAY_ANCHOR = """          lastGr = gr;
+          const gain = Math.pow(10, -gr / 20) * 27.81;
+          for (const channel of channels) channel[i] *= gain;
+        }
+        node._env = env;
+        node.reduction = -lastGr;"""
+
+OFFLINE_COMPRESSOR_DELAY_REPL = """          lastGr = gr;
+          const gain = Math.pow(10, -gr / 20) * 27.81;
+          for (let c = 0; c < channels.length; c++) {
+            const line = delay[c];
+            const y = channels[c][i] * gain;
+            channels[c][i] = line[delayPos];
+            line[delayPos] = y;
+          }
+          delayPos = (delayPos + 1) & 255;
+        }
+        node._env = env;
+        node.reduction = -lastGr;
+        node._delayPos = delayPos;"""
+
+OFFLINE_COMPRESSOR_DELAY_HEAD_ANCHOR = """        let env = node._env || 0;
+        let lastGr = 0;
+        for (let i = 0; i < size; i++) {"""
+
+OFFLINE_COMPRESSOR_DELAY_HEAD_REPL = """        let env = node._env || 0;
+        let lastGr = 0;
+        // Chrome's DynamicsCompressorNode has ~6 ms of latency: delay the
+        // compressed output by 256 frames (zeros at the start of the render).
+        const delay = node._delay || (node._delay = channels.map(() => new Float32Array(256)));
+        let delayPos = node._delayPos || 0;
+        for (let i = 0; i < size; i++) {"""
+
+
 def apply_forged_noise(src_root):
     """Canvas 2D raster noise, OfflineAudioContext noise and profile fonts."""
     path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
@@ -9518,6 +10626,30 @@ use std::sync::OnceLock;
 use deno_core::v8;
 
 #[derive(Debug, Clone, Default)]
+pub struct MimeData {
+    pub mime_type: String,
+    pub suffixes: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PluginData {
+    pub name: String,
+    pub filename: String,
+    pub description: String,
+    pub mime_types: Vec<MimeData>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VoiceData {
+    pub name: String,
+    pub lang: String,
+    pub local_service: bool,
+    pub default_voice: bool,
+    pub voice_uri: String,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct DeviceProfile {
     pub user_agent: String,
     pub app_version: String,
@@ -9555,6 +10687,37 @@ pub struct DeviceProfile {
     pub fonts: Vec<String>,
     pub audio_noise_seed: f64,
     pub canvas_noise_seed: f64,
+    pub connection_effective_type: String,
+    pub connection_downlink: f64,
+    pub connection_rtt: f64,
+    pub connection_save_data: bool,
+    pub permission_geolocation: String,
+    pub permission_notifications: String,
+    pub permission_camera: String,
+    pub permission_microphone: String,
+    pub permission_clipboard_read: String,
+    pub media_audio_input: u32,
+    pub media_audio_output: u32,
+    pub media_video_input: u32,
+    pub media_labels_hidden: bool,
+    pub storage_quota_mb: f64,
+    pub storage_usage: f64,
+    pub storage_persisted: bool,
+    pub intl_locale: String,
+    pub intl_calendar: String,
+    pub intl_numbering_system: String,
+    pub intl_hour_cycle: String,
+    pub intl_collation: String,
+    pub intl_time_zone: String,
+    pub plugins: Vec<PluginData>,
+    pub mime_types: Vec<MimeData>,
+    pub battery_charging: bool,
+    pub battery_charging_time: f64,
+    pub battery_discharging_time: Option<f64>,
+    pub battery_level: f64,
+    pub speech_voices: Vec<VoiceData>,
+    pub webgl_vendor: String,
+    pub webgl_renderer: String,
 }
 
 static PROFILE: OnceLock<Option<DeviceProfile>> = OnceLock::new();
@@ -9575,8 +10738,75 @@ fn json_bool(value: &serde_json::Value, key: &str) -> bool {
     value.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false)
 }
 
+fn parse_mime_list(rows: Option<&serde_json::Value>) -> Vec<MimeData> {
+    rows.and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|row| MimeData {
+                    mime_type: json_str(row, "type"),
+                    suffixes: json_str(row, "suffixes"),
+                    description: json_str(row, "description"),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_plugin_list(rows: Option<&serde_json::Value>) -> Vec<PluginData> {
+    rows.and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|row| PluginData {
+                    name: json_str(row, "name"),
+                    filename: json_str(row, "filename"),
+                    description: json_str(row, "description"),
+                    mime_types: parse_mime_list(
+                        row.get("mime_types").or_else(|| row.get("mimeTypes")),
+                    ),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_voice_list(rows: Option<&serde_json::Value>) -> Vec<VoiceData> {
+    rows.and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|row| VoiceData {
+                    name: json_str(row, "name"),
+                    lang: json_str(row, "lang"),
+                    local_service: row
+                        .get("local_service")
+                        .or_else(|| row.get("localService"))
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                    default_voice: json_bool(row, "default"),
+                    voice_uri: row
+                        .get("voice_uri")
+                        .or_else(|| row.get("voiceURI"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Fallback identity used when the process was started without
+/// `FASTINK_DEVICE_PROFILE` (a bare `obscura fetch` / serve). Browsers always
+/// expose navigator.userAgent, appVersion, platform, ... ; leaving them
+/// undefined breaks ordinary page scripts (ua-parser-js and friends throw
+/// "UserAgent parameter can't be empty" and abort hydration). This is one
+/// coherent Chrome-on-Windows profile from the device-profile pool.
+const DEFAULT_DEVICE_PROFILE_JSON: &str = r#"{"appCodeName":"Mozilla","appName":"Netscape","appVersion":"5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36","audioFingerprint":124.042665,"audio_noise_seed":460415032,"battery":{"charging":true,"charging_time":0.0,"discharging_time":null,"level":1.0},"canvas_noise_seed":168255810,"coherenceScore":1.0,"connection":{"downlink":10.0,"effective_type":"4g","rtt":50,"save_data":false},"cookieEnabled":true,"deviceMemory":16,"doNotTrack":null,"fingerprintSeed":1.799186601600648e+18,"fonts":["Agency FB","Algerian","Arial","Arial Black","Arial Narrow","Bahnschrift","Bahnschrift Condensed","Bahnschrift Light","Bahnschrift SemiBold","Bahnschrift SemiCondensed","Baskerville Old Face","Bauhaus 93","Bell MT","Berlin Sans FB","Bernard MT Condensed","Blackadder ITC","Bodoni MT","Bodoni MT Black","Bodoni MT Condensed","Book Antiqua","Bookman Old Style","Bookshelf Symbol 7","Bradley Hand ITC","Broadway","Brush Script MT","Calibri","Calibri Light","Californian FB","Calisto MT","Cambria","Cambria Math","Candara","Candara Light","Cascadia Code","Cascadia Code ExtraLight","Cascadia Code Light","Cascadia Code SemiBold","Cascadia Mono","Cascadia Mono ExtraLight","Cascadia Mono Light","Cascadia Mono SemiBold","Castellar","Centaur","Century","Century Gothic","Century Schoolbook","Chiller","Colonna MT","Comic Sans MS","Consolas","Constantia","Cooper Black","Copperplate Gothic Light","Corbel","Corbel Light","Courier","Courier New","Curlz MT","Dubai","Ebrima","Edwardian Script ITC","Elephant","Engravers MT","Felix Titling","Footlight MT Light","Forte","Franklin Gothic","Franklin Gothic Book","Franklin Gothic Heavy","Franklin Gothic Medium","Freestyle Script","French Script MT","Gabriola","Gadugi","Garamond","Georgia","Gigi","Gill Sans MT","Gill Sans MT Condensed","Goudy Old Style","Goudy Stout","Haettenschweiler","Harrington","Helvetica","High Tower Text","Impact","Imprint MT Shadow","Informal Roman","Ink Free","Javanese Text","Jokerman","Juice ITC","Kristen ITC","Kunstler Script","Leelawadee UI","Lucida Bright","Lucida Calligraphy","Lucida Console","Lucida Fax","Lucida Handwriting","Lucida Sans","Lucida Sans Typewriter","Lucida Sans Unicode","MS Gothic","MS Outlook","MS PGothic","MS Reference Sans Serif","MS Reference Specialty","MS Sans Serif","MS Serif","MS UI Gothic","MT Extra","MV Boli","Magneto","Maiandra GD","Malgun Gothic","Marlett","Matura MT Script Capitals","Microsoft Himalaya","Microsoft JhengHei","Microsoft JhengHei Light","Microsoft JhengHei Regular","Microsoft JhengHei UI","Microsoft JhengHei UI Light","Microsoft JhengHei UI Regular","Microsoft New Tai Lue","Microsoft PhagsPa","Microsoft Sans Serif","Microsoft Tai Le","Microsoft YaHei","Microsoft YaHei Light","Microsoft YaHei UI","Microsoft YaHei UI Light","Microsoft Yi Baiti","MingLiU-ExtB","MingLiU_HKSCS-ExtB","MingLiU_MSCS-ExtB","Mistral","Modern No. 20","Mongolian Baiti","Monotype Corsiva","Myanmar Text","NSimSun","Niagara Engraved","Niagara Solid","Nirmala Text","Nirmala UI","Old English Text MT","Onyx","PMingLiU-ExtB","Palace Script MT","Palatino Linotype","Papyrus","Papyrus Condensed","Parchment","Perpetua","Perpetua Titling MT","Playbill","Poor Richard","Pristina","Ravie","Rockwell","Rockwell Condensed","Sans Serif Collection","Segoe Fluent Icons","Segoe MDL2 Assets","Segoe Print","Segoe Script","Segoe UI","Segoe UI Black","Segoe UI Emoji","Segoe UI Historic","Segoe UI Light","Segoe UI Semibold","Segoe UI Symbol","Segoe UI Variable Display","Segoe UI Variable Display Light","Segoe UI Variable Small","Segoe UI Variable Small Light","Segoe UI Variable Text","Segoe UI Variable Text Light","Segoe UI Variable Text Semibold","Showcard Gothic","SimSun","SimSun-ExtB","SimSun-ExtG","Sitka Banner","Sitka Banner Semibold","Sitka Display","Sitka Display Semibold","Sitka Heading","Sitka Heading Semibold","Sitka Small","Sitka Small Semibold","Sitka Subheading","Sitka Subheading Semibold","Sitka Text","Sitka Text Semibold","Snap ITC","Stencil","Sylfaen","Symbol","Tahoma","Tempus Sans ITC","Times","Times New Roman","Trebuchet MS","Tw Cen MT","Tw Cen MT Condensed","Verdana","Viner Hand ITC","Vivaldi","Vladimir Script","Webdings","Wide Latin","Wingdings","Wingdings 2","Wingdings 3","Yu Gothic","Yu Gothic Light","Yu Gothic Medium","Yu Gothic Regular","Yu Gothic UI","Yu Gothic UI Light","Yu Gothic UI Regular","Yu Gothic UI Semibold","\u5b8b\u4f53","\u5fae\u8edf\u6b63\u9ed1\u9ad4","\u5fae\u8edf\u6b63\u9ed1\u9ad4 Light","\u5fae\u8f6f\u96c5\u9ed1","\u5fae\u8f6f\u96c5\u9ed1 Light","\u65b0\u5b8b\u4f53","\u65b0\u7d30\u660e\u9ad4-ExtB","\u6e38\u30b4\u30b7\u30c3\u30af","\u6e38\u30b4\u30b7\u30c3\u30af Light","\u6e38\u30b4\u30b7\u30c3\u30af Medium","\u7d30\u660e\u9ad4-ExtB","\u7d30\u660e\u9ad4_HKSCS-ExtB","\u7d30\u660e\u9ad4_MSCS-ExtB","\ub9d1\uc740 \uace0\ub515","\uff2d\uff33 \u30b4\u30b7\u30c3\u30af","\uff2d\uff33 \uff30\u30b4\u30b7\u30c3\u30af"],"hardwareConcurrency":8,"intl":{"calendar":"gregory","collation":"default","hour_cycle":"h23","locale":"ru-RU","numbering_system":"latn","time_zone":"Europe/Moscow"},"language":"ru-RU","languages":["ru-RU","en-US","en"],"locale":"ru-RU","maxTouchPoints":0,"mediaDevices":{"audioinput":2,"audiooutput":1,"labels_hidden":true,"videoinput":1},"mimeTypes":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"onLine":true,"pdfViewerEnabled":true,"permissions":{"camera":"prompt","clipboard_read":"prompt","geolocation":"prompt","microphone":"prompt","notifications":"prompt"},"platform":"Win32","plugins":[{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"PDF Viewer"},{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"Chrome PDF Viewer"},{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"Chromium PDF Viewer"},{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"Microsoft Edge PDF Viewer"},{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"WebKit built-in PDF"}],"product":"Gecko","productSub":"20030107","screen":{"availHeight":1032,"availLeft":0,"availTop":0,"availWidth":1920,"colorDepth":24,"dpr":1.0,"height":1080,"left":0,"outerHeight":1032,"outerWidth":1920,"pixelDepth":24,"top":0,"width":1920},"speechVoices":[{"default":true,"lang":"en-US","local_service":true,"name":"Microsoft David - English (United States)","voice_uri":""},{"default":false,"lang":"en-GB","local_service":true,"name":"Microsoft Hazel - English (Great Britain)","voice_uri":""},{"default":false,"lang":"en-US","local_service":true,"name":"Microsoft Mark - English (United States)","voice_uri":""},{"default":false,"lang":"en-GB","local_service":true,"name":"Microsoft Susan - English (Great Britain)","voice_uri":""},{"default":false,"lang":"en-US","local_service":true,"name":"Microsoft Zira - English (United States)","voice_uri":""}],"storage":{"persisted":false,"quota_mb":10240,"usage":0},"timezone":"Europe/Moscow","uaClientHints":{"Sec-CH-Prefers-Color-Scheme":"\"dark\"","Sec-CH-Prefers-Reduced-Data":"\"no-preference\"","Sec-CH-Prefers-Reduced-Motion":"\"no-preference\"","Sec-CH-Prefers-Reduced-Transparency":"\"no-preference\"","Sec-CH-UA":"\"Chromium\";v=\"146\", \"Not-A.Brand\";v=\"24\", \"Google Chrome\";v=\"146\"","Sec-CH-UA-Arch":"\"x86\"","Sec-CH-UA-Bitness":"\"64\"","Sec-CH-UA-Form-Factors":"\"Desktop\"","Sec-CH-UA-Full-Version":"\"146.0.7275.189\"","Sec-CH-UA-Full-Version-List":"\"Chromium\";v=\"146.0.7275.189\", \"Not-A.Brand\";v=\"24.0.0.0\", \"Google Chrome\";v=\"146.0.7275.189\"","Sec-CH-UA-Mobile":"?0","Sec-CH-UA-Model":"\"\"","Sec-CH-UA-Platform":"\"Windows\"","Sec-CH-UA-Platform-Version":"\"15.0.0\"","Sec-CH-UA-WoW64":"?0"},"uaPlatform":"Windows","uaPlatformVersion":"15.0.0","userAgent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36","vendor":"Google Inc.","vendorSub":"","webdriver":false,"webglExtensions":["ANGLE_instanced_arrays","EXT_blend_minmax","EXT_clip_control","EXT_color_buffer_half_float","EXT_depth_clamp","EXT_disjoint_timer_query","EXT_float_blend","EXT_frag_depth","EXT_polygon_offset_clamp","EXT_sRGB","EXT_shader_texture_lod","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","KHR_parallel_shader_compile","OES_element_index_uint","OES_fbo_render_mipmap","OES_standard_derivatives","OES_texture_float","OES_texture_float_linear","OES_texture_half_float","OES_texture_half_float_linear","OES_vertex_array_object","WEBGL_blend_func_extended","WEBGL_color_buffer_float","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_depth_texture","WEBGL_draw_buffers","WEBGL_lose_context","WEBGL_multi_draw","WEBGL_polygon_mode"],"webglParams":{"ALIASED_LINE_WIDTH_RANGE":[1,1],"ALIASED_POINT_SIZE_RANGE":[1,1024],"ALPHA_BITS":8,"BLUE_BITS":8,"COMPRESSED_TEXTURE_FORMATS":[],"DEPTH_BITS":24,"GREEN_BITS":8,"MAX_COMBINED_TEXTURE_IMAGE_UNITS":32,"MAX_CUBE_MAP_TEXTURE_SIZE":16384,"MAX_FRAGMENT_UNIFORM_VECTORS":1024,"MAX_RENDERBUFFER_SIZE":16384,"MAX_TEXTURE_IMAGE_UNITS":16,"MAX_TEXTURE_MAX_ANISOTROPY":16,"MAX_TEXTURE_SIZE":16384,"MAX_VARYING_VECTORS":30,"MAX_VERTEX_ATTRIBS":16,"MAX_VERTEX_TEXTURE_IMAGE_UNITS":16,"MAX_VERTEX_UNIFORM_VECTORS":4096,"MAX_VIEWPORT_DIMS":[32767,32767],"RED_BITS":8,"RENDERER":"WebKit WebGL","SAMPLES":4,"SAMPLE_BUFFERS":1,"SHADING_LANGUAGE_VERSION":"WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)","STENCIL_BITS":0,"SUBPIXEL_BITS":4,"UNMASKED_RENDERER_WEBGL":"ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)","UNMASKED_VENDOR_WEBGL":"Google Inc. (Intel)","VENDOR":"WebKit","VERSION":"WebGL 1.0 (OpenGL ES 2.0 Chromium)"},"webglRenderer":"ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)","webglVendor":"Google Inc. (Intel)"}"#;
+
 fn parse_profile() -> Option<DeviceProfile> {
-    let raw = std::env::var("FASTINK_DEVICE_PROFILE").ok()?;
+    let raw = match std::env::var("FASTINK_DEVICE_PROFILE") {
+        Ok(raw) if !raw.trim().is_empty() => raw,
+        _ => DEFAULT_DEVICE_PROFILE_JSON.to_string(),
+    };
     let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let screen = value.get("screen").cloned().unwrap_or(serde_json::Value::Null);
     let languages = value
@@ -9607,6 +10837,231 @@ fn parse_profile() -> Option<DeviceProfile> {
             .find_map(|key| value.get(*key).and_then(serde_json::Value::as_f64))
             .unwrap_or(0.0)
     };
+    let seed_value = json_f64(&value, "fingerprintSeed");
+    let ua_platform_name = json_str(&value, "uaPlatform");
+    let os_hint = match ua_platform_name.to_ascii_lowercase().as_str() {
+        "macos" => Some("macos"),
+        "linux" => Some("linux"),
+        "windows" => Some("windows"),
+        _ => None,
+    };
+    // Fallback: the same seed through the device-profile crate, so a field
+    // missing from an older FASTINK_DEVICE_PROFILE still resolves to the
+    // distribution value that belongs to this machine.
+    let fallback = if seed_value > 0.0 {
+        ::device_profile::DeviceProfile::from_seed(seed_value as u64, os_hint).ok()
+    } else {
+        None
+    };
+    let fb = fallback.as_ref();
+
+    let connection = value.get("connection");
+    let connection_effective_type = connection
+        .and_then(|c| c.get("effective_type"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .or_else(|| fb.map(|p| p.connection.effective_type.clone()))
+        .unwrap_or_else(|| "4g".to_string());
+    let connection_downlink = connection
+        .and_then(|c| c.get("downlink"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.connection.downlink))
+        .unwrap_or(10.0);
+    let connection_rtt = connection
+        .and_then(|c| c.get("rtt"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.connection.rtt as f64))
+        .unwrap_or(50.0);
+    let connection_save_data = connection
+        .and_then(|c| c.get("save_data"))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| fb.map(|p| p.connection.save_data))
+        .unwrap_or(false);
+
+    let permissions = value.get("permissions");
+    let permission_field = |key: &str| -> String {
+        permissions
+            .and_then(|p| p.get(key))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("prompt")
+            .to_string()
+    };
+    let permission_geolocation = permission_field("geolocation");
+    let permission_notifications = permission_field("notifications");
+    let permission_camera = permission_field("camera");
+    let permission_microphone = permission_field("microphone");
+    let permission_clipboard_read = permission_field("clipboard_read");
+
+    let media = value
+        .get("media_devices")
+        .or_else(|| value.get("mediaDevices"));
+    let media_count = |key: &str, fallback_value: u32| -> u32 {
+        media
+            .and_then(|m| m.get(key))
+            .and_then(serde_json::Value::as_u64)
+            .map(|v| v as u32)
+            .unwrap_or(fallback_value)
+    };
+    let media_audio_input = media_count(
+        "audioinput",
+        fb.map(|p| p.media_devices.audioinput).unwrap_or(2),
+    );
+    let media_audio_output = media_count(
+        "audiooutput",
+        fb.map(|p| p.media_devices.audiooutput).unwrap_or(1),
+    );
+    let media_video_input = media_count(
+        "videoinput",
+        fb.map(|p| p.media_devices.videoinput).unwrap_or(1),
+    );
+    let media_labels_hidden = media
+        .and_then(|m| m.get("labels_hidden"))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| fb.map(|p| p.media_devices.labels_hidden))
+        .unwrap_or(true);
+
+    let storage = value.get("storage");
+    let storage_quota_mb = storage
+        .and_then(|s| s.get("quota_mb"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.storage.quota_mb as f64))
+        .unwrap_or(10240.0);
+    let storage_usage = storage
+        .and_then(|s| s.get("usage"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.storage.usage as f64))
+        .unwrap_or(0.0);
+    let storage_persisted = storage
+        .and_then(|s| s.get("persisted"))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| fb.map(|p| p.storage.persisted))
+        .unwrap_or(false);
+
+    let intl = value.get("intl");
+    let intl_field = |key: &str| -> Option<String> {
+        intl.and_then(|i| i.get(key))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    let locale_value = json_str(&value, "locale");
+    let timezone_value = json_str(&value, "timezone");
+    let intl_locale = intl_field("locale")
+        .filter(|v| !v.is_empty())
+        .or_else(|| (!locale_value.is_empty()).then(|| locale_value.clone()))
+        .unwrap_or_else(|| "en-US".to_string());
+    let intl_calendar = intl_field("calendar")
+        .or_else(|| fb.map(|p| p.intl.calendar.clone()))
+        .unwrap_or_else(|| "gregory".to_string());
+    let intl_numbering_system = intl_field("numbering_system")
+        .or_else(|| fb.map(|p| p.intl.numbering_system.clone()))
+        .unwrap_or_else(|| "latn".to_string());
+    let intl_hour_cycle = intl_field("hour_cycle")
+        .or_else(|| fb.map(|p| p.intl.hour_cycle.clone()))
+        .unwrap_or_else(|| "h23".to_string());
+    let intl_collation = intl_field("collation")
+        .or_else(|| fb.map(|p| p.intl.collation.clone()))
+        .unwrap_or_else(|| "default".to_string());
+    let intl_time_zone = intl_field("time_zone")
+        .filter(|v| !v.is_empty())
+        .or_else(|| fb.map(|p| p.intl.time_zone.clone()).filter(|v| !v.is_empty()))
+        .or_else(|| (!timezone_value.is_empty()).then(|| timezone_value.clone()))
+        .unwrap_or_else(|| "UTC".to_string());
+
+    let mut plugins = parse_plugin_list(value.get("plugins"));
+    if plugins.is_empty() {
+        plugins = fb
+            .map(|p| {
+                p.plugins
+                    .iter()
+                    .map(|pl| PluginData {
+                        name: pl.name.clone(),
+                        filename: pl.filename.clone(),
+                        description: pl.description.clone(),
+                        mime_types: pl
+                            .mime_types
+                            .iter()
+                            .map(|m| MimeData {
+                                mime_type: m.mime_type.clone(),
+                                suffixes: m.suffixes.clone(),
+                                description: m.description.clone(),
+                            })
+                            .collect(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+    }
+    let mut mime_types = parse_mime_list(value.get("mimeTypes").or_else(|| value.get("mime_types")));
+    if mime_types.is_empty() {
+        mime_types = fb
+            .map(|p| {
+                p.mime_types
+                    .iter()
+                    .map(|m| MimeData {
+                        mime_type: m.mime_type.clone(),
+                        suffixes: m.suffixes.clone(),
+                        description: m.description.clone(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+    }
+
+    let battery = value.get("battery");
+    let battery_charging = battery
+        .and_then(|b| b.get("charging"))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| fb.map(|p| p.battery.charging))
+        .unwrap_or(true);
+    let battery_charging_time = battery
+        .and_then(|b| b.get("charging_time"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.battery.charging_time))
+        .unwrap_or(0.0);
+    let battery_discharging_time = match battery.and_then(|b| b.get("discharging_time")) {
+        Some(serde_json::Value::Number(number)) => number.as_f64(),
+        _ => fb.and_then(|p| p.battery.discharging_time),
+    };
+    let battery_level = battery
+        .and_then(|b| b.get("level"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.battery.level))
+        .unwrap_or(1.0);
+
+    let mut speech_voices = parse_voice_list(
+        value
+            .get("speechVoices")
+            .or_else(|| value.get("speech_voices")),
+    );
+    if speech_voices.is_empty() {
+        speech_voices = fb
+            .map(|p| {
+                p.speech_voices
+                    .iter()
+                    .map(|v| VoiceData {
+                        name: v.name.clone(),
+                        lang: v.lang.clone(),
+                        local_service: v.local_service,
+                        default_voice: v.default,
+                        voice_uri: v.voice_uri.clone(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+    }
+
+    let device_memory_value = json_f64(&value, "deviceMemory");
+    let device_memory = if device_memory_value > 0.0 {
+        device_memory_value
+    } else {
+        fb.map(|p| p.device_memory as f64).unwrap_or(8.0)
+    };
+    let hardware_concurrency_value = json_f64(&value, "hardwareConcurrency");
+    let hardware_concurrency = if hardware_concurrency_value > 0.0 {
+        hardware_concurrency_value
+    } else {
+        fb.map(|p| p.hw_concurrency as f64).unwrap_or(4.0)
+    };
     Some(DeviceProfile {
         user_agent: json_str(&value, "userAgent"),
         app_version: json_str(&value, "appVersion"),
@@ -9619,18 +11074,18 @@ fn parse_profile() -> Option<DeviceProfile> {
         vendor_sub: json_str(&value, "vendorSub"),
         language: json_str(&value, "language"),
         languages,
-        hardware_concurrency: json_f64(&value, "hardwareConcurrency"),
-        device_memory: json_f64(&value, "deviceMemory"),
+        hardware_concurrency,
+        device_memory,
         max_touch_points: json_f64(&value, "maxTouchPoints"),
         webdriver: json_bool(&value, "webdriver"),
         cookie_enabled: json_bool(&value, "cookieEnabled"),
         on_line: json_bool(&value, "onLine"),
         pdf_viewer_enabled: json_bool(&value, "pdfViewerEnabled"),
         do_not_track,
-        ua_platform: json_str(&value, "uaPlatform"),
+        ua_platform: ua_platform_name,
         ua_platform_version: json_str(&value, "uaPlatformVersion"),
-        locale: json_str(&value, "locale"),
-        timezone: json_str(&value, "timezone"),
+        locale: locale_value,
+        timezone: timezone_value,
         screen_width: json_f64(&screen, "width"),
         screen_height: json_f64(&screen, "height"),
         screen_avail_width: json_f64(&screen, "availWidth"),
@@ -9640,16 +11095,79 @@ fn parse_profile() -> Option<DeviceProfile> {
         screen_color_depth: json_f64(&screen, "colorDepth"),
         screen_pixel_depth: json_f64(&screen, "pixelDepth"),
         dpr: json_f64(&screen, "dpr"),
-        seed: json_f64(&value, "fingerprintSeed"),
+        seed: seed_value,
         fonts,
         audio_noise_seed: seed_number(&["audio_noise_seed", "audio_seed", "audioNoiseSeed"]),
         canvas_noise_seed: seed_number(&["canvas_noise_seed", "canvas_seed", "canvasNoiseSeed"]),
+        connection_effective_type,
+        connection_downlink,
+        connection_rtt,
+        connection_save_data,
+        permission_geolocation,
+        permission_notifications,
+        permission_camera,
+        permission_microphone,
+        permission_clipboard_read,
+        media_audio_input,
+        media_audio_output,
+        media_video_input,
+        media_labels_hidden,
+        storage_quota_mb,
+        storage_usage,
+        storage_persisted,
+        intl_locale,
+        intl_calendar,
+        intl_numbering_system,
+        intl_hour_cycle,
+        intl_collation,
+        intl_time_zone,
+        plugins,
+        mime_types,
+        battery_charging,
+        battery_charging_time,
+        battery_discharging_time,
+        battery_level,
+        speech_voices,
+        webgl_vendor: json_str(&value, "webglVendor"),
+        webgl_renderer: json_str(&value, "webglRenderer"),
     })
 }
 
 /// The profile handed to this process, if any.
 pub fn profile() -> Option<&'static DeviceProfile> {
     PROFILE.get_or_init(parse_profile).as_ref()
+}
+
+/// One Client Hint from `FASTINK_DEVICE_PROFILE.uaClientHints`: the single
+/// source of truth the device profile generates together with the UA, so the
+/// page, the wire headers and `getHighEntropyValues` report the same values.
+fn ua_hint(key: &str) -> Option<String> {
+    static HINTS: OnceLock<Option<serde_json::Map<String, serde_json::Value>>> = OnceLock::new();
+    let map = HINTS.get_or_init(|| {
+        let raw = std::env::var("FASTINK_DEVICE_PROFILE").ok()?;
+        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        value
+            .get("uaClientHints")
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+    });
+    map.as_ref()
+        .and_then(|hints| hints.get(key))
+        .and_then(serde_json::Value::as_str)
+        .map(|raw| raw.trim_matches('"').to_string())
+}
+
+fn ua_brand_pairs(value: &str) -> Vec<::device_profile::native_bindings::UaBrand> {
+    value
+        .split(',')
+        .filter_map(|part| {
+            let part = part.trim();
+            let mut pieces = part.split(";v=");
+            let brand = pieces.next()?.trim().trim_matches('"').to_string();
+            let version = pieces.next()?.trim().trim_matches('"').to_string();
+            Some(::device_profile::native_bindings::UaBrand { brand, version })
+        })
+        .collect()
 }
 
 /// Locale / timezone the engine should use for this process.
@@ -9902,11 +11420,21 @@ fn define_native_function(
 // and calling a getter on a forged receiver throws Illegal invocation.
 
 fn connection_downlink() -> f64 {
+    if let Some(profile) = profile() {
+        if profile.connection_downlink > 0.0 {
+            return profile.connection_downlink;
+        }
+    }
     const POOL: [f64; 6] = [1.5, 2.3, 3.4, 5.0, 7.5, 10.0];
     POOL[(fingerprint_seed() as usize) % POOL.len()]
 }
 
 fn connection_rtt() -> f64 {
+    if let Some(profile) = profile() {
+        if profile.connection_rtt > 0.0 {
+            return profile.connection_rtt;
+        }
+    }
     const POOL: [f64; 4] = [25.0, 50.0, 75.0, 100.0];
     POOL[((fingerprint_seed() as usize) / 7) % POOL.len()]
 }
@@ -9958,7 +11486,19 @@ macro_rules! ni_bool_getter {
 ni_number_getter!(ni_downlink, connection_downlink());
 ni_number_getter!(ni_downlink_max, f64::INFINITY);
 ni_number_getter!(ni_rtt, connection_rtt());
-ni_bool_getter!(ni_save_data, false);
+
+fn ni_save_data<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "NetworkInformation") {
+        throw_illegal(scope);
+        return;
+    }
+    let value = profile().map_or(false, |p| p.connection_save_data);
+    rv.set(v8::Boolean::new(scope, value).into());
+}
 
 fn ni_effective_type<'s>(
     scope: &mut v8::PinScope<'s, '_>,
@@ -9969,7 +11509,11 @@ fn ni_effective_type<'s>(
         throw_illegal(scope);
         return;
     }
-    if let Some(text) = v8::String::new(scope, "4g") {
+    let value = profile()
+        .map(|p| p.connection_effective_type.clone())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| "4g".to_string());
+    if let Some(text) = v8::String::new(scope, &value) {
         rv.set(text.into());
     }
 }
@@ -10536,8 +12080,32 @@ screen_getter!(screen_width, "width", screen_width);
 screen_getter!(screen_height, "height", screen_height);
 screen_getter!(screen_avail_width, "availWidth", screen_avail_width);
 screen_getter!(screen_avail_height, "availHeight", screen_avail_height);
-screen_getter!(screen_avail_left, "availLeft", screen_avail_left);
-screen_getter!(screen_avail_top, "availTop", screen_avail_top);
+
+fn screen_avail_left<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Screen") {
+        throw_illegal(scope);
+        return;
+    }
+    let value = profile().map_or(0.0, |p| p.screen_avail_left);
+    rv.set(v8::Number::new(scope, value).into());
+}
+
+fn screen_avail_top<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Screen") {
+        throw_illegal(scope);
+        return;
+    }
+    let value = profile().map_or(0.0, |p| p.screen_avail_top);
+    rv.set(v8::Number::new(scope, value).into());
+}
 screen_getter!(screen_color_depth, "colorDepth", screen_color_depth);
 screen_getter!(screen_pixel_depth, "pixelDepth", screen_pixel_depth);
 
@@ -10621,32 +12189,59 @@ fn ua_data() -> ::device_profile::native_bindings::UaData {
     let Some(profile) = profile() else {
         return ::device_profile::native_bindings::UaData::default();
     };
-    let brands = ua_brands(&profile.user_agent);
+    let brands = ua_hint("Sec-CH-UA")
+        .map(|raw| ua_brand_pairs(&raw))
+        .filter(|rows| !rows.is_empty())
+        .unwrap_or_else(|| ua_brands(&profile.user_agent));
     let major = chrome_major(&profile.user_agent);
-    let full_version_list = brands
-        .iter()
-        .map(|brand| ::device_profile::native_bindings::UaBrand {
-            brand: brand.brand.clone(),
-            version: format!("{}.0.0.0", brand.version),
+    let full_version_list = ua_hint("Sec-CH-UA-Full-Version-List")
+        .map(|raw| ua_brand_pairs(&raw))
+        .filter(|rows| !rows.is_empty())
+        .unwrap_or_else(|| {
+            brands
+                .iter()
+                .map(|brand| ::device_profile::native_bindings::UaBrand {
+                    brand: brand.brand.clone(),
+                    version: format!("{}.0.0.0", brand.version),
+                })
+                .collect::<Vec<_>>()
+        });
+    let platform_version = ua_hint("Sec-CH-UA-Platform-Version").unwrap_or_else(|| {
+        if profile.ua_platform_version.is_empty() {
+            "15.0.0".to_string()
+        } else {
+            profile.ua_platform_version.clone()
+        }
+    });
+    let form_factors = ua_hint("Sec-CH-UA-Form-Factors")
+        .map(|raw| {
+            raw.split(',')
+                .map(|part| part.trim().trim_matches('"').to_string())
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
         })
-        .collect::<Vec<_>>();
-    let platform_version = if profile.ua_platform_version.is_empty() {
-        "15.0.0".to_string()
-    } else {
-        profile.ua_platform_version.clone()
-    };
+        .filter(|rows| !rows.is_empty())
+        .unwrap_or_else(|| vec!["Desktop".to_string()]);
+    let mobile = profile.ua_platform == "Android"
+        || ua_hint("Sec-CH-UA-Mobile").as_deref() == Some("?1");
     ::device_profile::native_bindings::UaData {
         brands,
         full_version_list,
-        mobile: profile.ua_platform == "Android",
-        platform: profile.ua_platform.clone(),
+        mobile,
+        platform: ua_hint("Sec-CH-UA-Platform").unwrap_or_else(|| profile.ua_platform.clone()),
         platform_version,
-        architecture: "x86".to_string(),
-        bitness: "64".to_string(),
-        model: String::new(),
-        ua_full_version: format!("{major}.0.0.0"),
-        wow64: false,
-        form_factors: vec!["Desktop".to_string()],
+        architecture: ua_hint("Sec-CH-UA-Arch").unwrap_or_else(|| "x86".to_string()),
+        bitness: ua_hint("Sec-CH-UA-Bitness").unwrap_or_else(|| "64".to_string()),
+        model: ua_hint("Sec-CH-UA-Model").unwrap_or_default(),
+        ua_full_version: ua_hint("Sec-CH-UA-Full-Version")
+            .unwrap_or_else(|| format!("{major}.0.0.0")),
+        wow64: ua_hint("Sec-CH-UA-WoW64").as_deref() == Some("?1"),
+        form_factors,
+        prefers_color_scheme: ua_hint("Sec-CH-Prefers-Color-Scheme").unwrap_or_default(),
+        prefers_reduced_motion: ua_hint("Sec-CH-Prefers-Reduced-Motion").unwrap_or_default(),
+        prefers_reduced_data: ua_hint("Sec-CH-Prefers-Reduced-Data").unwrap_or_default(),
+        prefers_reduced_transparency: ua_hint("Sec-CH-Prefers-Reduced-Transparency")
+            .unwrap_or_default(),
     }
 }
 
@@ -10707,6 +12302,14 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
         return;
     }
     let global = scope.get_current_context().global(scope);
+    if let Some(marker) = global_value(scope, "__obscura_profile_bound") {
+        if marker.is_true() {
+            return;
+        }
+    }
+    if let Some(key) = v8::String::new(scope, "__obscura_profile_bound") {
+        global.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    }
     if let Some(profile) = profile() {
         // The rest of the bootstrap (fonts, canvas, feature gates) reads the
         // same __obscura_* globals the getters used to read, so pin them to
@@ -10717,6 +12320,7 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
             ("__obscura_ua_platform", profile.ua_platform.as_str()),
             ("__obscura_ua_platform_version", profile.ua_platform_version.as_str()),
             ("__obscura_language", profile.language.as_str()),
+            ("__obscura_identity_timezone", profile.intl_time_zone.as_str()),
         ] {
             if let (Some(key), Some(text)) = (v8::String::new(scope, name), v8::String::new(scope, value)) {
                 global.set(scope, key.into(), text.into());
@@ -10727,9 +12331,24 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
             ("__obscura_mem", profile.device_memory),
             ("__obscura_audio_noise_seed", audio_noise_seed() as f64),
             ("__obscura_canvas_noise_seed", canvas_noise_seed() as f64),
+            ("__obscura_profile_width", profile.screen_width),
+            ("__obscura_profile_height", profile.screen_height),
+            ("__obscura_profile_avail_width", profile.screen_avail_width),
+            ("__obscura_profile_avail_height", profile.screen_avail_height),
+            ("__obscura_profile_dpr", profile.dpr),
         ] {
             if let Some(key) = v8::String::new(scope, name) {
                 global.set(scope, key.into(), v8::Number::new(scope, value).into());
+            }
+        }
+        for (name, value) in [
+            ("__obscura_webgl_vendor", profile.webgl_vendor.as_str()),
+            ("__obscura_webgl_renderer", profile.webgl_renderer.as_str()),
+        ] {
+            if !value.is_empty() {
+                if let (Some(key), Some(text)) = (v8::String::new(scope, name), v8::String::new(scope, value)) {
+                    global.set(scope, key.into(), text.into());
+                }
             }
         }
         if !profile.fonts.is_empty() {
@@ -10750,6 +12369,105 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
     let Some(define_key) = v8::String::new(scope, "defineProperty") else { return };
     let Some(define_property) = object_ctor.get(scope, define_key.into()) else { return };
     let Ok(define_property) = v8::Local::<v8::Function>::try_from(define_property) else { return };
+
+    if let Some(profile) = profile() {
+        let profile_json_value = serde_json::json!({
+            "connection": {
+                "effectiveType": &profile.connection_effective_type,
+                "downlink": profile.connection_downlink,
+                "rtt": profile.connection_rtt,
+                "saveData": profile.connection_save_data,
+            },
+            "permissions": {
+                "geolocation": &profile.permission_geolocation,
+                "notifications": &profile.permission_notifications,
+                "camera": &profile.permission_camera,
+                "microphone": &profile.permission_microphone,
+                "clipboard_read": &profile.permission_clipboard_read,
+                "clipboard-read": &profile.permission_clipboard_read,
+            },
+            "mediaDevices": {
+                "audioinput": profile.media_audio_input,
+                "audiooutput": profile.media_audio_output,
+                "videoinput": profile.media_video_input,
+                "labelsHidden": profile.media_labels_hidden,
+            },
+            "storage": {
+                "quota": profile.storage_quota_mb * 1024.0 * 1024.0,
+                "usage": profile.storage_usage,
+                "persisted": profile.storage_persisted,
+            },
+            "intl": {
+                "locale": &profile.intl_locale,
+                "calendar": &profile.intl_calendar,
+                "numberingSystem": &profile.intl_numbering_system,
+                "hourCycle": &profile.intl_hour_cycle,
+                "collation": &profile.intl_collation,
+                "timeZone": &profile.intl_time_zone,
+            },
+            "plugins": profile.plugins.iter().map(|pl| serde_json::json!({
+                "name": pl.name.as_str(),
+                "filename": pl.filename.as_str(),
+                "description": pl.description.as_str(),
+                "mimeTypes": pl.mime_types.iter().map(|m| serde_json::json!({
+                    "type": m.mime_type.as_str(),
+                    "suffixes": m.suffixes.as_str(),
+                    "description": m.description.as_str(),
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "mimeTypes": profile.mime_types.iter().map(|m| serde_json::json!({
+                "type": m.mime_type.as_str(),
+                "suffixes": m.suffixes.as_str(),
+                "description": m.description.as_str(),
+            })).collect::<Vec<_>>(),
+            "battery": {
+                "charging": profile.battery_charging,
+                "chargingTime": profile.battery_charging_time,
+                "dischargingTime": profile.battery_discharging_time,
+                "level": profile.battery_level,
+            },
+            "speechVoices": profile.speech_voices.iter().map(|v| serde_json::json!({
+                "name": v.name.as_str(),
+                "lang": v.lang.as_str(),
+                "localService": v.local_service,
+                "default": v.default_voice,
+                "voiceURI": v.voice_uri.as_str(),
+            })).collect::<Vec<_>>(),
+            "deviceMemory": profile.device_memory,
+        });
+        let profile_json = profile_json_value.to_string();
+        let parsed = global_value(scope, "JSON")
+            .and_then(|value| v8::Local::<v8::Object>::try_from(value).ok())
+            .and_then(|json| {
+                let key = v8::String::new(scope, "parse")?;
+                let parse = json.get(scope, key.into())?;
+                let parse = v8::Local::<v8::Function>::try_from(parse).ok()?;
+                let source = v8::String::new(scope, &profile_json)?;
+                parse.call(scope, json.into(), &[source.into()])
+            });
+        if let (Some(parsed), Some(key)) = (parsed, v8::String::new(scope, "__obscura_device_profile")) {
+            let descriptor = v8::Object::new(scope);
+            if let Some(k) = v8::String::new(scope, "value") {
+                descriptor.set(scope, k.into(), parsed);
+            }
+            if let Some(k) = v8::String::new(scope, "writable") {
+                descriptor.set(scope, k.into(), v8::Boolean::new(scope, true).into());
+            }
+            if let Some(k) = v8::String::new(scope, "enumerable") {
+                descriptor.set(scope, k.into(), v8::Boolean::new(scope, false).into());
+            }
+            if let Some(k) = v8::String::new(scope, "configurable") {
+                descriptor.set(scope, k.into(), v8::Boolean::new(scope, true).into());
+            }
+            let arguments = [global.into(), key.into(), descriptor.into()];
+            define_property.call(scope, global.into(), &arguments);
+        }
+        if let Some(consumer) = global_value(scope, "__obscura_consume_device_profile") {
+            if let Ok(consumer) = v8::Local::<v8::Function>::try_from(consumer) {
+                let _ = consumer.call(scope, global.into(), &[]);
+            }
+        }
+    }
 
     fn prototype_of<'s>(
         scope: &mut v8::PinScope<'s, '_>,
@@ -10916,6 +12634,54 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
     }
     install_network_information(scope);
     ::device_profile::native_bindings::install(scope, &ua_data());
+    install_profile_surfaces(scope);
+}
+
+fn install_profile_surfaces<'s>(scope: &mut v8::PinScope<'s, '_>) {
+    let mime_entry = |m: &MimeData| ::device_profile::native_bindings::MimeEntry {
+        mime_type: m.mime_type.clone(),
+        suffixes: m.suffixes.clone(),
+        description: m.description.clone(),
+    };
+    let surfaces = ::device_profile::native_bindings::SurfacesData {
+        plugins: profile()
+            .map(|p| {
+                p.plugins
+                    .iter()
+                    .map(|pl| ::device_profile::native_bindings::PluginEntry {
+                        name: pl.name.clone(),
+                        filename: pl.filename.clone(),
+                        description: pl.description.clone(),
+                        mime_types: pl.mime_types.iter().map(mime_entry).collect(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        mime_types: profile()
+            .map(|p| p.mime_types.iter().map(mime_entry).collect())
+            .unwrap_or_default(),
+        battery: ::device_profile::native_bindings::BatteryData {
+            charging: profile().map_or(true, |p| p.battery_charging),
+            charging_time: profile().map_or(0.0, |p| p.battery_charging_time),
+            discharging_time: profile().and_then(|p| p.battery_discharging_time),
+            level: profile().map_or(1.0, |p| p.battery_level),
+        },
+        voices: profile()
+            .map(|p| {
+                p.speech_voices
+                    .iter()
+                    .map(|v| ::device_profile::native_bindings::VoiceEntry {
+                        name: v.name.clone(),
+                        lang: v.lang.clone(),
+                        local_service: v.local_service,
+                        default_voice: v.default_voice,
+                        voice_uri: v.voice_uri.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    ::device_profile::native_bindings::install_surfaces(scope, &surfaces);
 }
 """
 
@@ -10960,8 +12726,17 @@ fn op_obscura_canvas_pixel_noise(#[buffer] pixels: &mut [u8], width: u32, height
 
 #[op2(fast)]
 fn op_obscura_audio_noise(#[buffer] samples: &mut [u8], channel: u32) -> bool {
+    // Chrome's DynamicsCompressorNode has a 6 ms (265 samples at 44.1 kHz)
+    // latency: the first samples of an offline render are exact zeros. The
+    // seeded noise starts after that silent region so a detector summing the
+    // first 100 samples sees browser-like silence, and covers the 4096-sample
+    // fingerprint window that follows.
+    const DELAY_BYTES: usize = 256 * 4;
+    if samples.len() <= DELAY_BYTES {
+        return samples.len() % 4 == 0;
+    }
     ::device_profile::noise::audio_channel_noise(
-        samples,
+        &mut samples[DELAY_BYTES..],
         channel,
         crate::device_profile::audio_noise_seed(),
     )
@@ -10996,8 +12771,14 @@ DEVICE_PROFILE_OPS = (
 
 def _install_device_profile_module(src_root):
     path = os.path.join(src_root, "crates/obscura-js/src/device_profile.rs")
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(DEVICE_PROFILE_RS)
+    previous = None
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as fh:
+            previous = fh.read()
+    changed = previous != DEVICE_PROFILE_RS
+    if changed:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(DEVICE_PROFILE_RS)
     lib = os.path.join(src_root, "crates/obscura-js/src/lib.rs")
     with open(lib, "r", encoding="utf-8") as fh:
         text = fh.read()
@@ -11005,7 +12786,9 @@ def _install_device_profile_module(src_root):
         text = text.replace("pub mod cdp_watchdog;", "pub mod cdp_watchdog;\npub mod device_profile;", 1)
         with open(lib, "w", encoding="utf-8") as fh:
             fh.write(text)
-    print("installed device_profile module")
+        changed = True
+    if changed:
+        print("installed device_profile module")
 
 
 def _patch_once(path, name, anchor, replacement, marker=None):
@@ -11040,13 +12823,25 @@ def install_device_profile_crate(src_root):
         print(f"device-profile crate not found at {src}; skipping install")
         return 0
     dst = Path(src_root) / "crates" / "device-profile"
+    copied = 0
+
+    def copy_file(source: Path, target: Path) -> None:
+        nonlocal copied
+        new_bytes = source.read_bytes()
+        old_bytes = target.read_bytes() if target.is_file() else None
+        if old_bytes != new_bytes:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(new_bytes)
+            copied += 1
+
     for rel in ("Cargo.toml", "README.md", "src", "data", "tools", "tests"):
         source = src / rel
         if source.is_dir():
-            shutil.copytree(source, dst / rel, dirs_exist_ok=True)
+            for path in source.rglob("*"):
+                if path.is_file():
+                    copy_file(path, dst / rel / path.relative_to(source))
         elif source.is_file():
-            dst.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, dst / rel)
+            copy_file(source, dst / rel)
     workspace = Path(src_root) / "Cargo.toml"
     with open(workspace, "r", encoding="utf-8") as fh:
         text = fh.read()
@@ -11079,7 +12874,8 @@ def install_device_profile_crate(src_root):
             print("patched obscura-js device-profile dependency in Cargo.toml")
         else:
             print("warning: obscura-js Cargo.toml anchor missing; device-profile not added")
-    print("installed device-profile crate")
+    if copied:
+        print("installed device-profile crate")
     return 0
 
 
@@ -11106,7 +12902,9 @@ def device_profile_applied(src_root):
 def apply_device_profile(src_root):
     if device_profile_applied(src_root):
         print(f"already patched: device profile in {src_root}")
-        return 0
+        _install_device_profile_module(src_root)
+        install_device_profile_crate(src_root)
+        return apply_device_profile_js(src_root)
     _install_device_profile_module(src_root)
     install_device_profile_crate(src_root)
     # ops.rs: the binding-entry op
@@ -11242,15 +13040,9 @@ def apply_profile_identity(src_root):
         (
             profile_rs,
             "profile screen/GPU fields",
-            '''    pub seed: f64,
-    pub fonts: Vec<String>,
-    pub audio_noise_seed: f64,
-    pub canvas_noise_seed: f64,
+            '''    pub speech_voices: Vec<VoiceData>,
 }''',
-            '''    pub seed: f64,
-    pub fonts: Vec<String>,
-    pub audio_noise_seed: f64,
-    pub canvas_noise_seed: f64,
+            '''    pub speech_voices: Vec<VoiceData>,
     pub webgl_vendor: String,
     pub webgl_renderer: String,
 }''',
@@ -11259,15 +13051,11 @@ def apply_profile_identity(src_root):
         (
             profile_rs,
             "profile screen/GPU parse",
-            '''        seed: json_f64(&value, "fingerprintSeed"),
-        fonts,
-        audio_noise_seed: seed_number(&["audio_noise_seed", "audio_seed", "audioNoiseSeed"]),
-        canvas_noise_seed: seed_number(&["canvas_noise_seed", "canvas_seed", "canvasNoiseSeed"]),
+            '''        battery_level,
+        speech_voices,
     })''',
-            '''        seed: json_f64(&value, "fingerprintSeed"),
-        fonts,
-        audio_noise_seed: seed_number(&["audio_noise_seed", "audio_seed", "audioNoiseSeed"]),
-        canvas_noise_seed: seed_number(&["canvas_noise_seed", "canvas_seed", "canvasNoiseSeed"]),
+            '''        battery_level,
+        speech_voices,
         webgl_vendor: json_str(&value, "webglVendor"),
         webgl_renderer: json_str(&value, "webglRenderer"),
     })''',
@@ -11577,10 +13365,13 @@ WEBGL_IDENTITY_RUNTIME_REPL = WEBGL_IDENTITY_RUNTIME_ANCHOR + """
                 let value = v8::Boolean::new(scope, true);
                 let _ = global.set(scope, key.into(), value.into());
             }
+            // A build compiled with the webgl-swiftshader feature runs the real
+            // SwiftShader helper by default; OBSCURA_WEBGL_SWIFTSHADER=0 opts
+            // back into the JavaScript software context.
             if cfg!(feature = "webgl-swiftshader")
-                && std::env::var("OBSCURA_WEBGL_SWIFTSHADER")
+                && !std::env::var("OBSCURA_WEBGL_SWIFTSHADER")
                     .ok()
-                    .is_some_and(|value| !value.is_empty() && value != "0")
+                    .is_some_and(|value| value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false"))
             {
                 let key = v8::String::new(scope, "__obscura_webgl_swiftshader").unwrap();
                 let value = v8::Boolean::new(scope, true);
@@ -11678,6 +13469,48 @@ WEBGL_IDENTITY_CREATE_REPL = r"""  // Software WebGL identity. The default build
       MAX_COMBINED_UNIFORM_BLOCKS: 60, MAX_UNIFORM_BUFFER_BINDINGS: 72, MAX_UNIFORM_BLOCK_SIZE: 65536,
       UNIFORM_BUFFER_OFFSET_ALIGNMENT: 256,
     };
+    // Mesa llvmpipe under Chrome 156 + ANGLE (GL): the exact extension and
+    // parameter set `--use-gl=angle --use-angle=gl` reports on a machine with
+    // no GPU. Used whenever the claimed renderer is llvmpipe so the software
+    // identity stays internally consistent (llvmpipe has no ASTC/ETC or
+    // compressed sRGB/BC7 surfaces and different uniform limits).
+    const llvmpipeExtensions = [
+      'ANGLE_instanced_arrays', 'EXT_blend_minmax', 'EXT_clip_control', 'EXT_color_buffer_half_float',
+      'EXT_depth_clamp', 'EXT_disjoint_timer_query', 'EXT_float_blend', 'EXT_frag_depth',
+      'EXT_polygon_offset_clamp', 'EXT_sRGB', 'EXT_shader_texture_lod', 'EXT_texture_compression_bptc',
+      'EXT_texture_compression_rgtc', 'EXT_texture_filter_anisotropic', 'EXT_texture_mirror_clamp_to_edge',
+      'KHR_parallel_shader_compile', 'OES_element_index_uint', 'OES_fbo_render_mipmap',
+      'OES_standard_derivatives', 'OES_texture_float', 'OES_texture_float_linear',
+      'OES_texture_half_float', 'OES_texture_half_float_linear', 'OES_vertex_array_object',
+      'WEBGL_blend_func_extended', 'WEBGL_color_buffer_float', 'WEBGL_compressed_texture_s3tc',
+      'WEBGL_compressed_texture_s3tc_srgb', 'WEBGL_debug_renderer_info', 'WEBGL_debug_shaders',
+      'WEBGL_depth_texture', 'WEBGL_draw_buffers', 'WEBGL_lose_context', 'WEBGL_multi_draw',
+      'WEBGL_polygon_mode',
+    ];
+    const llvmpipeExtensions2 = [
+      'EXT_clip_control', 'EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'EXT_conservative_depth',
+      'EXT_depth_clamp', 'EXT_disjoint_timer_query_webgl2', 'EXT_float_blend', 'EXT_polygon_offset_clamp',
+      'EXT_render_snorm', 'EXT_texture_compression_bptc', 'EXT_texture_compression_rgtc',
+      'EXT_texture_filter_anisotropic', 'EXT_texture_mirror_clamp_to_edge', 'EXT_texture_norm16',
+      'KHR_parallel_shader_compile', 'NV_shader_noperspective_interpolation', 'OES_draw_buffers_indexed',
+      'OES_sample_variables', 'OES_shader_multisample_interpolation', 'OES_texture_float_linear',
+      'OVR_multiview2', 'WEBGL_blend_func_extended', 'WEBGL_clip_cull_distance',
+      'WEBGL_compressed_texture_s3tc', 'WEBGL_compressed_texture_s3tc_srgb', 'WEBGL_debug_renderer_info',
+      'WEBGL_debug_shaders', 'WEBGL_lose_context', 'WEBGL_multi_draw', 'WEBGL_polygon_mode',
+      'WEBGL_provoking_vertex', 'WEBGL_stencil_texturing',
+    ];
+    const llvmpipeParams = {
+      MAX_TEXTURE_SIZE: 16384, MAX_CUBE_MAP_TEXTURE_SIZE: 16384, MAX_RENDERBUFFER_SIZE: 16384,
+      MAX_VIEWPORT_DIMS: [16384, 16384], MAX_TEXTURE_IMAGE_UNITS: 32, MAX_VERTEX_TEXTURE_IMAGE_UNITS: 32,
+      MAX_COMBINED_TEXTURE_IMAGE_UNITS: 64, MAX_VERTEX_ATTRIBS: 16, MAX_VERTEX_UNIFORM_VECTORS: 1024,
+      MAX_FRAGMENT_UNIFORM_VECTORS: 1024, MAX_VARYING_VECTORS: 32, ALIASED_LINE_WIDTH_RANGE: [1, 255],
+      ALIASED_POINT_SIZE_RANGE: [1, 256], MAX_SAMPLES: 4, MAX_COLOR_ATTACHMENTS: 8, MAX_DRAW_BUFFERS: 8,
+      MAX_3D_TEXTURE_SIZE: 2048, MAX_ARRAY_TEXTURE_LAYERS: 2048, MAX_ELEMENT_INDEX: 4294967294,
+      MAX_FRAGMENT_UNIFORM_COMPONENTS: 4096, MAX_VERTEX_UNIFORM_COMPONENTS: 4096,
+      MAX_VARYING_COMPONENTS: 128, MAX_VERTEX_UNIFORM_BLOCKS: 15, MAX_FRAGMENT_UNIFORM_BLOCKS: 15,
+      MAX_COMBINED_UNIFORM_BLOCKS: 45, MAX_UNIFORM_BUFFER_BINDINGS: 72, MAX_UNIFORM_BLOCK_SIZE: 65536,
+      UNIFORM_BUFFER_OFFSET_ALIGNMENT: 16,
+    };
     const base = {
       vendor: 'Google Inc. (Google)',
       renderer: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)',
@@ -11695,15 +13528,27 @@ WEBGL_IDENTITY_CREATE_REPL = r"""  // Software WebGL identity. The default build
       if (typeof raw === 'string' && raw.length) override = JSON.parse(raw);
     } catch (_) { override = null; }
     const merged = Object.assign({}, base, override || {});
-    merged.params = Object.assign({}, params, (override && override.params) || {});
+    let claimedRenderer = merged.renderer;
+    if (typeof globalThis.__obscura_webgl_renderer === 'string' && globalThis.__obscura_webgl_renderer) {
+      merged.renderer = globalThis.__obscura_webgl_renderer;
+      claimedRenderer = merged.renderer;
+    }
     if (typeof globalThis.__obscura_webgl_vendor === 'string' && globalThis.__obscura_webgl_vendor) {
       merged.vendor = globalThis.__obscura_webgl_vendor;
     }
-    if (typeof globalThis.__obscura_webgl_renderer === 'string' && globalThis.__obscura_webgl_renderer) {
-      merged.renderer = globalThis.__obscura_webgl_renderer;
+    // Pick the extension/parameter table that matches the claimed software
+    // renderer, so a profile that says llvmpipe reports llvmpipe's capability
+    // surface and a SwiftShader profile reports SwiftShader's. Never a
+    // discrete-GPU table: the software path only ever claims a software GPU.
+    const software = /llvmpipe/i.test(String(claimedRenderer || ''));
+    merged.extensions = (software ? llvmpipeExtensions : extensions).slice();
+    merged.extensions2 = (software ? llvmpipeExtensions2 : extensions2).slice();
+    merged.params = Object.assign({}, software ? llvmpipeParams : params);
+    if (override) {
+      if (Array.isArray(override.extensions) && override.extensions.length) merged.extensions = override.extensions.slice();
+      if (Array.isArray(override.extensions2) && override.extensions2.length) merged.extensions2 = override.extensions2.slice();
+      if (override.params) merged.params = Object.assign({}, merged.params, override.params);
     }
-    if (!Array.isArray(merged.extensions) || !merged.extensions.length) merged.extensions = extensions.slice();
-    if (!Array.isArray(merged.extensions2) || !merged.extensions2.length) merged.extensions2 = extensions2.slice();
     __swIdentityCache = merged;
     return merged;
   }
@@ -12186,6 +14031,66 @@ def apply_webgl_identity(src_root):
                            "webgl-swiftshader feature")
         if rc:
             return rc
+    rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/src/native_canvas.rs"),
+                       "A webgl-swiftshader build enables the native helper by default",
+                       WEBGL_NATIVE_ENABLE_ANCHOR, WEBGL_NATIVE_ENABLE_REPL,
+                       "webgl-swiftshader auto enable")
+    if rc:
+        return rc
+    rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/src/native_canvas.rs"),
+                       "resolve_webgl_path",
+                       WEBGL_NATIVE_PATH_ANCHOR, WEBGL_NATIVE_PATH_REPL,
+                       "webgl-swiftshader helper discovery")
+
+
+WEBGL_NATIVE_ENABLE_ANCHOR = """        ensure!(
+            std::env::var("OBSCURA_WEBGL_ENABLE").as_deref() == Ok("1"),
+            "native WebGL is disabled"
+        );"""
+
+WEBGL_NATIVE_ENABLE_REPL = """        // A webgl-swiftshader build enables the native helper by default;
+        // OBSCURA_WEBGL_ENABLE=0 keeps it off, and the plain native-webgl
+        // build still requires an explicit OBSCURA_WEBGL_ENABLE=1.
+        let webgl_enabled = std::env::var("OBSCURA_WEBGL_ENABLE").as_deref() == Ok("1")
+            || (cfg!(feature = "webgl-swiftshader")
+                && !std::env::var("OBSCURA_WEBGL_ENABLE").as_deref().is_ok_and(|value| value == "0"));
+        ensure!(webgl_enabled, "native WebGL is disabled");"""
+
+WEBGL_NATIVE_PATH_ANCHOR = """        let helper =
+            std::env::var_os("OBSCURA_WEBGL_HELPER").context("graphics helper not configured")?;
+        let runtime = std::env::var_os("OBSCURA_WEBGL_RUNTIME_DIR")
+            .context("graphics runtime not configured")?;"""
+
+WEBGL_NATIVE_PATH_REPL = """        let resolve_webgl_path = |env_name: &str, candidates: &[&str]| -> Option<std::path::PathBuf> {
+            if let Some(value) = std::env::var_os(env_name) {
+                if !value.is_empty() {
+                    return Some(std::path::PathBuf::from(value));
+                }
+            }
+            let exe = std::env::current_exe().ok()?;
+            let dir = exe.parent()?;
+            for relative in candidates {
+                let path = dir.join(relative);
+                if path.exists() {
+                    return Some(path);
+                }
+            }
+            None
+        };
+        let helper = resolve_webgl_path(
+            "OBSCURA_WEBGL_HELPER",
+            &[
+                "obscura-webgl-helper",
+                "webgl/obscura-webgl-helper",
+                "obscura-webgl/obscura-webgl-helper",
+            ],
+        )
+        .context("graphics helper not configured")?;
+        let runtime = resolve_webgl_path(
+            "OBSCURA_WEBGL_RUNTIME_DIR",
+            &["webgl-runtime", "webgl/runtime", "obscura-webgl/runtime"],
+        )
+        .context("graphics runtime not configured")?;"""
 RESIDUAL_JS = r'''
 /* ---- CAPY-307: residual engine-layer gaps (performance surface, native
  * call disguise, constructor details) ---- */
@@ -13121,9 +15026,571 @@ Object.defineProperties(MimeType.prototype, {
 }""",
         ),
     ]
+    with open(path, "r", encoding="utf-8") as fh:
+        existing_text = fh.read()
     for name, anchor, replacement in steps:
+        if name in ("plugin array named properties", "mimetype array named properties") and \
+                "function __obscura_consume_device_profile" in existing_text:
+            continue
         if not _patch_once(path, name, anchor, replacement):
             return 1
+    return 0
+
+
+BLOB_HELPER_JS = r"""/* ---- obscura blob: local resolution + blob worker base ---- */
+function _obscuraBlobLookupURL(url) {
+  try {
+    if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && __obscuraCore.ops.op_blob_get) {
+      const raw = __obscuraCore.ops.op_blob_get(String(url));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.text === 'string') {
+          return { text: parsed.text, type: parsed.mime || 'application/octet-stream' };
+        }
+      }
+    }
+  } catch (e) {}
+  try {
+    const store = globalThis.__blobStore || (typeof window !== 'undefined' ? window.__blobStore : undefined);
+    if (store && Object.prototype.hasOwnProperty.call(store, url)) {
+      return { text: String(store[url]), type: 'application/octet-stream' };
+    }
+  } catch (e) {}
+  return null;
+}
+function _obscuraWorkerBaseURL(url) {
+  const s = String(url || '');
+  if (s.startsWith('blob:')) {
+    const inner = s.slice(5);
+    try { return new URL(inner).href; } catch (e) { return inner || 'about:blank'; }
+  }
+  return s;
+}
+"""
+
+BLOB_REGISTRY_RS = r"""static BLOB_STORE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
+> = std::sync::OnceLock::new();
+
+fn blob_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, String)>> {
+    BLOB_STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn blob_put(url: &str, text: &str, mime: &str) {
+    if let Ok(mut store) = blob_store().lock() {
+        store.insert(url.to_string(), (mime.to_string(), text.to_string()));
+    }
+}
+
+pub fn blob_lookup(url: &str) -> Option<String> {
+    blob_store()
+        .lock()
+        .ok()
+        .and_then(|store| store.get(url).map(|(_, text)| text.clone()))
+}
+
+pub fn blob_revoke(url: &str) {
+    if let Ok(mut store) = blob_store().lock() {
+        store.remove(url);
+    }
+}
+
+#[op2(fast)]
+fn op_blob_put(#[string] url: String, #[string] text: String, #[string] mime: String) {
+    blob_put(&url, &text, &mime);
+}
+
+#[op2]
+#[string]
+fn op_blob_get(#[string] url: String) -> String {
+    blob_store()
+        .lock()
+        .ok()
+        .and_then(|store| {
+            store.get(&url).map(|(mime, text)| {
+                serde_json::json!({"mime": mime, "text": text}).to_string()
+            })
+        })
+        .unwrap_or_default()
+}
+
+#[op2(fast)]
+fn op_blob_revoke(#[string] url: String) {
+    blob_revoke(&url);
+}
+
+"""
+
+BLOB_SCRIPT_BRANCH_RS = r"""                    if parsed.scheme() == "blob" {
+                        if let Some(body) = obscura_js::ops::blob_lookup(&url) {
+                            let mut headers = std::collections::HashMap::new();
+                            headers.insert("content-type".to_string(), "text/javascript".to_string());
+                            let resp = obscura_net::Response {
+                                url: parsed,
+                                status: 200,
+                                headers,
+                                body: body.into_bytes(),
+                                redirected_from: Vec::new(),
+                            };
+                            return Some((
+                                idx,
+                                nid,
+                                ClassicScriptFetchItem {
+                                    order,
+                                    url,
+                                    result: Ok((None, resp)),
+                                    intercepted_id: None,
+                                    intercepted: false,
+                                },
+                            ));
+                        }
+                    }
+"""
+
+
+def apply_blob_local(src_root):
+    """Resolve blob: URLs inside the engine instead of hitting the network.
+
+    createObjectURL registers the blob text in a Rust-side registry (ops
+    op_blob_put), so a Worker created from a blob URL can fetch(), XHR,
+    importScripts() or load <script src="blob:..."> without a network round
+    trip. Worker relative URLs resolve against the blob's inner URL instead
+    of failing as an opaque-path base.
+    """
+    js_path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    ops_path = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
+    page_path = os.path.join(src_root, "crates/obscura-browser/src/page.rs")
+    steps = [
+        (
+            js_path,
+            "blob helper",
+            "const _fetch = (async function _fetch(input, init = {}, resourceType = \"Fetch\", workerHint = '') {",
+            BLOB_HELPER_JS
+            + "const _fetch = (async function _fetch(input, init = {}, resourceType = \"Fetch\", workerHint = '') {",
+        ),
+        (
+            js_path,
+            "blob fetch intercept",
+            "  url = _resolveUrl(url);\n  // Normalize the method to uppercase, matching the Request constructor, so",
+            "  url = _resolveUrl(url);\n"
+            "  if (url.startsWith('blob:')) {\n"
+            "    const _blobLocal = _obscuraBlobLookupURL(url);\n"
+            "    if (_blobLocal) {\n"
+            "      return _createInternalResponse(new TextEncoder().encode(_blobLocal.text), {\n"
+            "        status: 200, statusText: 'OK',\n"
+            "        headers: { 'content-type': _blobLocal.type || 'application/octet-stream' },\n"
+            "        type: 'basic', url: url, redirected: false,\n"
+            "      });\n"
+            "    }\n"
+            "    throw new TypeError('Failed to fetch');\n"
+            "  }\n"
+            "  // Normalize the method to uppercase, matching the Request constructor, so",
+        ),
+        (
+            js_path,
+            "blob dynamic script",
+            "  let body;\n  if (task.url.startsWith('data:')) {",
+            "  let body;\n"
+            "  if (task.url.startsWith('blob:')) {\n"
+            "    const _blobLocal = _obscuraBlobLookupURL(task.url);\n"
+            "    if (!_blobLocal) throw new TypeError('Failed to fetch');\n"
+            "    body = _blobLocal.text;\n"
+            "  } else if (task.url.startsWith('data:')) {",
+        ),
+        (
+            js_path,
+            "blob importScripts",
+            "        for (const url of urls) {\n          if (worker._terminated) return;\n          const raw = __obscuraCore.ops.op_fetch_url_sync(url, 'GET', '{}', _realmFrameId, true);",
+            "        for (const url of urls) {\n"
+            "          if (worker._terminated) return;\n"
+            "          if (url.startsWith('blob:')) {\n"
+            "            const _blobLocal = _obscuraBlobLookupURL(url);\n"
+            "            if (!_blobLocal) throw new DOMException('Failed to fetch worker script', 'NetworkError');\n"
+            "            _workerTimerEvaluator ??= new _workerFunction(\n"
+            "              'with (this) { return function(source) { eval(source); }; }');\n"
+            "            _workerTimerEvaluator.call(scope).call(scope, _blobLocal.text);\n"
+            "            continue;\n"
+            "          }\n"
+            "          const raw = __obscuraCore.ops.op_fetch_url_sync(url, 'GET', '{}', _realmFrameId, true);",
+        ),
+        (
+            js_path,
+            "blob worker fetch base",
+            "          const target = input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href;",
+            "          const target = input instanceof RequestImpl ? input : new URLImpl(input, _obscuraWorkerBaseURL(workerUrl)).href;",
+        ),
+        (
+            js_path,
+            "blob worker Request base",
+            "        super(input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href, init);",
+            "        super(input instanceof RequestImpl ? input : new URLImpl(input, _obscuraWorkerBaseURL(workerUrl)).href, init);",
+        ),
+        (
+            js_path,
+            "blob worker nested Worker base",
+            "        super(new URLImpl(url, workerUrl).href, ...options);",
+            "        super(new URLImpl(url, _obscuraWorkerBaseURL(workerUrl)).href, ...options);",
+        ),
+        (
+            js_path,
+            "blob worker importScripts base",
+            "          const url = _urlResolveOp(`${value}`, workerUrl);",
+            "          const url = _urlResolveOp(`${value}`, _obscuraWorkerBaseURL(workerUrl));",
+        ),
+        (
+            js_path,
+            "blob createObjectURL registry",
+            "    if (blob._bytes) {\n"
+            "      let text = '';\n"
+            "      try { text = new TextDecoder().decode(blob._bytes); } catch (e) {}\n"
+            "      globalThis.__blobStore[id] = text;\n"
+            "    } else if (typeof blob.text === 'function') {\n"
+            "      blob.text().then(text => { globalThis.__blobStore[id] = text; });\n"
+            "    } else {\n"
+            "      globalThis.__blobStore[id] = '';\n"
+            "    }\n"
+            "    return id;",
+            "    const _blobMime = (blob && typeof blob.type === 'string' && blob.type) || 'application/octet-stream';\n"
+            "    const _blobRegister = (text) => {\n"
+            "      try { globalThis.__blobStore[id] = text; } catch (e) {}\n"
+            "      try {\n"
+            "        if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && __obscuraCore.ops.op_blob_put) {\n"
+            "          __obscuraCore.ops.op_blob_put(id, String(text), String(_blobMime));\n"
+            "        }\n"
+            "      } catch (e) {}\n"
+            "    };\n"
+            "    if (blob._bytes) {\n"
+            "      let text = '';\n"
+            "      try { text = new TextDecoder().decode(blob._bytes); } catch (e) {}\n"
+            "      _blobRegister(text);\n"
+            "    } else if (typeof blob.text === 'function') {\n"
+            "      blob.text().then(text => _blobRegister(text));\n"
+            "    } else {\n"
+            "      _blobRegister('');\n"
+            "    }\n"
+            "    return id;",
+        ),
+        (
+            js_path,
+            "blob revoke registry",
+            "URL.revokeObjectURL = function(url) {\n  delete globalThis.__blobStore[url];\n};",
+            "URL.revokeObjectURL = function(url) {\n"
+            "  delete globalThis.__blobStore[url];\n"
+            "  try {\n"
+            "    if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && __obscuraCore.ops.op_blob_revoke) {\n"
+            "      __obscuraCore.ops.op_blob_revoke(url);\n"
+            "    }\n"
+            "  } catch (e) {}\n"
+            "};",
+        ),
+        (
+            js_path,
+            "blob sync XHR",
+            "  #sendSync() {\n    _obscuraSetFetchMeta();\n    const raw = __obscuraCore.ops.op_fetch_url_sync(this.#url, this.#method,",
+            "  #sendSync() {\n"
+            "    _obscuraSetFetchMeta();\n"
+            "    if (String(this.#url).startsWith('blob:')) {\n"
+            "      const _blobLocal = _obscuraBlobLookupURL(this.#url);\n"
+            "      if (!_blobLocal) { this.#readyState = 4; throw new DOMException(\"Failed to load the requested resource\", \"NetworkError\"); }\n"
+            "      this.#status = 200; this.#statusText = 'OK'; this.#responseURL = this.#url;\n"
+            "      this.#responseText = this.#response = _blobLocal.text;\n"
+            "      this._setReadyState(4); this._fireEvent('load'); this._fireEvent('loadend'); return;\n"
+            "    }\n"
+            "    const raw = __obscuraCore.ops.op_fetch_url_sync(this.#url, this.#method,",
+        ),
+        (
+            ops_path,
+            "blob registry",
+            "pub fn build_extension() -> Extension {",
+            BLOB_REGISTRY_RS + "pub fn build_extension() -> Extension {",
+        ),
+        (
+            ops_path,
+            "blob ops registration",
+            "        op_fetch_url(),",
+            "        op_fetch_url(),\n        op_blob_put(),\n        op_blob_get(),\n        op_blob_revoke(),",
+        ),
+        (
+            page_path,
+            "blob script src",
+            "                    if parsed.scheme() == \"data\" {",
+            BLOB_SCRIPT_BRANCH_RS + "                    if parsed.scheme() == \"data\" {",
+        ),
+    ]
+    for path, name, anchor, replacement in steps:
+        if not _patch_once(path, name, anchor, replacement):
+            return 1
+    return 0
+
+
+def apply_device_profile_consumers(src_root):
+    """Make every page-level getter consume the fields CAPY-382 added to
+    FASTINK_DEVICE_PROFILE (permissions / mediaDevices / storage / plugins /
+    battery / speech voices) while keeping the existing native-looking shape."""
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    if not os.path.isfile(path):
+        return 0
+    steps = [
+        (
+            "profile speech voices",
+            """function _obscuraVoices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var src = plat === 'macOS' ? _obscuraVoicesMac : plat === 'Linux' ? _obscuraVoicesLinux : _obscuraVoicesWin;
+  return src.map(function (v) { return { name: v.name, lang: v.lang, default: v.default, localService: v.localService, voiceURI: v.voiceURI }; });
+}""",
+            """function _obscuraVoices() {
+  var p = globalThis.__obscura_device_profile;
+  if (p && p.speechVoices && p.speechVoices.length) {
+    return p.speechVoices.map(function (v) { return { name: v.name, lang: v.lang, default: !!v.default, localService: !!v.localService, voiceURI: v.voiceURI }; });
+  }
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var src = plat === 'macOS' ? _obscuraVoicesMac : plat === 'Linux' ? _obscuraVoicesLinux : _obscuraVoicesWin;
+  return src.map(function (v) { return { name: v.name, lang: v.lang, default: v.default, localService: v.localService, voiceURI: v.voiceURI }; });
+}""",
+        ),
+        (
+            "profile media devices",
+            """function _obscuraDevices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  if (_obscuraIsFirefox()) return [{ deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' }];
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;
+  return src.map(function (d) { return { deviceId: d.deviceId, kind: d.kind, label: d.label, groupId: d.groupId }; });
+}""",
+            """function _obscuraDevices() {
+  var p = globalThis.__obscura_device_profile;
+  if (p && p.mediaDevices) {
+    var md = p.mediaDevices, out = [];
+    var audioIn = md.audioinput || 0, audioOut = md.audiooutput || 0, videoIn = md.videoinput || 0;
+    for (var i = 0; i < audioIn; i++) out.push({ deviceId: i === 0 ? 'default' : 'communications', kind: 'audioinput', label: md.labelsHidden ? '' : 'Microphone ' + (i + 1), groupId: i === 0 ? 'default' : 'communications' });
+    for (var i = 0; i < audioOut; i++) out.push({ deviceId: i === 0 ? 'default' : 'communications', kind: 'audiooutput', label: md.labelsHidden ? '' : 'Speaker ' + (i + 1), groupId: i === 0 ? 'default' : 'communications' });
+    for (var i = 0; i < videoIn; i++) out.push({ deviceId: i === 0 ? '' : 'video-' + i, kind: 'videoinput', label: md.labelsHidden ? '' : 'Camera ' + (i + 1), groupId: '' });
+    return out;
+  }
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  if (_obscuraIsFirefox()) return [{ deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' }];
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;
+  return src.map(function (d) { return { deviceId: d.deviceId, kind: d.kind, label: d.label, groupId: d.groupId }; });
+}""",
+        ),
+        (
+            "profile permissions",
+            """  function _permissionStateFor(name) {
+    if (name === 'notifications') {
+      var permission = g.Notification && g.Notification.permission;
+      return permission === 'granted' || permission === 'denied' ? permission : 'prompt';
+    }
+    return 'prompt';
+  }""",
+            """  function _permissionStateFor(name) {
+    var profile = g.__obscura_device_profile;
+    if (profile && profile.permissions) {
+      var key = name === 'clipboard-read' ? 'clipboard_read' : name;
+      if (Object.prototype.hasOwnProperty.call(profile.permissions, key)) return profile.permissions[key];
+      if (Object.prototype.hasOwnProperty.call(profile.permissions, name)) return profile.permissions[name];
+      return 'prompt';
+    }
+    if (name === 'notifications') {
+      var permission = g.Notification && g.Notification.permission;
+      return permission === 'granted' || permission === 'denied' ? permission : 'prompt';
+    }
+    return 'prompt';
+  }""",
+        ),
+        (
+            "profile battery",
+            """  function _makeBattery() {
+    var charging = _fp('batteryCharging');
+    var battery = Object.create(BatteryManager.prototype);
+    _batterySlots.set(battery, {
+      charging: charging,
+      chargingTime: charging ? 0 : Infinity,
+      dischargingTime: charging ? Infinity : Math.floor(3600 + _fpRand(250) * 7200),
+      level: _fp('batteryLevel'),
+      onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, onlevelchange: null
+    });
+    return battery;
+  }""",
+            """  function _makeBattery() {
+    var profile = g.__obscura_device_profile;
+    var pb = profile && profile.battery;
+    var charging = pb ? !!pb.charging : _fp('batteryCharging');
+    var battery = Object.create(BatteryManager.prototype);
+    _batterySlots.set(battery, {
+      charging: charging,
+      chargingTime: pb ? pb.chargingTime : (charging ? 0 : Infinity),
+      dischargingTime: pb ? (pb.dischargingTime == null ? Infinity : pb.dischargingTime) : (charging ? Infinity : Math.floor(3600 + _fpRand(250) * 7200)),
+      level: pb ? pb.level : _fp('batteryLevel'),
+      onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, onlevelchange: null
+    });
+    return battery;
+  }""",
+        ),
+        (
+            "profile storage surface",
+            """  _wMethod(StorageManager.prototype, 'estimate', function estimate() {
+    return Promise.resolve({ quota: 5000000000, usage: Math.floor(_fpRand(640) * 100000000) });
+  });
+  _wMethod(StorageManager.prototype, 'persist', function persist() { return Promise.resolve(false); });
+  _wMethod(StorageManager.prototype, 'persisted', function persisted() { return Promise.resolve(false); });""",
+            """  function _profileStorage() {
+    var p = g.__obscura_device_profile;
+    return p && p.storage ? p.storage : null;
+  }
+  _wMethod(StorageManager.prototype, 'estimate', function estimate() {
+    var s = _profileStorage();
+    if (s) return Promise.resolve({ quota: s.quota, usage: s.usage, usageDetails: {} });
+    return Promise.resolve({ quota: 5000000000, usage: Math.floor(_fpRand(640) * 100000000) });
+  });
+  _wMethod(StorageManager.prototype, 'persist', function persist() {
+    var s = _profileStorage();
+    return Promise.resolve(s ? !!s.persisted : false);
+  });
+  _wMethod(StorageManager.prototype, 'persisted', function persisted() {
+    var s = _profileStorage();
+    return Promise.resolve(s ? !!s.persisted : false);
+  });""",
+        ),
+        (
+            "profile storage subsystem",
+            """  function _storageEstimate() {
+    var u = _storageUsageJson();
+    var cacheBytes = _auxCall('usage', 'cache\\u001f', '');
+    var swBytes = _auxCall('usage', 'sw\\u001f', '');
+    var indexed = u.indexedDB || 0;
+    var local = u.localStorage || 0;
+    var details = { caches: cacheBytes, indexedDB: indexed, serviceWorker: swBytes };
+    var total = indexed + cacheBytes + swBytes + local;
+    var quota = 6442450944;
+    return { quota: quota, usage: total, usageDetails: details };
+  }""",
+            """  function _storageEstimate() {
+    var profile = globalThis.__obscura_device_profile;
+    if (profile && profile.storage) {
+      return { quota: profile.storage.quota, usage: profile.storage.usage, usageDetails: {} };
+    }
+    var u = _storageUsageJson();
+    var cacheBytes = _auxCall('usage', 'cache\\u001f', '');
+    var swBytes = _auxCall('usage', 'sw\\u001f', '');
+    var indexed = u.indexedDB || 0;
+    var local = u.localStorage || 0;
+    var details = { caches: cacheBytes, indexedDB: indexed, serviceWorker: swBytes };
+    var total = indexed + cacheBytes + swBytes + local;
+    var quota = 6442450944;
+    return { quota: quota, usage: total, usageDetails: details };
+  }""",
+        ),
+        (
+            "profile storage persist",
+            """    persist() {
+      if (!_hasStorage()) return Promise.resolve(false);
+      _auxSet('meta\\u001fpersisted', '1');
+      return Promise.resolve(true);
+    }
+    persisted() {
+      if (!_hasStorage()) return Promise.resolve(false);
+      return Promise.resolve(_auxGet('meta\\u001fpersisted') === '1');
+    }""",
+            """    persist() {
+      var profile = globalThis.__obscura_device_profile;
+      if (profile && profile.storage) return Promise.resolve(!!profile.storage.persisted);
+      if (!_hasStorage()) return Promise.resolve(false);
+      _auxSet('meta\\u001fpersisted', '1');
+      return Promise.resolve(true);
+    }
+    persisted() {
+      var profile = globalThis.__obscura_device_profile;
+      if (profile && profile.storage) return Promise.resolve(!!profile.storage.persisted);
+      if (!_hasStorage()) return Promise.resolve(false);
+      return Promise.resolve(_auxGet('meta\\u001fpersisted') === '1');
+    }""",
+        ),
+        (
+            "profile speech synthesis surface",
+            """    var list = g.__obscura_stealth && typeof _obscuraVoices === 'function'
+      ? _obscuraVoices()
+      : [{ name: 'Google US English', lang: 'en-US', default: true, localService: true, voiceURI: 'Google US English' }];""",
+            """    var list = (g.__obscura_stealth || g.__obscura_device_profile) && typeof _obscuraVoices === 'function'
+      ? _obscuraVoices()
+      : [{ name: 'Google US English', lang: 'en-US', default: true, localService: true, voiceURI: 'Google US English' }];""",
+        ),
+        (
+            "profile plugin array",
+            """function PluginArray(items) {
+  for (var _pi = 0; _pi < items.length; _pi++) {
+    this[_pi] = items[_pi];
+    Object.defineProperty(this, String(items[_pi].name), { value: items[_pi], configurable: true, enumerable: false });
+  }
+  this.length = items.length;
+}""",
+            """function PluginArray(items) {
+  for (var _pi = 0; _pi < items.length; _pi++) {
+    (function (plugin) {
+      var indexGetter = function () {
+        return new Plugin(plugin._name, plugin._filename, plugin._description, plugin._mimeTypes);
+      };
+      var nameGetter = function () {
+        return new Plugin(plugin._name, plugin._filename, plugin._description, plugin._mimeTypes);
+      };
+      try { _markNativeGetter(indexGetter, String(_pi)); } catch (e) {}
+      try { _markNativeGetter(nameGetter, String(plugin.name)); } catch (e) {}
+      Object.defineProperty(this, _pi, { configurable: true, enumerable: true, get: indexGetter });
+      Object.defineProperty(this, String(plugin.name), { configurable: true, enumerable: false, get: nameGetter });
+    }).call(this, items[_pi]);
+  }
+  Object.defineProperty(this, 'length', { configurable: true, enumerable: false, value: items.length });
+}""",
+        ),
+        (
+            "profile mimetype array",
+            """function MimeTypeArray(items) {
+  for (var _i = 0; _i < items.length; _i++) {
+    this[_i] = items[_i];
+    Object.defineProperty(this, String(items[_i].type), { value: items[_i], configurable: true, enumerable: false });
+  }
+  this.length = items.length;
+}""",
+            """function MimeTypeArray(items) {
+  for (var _i = 0; _i < items.length; _i++) {
+    (function (mime) {
+      var indexGetter = function () {
+        return new MimeType(mime._type, mime._description, mime._suffixes, mime._enabledPlugin);
+      };
+      var nameGetter = function () {
+        return new MimeType(mime._type, mime._description, mime._suffixes, mime._enabledPlugin);
+      };
+      try { _markNativeGetter(indexGetter, String(_i)); } catch (e) {}
+      try { _markNativeGetter(nameGetter, String(mime.type)); } catch (e) {}
+      Object.defineProperty(this, _i, { configurable: true, enumerable: true, get: indexGetter });
+      Object.defineProperty(this, String(mime.type), { configurable: true, enumerable: false, get: nameGetter });
+    }).call(this, items[_i]);
+  }
+  Object.defineProperty(this, 'length', { configurable: true, enumerable: false, value: items.length });
+}""",
+        ),
+        (
+            "profile plugin consumer",
+            """globalThis.Navigator = Navigator;
+globalThis.PluginArray = PluginArray;""",
+            """function __obscura_consume_device_profile() {
+  var p = globalThis.__obscura_device_profile;
+  if (!p || typeof PluginArray !== 'function') return;
+  function mkMime(m, plugin) { return new MimeType(m.type, m.description, m.suffixes, plugin || null); }
+  function mkPlugin(pl) {
+    var mimes = (pl.mimeTypes || []).map(function (m) { return mkMime(m, null); });
+    return new Plugin(pl.name, pl.filename, pl.description, mimes);
+  }
+  var plugins = new PluginArray((p.plugins || []).map(mkPlugin));
+  var topMimes = (p.mimeTypes || []).map(function (m) { return mkMime(m, plugins[0] || null); });
+  globalThis.__obscura_plugins = plugins;
+  globalThis.__obscura_mime_types = new MimeTypeArray(topMimes);
+}
+globalThis.Navigator = Navigator;
+globalThis.PluginArray = PluginArray;""",
+        ),
+    ]
+    for name, anchor, replacement in steps:
+        if not _patch_once(path, name, anchor, replacement):
+            print(f"warning: consumer patch skipped: {name}")
     return 0
 
 

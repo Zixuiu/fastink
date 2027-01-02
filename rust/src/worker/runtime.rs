@@ -1,6 +1,8 @@
 //! Browser lifecycle, slot limiting, idle/RSS recycling and the render flows.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,9 +16,21 @@ use super::error::WorkerError;
 use super::guard::{self, Counters, Guard, Origin};
 use super::js;
 use super::page::{header, NavResponse, Page, PageContext};
+use super::page_ops;
+use crate::control::{ActionResult, ErrorKind, PageRequest, PageRestore};
 
 const PAGE_RENDERS: u32 = 4;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(50);
+
+/// Per-render deadline; `FASTINK_RENDER_TIMEOUT_MS` overrides the default.
+fn render_timeout() -> Duration {
+    std::env::var("FASTINK_RENDER_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(RENDER_TIMEOUT)
+}
 
 pub struct Settings {
     pub fixture_port: u16,
@@ -33,6 +47,9 @@ pub struct Settings {
     /// Profile difficulty tier; the lightweight Turnstile self-solve runs
     /// only on the stealth tier.
     pub policy: crate::session::Policy,
+    /// Persistent per-session engine storage directory. `None` keeps the
+    /// private per-launch temporary store.
+    pub storage_dir: Option<PathBuf>,
 }
 
 pub struct Instance {
@@ -123,6 +140,20 @@ pub struct Runtime {
     executable: PathBuf,
     inner: Mutex<Inner>,
     pub counters: Arc<Counters>,
+    pages: Mutex<HashMap<String, Arc<PageSession>>>,
+    page_serial: AtomicU64,
+}
+
+/// One open interactive page session: it holds its worker slot until closed
+/// so the engine capacity contract matches the render path.
+struct PageSession {
+    slot: usize,
+    instance: Arc<Instance>,
+    context: PageContext,
+    page: Page,
+    seed: page_ops::Seed,
+    lock: Mutex<()>,
+    refs: Mutex<page_ops::PageRefs>,
 }
 
 impl Runtime {
@@ -156,6 +187,8 @@ impl Runtime {
                 pools: Vec::new(),
             }),
             counters: Arc::new(Counters::default()),
+            pages: Mutex::new(HashMap::new()),
+            page_serial: AtomicU64::new(0),
         }))
     }
 
@@ -165,8 +198,15 @@ impl Runtime {
             WorkerError::Failure("RuntimeError".into())
         };
         let launched = match self.kind {
-            Kind::Obscura => Launched::launch_obscura(&self.executable, 1, self.settings.engine_stealth)
-                .await,
+            Kind::Obscura => {
+                Launched::launch_obscura_in(
+                    &self.executable,
+                    1,
+                    self.settings.engine_stealth,
+                    self.settings.storage_dir.as_deref(),
+                )
+                .await
+            }
             // Benchmark/recording reference only.
             Kind::Chromium => Launched::launch_chromium(&self.executable).await,
         }
@@ -218,9 +258,9 @@ impl Runtime {
             return true;
         }
         settings.restart_seconds > 0
-            && slot
-                .launched_at
-                .is_some_and(|launched| now.duration_since(launched).as_secs() >= settings.restart_seconds)
+            && slot.launched_at.is_some_and(|launched| {
+                now.duration_since(launched).as_secs() >= settings.restart_seconds
+            })
     }
 
     async fn stop_slot(&self, inner: &mut Inner, index: usize) {
@@ -230,7 +270,9 @@ impl Runtime {
         slot.last_idle = Instant::now();
         slot.launched_at = None;
         slot.contexts_closed = 0;
-        inner.pools.retain(|pool| pool.instance_pid != instance.as_ref().map(|i| i.pid));
+        inner
+            .pools
+            .retain(|pool| pool.instance_pid != instance.as_ref().map(|i| i.pid));
         if let Some(instance) = instance {
             instance.close().await;
         }
@@ -255,9 +297,8 @@ impl Runtime {
                             None => true,
                         };
                         if !alive {
-                            if inner.active > 0 {
-                                return Err(WorkerError::Failure("RuntimeError".into()));
-                            }
+                            // A dead engine is replaced on the spot; other
+                            // slots being busy must not turn this into 502.
                             self.stop_slot(&mut inner, index).await;
                         }
                         if inner.slots[index].instance.is_none() {
@@ -409,11 +450,13 @@ impl Runtime {
     pub async fn render_fixture(self: &Arc<Self>, fixture: &str) -> Result<Value, WorkerError> {
         let origin_url = format!("http://127.0.0.1:{}", self.settings.fixture_port);
         let url = format!("{origin_url}/{fixture}");
-        let origin = Origin::parse(&origin_url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
+        let origin =
+            Origin::parse(&origin_url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
-        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
-            self.fixture_pool_render(&instance, index, &cdp, &url, &origin).await
+        let outcome = tokio::time::timeout(render_timeout(), async {
+            self.fixture_pool_render(&instance, index, &cdp, &url, &origin)
+                .await
         })
         .await;
         self.note_closed_context(index).await;
@@ -502,11 +545,45 @@ impl Runtime {
         }
     }
 
-    pub async fn render_target(self: &Arc<Self>, request: &TargetRequest) -> Result<Value, WorkerError> {
-        let origin = Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
+    /// Run an action script (event dispatcher + action engine + verifier +
+    /// recovery) on a fresh page in a worker slot.
+    pub async fn run_actions(
+        self: &Arc<Self>,
+        request: &ActionScriptRequest,
+    ) -> Result<Value, WorkerError> {
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
         let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+            let context = PageContext::new(&cdp).await?;
+            let outcome = async {
+                let page = context.new_page().await?;
+                let handle = TargetPage::cdp(page.clone());
+                let outcome = script_run(&handle, request).await;
+                page.close().await;
+                outcome
+            }
+            .await;
+            context.close().await;
+            outcome
+        })
+        .await;
+        self.note_closed_context(index).await;
+        self.release(index).await;
+        match outcome {
+            Ok(result) => result,
+            Err(_) => Err(WorkerError::Timeout),
+        }
+    }
+
+    pub async fn render_target(
+        self: &Arc<Self>,
+        request: &TargetRequest,
+    ) -> Result<Value, WorkerError> {
+        let origin =
+            Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
+        let (index, instance) = self.acquire().await?;
+        let cdp = instance.cdp();
+        let outcome = tokio::time::timeout(render_timeout(), async {
             let context = PageContext::new(&cdp).await?;
             let outcome = async {
                 let page = context.new_page().await?;
@@ -543,6 +620,345 @@ impl Runtime {
         match outcome {
             Ok(result) => result,
             Err(_) => Err(WorkerError::Timeout),
+        }
+    }
+
+    /// Navigate a fresh page to `url` and resolve a DOM query on it through
+    /// the page's own JavaScript runtime (selectors, text, `elementFromPoint`
+    /// hit-testing and `getBoundingClientRect` boxes).
+    pub async fn dom_query(
+        self: &Arc<Self>,
+        url: &str,
+        query: &browser_core::LocatorQuery,
+    ) -> Result<Value, WorkerError> {
+        use browser_core::ElementLocator;
+        let origin = Origin::parse(url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
+        let (index, instance) = self.acquire().await?;
+        let cdp = instance.cdp();
+        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+            let context = PageContext::new(&cdp).await?;
+            let outcome = async {
+                let page = context.new_page().await?;
+                let guard = guard::install(&page, &origin, true, false, Arc::clone(&self.counters))
+                    .await
+                    .ok();
+                let result = async {
+                    page.goto(url, Duration::from_secs(15)).await?;
+                    let dom = browser_core::LiveDom::new(page_ops::PageEvaluator::new(&page));
+                    dom.locate(query)
+                        .await
+                        .map_err(|_| WorkerError::Failure("ValueError".into()))
+                }
+                .await;
+                if let Some(guard) = guard {
+                    guard.stop(&page).await;
+                }
+                page.close().await;
+                result
+            }
+            .await;
+            context.close().await;
+            outcome
+        })
+        .await;
+        self.note_closed_context(index).await;
+        self.release(index).await;
+        match outcome {
+            Ok(Ok(elements)) => Ok(json!({"count": elements.len(), "elements": elements})),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(WorkerError::Timeout),
+        }
+    }
+}
+
+impl Runtime {
+    /// One BrowserPage control step: `Open` allocates a slot and a fresh
+    /// page context; every other op runs against that live page over CDP.
+    pub async fn page_op(
+        self: &Arc<Self>,
+        session: Option<String>,
+        request: PageRequest,
+    ) -> Result<Value, WorkerError> {
+        let action = request.action_name();
+        match request {
+            PageRequest::Open => Ok(json!(self.page_open().await)),
+            PageRequest::Recover { url, restore } => {
+                let Some(id) = session.filter(|id| !id.is_empty()) else {
+                    return Ok(json!(ActionResult::failure(
+                        action,
+                        "session_id is required"
+                    )));
+                };
+                Ok(json!(self.page_recover(id, url, restore).await))
+            }
+            other => {
+                let Some(id) = session.filter(|id| !id.is_empty()) else {
+                    return Ok(json!(ActionResult::failure(
+                        action,
+                        "session_id is required"
+                    )));
+                };
+                let entry = self.pages.lock().await.get(&id).cloned();
+                let Some(session) = entry else {
+                    return Ok(json!(ActionResult::failure(
+                        action,
+                        format!("session `{id}` not found")
+                    )));
+                };
+                let _serial = session.lock.lock().await;
+                if matches!(&other, PageRequest::Close) {
+                    self.drop_session(&id, &session).await;
+                    return Ok(json!(ActionResult::success(action).with_session(&id)));
+                }
+                if !session.instance.alive().await {
+                    self.drop_session(&id, &session).await;
+                    return Ok(json!(system_failure(
+                        action,
+                        &id,
+                        format!("browser engine for session `{id}` crashed")
+                    )));
+                }
+                let outcome = tokio::time::timeout(
+                    Duration::from_secs(45),
+                    run_page_request(&session, &id, other),
+                )
+                .await
+                .unwrap_or_else(|_| {
+                    ActionResult::failure(action, "action timed out after 45s").with_session(&id)
+                });
+                if !outcome.ok && !session.instance.alive().await {
+                    self.drop_session(&id, &session).await;
+                    let reason = format!(
+                        "browser engine for session `{id}` crashed: {}",
+                        outcome.reason.unwrap_or_default()
+                    );
+                    return Ok(json!(system_failure(action, &id, reason)));
+                }
+                Ok(json!(outcome))
+            }
+        }
+    }
+
+    async fn drop_session(&self, id: &str, session: &Arc<PageSession>) {
+        self.pages.lock().await.remove(id);
+        session.page.close().await;
+        session.context.close().await;
+        self.note_closed_context(session.slot).await;
+        self.release(session.slot).await;
+    }
+
+    /// Rebuild a page/context under the session id a crashed worker lost.
+    async fn page_recover(
+        self: &Arc<Self>,
+        id: String,
+        url: Option<String>,
+        restore: Option<PageRestore>,
+    ) -> ActionResult {
+        let existing = self.pages.lock().await.remove(&id);
+        if let Some(old) = existing {
+            let _serial = old.lock.lock().await;
+            old.page.close().await;
+            old.context.close().await;
+            self.note_closed_context(old.slot).await;
+            self.release(old.slot).await;
+        }
+        let reopen = url.filter(|url| !url.is_empty()).map(|url| (url, restore));
+        self.open_page(Some(id), reopen).await
+    }
+
+    async fn page_open(self: &Arc<Self>) -> ActionResult {
+        self.open_page(None, None).await
+    }
+
+    /// Allocate a slot and a fresh page context. With a fixed id the session is
+    /// rebuilt under the name the caller already holds (recover); an optional
+    /// `(url, restore)` reopens the page and reinstates cookie/localStorage state.
+    async fn open_page(
+        self: &Arc<Self>,
+        fixed_id: Option<String>,
+        reopen: Option<(String, Option<PageRestore>)>,
+    ) -> ActionResult {
+        let recover = fixed_id.is_some();
+        let action = if recover { "recover" } else { "open" };
+        let acquired = tokio::time::timeout(Duration::from_secs(30), self.acquire()).await;
+        let (slot, instance) = match acquired {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(error)) => {
+                return ActionResult::failure(action, format!("browser slot failed: {error:?}"))
+            }
+            Err(_) => return ActionResult::failure(action, "no free browser slot within 30s"),
+        };
+        let cdp = instance.cdp();
+        let context = match PageContext::new(&cdp).await {
+            Ok(context) => context,
+            Err(error) => {
+                self.release(slot).await;
+                return ActionResult::failure(action, format!("page context failed: {error:?}"));
+            }
+        };
+        let page = match context.new_page().await {
+            Ok(page) => page,
+            Err(error) => {
+                context.close().await;
+                self.note_closed_context(slot).await;
+                self.release(slot).await;
+                return ActionResult::failure(action, format!("new page failed: {error:?}"));
+            }
+        };
+        let serial = self.page_serial.fetch_add(1, Ordering::Relaxed);
+        let id = fixed_id.unwrap_or_else(|| format!("p-{}-{}", std::process::id(), serial + 1));
+        let seed = page_ops::Seed::new(
+            serial.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17) ^ (instance.pid as u64),
+        );
+        let probe = page_ops::digest(&page).await;
+        let refs =
+            page_ops::PageRefs::new(page_ops::PageEvaluator::new(&page), id.clone(), id.clone());
+        let session = Arc::new(PageSession {
+            slot,
+            instance: Arc::clone(&instance),
+            context,
+            page: page.clone(),
+            seed,
+            lock: Mutex::new(()),
+            refs: Mutex::new(refs),
+        });
+        self.pages
+            .lock()
+            .await
+            .insert(id.clone(), Arc::clone(&session));
+        let mut data = json!({
+            "url": probe.as_ref().map(|digest| digest.url.clone()).unwrap_or_default(),
+            "title": probe.as_ref().map(|digest| digest.title.clone()).unwrap_or_default(),
+            "ready_state": probe.as_ref().map(|digest| digest.ready_state.clone()).unwrap_or_default(),
+            "active_sessions": self.pages.lock().await.len(),
+        });
+        if let Some((url, restore)) = reopen {
+            if let Some(restore) = restore.as_ref() {
+                restore_cookies(&page, &url, &restore.cookies).await;
+            }
+            let nav =
+                page_ops::navigate(&page, &id, &url, Duration::from_secs(30), &session.seed).await;
+            if !nav.ok {
+                let reason = nav
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "reopen navigation failed".to_string());
+                let kind = nav
+                    .error_kind
+                    .unwrap_or_else(|| ErrorKind::classify(&reason));
+                return ActionResult::failure(action, reason)
+                    .with_session(&id)
+                    .with_error_kind(kind);
+            }
+            if let Some(restore) = restore.as_ref() {
+                restore_storage(&page, &restore.local_storage).await;
+            }
+            data = json!({
+                "url": nav.data.get("url").cloned().unwrap_or(Value::Null),
+                "title": probe.as_ref().map(|digest| digest.title.clone()).unwrap_or_default(),
+                "ready_state": probe.as_ref().map(|digest| digest.ready_state.clone()).unwrap_or_default(),
+                "reopened": true,
+                "restored_cookies": restore.as_ref().map(|r| r.cookies.len()).unwrap_or(0),
+                "restored_local_storage": restore.as_ref().map(|r| r.local_storage.len()).unwrap_or(0),
+                "active_sessions": self.pages.lock().await.len(),
+            });
+        } else if recover {
+            data["reopened"] = json!(false);
+        }
+        ActionResult::success(action)
+            .with_session(&id)
+            .with_data(data)
+    }
+}
+
+fn system_failure(action: &str, session: &str, reason: String) -> ActionResult {
+    ActionResult::failure(action, reason)
+        .with_session(session)
+        .with_error_kind(ErrorKind::Crashed)
+}
+
+async fn restore_cookies(page: &Page, url: &str, pairs: &[String]) {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return;
+    };
+    let origin = format!(
+        "{}://{}",
+        parsed.scheme(),
+        parsed
+            .host_str()
+            .map(|host| match parsed.port() {
+                Some(port) => format!("{host}:{port}"),
+                None => host.to_string(),
+            })
+            .unwrap_or_default()
+    );
+    let cookies: Vec<Value> = pairs
+        .iter()
+        .filter_map(|pair| pair.split_once('='))
+        .filter(|(name, _)| !name.trim().is_empty())
+        .map(|(name, value)| json!({"name": name.trim(), "value": value.trim(), "url": origin}))
+        .collect();
+    if cookies.is_empty() {
+        return;
+    }
+    let _ = page
+        .cdp
+        .call(
+            "Network.setCookies",
+            json!({"cookies": cookies}),
+            Some(&page.session),
+        )
+        .await;
+}
+
+async fn restore_storage(page: &Page, entries: &std::collections::BTreeMap<String, String>) {
+    if entries.is_empty() {
+        return;
+    }
+    let Ok(map) = serde_json::to_string(entries) else {
+        return;
+    };
+    let script = format!(
+        r#"(() => {{
+            const entries = {map};
+            let count = 0;
+            for (const key of Object.keys(entries)) {{
+                try {{ localStorage.setItem(key, entries[key]); count += 1; }} catch (error) {{}}
+            }}
+            return count;
+        }})()"#
+    );
+    let _ = page.evaluate(&script).await;
+}
+
+async fn run_page_request(session: &PageSession, id: &str, request: PageRequest) -> ActionResult {
+    let page = &session.page;
+    let seed = &session.seed;
+    let mut dom = session.refs.lock().await;
+    match request {
+        PageRequest::Navigate { url, timeout_ms } => {
+            let timeout = timeout_ms
+                .map(|ms| Duration::from_millis(ms.clamp(50, 44_000)))
+                .unwrap_or_else(|| Duration::from_secs(30));
+            let result = page_ops::navigate(page, id, &url, timeout, seed).await;
+            if result.ok {
+                dom.on_navigation();
+            }
+            result
+        }
+        PageRequest::Snapshot => page_ops::snapshot(page, id, &mut dom).await,
+        PageRequest::Click { locator } => page_ops::click(page, id, &locator, seed, &mut dom).await,
+        PageRequest::Fill { locator, text } => {
+            page_ops::fill(page, id, &locator, &text, seed, &mut dom).await
+        }
+        PageRequest::TypeText { text } => page_ops::type_text(page, id, &text, seed).await,
+        PageRequest::PressKey { key } => page_ops::press_key(page, id, &key, seed).await,
+        PageRequest::Scroll { delta_px } => page_ops::scroll(page, id, delta_px, seed).await,
+        PageRequest::Screenshot { full_page } => page_ops::screenshot(page, id, full_page).await,
+        PageRequest::Cookies { request } => super::page_cookies::cookies(page, id, &request).await,
+        PageRequest::State { action } => super::page_cookies::state(page, id, &action).await,
+        PageRequest::Open | PageRequest::Close | PageRequest::Recover { .. } => {
+            ActionResult::failure("page", "unexpected operation").with_session(id)
         }
     }
 }
@@ -629,9 +1045,65 @@ impl TargetPage {
         self.page.click_turnstile().await
     }
 
+    pub async fn human_click(&self, x: f64, y: f64, width: f64, height: f64, seed: u64) -> bool {
+        self.page.human_click(x, y, width, height, seed).await
+    }
+
+    pub async fn human_type(&self, text: &str, seed: u64) -> bool {
+        self.page.human_type(text, seed).await
+    }
+
+    pub async fn human_scroll(&self, delta: i64, seed: u64) -> bool {
+        self.page.human_scroll(delta, seed).await
+    }
+
     pub async fn close(&self) {
         self.page.close().await
     }
+}
+
+impl crate::agent::PageDriver for TargetPage {
+    fn evaluate<'a>(
+        &'a self,
+        expression: &'a str,
+    ) -> crate::browser::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move { self.page.evaluate(expression).await })
+    }
+
+    fn input<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> crate::browser::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move { self.page.dispatch_input(method, params).await })
+    }
+}
+
+pub struct ActionScriptRequest {
+    pub url: Option<String>,
+    pub steps: Vec<crate::agent::Action>,
+}
+
+async fn script_run(
+    page: &TargetPage,
+    request: &ActionScriptRequest,
+) -> Result<Value, WorkerError> {
+    if let Some(url) = &request.url {
+        page.goto(url, Duration::from_secs(15)).await?;
+    }
+    let engine = crate::agent::ActionEngine::new(Arc::new(page.clone()));
+    let report = engine.script(&request.steps).await;
+    let state = page
+        .evaluate(
+            "({ url: String(location.href || ''), title: String(document.title || ''), \
+             scroll_y: Number(window.scrollY || 0), \
+             text: String(document.body ? document.body.innerText : '').slice(0, 4000) })",
+        )
+        .await
+        .unwrap_or(Value::Null);
+    let mut body = serde_json::to_value(&report).unwrap_or(Value::Null);
+    body["state"] = state;
+    Ok(body)
 }
 
 async fn fixture_snapshot(page: &TargetPage, url: &str) -> Result<Value, WorkerError> {
@@ -655,9 +1127,14 @@ fn fixture_blocked(status: u16, body: &[u8]) -> bool {
         return true;
     }
     let lowered = String::from_utf8_lossy(body).to_lowercase();
-    ["cf-browser-verification", "just a moment", "turnstile", "captcha"]
-        .iter()
-        .any(|marker| lowered.contains(marker))
+    [
+        "cf-browser-verification",
+        "just a moment",
+        "turnstile",
+        "captcha",
+    ]
+    .iter()
+    .any(|marker| lowered.contains(marker))
 }
 
 fn challenged_header(headers: &std::collections::HashMap<String, String>) -> bool {
@@ -761,7 +1238,10 @@ async fn inject_token(page: &TargetPage, token: &str) -> Result<(), WorkerError>
             "The challenge has no token field to inject".into(),
         ));
     }
-    let has_form = prepared.get("form").and_then(Value::as_bool).unwrap_or(false);
+    let has_form = prepared
+        .get("form")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if has_form {
         let _ = page
             .evaluate(&format!("window.__fastink_nav = 1; {}", js::submit_token()))
@@ -829,8 +1309,12 @@ async fn run_actions(
     page: &TargetPage,
     actions: &[crate::targets::Action],
 ) -> Result<(), WorkerError> {
-    for action in actions {
+    for (index, action) in actions.iter().enumerate() {
         let timeout = Duration::from_millis(action.timeout_ms.unwrap_or(5_000));
+        let seed = action
+            .humanize_seed
+            .unwrap_or(0xFA57_1A7E_5EED_0000u64 ^ index as u64);
+        let humanize = action.humanize.unwrap_or(false);
         if let Some(selector) = &action.fill {
             let value = match (&action.value, &action.value_env) {
                 (Some(value), _) => value.clone(),
@@ -840,20 +1324,55 @@ async fn run_actions(
                 (None, None) => String::new(),
             };
             wait_selector(page, selector, timeout).await?;
-            let filled = page
-                .evaluate(&js::fill(selector, &value))
-                .await
-                .map_err(|_| WorkerError::Failure("Error".into()))?;
-            if filled != Value::Bool(true) {
-                return Err(WorkerError::Failure("Error".into()));
+            if humanize {
+                let focused = page
+                    .evaluate(&js::focus_for_typing(selector))
+                    .await
+                    .map_err(|_| WorkerError::Failure("Error".into()))?;
+                if focused != Value::Bool(true) || !page.human_type(&value, seed).await {
+                    return Err(WorkerError::Failure("Error".into()));
+                }
+            } else {
+                let filled = page
+                    .evaluate(&js::fill(selector, &value))
+                    .await
+                    .map_err(|_| WorkerError::Failure("Error".into()))?;
+                if filled != Value::Bool(true) {
+                    return Err(WorkerError::Failure("Error".into()));
+                }
             }
         } else if let Some(selector) = &action.click {
             wait_selector(page, selector, timeout).await?;
-            let clicked = page
-                .evaluate(&js::click(selector))
-                .await
-                .map_err(|_| WorkerError::Failure("Error".into()))?;
-            if clicked != Value::Bool(true) {
+            if humanize {
+                let center = page
+                    .evaluate(&js::center(selector))
+                    .await
+                    .map_err(|_| WorkerError::Failure("Error".into()))?;
+                let x = center.get("x").and_then(Value::as_f64);
+                let y = center.get("y").and_then(Value::as_f64);
+                let width = center.get("width").and_then(Value::as_f64).unwrap_or(24.0);
+                let height = center.get("height").and_then(Value::as_f64).unwrap_or(18.0);
+                let (Some(x), Some(y)) = (x, y) else {
+                    return Err(WorkerError::Failure("Error".into()));
+                };
+                if !page.human_click(x, y, width, height, seed).await {
+                    return Err(WorkerError::Failure("Error".into()));
+                }
+            } else {
+                let clicked = page
+                    .evaluate(&js::click(selector))
+                    .await
+                    .map_err(|_| WorkerError::Failure("Error".into()))?;
+                if clicked != Value::Bool(true) {
+                    return Err(WorkerError::Failure("Error".into()));
+                }
+            }
+        } else if let Some(text) = &action.type_text {
+            if !page.human_type(text, seed).await {
+                return Err(WorkerError::Failure("Error".into()));
+            }
+        } else if let Some(delta) = action.scroll {
+            if !page.human_scroll(delta, seed).await {
                 return Err(WorkerError::Failure("Error".into()));
             }
         } else if let Some(selector) = &action.wait_selector {

@@ -132,7 +132,7 @@ class H2Listener:
             raise ValueError("client did not send HTTP/2 preface")
         cap = {"alpn": conn.selected_alpn_protocol(), "settings": [],
                "window_update": None, "pseudo_order": [], "headers": [],
-               "frame_order": []}
+               "frame_order": [], "headers_flags": None, "headers_priority": None}
         from hpack import Decoder
 
         decoder = Decoder()
@@ -150,10 +150,17 @@ class H2Listener:
                     cap["window_update"] = int.from_bytes(frame["payload"][:4], "big") & 0x7FFFFFFF
             elif frame["type"] == 0x01 and not cap["headers"]:  # HEADERS
                 payload = frame["payload"]
+                cap["headers_flags"] = frame["flags"]
                 if frame["flags"] & 0x08:  # padded
                     pad = payload[0]
                     payload = payload[1:len(payload) - pad]
                 if frame["flags"] & 0x20:  # priority
+                    dep = int.from_bytes(payload[:4], "big")
+                    cap["headers_priority"] = {
+                        "exclusive": bool(dep & 0x80000000),
+                        "depends_on": dep & 0x7FFFFFFF,
+                        "weight": payload[4] + 1,
+                    }
                     payload = payload[5:]
                 headers = decoder.decode(payload)
                 cap["headers"] = [
@@ -222,6 +229,18 @@ def main() -> int:
         problems.append(f"WINDOW_UPDATE {cap['window_update']} != {CHROME_WINDOW_UPDATE}")
     if cap.get("pseudo_order_tag") != CHROME_PSEUDO_ORDER:
         problems.append(f"pseudo order {cap.get('pseudo_order_tag')!r} != {CHROME_PSEUDO_ORDER!r} (m,a,s,p)")
+    # Chrome 143-148 first wave: SETTINGS, connection WINDOW_UPDATE, HEADERS
+    # (flags 0x25 = END_STREAM|END_HEADERS|PRIORITY, no padding, exclusive
+    # priority weight 256), no PRIORITY frame and no stream WINDOW_UPDATE.
+    if cap["frame_order"][:3] != [0x04, 0x08, 0x01]:
+        problems.append(f"first frames {cap['frame_order'][:3]} != [SETTINGS, WINDOW_UPDATE, HEADERS]")
+    if 0x02 in cap["frame_order"]:
+        problems.append("unexpected PRIORITY frame (Chrome sends the priority inside HEADERS)")
+    if cap.get("headers_flags") != 0x25:
+        problems.append(f"HEADERS flags 0x{cap.get('headers_flags', 0):02x} != 0x25 (no padding, END_STREAM|END_HEADERS|PRIORITY)")
+    priority = cap.get("headers_priority") or {}
+    if priority.get("exclusive") is not True or priority.get("depends_on") != 0 or priority.get("weight") != 256:
+        problems.append(f"HEADERS priority {priority} != exclusive/depends_on 0/weight 256")
 
     import re
     m = re.search(r"Chrome/(\d+)\.0\.0\.0", args.ua)
@@ -256,6 +275,8 @@ def main() -> int:
         "pseudo_order": cap.get("pseudo_order_tag"),
         "pseudo_headers": cap["pseudo_order"],
         "frame_order": cap["frame_order"],
+        "headers_flags": cap.get("headers_flags"),
+        "headers_priority": cap.get("headers_priority"),
         "header_order": names,
         "sec_ch_ua": headers.get("sec-ch-ua"),
         "sec_ch_ua_mobile": headers.get("sec-ch-ua-mobile"),

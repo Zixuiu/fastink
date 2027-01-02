@@ -1,0 +1,18 @@
+{
+  "schema_version": "1",
+  "seed": "b8db05e21cd7b94fbadb93cf80df378f914ee2021f7f6cfd7830a7d4532630f4",
+  "policy": "economy",
+  "site": "creepjs_worker",
+  "url": "https://abrahamjuliot.github.io/creepjs/",
+  "captured_at": "2027-01-02T08:31:35Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "pass",
+  "red_items": [],
+  "metrics": {},
+  "artifact": null,
+  "error": null,
+  "notes": "worker lang/timezone=['en-GB (1 US dollar)', 'Europe/London (0)'], confidence=high, gpu=['Google Inc. (Intel)', 'ANGLE (Intel, ANGLE Metal Renderer: Intel(R) UHD Graphics 630, Unspecified Version)']"
+}

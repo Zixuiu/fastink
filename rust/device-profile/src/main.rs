@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use device_profile::{DeviceProfile, MIN_COHERENCE_SCORE};
+use device_profile::{DeviceProfile, WireClaim, MIN_COHERENCE_SCORE};
 
 fn usage() -> ! {
     eprintln!(
         "usage: device-profile --seed <u64> [--os windows|macos|linux] [--format native|compat] [--pretty]\n\
          \x20      device-profile --stats <n> [--os windows|macos|linux]\n\
+         \x20      device-profile --seed <u64> --wire-claim [--os windows|macos|linux]\n\
          Prints one coherent device profile as JSON, or the coherence_score / rejection statistics."
     );
     std::process::exit(2);
@@ -51,8 +52,12 @@ fn stats(count: u64, os: Option<&str>) {
                 accepted_scores.push(profile.coherence_score);
                 *accepted_os.entry(profile.os.clone()).or_insert(0) += 1;
                 *memory_counts.entry(profile.device_memory).or_insert(0) += 1;
-                *concurrency_counts.entry(profile.hw_concurrency).or_insert(0) += 1;
-                *speech_counts.entry(profile.speech_voices.len()).or_insert(0) += 1;
+                *concurrency_counts
+                    .entry(profile.hw_concurrency)
+                    .or_insert(0) += 1;
+                *speech_counts
+                    .entry(profile.speech_voices.len())
+                    .or_insert(0) += 1;
                 *plugin_counts.entry(profile.plugins.len()).or_insert(0) += 1;
                 if profile.battery.charging {
                     battery_charging += 1;
@@ -104,6 +109,7 @@ fn main() {
     let mut format = "native".to_string();
     let mut pretty = false;
     let mut stats_count: Option<u64> = None;
+    let mut wire_claim = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -129,6 +135,7 @@ fn main() {
                 stats_count = Some(value.parse::<u64>().unwrap_or_else(|_| usage()));
             }
             "--pretty" => pretty = true,
+            "--wire-claim" => wire_claim = true,
             "-h" | "--help" => usage(),
             other => {
                 eprintln!("unknown argument {other}");
@@ -149,6 +156,17 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if wire_claim {
+        let claim: WireClaim = device_profile::wire_claim(&profile);
+        let value = serde_json::json!({
+            "seed": seed,
+            "chrome_major": claim.chrome_major,
+            "user_agent": claim.user_agent,
+            "hints": claim.hints,
+        });
+        println!("{}", serde_json::to_string(&value).unwrap());
+        return;
+    }
     let payload = match format.as_str() {
         "native" => {
             if pretty {

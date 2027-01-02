@@ -1208,6 +1208,1924 @@ def patch_dom_round2_space(root: Path):
     ], marker=MARKER2_SPACE)
 
 
+# ------------------------------------------- round 3: full computed style
+
+MARKER3 = "__OBSCURA_LAYOUT_PARITY_R3__"
+
+B3_CS3_BLOCK = r"""// __OBSCURA_LAYOUT_PARITY_R3__ Chromium's computed style enumerates every
+// longhand of the CSS property list; the renderer reports only the ones it
+// resolves. Carry Chromium's full name list plus initial values so `length`,
+// `item()` and every longhand read answer like Chromium, and assemble the
+// shorthands (border / font / background / flex / inset / list-style /
+// margin / padding / grid-template ...) from the longhands.
+
+const _CS3_NAMES = ["accent-color","align-content","align-items","align-self","alignment-baseline","anchor-name","anchor-scope","animation-composition","animation-delay","animation-direction","animation-duration","animation-fill-mode","animation-iteration-count","animation-name","animation-play-state","animation-range-end","animation-range-start","animation-timeline","animation-timing-function","animation-trigger","app-region","appearance","aspect-ratio","backdrop-filter","backface-visibility","background-attachment","background-blend-mode","background-clip","background-color","background-image","background-origin","background-position","background-repeat","background-size","baseline-shift","baseline-source","block-size","border-block-end-color","border-block-end-style","border-block-end-width","border-block-start-color","border-block-start-style","border-block-start-width","border-bottom-color","border-bottom-left-radius","border-bottom-right-radius","border-bottom-style","border-bottom-width","border-collapse","border-end-end-radius","border-end-start-radius","border-image-outset","border-image-repeat","border-image-slice","border-image-source","border-image-width","border-inline-end-color","border-inline-end-style","border-inline-end-width","border-inline-start-color","border-inline-start-style","border-inline-start-width","border-left-color","border-left-style","border-left-width","border-right-color","border-right-style","border-right-width","border-shape","border-start-end-radius","border-start-start-radius","border-top-color","border-top-left-radius","border-top-right-radius","border-top-style","border-top-width","bottom","box-decoration-break","box-shadow","box-sizing","break-after","break-before","break-inside","buffered-rendering","caption-side","caret-animation","caret-color","caret-shape","clear","clip","clip-path","clip-rule","color","color-interpolation","color-interpolation-filters","color-rendering","color-scheme","column-count","column-fill","column-gap","column-height","column-rule-break","column-rule-color","column-rule-inset-cap-end","column-rule-inset-cap-start","column-rule-inset-junction-end","column-rule-inset-junction-start","column-rule-style","column-rule-visibility-items","column-rule-width","column-span","column-width","column-wrap","contain","contain-intrinsic-block-size","contain-intrinsic-height","contain-intrinsic-inline-size","contain-intrinsic-size","contain-intrinsic-width","container-name","container-type","content","content-visibility","corner-bottom-left-shape","corner-bottom-right-shape","corner-end-end-shape","corner-end-start-shape","corner-start-end-shape","corner-start-start-shape","corner-top-left-shape","corner-top-right-shape","counter-increment","counter-reset","counter-set","cursor","cx","cy","d","direction","display","dominant-baseline","dynamic-range-limit","empty-cells","field-sizing","fill","fill-opacity","fill-rule","filter","flex-basis","flex-direction","flex-grow","flex-line-count","flex-shrink","flex-wrap","float","flood-color","flood-opacity","font-family","font-feature-settings","font-kerning","font-language-override","font-optical-sizing","font-palette","font-size","font-size-adjust","font-stretch","font-style","font-synthesis-small-caps","font-synthesis-style","font-synthesis-weight","font-variant","font-variant-alternates","font-variant-caps","font-variant-east-asian","font-variant-emoji","font-variant-ligatures","font-variant-numeric","font-variant-position","font-variation-settings","font-weight","forced-color-adjust","frame-sizing","grid-auto-columns","grid-auto-flow","grid-auto-rows","grid-column-end","grid-column-start","grid-row-end","grid-row-start","grid-template-areas","grid-template-columns","grid-template-rows","height","hyphenate-character","hyphenate-limit-chars","hyphens","image-orientation","image-rendering","initial-letter","inline-size","inset-block-end","inset-block-start","inset-inline-end","inset-inline-start","interactivity","interest-delay-end","interest-delay-start","interpolate-size","isolation","justify-content","justify-items","justify-self","left","letter-spacing","lighting-color","line-break","line-height","list-style-image","list-style-position","list-style-type","margin-block-end","margin-block-start","margin-bottom","margin-inline-end","margin-inline-start","margin-left","margin-right","margin-top","margin-trim","marker-end","marker-mid","marker-start","mask-clip","mask-composite","mask-image","mask-mode","mask-origin","mask-position","mask-repeat","mask-size","mask-type","math-depth","math-shift","math-style","max-block-size","max-height","max-inline-size","max-width","min-block-size","min-height","min-inline-size","min-width","mix-blend-mode","object-fit","object-position","object-view-box","offset-anchor","offset-distance","offset-path","offset-position","offset-rotate","opacity","order","orphans","outline-color","outline-offset","outline-style","outline-width","overflow-anchor","overflow-block","overflow-clip-margin","overflow-inline","overflow-wrap","overflow-x","overflow-y","overlay","overscroll-behavior-block","overscroll-behavior-inline","overscroll-behavior-x","overscroll-behavior-y","padding-block-end","padding-block-start","padding-bottom","padding-inline-end","padding-inline-start","padding-left","padding-right","padding-top","paint-order","perspective","perspective-origin","pointer-events","position","position-anchor","position-area","position-try-fallbacks","position-try-order","position-visibility","print-color-adjust","quotes","r","reading-flow","reading-order","resize","right","rotate","row-gap","row-rule-break","row-rule-color","row-rule-inset-cap-end","row-rule-inset-cap-start","row-rule-inset-junction-end","row-rule-inset-junction-start","row-rule-style","row-rule-visibility-items","row-rule-width","ruby-align","ruby-overhang","ruby-position","rule-overlap","rx","ry","scale","scroll-axis-lock","scroll-behavior","scroll-initial-target","scroll-margin-block-end","scroll-margin-block-start","scroll-margin-bottom","scroll-margin-inline-end","scroll-margin-inline-start","scroll-margin-left","scroll-margin-right","scroll-margin-top","scroll-marker-group","scroll-padding-block-end","scroll-padding-block-start","scroll-padding-bottom","scroll-padding-inline-end","scroll-padding-inline-start","scroll-padding-left","scroll-padding-right","scroll-padding-top","scroll-snap-align","scroll-snap-stop","scroll-snap-type","scroll-target-group","scroll-timeline-axis","scroll-timeline-name","scrollbar-color","scrollbar-gutter","scrollbar-width","shape-image-threshold","shape-margin","shape-outside","shape-rendering","speak","stop-color","stop-opacity","stroke","stroke-dasharray","stroke-dashoffset","stroke-linecap","stroke-linejoin","stroke-miterlimit","stroke-opacity","stroke-width","tab-size","table-layout","text-align","text-align-last","text-anchor","text-autospace","text-box-edge","text-box-trim","text-combine-upright","text-decoration","text-decoration-color","text-decoration-line","text-decoration-skip-ink","text-decoration-style","text-decoration-thickness","text-emphasis-color","text-emphasis-position","text-emphasis-style","text-fit","text-indent","text-justify","text-orientation","text-overflow","text-rendering","text-shadow","text-size-adjust","text-spacing-trim","text-transform","text-underline-offset","text-underline-position","text-wrap-mode","text-wrap-style","timeline-scope","timeline-trigger-activation-range-end","timeline-trigger-activation-range-start","timeline-trigger-active-range-end","timeline-trigger-active-range-start","timeline-trigger-name","timeline-trigger-source","top","touch-action","transform","transform-box","transform-origin","transform-style","transition-behavior","transition-delay","transition-duration","transition-property","transition-timing-function","translate","trigger-scope","unicode-bidi","user-select","vector-effect","vertical-align","view-timeline-axis","view-timeline-inset","view-timeline-name","view-transition-class","view-transition-group","view-transition-name","view-transition-scope","visibility","white-space-collapse","widows","width","will-change","window-drag","word-break","word-spacing","writing-mode","x","y","z-index","zoom","-webkit-border-horizontal-spacing","-webkit-border-image","-webkit-border-vertical-spacing","-webkit-box-align","-webkit-box-decoration-break","-webkit-box-direction","-webkit-box-flex","-webkit-box-ordinal-group","-webkit-box-orient","-webkit-box-pack","-webkit-box-reflect","-webkit-font-smoothing","-webkit-line-break","-webkit-line-clamp","-webkit-locale","-webkit-mask-box-image","-webkit-mask-box-image-outset","-webkit-mask-box-image-repeat","-webkit-mask-box-image-slice","-webkit-mask-box-image-source","-webkit-mask-box-image-width","-webkit-mask-position-x","-webkit-mask-position-y","-webkit-rtl-ordering","-webkit-ruby-position","-webkit-tap-highlight-color","-webkit-text-combine","-webkit-text-decorations-in-effect","-webkit-text-fill-color","-webkit-text-orientation","-webkit-text-security","-webkit-text-stroke-color","-webkit-text-stroke-width","-webkit-user-drag","-webkit-user-modify","-webkit-writing-mode"];
+const _CS3_INITIAL = {"accent-color":"auto","align-content":"normal","align-items":"normal","align-self":"auto","alignment-baseline":"auto","anchor-name":"none","anchor-scope":"none","animation-composition":"replace","animation-delay":"0s","animation-direction":"normal","animation-duration":"0s","animation-fill-mode":"none","animation-iteration-count":"1","animation-name":"none","animation-play-state":"running","animation-range-end":"normal","animation-range-start":"normal","animation-timeline":"auto","animation-timing-function":"ease","animation-trigger":"none","app-region":"none","appearance":"none","aspect-ratio":"auto","backdrop-filter":"none","backface-visibility":"visible","background-attachment":"scroll","background-blend-mode":"normal","background-clip":"border-box","background-color":"rgba(0, 0, 0, 0)","background-image":"none","background-origin":"padding-box","background-position":"0% 0%","background-repeat":"repeat","background-size":"auto","baseline-shift":"0px","baseline-source":"auto","block-size":"0px","border-block-end-color":"rgb(0, 0, 0)","border-block-end-style":"none","border-block-end-width":"0px","border-block-start-color":"rgb(0, 0, 0)","border-block-start-style":"none","border-block-start-width":"0px","border-bottom-color":"rgb(0, 0, 0)","border-bottom-left-radius":"0px","border-bottom-right-radius":"0px","border-bottom-style":"none","border-bottom-width":"0px","border-collapse":"separate","border-end-end-radius":"0px","border-end-start-radius":"0px","border-image-outset":"0","border-image-repeat":"stretch","border-image-slice":"100%","border-image-source":"none","border-image-width":"1","border-inline-end-color":"rgb(0, 0, 0)","border-inline-end-style":"none","border-inline-end-width":"0px","border-inline-start-color":"rgb(0, 0, 0)","border-inline-start-style":"none","border-inline-start-width":"0px","border-left-color":"rgb(0, 0, 0)","border-left-style":"none","border-left-width":"0px","border-right-color":"rgb(0, 0, 0)","border-right-style":"none","border-right-width":"0px","border-shape":"none","border-start-end-radius":"0px","border-start-start-radius":"0px","border-top-color":"rgb(0, 0, 0)","border-top-left-radius":"0px","border-top-right-radius":"0px","border-top-style":"none","border-top-width":"0px","bottom":"auto","box-decoration-break":"slice","box-shadow":"none","box-sizing":"content-box","break-after":"auto","break-before":"auto","break-inside":"auto","buffered-rendering":"auto","caption-side":"top","caret-animation":"auto","caret-color":"rgb(0, 0, 0)","caret-shape":"auto","clear":"none","clip":"auto","clip-path":"none","clip-rule":"nonzero","color":"rgb(0, 0, 0)","color-interpolation":"srgb","color-interpolation-filters":"linearrgb","color-rendering":"auto","color-scheme":"normal","column-count":"auto","column-fill":"balance","column-gap":"normal","column-height":"auto","column-rule-break":"normal","column-rule-color":"rgb(0, 0, 0)","column-rule-inset-cap-end":"0px","column-rule-inset-cap-start":"0px","column-rule-inset-junction-end":"0px","column-rule-inset-junction-start":"0px","column-rule-style":"none","column-rule-visibility-items":"normal","column-rule-width":"3px","column-span":"none","column-width":"auto","column-wrap":"auto","contain":"none","contain-intrinsic-block-size":"none","contain-intrinsic-height":"none","contain-intrinsic-inline-size":"none","contain-intrinsic-size":"none","contain-intrinsic-width":"none","container-name":"none","container-type":"normal","content":"normal","content-visibility":"visible","corner-bottom-left-shape":"superellipse(1)","corner-bottom-right-shape":"superellipse(1)","corner-end-end-shape":"superellipse(1)","corner-end-start-shape":"superellipse(1)","corner-start-end-shape":"superellipse(1)","corner-start-start-shape":"superellipse(1)","corner-top-left-shape":"superellipse(1)","corner-top-right-shape":"superellipse(1)","counter-increment":"none","counter-reset":"none","counter-set":"none","cursor":"auto","cx":"0px","cy":"0px","d":"none","direction":"ltr","display":"block","dominant-baseline":"auto","dynamic-range-limit":"no-limit","empty-cells":"show","field-sizing":"fixed","fill":"rgb(0, 0, 0)","fill-opacity":"1","fill-rule":"nonzero","filter":"none","flex-basis":"auto","flex-direction":"row","flex-grow":"0","flex-line-count":"1","flex-shrink":"1","flex-wrap":"nowrap","float":"none","flood-color":"rgb(0, 0, 0)","flood-opacity":"1","font-family":"\"Times New Roman\"","font-feature-settings":"normal","font-kerning":"auto","font-language-override":"normal","font-optical-sizing":"auto","font-palette":"normal","font-size":"16px","font-size-adjust":"none","font-stretch":"100%","font-style":"normal","font-synthesis-small-caps":"auto","font-synthesis-style":"auto","font-synthesis-weight":"auto","font-variant":"normal","font-variant-alternates":"normal","font-variant-caps":"normal","font-variant-east-asian":"normal","font-variant-emoji":"normal","font-variant-ligatures":"normal","font-variant-numeric":"normal","font-variant-position":"normal","font-variation-settings":"normal","font-weight":"400","forced-color-adjust":"auto","frame-sizing":"auto","grid-auto-columns":"auto","grid-auto-flow":"row","grid-auto-rows":"auto","grid-column-end":"auto","grid-column-start":"auto","grid-row-end":"auto","grid-row-start":"auto","grid-template-areas":"none","grid-template-columns":"none","grid-template-rows":"none","height":"auto","hyphenate-character":"auto","hyphenate-limit-chars":"auto","hyphens":"manual","image-orientation":"from-image","image-rendering":"auto","initial-letter":"normal","inline-size":"1264px","inset-block-end":"auto","inset-block-start":"auto","inset-inline-end":"auto","inset-inline-start":"auto","interactivity":"auto","interest-delay-end":"normal","interest-delay-start":"normal","interpolate-size":"numeric-only","isolation":"auto","justify-content":"normal","justify-items":"normal","justify-self":"auto","left":"auto","letter-spacing":"normal","lighting-color":"rgb(255, 255, 255)","line-break":"auto","line-height":"normal","list-style-image":"none","list-style-position":"outside","list-style-type":"disc","margin-block-end":"0px","margin-block-start":"0px","margin-bottom":"0px","margin-inline-end":"0px","margin-inline-start":"0px","margin-left":"0px","margin-right":"0px","margin-top":"0px","margin-trim":"none","marker-end":"none","marker-mid":"none","marker-start":"none","mask-clip":"border-box","mask-composite":"add","mask-image":"none","mask-mode":"match-source","mask-origin":"border-box","mask-position":"0% 0%","mask-repeat":"repeat","mask-size":"auto","mask-type":"luminance","math-depth":"0","math-shift":"normal","math-style":"normal","max-block-size":"none","max-height":"none","max-inline-size":"none","max-width":"none","min-block-size":"0px","min-height":"0px","min-inline-size":"0px","min-width":"0px","mix-blend-mode":"normal","object-fit":"fill","object-position":"50% 50%","object-view-box":"none","offset-anchor":"auto","offset-distance":"0px","offset-path":"none","offset-position":"normal","offset-rotate":"auto 0deg","opacity":"1","order":"0","orphans":"2","outline-color":"rgb(0, 0, 0)","outline-offset":"0px","outline-style":"none","outline-width":"3px","overflow-anchor":"auto","overflow-block":"visible","overflow-clip-margin":"0px","overflow-inline":"visible","overflow-wrap":"normal","overflow-x":"visible","overflow-y":"visible","overlay":"none","overscroll-behavior-block":"auto","overscroll-behavior-inline":"auto","overscroll-behavior-x":"auto","overscroll-behavior-y":"auto","padding-block-end":"0px","padding-block-start":"0px","padding-bottom":"0px","padding-inline-end":"0px","padding-inline-start":"0px","padding-left":"0px","padding-right":"0px","padding-top":"0px","paint-order":"normal","perspective":"none","perspective-origin":"632px 0px","pointer-events":"auto","position":"static","position-anchor":"normal","position-area":"none","position-try-fallbacks":"none","position-try-order":"normal","position-visibility":"anchors-visible","print-color-adjust":"economy","quotes":"auto","r":"0px","reading-flow":"normal","reading-order":"0","resize":"none","right":"auto","rotate":"none","row-gap":"normal","row-rule-break":"normal","row-rule-color":"rgb(0, 0, 0)","row-rule-inset-cap-end":"0px","row-rule-inset-cap-start":"0px","row-rule-inset-junction-end":"0px","row-rule-inset-junction-start":"0px","row-rule-style":"none","row-rule-visibility-items":"normal","row-rule-width":"3px","ruby-align":"space-around","ruby-overhang":"auto","ruby-position":"over","rule-overlap":"row-over-column","rx":"auto","ry":"auto","scale":"none","scroll-axis-lock":"auto","scroll-behavior":"auto","scroll-initial-target":"none","scroll-margin-block-end":"0px","scroll-margin-block-start":"0px","scroll-margin-bottom":"0px","scroll-margin-inline-end":"0px","scroll-margin-inline-start":"0px","scroll-margin-left":"0px","scroll-margin-right":"0px","scroll-margin-top":"0px","scroll-marker-group":"none","scroll-padding-block-end":"auto","scroll-padding-block-start":"auto","scroll-padding-bottom":"auto","scroll-padding-inline-end":"auto","scroll-padding-inline-start":"auto","scroll-padding-left":"auto","scroll-padding-right":"auto","scroll-padding-top":"auto","scroll-snap-align":"none","scroll-snap-stop":"normal","scroll-snap-type":"none","scroll-target-group":"none","scroll-timeline-axis":"block","scroll-timeline-name":"none","scrollbar-color":"auto","scrollbar-gutter":"auto","scrollbar-width":"auto","shape-image-threshold":"0","shape-margin":"0px","shape-outside":"none","shape-rendering":"auto","speak":"normal","stop-color":"rgb(0, 0, 0)","stop-opacity":"1","stroke":"none","stroke-dasharray":"none","stroke-dashoffset":"0px","stroke-linecap":"butt","stroke-linejoin":"miter","stroke-miterlimit":"4","stroke-opacity":"1","stroke-width":"1px","tab-size":"8","table-layout":"auto","text-align":"start","text-align-last":"auto","text-anchor":"start","text-autospace":"no-autospace","text-box-edge":"auto","text-box-trim":"none","text-combine-upright":"none","text-decoration":"none","text-decoration-color":"rgb(0, 0, 0)","text-decoration-line":"none","text-decoration-skip-ink":"auto","text-decoration-style":"solid","text-decoration-thickness":"auto","text-emphasis-color":"rgb(0, 0, 0)","text-emphasis-position":"over","text-emphasis-style":"none","text-fit":"none","text-indent":"0px","text-justify":"auto","text-orientation":"mixed","text-overflow":"clip","text-rendering":"auto","text-shadow":"none","text-size-adjust":"auto","text-spacing-trim":"normal","text-transform":"none","text-underline-offset":"auto","text-underline-position":"auto","text-wrap-mode":"wrap","text-wrap-style":"auto","timeline-scope":"none","timeline-trigger-activation-range-end":"normal","timeline-trigger-activation-range-start":"normal","timeline-trigger-active-range-end":"auto","timeline-trigger-active-range-start":"auto","timeline-trigger-name":"none","timeline-trigger-source":"auto","top":"auto","touch-action":"auto","transform":"none","transform-box":"view-box","transform-origin":"632px 0px","transform-style":"flat","transition-behavior":"normal","transition-delay":"0s","transition-duration":"0s","transition-property":"all","transition-timing-function":"ease","translate":"none","trigger-scope":"none","unicode-bidi":"isolate","user-select":"auto","vector-effect":"none","vertical-align":"baseline","view-timeline-axis":"block","view-timeline-inset":"auto","view-timeline-name":"none","view-transition-class":"none","view-transition-group":"normal","view-transition-name":"none","view-transition-scope":"none","visibility":"visible","white-space-collapse":"collapse","widows":"2","width":"auto","will-change":"auto","window-drag":"none","word-break":"normal","word-spacing":"0px","writing-mode":"horizontal-tb","x":"0px","y":"0px","z-index":"auto","zoom":"1","-webkit-border-horizontal-spacing":"0px","-webkit-border-image":"none","-webkit-border-vertical-spacing":"0px","-webkit-box-align":"stretch","-webkit-box-decoration-break":"slice","-webkit-box-direction":"normal","-webkit-box-flex":"0","-webkit-box-ordinal-group":"1","-webkit-box-orient":"horizontal","-webkit-box-pack":"start","-webkit-box-reflect":"none","-webkit-font-smoothing":"auto","-webkit-line-break":"auto","-webkit-line-clamp":"none","-webkit-locale":"auto","-webkit-mask-box-image":"none","-webkit-mask-box-image-outset":"0","-webkit-mask-box-image-repeat":"stretch","-webkit-mask-box-image-slice":"0 fill","-webkit-mask-box-image-source":"none","-webkit-mask-box-image-width":"auto","-webkit-mask-position-x":"0%","-webkit-mask-position-y":"0%","-webkit-rtl-ordering":"logical","-webkit-ruby-position":"before","-webkit-tap-highlight-color":"rgba(0, 0, 0, 0.18)","-webkit-text-combine":"none","-webkit-text-decorations-in-effect":"none","-webkit-text-fill-color":"rgb(0, 0, 0)","-webkit-text-orientation":"vertical-right","-webkit-text-security":"none","-webkit-text-stroke-color":"rgb(0, 0, 0)","-webkit-text-stroke-width":"0px","-webkit-user-drag":"auto","-webkit-user-modify":"read-only","-webkit-writing-mode":"horizontal-tb"};
+const _CS3_NAME_SET = new Set(_CS3_NAMES);
+const _CS3_NON_ENUMERATED = new Set(['gap', 'white-space', 'word-wrap']);
+const _CS3_PSEUDO_DEFAULTS = { width: 'auto', height: 'auto', display: 'inline', content: 'none' };
+const _CS3_INHERITED = new Set([
+  'border-collapse', 'border-spacing', 'caption-side', 'color', 'cursor', 'direction',
+  'empty-cells', 'font-family', 'font-feature-settings', 'font-kerning', 'font-optical-sizing',
+  'font-size', 'font-stretch', 'font-style', 'font-variant', 'font-variant-alternates',
+  'font-variant-caps', 'font-variant-east-asian', 'font-variant-emoji', 'font-variant-ligatures',
+  'font-variant-numeric', 'font-variant-position', 'font-variation-settings', 'font-weight',
+  'hyphens', 'letter-spacing', 'line-height', 'list-style-image', 'list-style-position',
+  'list-style-type', 'orphans', 'overflow-wrap', 'pointer-events', 'quotes', 'tab-size',
+  'text-align', 'text-align-last', 'text-anchor', 'text-decoration-color', 'text-decoration-line',
+  'text-decoration-skip-ink', 'text-decoration-style', 'text-decoration-thickness', 'text-indent',
+  'text-justify', 'text-rendering', 'text-shadow', 'text-transform', 'text-underline-offset',
+  'text-underline-position', 'text-wrap-mode', 'text-wrap-style', 'visibility',
+  'white-space-collapse', 'widows', 'word-break', 'word-spacing', 'writing-mode',
+]);
+function _cs3Four(a, b, c, d) {
+  if (a === b && b === c && c === d) return a;
+  if (a === c && b === d) return a + ' ' + b;
+  if (b === d) return a + ' ' + b + ' ' + c;
+  return a + ' ' + b + ' ' + c + ' ' + d;
+}
+function _cs3Shorthand(name, get) {
+  const v = get;
+  const four = (a, b, c, d) => _cs3Four(v(a), v(b), v(c), v(d));
+  const two = (a, b) => { const x = v(a), y = v(b); return x === y ? x : x + ' ' + y; };
+  const side = (edge) => v('border-' + edge + '-width') + ' ' + v('border-' + edge + '-style')
+    + ' ' + v('border-' + edge + '-color');
+  switch (name) {
+    case 'margin': return four('margin-top', 'margin-right', 'margin-bottom', 'margin-left');
+    case 'padding': return four('padding-top', 'padding-right', 'padding-bottom', 'padding-left');
+    case 'inset': return four('top', 'right', 'bottom', 'left');
+    case 'border-width': return four('border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width');
+    case 'border-style': return four('border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style');
+    case 'border-color': return four('border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color');
+    case 'border-top': return side('top');
+    case 'border-right': return side('right');
+    case 'border-bottom': return side('bottom');
+    case 'border-left': return side('left');
+    case 'border': {
+      const top = side('top');
+      return side('right') === top && side('bottom') === top && side('left') === top ? top : '';
+    }
+    case 'border-radius':
+      return _cs3Four(v('border-top-left-radius'), v('border-top-right-radius'),
+        v('border-bottom-right-radius'), v('border-bottom-left-radius'));
+    case 'background':
+      return v('background-color') + ' ' + (v('background-image') || 'none') + ' '
+        + (v('background-repeat') || 'repeat') + ' ' + (v('background-attachment') || 'scroll') + ' '
+        + (v('background-position') || '0% 0%') + ' / ' + (v('background-size') || 'auto') + ' '
+        + (v('background-origin') || 'padding-box') + ' ' + (v('background-clip') || 'border-box');
+    case 'font': {
+      const parts = [];
+      const style = v('font-style');
+      if (style && style !== 'normal') parts.push(style);
+      const variant = v('font-variant-caps');
+      if (variant && variant !== 'normal') parts.push(variant);
+      const weight = v('font-weight');
+      if (weight && weight !== '400' && weight !== 'normal') parts.push(weight);
+      const stretch = v('font-stretch');
+      if (stretch && stretch !== '100%' && stretch !== 'normal') parts.push(stretch);
+      let out = parts.length ? parts.join(' ') + ' ' : '';
+      out += v('font-size') || '16px';
+      const lineHeight = v('line-height');
+      if (lineHeight && lineHeight !== 'normal') out += ' / ' + lineHeight;
+      return out + ' ' + (v('font-family') || '"Times New Roman"');
+    }
+    case 'flex':
+      return (v('flex-grow') || '0') + ' ' + (v('flex-shrink') || '1') + ' ' + (v('flex-basis') || 'auto');
+    case 'flex-flow': return (v('flex-direction') || 'row') + ' ' + (v('flex-wrap') || 'nowrap');
+    case 'list-style':
+      return (v('list-style-position') || 'outside') + ' ' + (v('list-style-image') || 'none') + ' '
+        + (v('list-style-type') || 'disc');
+    case 'grid-template': {
+      const rows = v('grid-template-rows') || 'none';
+      const cols = v('grid-template-columns') || 'none';
+      return rows === 'none' && cols === 'none' ? 'none' : rows + ' / ' + cols;
+    }
+    case 'grid': {
+      const rows = v('grid-template-rows') || 'none';
+      const cols = v('grid-template-columns') || 'none';
+      return rows + ' / ' + cols + ' / ' + (v('grid-template-areas') || 'none') + ' / '
+        + (v('grid-auto-flow') || 'row') + ' / ' + (v('grid-auto-rows') || 'auto') + ' / '
+        + (v('grid-auto-columns') || 'auto');
+    }
+    case 'outline':
+      return (v('outline-color') || 'rgb(0, 0, 0)') + ' ' + (v('outline-style') || 'none') + ' '
+        + (v('outline-width') || '3px');
+    case 'border-image': return 'none';
+    case 'gap': { const r = v('row-gap') || 'normal', c = v('column-gap') || 'normal'; return r === c ? r : r + ' ' + c; }
+    case 'place-items': { const a = v('align-items') || 'normal', b = v('justify-items') || 'normal'; return a === b ? a : a + ' ' + b; }
+    case 'place-content': { const a = v('align-content') || 'normal', b = v('justify-content') || 'normal'; return a === b ? a : a + ' ' + b; }
+    case 'place-self': { const a = v('align-self') || 'auto', b = v('justify-self') || 'auto'; return a === b ? a : a + ' ' + b; }
+    case 'margin-block': return two('margin-top', 'margin-bottom');
+    case 'margin-inline': return two('margin-left', 'margin-right');
+    case 'padding-block': return two('padding-top', 'padding-bottom');
+    case 'padding-inline': return two('padding-left', 'padding-right');
+    case 'inset-block': return two('top', 'bottom');
+    case 'inset-inline': return two('left', 'right');
+    case 'border-block': { const top = side('top'); return side('bottom') === top ? top : ''; }
+    case 'border-inline': { const left = side('left'); return side('right') === left ? left : ''; }
+    case 'border-block-start': return side('top');
+    case 'border-block-end': return side('bottom');
+    case 'border-inline-start': return side('left');
+    case 'border-inline-end': return side('right');
+    case 'border-start-start-radius': return v('border-top-left-radius');
+    case 'border-start-end-radius': return v('border-top-right-radius');
+    case 'border-end-start-radius': return v('border-bottom-left-radius');
+    case 'border-end-end-radius': return v('border-bottom-right-radius');
+    case 'block-size': return v('height') || 'auto';
+    case 'inline-size': return v('width') || 'auto';
+    case 'min-block-size': return v('min-height');
+    case 'min-inline-size': return v('min-width');
+    case 'max-block-size': return v('max-height');
+    case 'max-inline-size': return v('max-width');
+    case 'text-decoration': return v('text-decoration-line') || 'none';
+  }
+  return null;
+}
+"""
+
+B3_GETCOMPUTED_OLD = "globalThis.getComputedStyle = (el, pseudo = '') => {"
+
+B3_GETCOMPUTED_NEW = B3_CS3_BLOCK + "\n" + B3_GETCOMPUTED_OLD
+
+B3_NAMES_OLD = "    snapshot.names = snapshot.rendered ? Object.keys(snapshot.rendered) : [];"
+
+B3_NAMES_NEW = """    // __OBSCURA_LAYOUT_PARITY_R3__ enumerate Chromium's whole longhand list,
+    // not only the properties this renderer resolved.
+    snapshot.names = snapshot.rendered
+      ? _CS3_NAMES.concat(Object.keys(snapshot.rendered).filter(
+          key => !_CS3_NAME_SET.has(key) && !_CS3_NON_ENUMERATED.has(key)))
+      : [];"""
+
+B3_LOOKUP_OLD = """    const dim = dimensionFor(kebab);
+    if (dim != null) return dim;
+    if (defaultsKebab[rawProp]) return defaultsKebab[rawProp];
+    if (defaultsKebab[kebab]) return defaultsKebab[kebab];
+    return '';"""
+
+B3_LOOKUP_NEW = """    // __OBSCURA_LAYOUT_PARITY_R3__ build the shorthands from their longhands,
+    // keep pseudo-element reads off the host box, and fall back to Chromium's
+    // initial value for longhands the renderer never resolves.
+    if (!pseudo) {
+      const shorthand = _cs3Shorthand(kebab, lookup);
+      if (shorthand != null) return shorthand;
+    }
+    const dim = pseudo ? null : dimensionFor(kebab);
+    if (dim != null) return dim;
+    if (pseudo) {
+      const pseudoDefault = _CS3_PSEUDO_DEFAULTS[kebab];
+      if (pseudoDefault !== undefined) return pseudoDefault;
+      if (_CS3_INHERITED.has(kebab) && el && typeof getComputedStyle === 'function') {
+        try {
+          const inherited = getComputedStyle(el).getPropertyValue(kebab);
+          if (inherited) return inherited;
+        } catch (e) {}
+      }
+    }
+    if (defaultsKebab[rawProp]) return defaultsKebab[rawProp];
+    if (defaultsKebab[kebab]) return defaultsKebab[kebab];
+    if (Object.prototype.hasOwnProperty.call(_CS3_INITIAL, kebab)) return _CS3_INITIAL[kebab];
+    return '';"""
+
+B3_DOC_OLD = """  Document.prototype.elementsFromPoint = function(x, y) {
+    var el = this.elementFromPoint(x, y);
+    return el ? [el] : [];
+  };"""
+
+B3_DOC_NEW = """  Document.prototype.elementsFromPoint = function(x, y) {
+    // __OBSCURA_LAYOUT_PARITY_R3__ the stack under the pointer is the hit
+    // element plus its ancestor chain, crossing shadow boundaries through
+    // the host (pointer-events:none boxes are skipped like Chromium does).
+    var el = this.elementFromPoint(x, y);
+    if (!el) return [];
+    var list = [];
+    var cur = el;
+    while (cur && cur.nodeType === 1) {
+      var include = true;
+      if (cur !== el) {
+        try { include = getComputedStyle(cur).pointerEvents !== 'none'; } catch (e) {}
+      }
+      if (include) list.push(cur);
+      if (cur === this.documentElement) break;
+      var parent = cur.parentElement;
+      if (!parent && cur.getRootNode) {
+        var root = cur.getRootNode();
+        if (root && root.host) parent = root.host;
+      }
+      cur = parent;
+    }
+    return list;
+  };"""
+
+B3_SHADOW_OLD = """  ShadowRoot.prototype.elementsFromPoint = function(x, y) {
+    var el = this.elementFromPoint(x, y);
+    return el ? [el] : [];
+  };"""
+
+B3_SHADOW_NEW = """  ShadowRoot.prototype.elementsFromPoint = function(x, y) {
+    // __OBSCURA_LAYOUT_PARITY_R3__ same ancestor chain, scoped to the root.
+    var el = this.elementFromPoint(x, y);
+    if (!el) return [];
+    var list = [];
+    var cur = el;
+    while (cur && cur.nodeType === 1 && cur !== this.host) {
+      list.push(cur);
+      var parent = cur.parentElement;
+      if (!parent && cur.getRootNode) {
+        var root = cur.getRootNode();
+        if (root === this) break;
+        if (root && root.host) parent = root.host;
+      }
+      cur = parent;
+    }
+    return list;
+  };"""
+
+S3_DISPLAY_OLD = """        "tr" => Display::Flex,
+        _ => Display::Block,
+    };"""
+
+S3_DISPLAY_NEW = """        "tr" => Display::Flex,
+        // __OBSCURA_LAYOUT_PARITY_R3__ the HTML UA sheet has no rule for an
+        // unknown or custom element, so it boxes as inline like a <span>;
+        // only the known block-level HTML elements stay block.
+        _ => {
+            if matches!(
+                tag,
+                "html" | "body" | "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                    | "ul" | "ol" | "dl" | "dt" | "dd" | "blockquote" | "pre" | "hr"
+                    | "form" | "fieldset" | "legend" | "details" | "summary" | "main"
+                    | "section" | "article" | "aside" | "header" | "footer" | "nav"
+                    | "figure" | "figcaption" | "address" | "dialog" | "center" | "dir"
+                    | "menu" | "hgroup" | "search" | "li" | "table" | "thead" | "tbody"
+                    | "tfoot" | "caption" | "col" | "colgroup" | "td" | "th"
+            ) {
+                Display::Block
+            } else {
+                Display::Inline
+            }
+        }
+    };"""
+
+
+def patch_bootstrap_round3(root: Path):
+    path = root / "crates/obscura-js/js/bootstrap.js"
+    return patch(path, [
+        ("computed style property tables", B3_GETCOMPUTED_OLD, B3_GETCOMPUTED_NEW),
+        ("computed style enumeration", B3_NAMES_OLD, B3_NAMES_NEW),
+        ("computed style shorthands", B3_LOOKUP_OLD, B3_LOOKUP_NEW),
+        ("document elementsFromPoint chain", B3_DOC_OLD, B3_DOC_NEW),
+        ("shadow elementsFromPoint chain", B3_SHADOW_OLD, B3_SHADOW_NEW),
+    ], marker=MARKER3)
+
+
+def patch_style_round3(root: Path):
+    path = root / "crates/obscura-render/src/style.rs"
+    return patch(path, [
+        ("unknown element display", S3_DISPLAY_OLD, S3_DISPLAY_NEW),
+    ], marker=MARKER3)
+
+
+# ---------------------------------------------- round 4: scrollbar + inline boxes
+
+MARKER4 = "__OBSCURA_LAYOUT_PARITY_R4__"
+
+D4_ONCE_SIG_OLD = """    animation_sample: crate::AnimationSample,
+    animation_timeline: &mut crate::AnimationTimelineState,
+) -> (
+    DomLayout,
+    Option<crate::css::ContainerDecisionSignature>,"""
+
+D4_ONCE_SIG_NEW = """    animation_sample: crate::AnimationSample,
+    animation_timeline: &mut crate::AnimationTimelineState,
+    root_gutter: u8,
+) -> (
+    DomLayout,
+    Option<crate::css::ContainerDecisionSignature>,"""
+
+D4_ICB_OLD = """        let initial_cb = initial_containing_block(viewport,
+            styles.get(&root_id).map_or(0, |style| style.scrollbar_gutters));"""
+
+D4_ICB_NEW = """        let initial_cb = initial_containing_block(viewport,
+            styles.get(&root_id).map_or(0, |style| style.scrollbar_gutters).max(root_gutter));"""
+
+D4_PASS_SIG_OLD = """    animation_timeline: &mut crate::AnimationTimelineState,
+    mut query_seed: Option<&mut Option<RetainedStyleMaps>>,
+) -> (DomLayout, ContainerLayoutTelemetry) {"""
+
+D4_PASS_SIG_NEW = """    animation_timeline: &mut crate::AnimationTimelineState,
+    mut query_seed: Option<&mut Option<RetainedStyleMaps>>,
+    root_gutter: u8,
+) -> (DomLayout, ContainerLayoutTelemetry) {"""
+
+D4_ONCE_CALL1_OLD = """            retained,
+            animation_sample,
+            animation_timeline,
+        );"""
+
+D4_ONCE_CALL1_NEW = """            retained,
+            animation_sample,
+            animation_timeline,
+            root_gutter,
+        );"""
+
+D4_ONCE_CALL2_OLD = """                Some(&snapshot),
+                None,
+                animation_sample,
+                animation_timeline,
+            );"""
+
+D4_ONCE_CALL2_NEW = """                Some(&snapshot),
+                None,
+                animation_sample,
+                animation_timeline,
+                root_gutter,
+            );"""
+
+D4_ONCE_CALL3_OLD = """                &shadow_sheets,
+                None,
+                None,
+                animation_sample,
+                animation_timeline,
+            );"""
+
+D4_ONCE_CALL3_NEW = """                &shadow_sheets,
+                None,
+                None,
+                animation_sample,
+                animation_timeline,
+                root_gutter,
+            );"""
+
+D4_QUERY_SEED_CALL_OLD = """    layout_dom_with_web_fonts_pass_limit_and_query_seed(
+        tree, viewport, intrinsic, make_text_engine, None, Some(stylesheet_cache), retained,
+        mutations, media_type, animation_sample, animation_timeline, Some(query_seed),
+    ).0"""
+
+D4_QUERY_SEED_CALL_NEW = """    let mut stylesheet_cache = stylesheet_cache;
+    let mut laid = layout_dom_with_web_fonts_pass_limit_and_query_seed(
+        tree, viewport, intrinsic, make_text_engine, None,
+        Some(&mut *stylesheet_cache), retained,
+        mutations, media_type, animation_sample, animation_timeline,
+        Some(&mut *query_seed), 0,
+    ).0;
+    if viewport_reserves_classic_scrollbar(tree, &laid, viewport) {
+        laid = layout_dom_with_web_fonts_pass_limit_and_query_seed(
+            tree, viewport, intrinsic, make_text_engine, None,
+            Some(&mut *stylesheet_cache), None,
+            mutations, media_type, animation_sample, animation_timeline,
+            Some(&mut *query_seed), 1,
+        ).0;
+    }
+    laid"""
+
+D4_OUTER_OLD = """    layout_dom_with_web_fonts_pass_limit_and_query_seed(
+        tree, viewport, intrinsic,
+        &mut |_, emoji| crate::inline::TextEngine::new_with_web_fonts_and_emoji(fonts, emoji),
+        pass_limit, stylesheet_cache, retained,
+        mutations, media_type, animation_sample, animation_timeline, None,
+    )
+}"""
+
+D4_OUTER_NEW = """    let mut stylesheet_cache = stylesheet_cache;
+    let mut laid = layout_dom_with_web_fonts_pass_limit_and_query_seed(
+        tree, viewport, intrinsic,
+        &mut |_, emoji| crate::inline::TextEngine::new_with_web_fonts_and_emoji(fonts, emoji),
+        pass_limit, stylesheet_cache.as_deref_mut(), retained,
+        mutations, media_type, animation_sample, animation_timeline, None, 0,
+    );
+    if viewport_reserves_classic_scrollbar(tree, &laid.0, viewport) {
+        laid = layout_dom_with_web_fonts_pass_limit_and_query_seed(
+            tree, viewport, intrinsic,
+            &mut |_, emoji| crate::inline::TextEngine::new_with_web_fonts_and_emoji(fonts, emoji),
+            pass_limit, stylesheet_cache.as_deref_mut(), None,
+            mutations, media_type, animation_sample, animation_timeline, None, 1,
+        );
+    }
+    laid
+}
+
+// __OBSCURA_LAYOUT_PARITY_R4__ A classic vertical scrollbar narrows the initial containing block by its
+/// 15px gutter whenever the document overflows vertically and the viewport
+/// actually scrolls. Blink re-lays out after the scrollbar appears; mirror
+/// that with a second pass using one reserved root gutter.
+fn viewport_reserves_classic_scrollbar(
+    tree: &DomTree,
+    laid: &DomLayout,
+    viewport: (f32, f32),
+) -> bool {
+    if viewport.0 <= CLASSIC_SCROLLBAR_GUTTER {
+        return false;
+    }
+    let mut root = None;
+    let mut body = None;
+    for id in tree.descendants(tree.document()) {
+        let Some(node) = tree.borrow_node(id) else { continue };
+        let Some(elem) = node.as_element() else { continue };
+        if elem.ns.as_ref() != "http://www.w3.org/1999/xhtml" {
+            continue;
+        }
+        match elem.local.as_ref() {
+            "html" if root.is_none() => root = Some(id),
+            "body" if body.is_none() => body = Some(id),
+            _ => {}
+        }
+        if root.is_some() && body.is_some() {
+            break;
+        }
+    }
+    let Some(root) = root else { return false };
+    let Some(root_style) = laid.styles.get(&root) else { return false };
+    if root_style.scrollbar_gutters > 0 || root_style.clips_overflow_y() {
+        return false;
+    }
+    if let Some(body) = body {
+        if laid.styles.get(&body).is_some_and(|style| style.clips_overflow_y()) {
+            return false;
+        }
+    }
+    laid.scrolling_content_size(tree, viewport).1 > viewport.1 + 0.5
+}"""
+
+D4_INLINE_CALL_OLD = """            inline_fragments = synthesize_ordinary_inline_fragments(&mut rects, &styles, &engine);
+            synthesize_row_rects(tree, &styles, &mut rects);"""
+
+D4_INLINE_CALL_NEW = """            inline_fragments = synthesize_ordinary_inline_fragments(&mut rects, &styles, &engine);
+            synthesize_row_rects(tree, &styles, &mut rects);
+            #[cfg(feature = "paint")]
+            synthesize_flat_inline_rects(tree, root_id, &styles, &text_runs, &engine, &mut rects);"""
+
+D4_INLINE_FN_ANCHOR = """#[cfg(feature = "paint")]
+fn synthesize_shaped_inline_fragments("""
+
+D4_INLINE_FN_NEW = """#[cfg(feature = "paint")]
+fn synthesize_flat_inline_rects(
+    tree: &DomTree,
+    root: NodeId,
+    styles: &HashMap<NodeId, crate::LayoutStyle>,
+    text_runs: &HashMap<NodeId, Vec<(Rect, String)>>,
+    engine: &crate::inline::TextEngine,
+    rects: &mut HashMap<NodeId, Rect>,
+) {
+    let descendants = rendered_descendants(tree, root);
+    for &id in descendants.iter().rev() {
+        let Some(style) = styles.get(&id) else { continue };
+        if style.display != crate::Display::Inline
+            || style.display_contents
+            || style.position.is_some()
+            || style.float.is_some()
+        {
+            continue;
+        }
+        if let Some(existing) = rects.get(&id) {
+            if existing.width > 0.0 || existing.height > 0.0 {
+                continue;
+            }
+        }
+        let mut pieces: Vec<Rect> = Vec::new();
+        let mut stack: Vec<NodeId> = vec![id];
+        while let Some(node) = stack.pop() {
+            if node != id {
+                if let Some(rect) = rects.get(&node) {
+                    let replaced = tree
+                        .borrow_node(node)
+                        .and_then(|n| n.as_element().map(|e| crate::inline::is_replaced(e.local.as_ref())))
+                        .unwrap_or(false);
+                    if rect.width > 0.0 && rect.height > 0.0
+                        && styles
+                            .get(&node)
+                            .is_some_and(|s| s.display != crate::Display::Inline || replaced)
+                    {
+                        pieces.push(*rect);
+                    }
+                }
+            }
+            if let Some(runs) = text_runs.get(&node) {
+                for (rect, _) in runs {
+                    if rect.width > 0.0 && rect.height > 0.0 {
+                        pieces.push(*rect);
+                    }
+                }
+            }
+            for child in rendered_children(tree, node) {
+                stack.push(child);
+            }
+        }
+        if pieces.is_empty() {
+            continue;
+        }
+        let (ascent, descent) = engine.inline_font_box_metrics(style);
+        let font_height = (ascent + descent).max(0.0);
+        let mut left = f32::MAX;
+        let mut top = f32::MAX;
+        let mut right = f32::MIN;
+        let mut bottom = f32::MIN;
+        for rect in &pieces {
+            let height = font_height.min(rect.height).max(font_height);
+            let y = rect.y + ((rect.height - height) * 0.5).max(0.0);
+            left = left.min(rect.x);
+            right = right.max(rect.x + rect.width);
+            top = top.min(y);
+            bottom = bottom.max(y + height);
+        }
+        if !left.is_finite() || !top.is_finite() {
+            continue;
+        }
+        let (left_extra, right_extra, top_extra, bottom_extra) = (
+            style.border.left + style.padding.left,
+            style.border.right + style.padding.right,
+            style.border.top + style.padding.top,
+            style.border.bottom + style.padding.bottom,
+        );
+        let rect = Rect {
+            x: left - left_extra,
+            y: top - top_extra,
+            width: (right - left) + left_extra + right_extra,
+            height: (bottom - top) + top_extra + bottom_extra,
+        };
+        rects.insert(id, rect);
+    }
+}
+
+#[cfg(feature = "paint")]
+fn synthesize_shaped_inline_fragments("""
+
+
+def patch_dom_round4(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("layout_dom_once gutter param", D4_ONCE_SIG_OLD, D4_ONCE_SIG_NEW),
+        ("root gutter in ICB", D4_ICB_OLD, D4_ICB_NEW),
+        ("layout pass gutter param", D4_PASS_SIG_OLD, D4_PASS_SIG_NEW),
+        ("pass layout_dom_once 1", D4_ONCE_CALL1_OLD, D4_ONCE_CALL1_NEW),
+        ("pass layout_dom_once 2", D4_ONCE_CALL2_OLD, D4_ONCE_CALL2_NEW),
+        ("pass layout_dom_once 3", D4_ONCE_CALL3_OLD, D4_ONCE_CALL3_NEW),
+        ("query seed call", D4_QUERY_SEED_CALL_OLD, D4_QUERY_SEED_CALL_NEW),
+        ("scrollbar two-pass wrapper", D4_OUTER_OLD, D4_OUTER_NEW),
+        ("flat inline geometry call", D4_INLINE_CALL_OLD, D4_INLINE_CALL_NEW),
+        ("flat inline geometry fn", D4_INLINE_FN_ANCHOR, D4_INLINE_FN_NEW),
+    ], marker=MARKER4)
+
+
+# ------------------------------------------- round 5: closed details content boxes
+
+MARKER5 = "__OBSCURA_LAYOUT_PARITY_R5__"
+
+D5_RENDERED_CHILDREN_OLD = """    // Box-tree traversal needs only this predicate, not an owned copy of the
+    // node's text and attributes.
+    let Some(closed_details) = tree.with_node(id, is_closed_html_details) else {
+        return Vec::new();
+    };
+    if !closed_details {
+        return tree.children(id);
+    }
+    first_html_summary_child(tree, id).into_iter().collect()
+}"""
+
+D5_RENDERED_CHILDREN_NEW = """    tree.children(id)
+}"""
+
+D5_DESC_LINKS_OLD = """    let links = |id| {
+        tree.with_node(id, |node| {
+            (node.first_child, node.next_sibling, is_closed_html_details(node))
+        }).unwrap_or_default()
+    };"""
+
+D5_DESC_LINKS_NEW = """    let links = |id| {
+        tree.with_node(id, |node| {
+            (node.first_child, node.next_sibling, false)
+        }).unwrap_or_default()
+    };"""
+
+D5_CASCADE_HOOK_OLD = """    if passes.generated_content {
+        resolve_css_counters(tree, &mut styles);
+    }
+    let cascade_time = t1.elapsed();"""
+
+D5_CASCADE_HOOK_NEW = """    if passes.generated_content {
+        resolve_css_counters(tree, &mut styles);
+    }
+    mark_closed_details_content_hidden(tree, &mut styles);
+    let cascade_time = t1.elapsed();"""
+
+D5_HELPER_ANCHOR = """#[cfg(feature = "paint")]
+fn synthesize_flat_inline_rects("""
+
+D5_HELPER_NEW = """#[cfg(feature = "paint")]
+// __OBSCURA_LAYOUT_PARITY_R5__ closed <details> content keeps a layout box
+// for CSSOM geometry but is not painted.
+fn mark_closed_details_content_hidden(
+    tree: &DomTree,
+    styles: &mut HashMap<NodeId, crate::LayoutStyle>,
+) {
+    let mut closed = Vec::new();
+    for id in rendered_descendants(tree, tree.document()) {
+        if tree.with_node(id, is_closed_html_details).unwrap_or(false) {
+            closed.push(id);
+        }
+    }
+    for id in closed {
+        for child in tree.children(id) {
+            let is_summary = tree.with_node(child, |node| {
+                node.as_element().is_some_and(|name| {
+                    name.local.as_ref() == "summary"
+                        && name.ns.as_ref() == "http://www.w3.org/1999/xhtml"
+                })
+            }).unwrap_or(false);
+            if is_summary {
+                continue;
+            }
+            for descendant in std::iter::once(child).chain(rendered_descendants(tree, child)) {
+                if let Some(style) = styles.get_mut(&descendant) {
+                    style.effectively_invisible = true;
+                }
+            }
+        }
+    }
+}
+
+fn synthesize_flat_inline_rects("""
+
+
+def patch_dom_round5(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("closed details rendered children", D5_RENDERED_CHILDREN_OLD, D5_RENDERED_CHILDREN_NEW),
+        ("closed details descendant links", D5_DESC_LINKS_OLD, D5_DESC_LINKS_NEW),
+        ("closed details cascade hook", D5_CASCADE_HOOK_OLD, D5_CASCADE_HOOK_NEW),
+        ("closed details hidden helper", D5_HELPER_ANCHOR, D5_HELPER_NEW),
+    ], marker=MARKER5)
+
+
+# --------------------------------------------- round 6: flex/grid percentage gaps
+
+MARKER6 = "__OBSCURA_LAYOUT_PARITY_R6__"
+
+D6_GAP_ANCHOR = """                child_cb_width = if definite_content_box {
+                    used_w.max(0.0)
+                } else {
+                    (used_w
+                        - style.padding.left
+                        - style.padding.right
+                        - style.border.left
+                        - style.border.right)
+                        .max(0.0)
+                };
+                if child_cb_height_definite {
+                    let used_height = match style.height {
+                        crate::Dimension::Px(height) => height,
+                        crate::Dimension::Percent(percent) => percent * inh.cb_height,
+                        _ => 0.0,
+                    };
+                    child_cb_height = if style.box_sizing == crate::BoxSizing::ContentBox {
+                        used_height.max(0.0)
+                    } else {
+                        (used_height
+                            - style.padding.top
+                            - style.padding.bottom
+                            - style.border.top
+                            - style.border.bottom)
+                            .max(0.0)
+                    };
+                }
+"""
+
+D6_GAP_NEW = """                child_cb_width = if definite_content_box {
+                    used_w.max(0.0)
+                } else {
+                    (used_w
+                        - style.padding.left
+                        - style.padding.right
+                        - style.border.left
+                        - style.border.right)
+                        .max(0.0)
+                };
+                if child_cb_height_definite {
+                    let used_height = match style.height {
+                        crate::Dimension::Px(height) => height,
+                        crate::Dimension::Percent(percent) => percent * inh.cb_height,
+                        _ => 0.0,
+                    };
+                    child_cb_height = if style.box_sizing == crate::BoxSizing::ContentBox {
+                        used_height.max(0.0)
+                    } else {
+                        (used_height
+                            - style.padding.top
+                            - style.padding.bottom
+                            - style.border.top
+                            - style.border.bottom)
+                            .max(0.0)
+                    };
+                }
+                // __OBSCURA_LAYOUT_PARITY_R6__ a percentage gap resolves against
+                // the element's own content box, not its containing block:
+                // column-gap against the content width, row-gap against a
+                // definite content height (0 while that height is indefinite).
+                if let Some(expression) = style.column_gap_expression.as_deref() {
+                    if expression.contains('%') {
+                        style.column_gap = crate::style::resolve_contextual_length(
+                            expression,
+                            em_px,
+                            root_fs,
+                            vw,
+                            vh,
+                            child_cb_width,
+                        );
+                    }
+                }
+                if let Some(expression) = style.row_gap_expression.as_deref() {
+                    if expression.contains('%') {
+                        let gap_basis = if child_cb_height_definite {
+                            child_cb_height
+                        } else {
+                            0.0
+                        };
+                        style.row_gap = crate::style::resolve_contextual_length(
+                            expression,
+                            em_px,
+                            root_fs,
+                            vw,
+                            vh,
+                            gap_basis,
+                        );
+                    }
+                }
+"""
+
+
+def patch_dom_round6(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("gap percentage basis", D6_GAP_ANCHOR, D6_GAP_NEW),
+    ], marker=MARKER6)
+
+
+# ------------------------------------------- round 7: flex baselines + grid % row-gap
+# Two independent fixes, each with its own marker so repeated runs stay idempotent:
+#   * taffy leaf/block baselines -> flex `align-items: baseline` positions text items
+#     by their first baseline instead of the bottom border edge.
+#   * grid auto-height percentage `row-gap`: resolve the percentage against the grid's
+#     gap-free content height and re-run layout for row placement while keeping the
+#     container's auto height (Chromium's two-pass behaviour).
+
+MARKER7_BASELINE = "__OBSCURA_LAYOUT_PARITY_R7_BASELINE__"
+MARKER7_GRID_GAP = "__OBSCURA_LAYOUT_PARITY_R7_GRID_GAP__"
+
+TR7_TRAIT_OLD = """    /// Measure content within its inherited block formatting context.
+    #[cfg(feature = "block_layout")]
+    fn measure_with_block_context(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        node_id: NodeId,
+        node_context: Option<&mut NodeContext>,
+        style: &Style,
+        _parent_size: Size<Option<f32>>,
+        _block_context: Option<&mut BlockContext<'_>>,
+    ) -> Size<f32> {
+        self.measure(known_dimensions, available_space, node_id, node_context, style)
+    }
+}"""
+
+TR7_TRAIT_NEW = """    /// Measure content within its inherited block formatting context.
+    #[cfg(feature = "block_layout")]
+    fn measure_with_block_context(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        node_id: NodeId,
+        node_context: Option<&mut NodeContext>,
+        style: &Style,
+        _parent_size: Size<Option<f32>>,
+        _block_context: Option<&mut BlockContext<'_>>,
+    ) -> Size<f32> {
+        self.measure(known_dimensions, available_space, node_id, node_context, style)
+    }
+
+    /// __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ Measure content plus the first
+    /// baseline (relative to the content-box top, as leaf layout adds the
+    /// border-box inset). Leaf text exposes its first line baseline so flex
+    /// `align-items: baseline` aligns real text instead of the bottom edge.
+    fn measure_with_baseline(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        node_id: NodeId,
+        node_context: Option<&mut NodeContext>,
+        style: &Style,
+    ) -> (Size<f32>, Option<f32>) {
+        (self.measure(known_dimensions, available_space, node_id, node_context, style), None)
+    }
+
+    /// Block-context variant of `measure_with_baseline`.
+    #[cfg(feature = "block_layout")]
+    fn measure_with_block_context_and_baseline(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        node_id: NodeId,
+        node_context: Option<&mut NodeContext>,
+        style: &Style,
+        _parent_size: Size<Option<f32>>,
+        _block_context: Option<&mut BlockContext<'_>>,
+    ) -> (Size<f32>, Option<f32>) {
+        (self.measure_with_block_context(known_dimensions, available_space, node_id, node_context, style, _parent_size, _block_context), None)
+    }
+}"""
+
+TR7_DISPATCH_OLD = """                    #[cfg(feature = "block_layout")]
+                    let measure_function = |known_dimensions, available_space| {
+                        tree.measure_function.measure_with_block_context(
+                            known_dimensions, available_space, node_id, node_context, style,
+                            inputs.parent_size, block_ctx,
+                        )
+                    };
+                    #[cfg(not(feature = "block_layout"))]
+                    let measure_function = |known_dimensions, available_space| {
+                        tree.measure_function.measure(known_dimensions, available_space, node_id, node_context, style)
+                    };
+                    compute_leaf_layout(inputs, style, |_, _| 0.0, measure_function)"""
+
+TR7_DISPATCH_NEW = """                    #[cfg(feature = "block_layout")]
+                    let measure_function = |known_dimensions, available_space| {
+                        tree.measure_function.measure_with_block_context_and_baseline(
+                            known_dimensions, available_space, node_id, node_context, style,
+                            inputs.parent_size, block_ctx,
+                        )
+                    };
+                    #[cfg(not(feature = "block_layout"))]
+                    let measure_function = |known_dimensions, available_space| {
+                        tree.measure_function.measure_with_baseline(known_dimensions, available_space, node_id, node_context, style)
+                    };
+                    compute_leaf_layout(inputs, style, |_, _| 0.0, measure_function)"""
+
+LF7_SIG_OLD = """where
+    MeasureFunction: FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> Size<f32>,
+{"""
+
+LF7_SIG_NEW = """where
+    MeasureFunction: FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> (Size<f32>, Option<f32>),
+{"""
+
+LF7_MEASURE_OLD = """    let measured_size = measure_function(
+        match run_mode {
+            RunMode::ComputeSize => known_dimensions,
+            RunMode::PerformLayout => Size::NONE,
+            RunMode::PerformHiddenLayout => unreachable!(),
+        },
+        available_space,
+    );"""
+
+LF7_MEASURE_NEW = """    // __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ leaf baseline
+    let (measured_size, first_baseline) = measure_function(
+        match run_mode {
+            RunMode::ComputeSize => known_dimensions,
+            RunMode::PerformLayout => Size::NONE,
+            RunMode::PerformHiddenLayout => unreachable!(),
+        },
+        available_space,
+    );"""
+
+LF7_OUT_OLD = """        first_baselines: Point::NONE,
+        top_margin: CollapsibleMarginSet::ZERO,
+        bottom_margin: CollapsibleMarginSet::ZERO,
+        margins_can_collapse_through: !has_styles_preventing_being_collapsed_through"""
+
+LF7_OUT_NEW = """        first_baselines: Point { x: None, y: first_baseline.map(|baseline| baseline + padding_border.top) },
+        top_margin: CollapsibleMarginSet::ZERO,
+        bottom_margin: CollapsibleMarginSet::ZERO,
+        margins_can_collapse_through: !has_styles_preventing_being_collapsed_through"""
+
+BL7_FIELD_OLD = """    /// Pending layout for in-flow non-floated items. Held back from `set_unrounded_layout` so the
+    /// post-loop `align-content` pass in `compute_inner` can shift `location.y` before commit.
+    final_layout: Option<Layout>,
+}"""
+
+BL7_FIELD_NEW = """    /// First baseline of this item's in-flow content, relative to its border box.
+    first_baseline: Option<f32>,
+
+    /// Pending layout for in-flow non-floated items. Held back from `set_unrounded_layout` so the
+    /// post-loop `align-content` pass in `compute_inner` can shift `location.y` before commit.
+    final_layout: Option<Layout>,
+}"""
+
+BL7_INIT_OLD = """                can_be_collapsed_through: false,
+                final_layout: None,"""
+
+BL7_INIT_NEW = """                can_be_collapsed_through: false,
+                first_baseline: None,
+                final_layout: None,"""
+
+BL7_ASSIGN_OLD = """            // Defer `set_unrounded_layout` to the post-loop pass in `compute_inner` so that
+            // `align-content` can shift `location.y` before the layout is committed to the tree.
+            item.final_layout = Some(Layout {"""
+
+BL7_ASSIGN_NEW = """            // __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ carry the first baseline of
+            // in-flow block children (text leaves now report one).
+            item.first_baseline = item_layout.first_baselines.y;
+            // Defer `set_unrounded_layout` to the post-loop pass in `compute_inner` so that
+            // `align-content` can shift `location.y` before the layout is committed to the tree.
+            item.final_layout = Some(Layout {"""
+
+BL7_BASELINE_OLD = """    // Margin-collapsing metadata is part of a block's intrinsic contribution,"""
+
+BL7_BASELINE_NEW = """    // __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ a block container's first baseline
+    // comes from its first in-flow child that has one (text line boxes).
+    let first_baseline = items.iter().find_map(|item| {
+        let layout = item.final_layout.as_ref()?;
+        Some(layout.location.y + item.first_baseline?)
+    });
+
+    // Margin-collapsing metadata is part of a block's intrinsic contribution,"""
+
+BL7_SHORT_OLD = """    if run_mode == RunMode::ComputeSize {
+        let mut output = LayoutOutput::from_outer_size(final_outer_size);
+        output.top_margin = top_margin;
+        output.bottom_margin = bottom_margin;
+        output.margins_can_collapse_through = can_be_collapsed_through;
+        return output;
+    }"""
+
+BL7_SHORT_NEW = """    if run_mode == RunMode::ComputeSize {
+        let mut output = LayoutOutput::from_outer_size(final_outer_size);
+        output.first_baselines = Point { x: None, y: first_baseline };
+        output.top_margin = top_margin;
+        output.bottom_margin = bottom_margin;
+        output.margins_can_collapse_through = can_be_collapsed_through;
+        return output;
+    }"""
+
+BL7_RETURN_OLD = """        content_size,
+        first_baselines: Point::NONE,
+        top_margin,
+        bottom_margin,
+        margins_can_collapse_through: can_be_collapsed_through,
+    }
+}"""
+
+BL7_RETURN_NEW = """        content_size,
+        first_baselines: Point { x: None, y: first_baseline },
+        top_margin,
+        bottom_margin,
+        margins_can_collapse_through: can_be_collapsed_through,
+    }
+}"""
+
+IN7_IMPL_OLD = """impl taffy::tree::LeafMeasure<usize> for &mut TextMeasure<'_> {
+    const USES_FLOAT_CONTEXT: bool = true;
+
+    fn measure(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _: taffy::NodeId,
+        context: Option<&mut usize>, _: &taffy::Style) -> taffy::Size<f32>
+    {
+        context.map_or(taffy::Size::ZERO, |idx| self.0.measure_taffy(*idx, known, available))
+    }
+
+    fn measure_with_block_context(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _node: taffy::NodeId,
+        context: Option<&mut usize>, style: &taffy::Style,
+        parent_size: taffy::Size<Option<f32>>, block: Option<&mut taffy::BlockContext<'_>>)
+        -> taffy::Size<f32>
+    {
+        use taffy::util::ResolveOrZero;
+        let Some(idx) = context.map(|idx| *idx) else { return taffy::Size::ZERO; };
+        if idx & REPLACED_CONTEXT_BIT == 0 {
+            let item = &mut self.0.items[idx];
+            let mut bands = Vec::new();
+            if let Some(block) = block.filter(|block| block.has_active_floats(0.0)) {
+                let padding = style.padding.resolve_or_zero(parent_size.width, |_, _| 0.0);
+                let border = style.border.resolve_or_zero(parent_size.width, |_, _| 0.0);
+                let left = padding.left + border.left;
+                let top = padding.top + border.top;
+                let mut y = top;
+                while block.has_active_floats(y) {
+                    let slot = block.find_content_slot(y, taffy::style::Clear::None, None);
+                    if !slot.height.is_finite() || slot.height <= 0.0 { break; }
+                    bands.push(Rect { x: slot.x - left, y: slot.y - top,
+                        width: slot.width, height: slot.height });
+                    y = slot.y + slot.height;
+                }
+            }
+            if item.float_bands != bands {
+                if !bands.is_empty() && item.source_buffer.is_none() {
+                    item.source_buffer = Some(item.buffer.clone());
+                }
+                item.float_bands = bands;
+                item.measured.clear();
+                if item.float_bands.is_empty() && item.boundary_events.is_empty()
+                    && matches!(item.text_indent, Dimension::Px(value) if value == 0.0)
+                {
+                    if let Some(source) = item.source_buffer.take() { item.buffer = source; }
+                }
+            }
+        }
+        self.0.measure_taffy(idx, known, available)
+    }
+}"""
+
+IN7_IMPL_NEW = """impl taffy::tree::LeafMeasure<usize> for &mut TextMeasure<'_> {
+    const USES_FLOAT_CONTEXT: bool = true;
+
+    fn measure(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _: taffy::NodeId,
+        context: Option<&mut usize>, _: &taffy::Style) -> taffy::Size<f32>
+    {
+        context.map_or(taffy::Size::ZERO, |idx| self.0.measure_taffy(*idx, known, available))
+    }
+
+    fn measure_with_baseline(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _: taffy::NodeId,
+        context: Option<&mut usize>, _: &taffy::Style) -> (taffy::Size<f32>, Option<f32>)
+    {
+        context.map_or((taffy::Size::ZERO, None), |idx| {
+            let idx = *idx;
+            let size = self.0.measure_taffy(idx, known, available);
+            let baseline = self.0.first_line_baseline_taffy(idx, known, available);
+            (size, baseline)
+        })
+    }
+
+    fn measure_with_block_context(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, node: taffy::NodeId,
+        context: Option<&mut usize>, style: &taffy::Style,
+        parent_size: taffy::Size<Option<f32>>, block: Option<&mut taffy::BlockContext<'_>>)
+        -> taffy::Size<f32>
+    {
+        self.measure_with_block_context_and_baseline(known, available, node, context, style, parent_size, block).0
+    }
+
+    fn measure_with_block_context_and_baseline(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _node: taffy::NodeId,
+        context: Option<&mut usize>, style: &taffy::Style,
+        parent_size: taffy::Size<Option<f32>>, block: Option<&mut taffy::BlockContext<'_>>)
+        -> (taffy::Size<f32>, Option<f32>)
+    {
+        use taffy::util::ResolveOrZero;
+        let Some(idx) = context.map(|idx| *idx) else { return (taffy::Size::ZERO, None); };
+        if idx & REPLACED_CONTEXT_BIT == 0 {
+            let item = &mut self.0.items[idx];
+            let mut bands = Vec::new();
+            if let Some(block) = block.filter(|block| block.has_active_floats(0.0)) {
+                let padding = style.padding.resolve_or_zero(parent_size.width, |_, _| 0.0);
+                let border = style.border.resolve_or_zero(parent_size.width, |_, _| 0.0);
+                let left = padding.left + border.left;
+                let top = padding.top + border.top;
+                let mut y = top;
+                while block.has_active_floats(y) {
+                    let slot = block.find_content_slot(y, taffy::style::Clear::None, None);
+                    if !slot.height.is_finite() || slot.height <= 0.0 { break; }
+                    bands.push(Rect { x: slot.x - left, y: slot.y - top,
+                        width: slot.width, height: slot.height });
+                    y = slot.y + slot.height;
+                }
+            }
+            if item.float_bands != bands {
+                if !bands.is_empty() && item.source_buffer.is_none() {
+                    item.source_buffer = Some(item.buffer.clone());
+                }
+                item.float_bands = bands;
+                item.measured.clear();
+                if item.float_bands.is_empty() && item.boundary_events.is_empty()
+                    && matches!(item.text_indent, Dimension::Px(value) if value == 0.0)
+                {
+                    if let Some(source) = item.source_buffer.take() { item.buffer = source; }
+                }
+            }
+        }
+        let size = self.0.measure_taffy(idx, known, available);
+        let baseline = self.0.first_line_baseline_taffy(idx, known, available);
+        (size, baseline)
+    }
+}"""
+
+IN7_FN_OLD = """        let (width, height) = self.measure_text_with_wrap(idx, width, wrap);
+        taffy::Size { width, height }
+    }
+
+    /// After layout, pin each context to its final content-box origin and"""
+
+IN7_FN_NEW = """        let (width, height) = self.measure_text_with_wrap(idx, width, wrap);
+        taffy::Size { width, height }
+    }
+
+    /// __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ first-line baseline of a shaped
+    /// text leaf relative to its content-box top (cosmic-text's run.line_y is
+    /// the alphabetic baseline, matching paint's `baseline_y`). Replaced
+    /// boxes keep their bottom-edge fallback and return None.
+    pub fn first_line_baseline_taffy(
+        &mut self,
+        idx: usize,
+        known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>,
+    ) -> Option<f32> {
+        if idx & REPLACED_CONTEXT_BIT != 0 {
+            return None;
+        }
+        let min_content_query =
+            known.width.is_none() && matches!(available.width, taffy::AvailableSpace::MinContent);
+        let width = known.width.or(match available.width {
+            taffy::AvailableSpace::Definite(width) => Some(width),
+            taffy::AvailableSpace::MinContent => Some(0.0),
+            taffy::AvailableSpace::MaxContent => None,
+        });
+        let wrap = if min_content_query {
+            self.items[idx].min_content_wrap
+        } else {
+            self.items[idx].layout_wrap
+        };
+        self.measure_text_with_wrap(idx, width, wrap);
+        let item = &self.items[idx];
+        item.buffer.layout_runs().next().map(|run| run.line_y)
+    }
+
+    /// After layout, pin each context to its final content-box origin and"""
+
+DM7_CALL1_OLD = """                if apply_table_cell_block_alignment(tree, &mut taffy_tree, &id_map, &styles) {
+                    let _ =
+                        taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                // A fully-auto positioned axis uses the box's static position"""
+
+DM7_CALL1_NEW = """                if apply_table_cell_block_alignment(tree, &mut taffy_tree, &id_map, &styles) {
+                    let _ =
+                        taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                if apply_grid_percentage_row_gaps(&mut taffy_tree, &id_map, &styles, root_fs, vw, vh) {
+                    let _ =
+                        taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                // A fully-auto positioned axis uses the box's static position"""
+
+DM7_CALL2_OLD = """                if apply_table_cell_block_alignment(tree, &mut taffy_tree, &id_map, &styles) {
+                    let _ = taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                // Keep the no-paint geometry path in the same final-position"""
+
+DM7_CALL2_NEW = """                if apply_table_cell_block_alignment(tree, &mut taffy_tree, &id_map, &styles) {
+                    let _ = taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                if apply_grid_percentage_row_gaps(&mut taffy_tree, &id_map, &styles, root_fs, vw, vh) {
+                    let _ = taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                // Keep the no-paint geometry path in the same final-position"""
+
+DM7_FN_OLD = """fn apply_multicol_balance(taffy_tree: &mut TaffyTree<usize>, multicol: &[MulticolBuild]) -> bool {"""
+
+DM7_FN_NEW = """// __OBSCURA_LAYOUT_PARITY_R7_GRID_GAP__ A grid's percentage row-gap with an
+// auto block size resolves against the gap-free content height (Chromium:
+// grid-auto-rows:50px with 3 rows and row-gap:10% gives a 15px gap while the
+// container keeps its 150px auto height). Re-run the grid with the resolved
+// gap while pinning that first-pass height, so row placement matches.
+fn apply_grid_percentage_row_gaps(
+    taffy_tree: &mut TaffyTree<usize>,
+    id_map: &HashMap<taffy::NodeId, NodeId>,
+    styles: &HashMap<NodeId, crate::LayoutStyle>,
+    root_fs: f32,
+    vw: f32,
+    vh: f32,
+) -> bool {
+    let mut changed = false;
+    for (&tnode, &dom) in id_map.iter() {
+        let Some(style) = styles.get(&dom) else { continue };
+        if style.display != crate::Display::Grid || style.is_table_box {
+            continue;
+        }
+        let Some(expression) = style.row_gap_expression.as_deref() else { continue };
+        if !expression.contains('%') || !matches!(style.height, crate::Dimension::Auto) {
+            continue;
+        }
+        let has_fr = style.grid_auto_rows.iter().any(|track| track.min.is_fr() || track.max.is_fr())
+            || style.grid_template_rows.iter().any(|component| match component {
+                taffy::GridTemplateComponent::Single(track) => track.min.is_fr() || track.max.is_fr(),
+                taffy::GridTemplateComponent::Repeat(_) => true,
+            });
+        if has_fr {
+            continue;
+        }
+        let Ok(layout) = taffy_tree.layout(tnode) else { continue };
+        let content_height = (layout.size.height
+            - layout.padding.top
+            - layout.padding.bottom
+            - layout.border.top
+            - layout.border.bottom)
+            .max(0.0);
+        let Some(gap) = crate::style::resolve_contextual_length(
+            expression,
+            style.font_size.unwrap_or(root_fs),
+            root_fs,
+            vw,
+            vh,
+            content_height,
+        ) else {
+            continue;
+        };
+        let declared_height = if style.box_sizing == crate::BoxSizing::ContentBox {
+            content_height
+        } else {
+            layout.size.height
+        };
+        let Ok(current) = taffy_tree.style(tnode) else { continue };
+        if current.gap.height == taffy::style::LengthPercentage::length(gap)
+            && current.size.height == taffy::Dimension::length(declared_height)
+        {
+            continue;
+        }
+        let mut next = current.clone();
+        next.gap.height = taffy::style::LengthPercentage::length(gap);
+        next.size.height = taffy::Dimension::length(declared_height);
+        if taffy_tree.set_style(tnode, next).is_ok() {
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn apply_multicol_balance(taffy_tree: &mut TaffyTree<usize>, multicol: &[MulticolBuild]) -> bool {"""
+
+
+def patch_taffy_round7_baseline(root: Path):
+    p = root / "vendor/taffy/src/tree/taffy_tree.rs"
+    rc = patch(p, [
+        ("leaf baseline trait", TR7_TRAIT_OLD, TR7_TRAIT_NEW),
+        ("leaf baseline dispatch", TR7_DISPATCH_OLD, TR7_DISPATCH_NEW),
+    ], marker=MARKER7_BASELINE)
+    if rc:
+        return rc
+    p = root / "vendor/taffy/src/compute/leaf.rs"
+    rc = patch(p, [
+        ("leaf measure tuple signature", LF7_SIG_OLD, LF7_SIG_NEW),
+        ("leaf measure tuple destructure", LF7_MEASURE_OLD, LF7_MEASURE_NEW),
+        ("leaf first baseline output", LF7_OUT_OLD, LF7_OUT_NEW),
+    ], marker=MARKER7_BASELINE)
+    if rc:
+        return rc
+    p = root / "vendor/taffy/src/compute/block.rs"
+    rc = patch(p, [
+        ("block item baseline field", BL7_FIELD_OLD, BL7_FIELD_NEW),
+        ("block item baseline init", BL7_INIT_OLD, BL7_INIT_NEW),
+        ("block item baseline capture", BL7_ASSIGN_OLD, BL7_ASSIGN_NEW),
+        ("block first baseline", BL7_BASELINE_OLD, BL7_BASELINE_NEW),
+        ("block compute-size baseline", BL7_SHORT_OLD, BL7_SHORT_NEW),
+        ("block final baseline", BL7_RETURN_OLD, BL7_RETURN_NEW),
+    ], marker=MARKER7_BASELINE)
+    if rc:
+        return rc
+    p = root / "crates/obscura-render/src/inline.rs"
+    return patch(p, [
+        ("text measure combined impl", IN7_IMPL_OLD, IN7_IMPL_NEW),
+        ("text first baseline helper", IN7_FN_OLD, IN7_FN_NEW),
+    ], marker=MARKER7_BASELINE)
+
+
+def patch_dom_round7_grid_gap(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("grid row gap pass paint", DM7_CALL1_OLD, DM7_CALL1_NEW),
+        ("grid row gap pass no-paint", DM7_CALL2_OLD, DM7_CALL2_NEW),
+        ("grid row gap pass helper", DM7_FN_OLD, DM7_FN_NEW),
+    ], marker=MARKER7_GRID_GAP)
+# ---------------------------------------------- round 8: percent tables, max-width cb
+
+MARKER8 = "__OBSCURA_LAYOUT_PARITY_R8__"
+
+D6_TABLE_PERCENT_OLD = """                        // A percentage-width table resolves against its container, so
+                        // leave taffy's percentage handling in place.
+                        let width_style = table_style.width;
+                        if matches!(width_style, crate::Dimension::Percent(_)) {
+                            continue;
+                        }"""
+
+D6_TABLE_PERCENT_NEW = """                        // __OBSCURA_LAYOUT_PARITY_R8__ A percentage-width table still
+                        // sizes its columns with the CSS auto-table distribution:
+                        // resolve the percentage against the containing block and run
+                        // the auto pass, instead of leaving the tracks to the grid's
+                        // equal-share split (which over-widens narrow label columns).
+                        let mut width_style = table_style.width;
+                        if let crate::Dimension::Percent(fraction) = width_style {
+                            let basis = available_widths.get(&tnode).copied().or_else(|| {
+                                reliable_table_available_width(
+                                    tree, dom, &styles, initial_cb_width,
+                                )
+                            });
+                            match basis {
+                                Some(basis) => {
+                                    width_style =
+                                        crate::Dimension::Px((basis * fraction).max(0.0));
+                                }
+                                None => continue,
+                            }
+                        }"""
+
+D6_REUSED_CB_OLD = """                    let cb_w = inh.cb_width;
+                    let used_w = match style.width {
+                        crate::Dimension::Px(width) => width,
+                        crate::Dimension::Percent(percent) => percent * cb_w,
+                        _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                    };
+                    let definite_content_box = matches!(
+                        style.width,
+                        crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                    ) && style.box_sizing
+                        == crate::BoxSizing::ContentBox;
+                    child_cb_width = if definite_content_box {
+                        used_w.max(0.0)
+                    } else {
+                        (used_w
+                            - style.padding.left
+                            - style.padding.right
+                            - style.border.left
+                            - style.border.right)
+                            .max(0.0)
+                    };"""
+
+D6_REUSED_CB_NEW = """                    let cb_w = inh.cb_width;
+                    let used_w = match style.width {
+                        crate::Dimension::Px(width) => width,
+                        crate::Dimension::Percent(percent) => percent * cb_w,
+                        _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                    };
+                    let definite_content_box = matches!(
+                        style.width,
+                        crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                    ) && style.box_sizing
+                        == crate::BoxSizing::ContentBox;
+                    // __OBSCURA_LAYOUT_PARITY_R8__ descendants resolve percentages
+                    // against the element's USED content width, which the min/max
+                    // width clamps narrow or widen.
+                    let box_edges = style.padding.left
+                        + style.padding.right
+                        + style.border.left
+                        + style.border.right;
+                    let mut border_w = if definite_content_box {
+                        used_w.max(0.0) + box_edges
+                    } else {
+                        used_w.max(0.0)
+                    };
+                    let content_box_limit = |dimension: crate::Dimension| -> Option<f32> {
+                        let extra = if style.box_sizing == crate::BoxSizing::ContentBox {
+                            box_edges
+                        } else {
+                            0.0
+                        };
+                        match dimension {
+                            crate::Dimension::Px(value) => Some(value.max(0.0) + extra),
+                            crate::Dimension::Percent(percent) => {
+                                Some((percent * cb_w).max(0.0) + extra)
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(limit) = content_box_limit(style.max_width) {
+                        border_w = border_w.min(limit);
+                    }
+                    if let Some(limit) = content_box_limit(style.min_width) {
+                        border_w = border_w.max(limit);
+                    }
+                    child_cb_width = (border_w - box_edges).max(0.0);"""
+
+D6_FRESH_CB_OLD = """                let used_w = match style.width {
+                    crate::Dimension::Px(w) => w,
+                    crate::Dimension::Percent(p) => p * cb_w,
+                    _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                };
+                let definite_content_box = matches!(
+                    style.width,
+                    crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                ) && style.box_sizing == crate::BoxSizing::ContentBox;
+                child_cb_width = if definite_content_box {
+                    used_w.max(0.0)
+                } else {
+                    (used_w
+                        - style.padding.left
+                        - style.padding.right
+                        - style.border.left
+                        - style.border.right)
+                        .max(0.0)
+                };"""
+
+D6_FRESH_CB_NEW = """                let used_w = match style.width {
+                    crate::Dimension::Px(w) => w,
+                    crate::Dimension::Percent(p) => p * cb_w,
+                    _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                };
+                let definite_content_box = matches!(
+                    style.width,
+                    crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                ) && style.box_sizing == crate::BoxSizing::ContentBox;
+                // __OBSCURA_LAYOUT_PARITY_R8__ descendants resolve percentages
+                // against the element's USED content width, clamped by max/min.
+                let box_edges = style.padding.left
+                    + style.padding.right
+                    + style.border.left
+                    + style.border.right;
+                let mut border_w = if definite_content_box {
+                    used_w.max(0.0) + box_edges
+                } else {
+                    used_w.max(0.0)
+                };
+                let content_box_limit = |dimension: crate::Dimension| -> Option<f32> {
+                    let extra = if style.box_sizing == crate::BoxSizing::ContentBox {
+                        box_edges
+                    } else {
+                        0.0
+                    };
+                    match dimension {
+                        crate::Dimension::Px(value) => Some(value.max(0.0) + extra),
+                        crate::Dimension::Percent(percent) => {
+                            Some((percent * cb_w).max(0.0) + extra)
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(limit) = content_box_limit(style.max_width) {
+                    border_w = border_w.min(limit);
+                }
+                if let Some(limit) = content_box_limit(style.min_width) {
+                    border_w = border_w.max(limit);
+                }
+                child_cb_width = (border_w - box_edges).max(0.0);"""
+
+
+D6_SNAPSHOT_NEEDS_OLD = """                            (style.width == crate::Dimension::Auto
+                                && (depth > 0
+                                    || reliable_table_available_width(
+                                        tree,
+                                        *dom,
+                                        &styles,
+                                        initial_cb_width,
+                                    )
+                                    .is_none()))
+                                || (style.table_layout_fixed
+                                    && matches!(style.width, crate::Dimension::Percent(_)))"""
+
+D6_SNAPSHOT_NEEDS_NEW = """                            (style.width == crate::Dimension::Auto
+                                && (depth > 0
+                                    || reliable_table_available_width(
+                                        tree,
+                                        *dom,
+                                        &styles,
+                                        initial_cb_width,
+                                    )
+                                    .is_none()))
+                                || matches!(style.width, crate::Dimension::Percent(_))"""
+
+D6_SNAPSHOT_STORE_OLD = """                                    style.width == crate::Dimension::Auto
+                                        || (style.table_layout_fixed
+                                            && matches!(style.width, crate::Dimension::Percent(_)))"""
+
+D6_SNAPSHOT_STORE_NEW = """                                    style.width == crate::Dimension::Auto
+                                        || matches!(style.width, crate::Dimension::Percent(_))"""
+
+
+def patch_dom_round8(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("percent table auto columns", D6_TABLE_PERCENT_OLD, D6_TABLE_PERCENT_NEW),
+        ("reused cb width clamp", D6_REUSED_CB_OLD, D6_REUSED_CB_NEW),
+        ("fresh cb width clamp", D6_FRESH_CB_OLD, D6_FRESH_CB_NEW),
+        ("percent table snapshot need", D6_SNAPSHOT_NEEDS_OLD, D6_SNAPSHOT_NEEDS_NEW),
+        ("percent table snapshot store", D6_SNAPSHOT_STORE_OLD, D6_SNAPSHOT_STORE_NEW),
+    ], marker=MARKER8)
+
+
+# ------------------------------- round 9: root gutter width, cell-height rows
+
+MARKER9 = "__OBSCURA_LAYOUT_PARITY_R9__"
+
+D7_ROOT_WIDTH_OLD = """            if let Some(root_style) = styles.get(&root_id) {
+                if root_style.width == crate::Dimension::Auto
+                    && matches!(
+                        root_style.display,
+                        crate::Display::Flex | crate::Display::Grid
+                    )
+                {"""
+
+D7_ROOT_WIDTH_NEW = """            if let Some(root_style) = styles.get(&root_id) {
+                if root_style.width == crate::Dimension::Auto
+                    && (matches!(
+                        root_style.display,
+                        crate::Display::Flex | crate::Display::Grid
+                    ) || root_gutter > 0)
+                {"""
+
+D7_EMPTY_ROW_OLD = """        if let Some(rect) = section {
+            rects.insert(id, rect);
+        }
+    }
+}"""
+
+D7_EMPTY_ROW_NEW = """        if let Some(rect) = section {
+            rects.insert(id, rect);
+        }
+    }
+    // __OBSCURA_LAYOUT_PARITY_R9__ A row with no cells (for example a bare
+    // `<tr style=\"height:10px\">`) still occupies its grid track; Chromium
+    // reports the row box with the table's inline extent.
+    for id in rendered_descendants(tree, tree.document()) {
+        if table_row_display(tree, id, styles) != Some(crate::TableRowDisplay::Row) {
+            continue;
+        }
+        if rects.contains_key(&id) {
+            continue;
+        }
+        let Some(style) = styles.get(&id) else { continue };
+        let height = match style.height {
+            crate::Dimension::Px(value) if value > 0.0 => value,
+            _ => continue,
+        };
+        let Some(parent) = rendered_parent(tree, id) else { continue };
+        let siblings = rendered_children(tree, parent);
+        let position = siblings.iter().position(|&sib| sib == id).unwrap_or(0);
+        let mut y = None;
+        for &sib in siblings[position + 1..].iter() {
+            if let Some(rect) = rects.get(&sib) {
+                y = Some(rect.y - height);
+                break;
+            }
+        }
+        if y.is_none() {
+            for &sib in siblings[..position].iter().rev() {
+                if let Some(rect) = rects.get(&sib) {
+                    y = Some(rect.y + rect.height);
+                    break;
+                }
+            }
+        }
+        let Some(y) = y else { continue };
+        let mut ancestor = rendered_parent(tree, id);
+        let mut table_rect = None;
+        while let Some(atable) = ancestor {
+            if styles.get(&atable).is_some_and(|s| s.is_table_box) {
+                table_rect = rects.get(&atable).copied();
+                break;
+            }
+            ancestor = rendered_parent(tree, atable);
+        }
+        let Some(table_rect) = table_rect else { continue };
+        rects.insert(
+            id,
+            Rect {
+                x: table_rect.x,
+                y,
+                width: table_rect.width,
+                height,
+            },
+        );
+    }
+}"""
+
+
+def patch_dom_round9(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("root gutter width", D7_ROOT_WIDTH_OLD, D7_ROOT_WIDTH_NEW),
+        ("cell-less row rect", D7_EMPTY_ROW_OLD, D7_EMPTY_ROW_NEW),
+    ], marker=MARKER9)
+
+
+
+# ------------------------------- round 8: SVG child geometry + wrapped inline fragments
+# Two independent fixes, each with its own marker so repeated runs stay idempotent:
+#   * SVG child elements (rect/path/g/...) had no layout box, so every geometry
+#     query returned 0x0. Serialize the nearest <svg> with the CSS used size,
+#     resolve the target node's bounding box with usvg (geometry + transforms +
+#     viewBox) and report it; SVG elements also must not expose HTMLElement's
+#     offsetWidth/offsetHeight, and shape client/scroll metrics stay zero.
+#   * A wrapped inline element got a phantom zero-width fragment on the adjacent
+#     line (its source range merely touched the line bound), inflating its union
+#     rect across both lines. Require an actual glyph on the line for a non-empty
+#     owner to own a fragment there.
+
+MARKER10_SVG = "__OBSCURA_LAYOUT_PARITY_R10_SVG__"
+MARKER10_OPS = "__OBSCURA_LAYOUT_PARITY_R10_OPS__"
+MARKER10_JS = "__OBSCURA_LAYOUT_PARITY_R10_JS__"
+MARKER10_INLINE = "__OBSCURA_LAYOUT_PARITY_R10_INLINE__"
+
+TR10_PAINT_OLD = """        let bounds = parsed.node_by_id("shape")?.bounding_box();
+        Some(crate::Rect {
+            x: bounds.x(), y: bounds.y(), width: bounds.width(), height: bounds.height(),
+        })
+    }
+
+    fn word_rects("""
+
+TR10_PAINT_NEW = """        let bounds = parsed.node_by_id("shape")?.bounding_box();
+        Some(crate::Rect {
+            x: bounds.x(), y: bounds.y(), width: bounds.width(), height: bounds.height(),
+        })
+    }
+
+    /// __OBSCURA_LAYOUT_PARITY_R10_SVG__ Bounding box of an SVG graphics
+    /// element in viewport-relative document coordinates. Chromium derives
+    /// SVG layout boxes from the element geometry, its ancestors' transforms
+    /// and the nearest <svg> viewBox; usvg resolves the same user-space box so
+    /// getBoundingClientRect() on <rect>/<path>/<g> is no longer zero.
+    pub fn svg_element_rect(&self, tree: &DomTree, id: NodeId) -> Option<crate::Rect> {
+        const SVG_BBOX_TARGET_ID: &str = "__obscura_bbox_target";
+        fn emit_bbox_markup(
+            tree: &DomTree,
+            nid: NodeId,
+            target: NodeId,
+            is_root: bool,
+            width: f32,
+            height: f32,
+            out: &mut String,
+        ) {
+            let Some(node) = tree.get_node(nid) else { return };
+            if let Some(text) = node.text_content_of_text_node() {
+                svg_escape_text(text, out);
+                return;
+            }
+            let Some(elem) = node.as_element() else {
+                for child in tree.children(nid) {
+                    emit_bbox_markup(tree, child, target, false, width, height, out);
+                }
+                return;
+            };
+            let tag = elem.local.as_ref();
+            out.push('<');
+            out.push_str(tag);
+            if is_root {
+                out.push_str(&format!(
+                    " width=\\"{width}\\" height=\\"{height}\\" xmlns=\\"http://www.w3.org/2000/svg\\""
+                ));
+            }
+            if nid == target {
+                out.push_str(" id=\\"");
+                out.push_str(SVG_BBOX_TARGET_ID);
+                out.push('"');
+            }
+            if let Some(attrs) = node.attrs() {
+                for attr in attrs {
+                    let aname = attr.name.local.as_ref();
+                    if aname.contains(':') || aname == "xmlns" {
+                        continue;
+                    }
+                    if is_root && (aname == "width" || aname == "height") {
+                        continue;
+                    }
+                    if aname == "id" && nid == target {
+                        continue;
+                    }
+                    out.push(' ');
+                    out.push_str(aname);
+                    out.push_str("=\\"");
+                    svg_escape_attr(attr.value.as_ref(), out);
+                    out.push('"');
+                }
+            }
+            out.push('>');
+            for child in tree.children(nid) {
+                emit_bbox_markup(tree, child, target, false, width, height, out);
+            }
+            out.push_str("</");
+            out.push_str(tag);
+            out.push('>');
+        }
+        let svg = tree.ancestors(id).into_iter().find(|&ancestor| {
+            ancestor != id
+                && tree
+                    .with_node(ancestor, |n| {
+                        n.as_element().is_some_and(|q| q.local.as_ref() == "svg")
+                    })
+                    .unwrap_or(false)
+                && self.layout.rects.contains_key(&ancestor)
+        })?;
+        let svg_rect = *self.layout.rects.get(&svg)?;
+        let style = self.layout.styles.get(&svg)?;
+        let border = self.layout.collapsed.cells.get(&svg).unwrap_or(&style.border);
+        let content_w = (svg_rect.width
+            - border.left
+            - border.right
+            - style.padding.left
+            - style.padding.right)
+            .max(0.0);
+        let content_h = (svg_rect.height
+            - border.top
+            - border.bottom
+            - style.padding.top
+            - style.padding.bottom)
+            .max(0.0);
+        if content_w <= 0.0 || content_h <= 0.0 {
+            return None;
+        }
+        let mut markup = String::new();
+        emit_bbox_markup(tree, svg, id, true, content_w, content_h, &mut markup);
+        let mut options = usvg::Options::default();
+        options.image_href_resolver = usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        };
+        let parsed = usvg::Tree::from_str(&markup, &options).ok()?;
+        let bounds = parsed.node_by_id(SVG_BBOX_TARGET_ID)?.abs_bounding_box();
+        let mut rect = crate::Rect {
+            x: svg_rect.x + border.left + style.padding.left + bounds.x(),
+            y: svg_rect.y + border.top + style.padding.top + bounds.y(),
+            width: bounds.width(),
+            height: bounds.height(),
+        };
+        if let Some(transform) = self.layout.transforms.get(&svg).copied() {
+            rect = transform.map_rect(rect);
+        }
+        Some(rect)
+    }
+
+    /// `svg_element_rect` in viewport coordinates after the shared root scroll.
+    pub fn viewport_svg_element_rect_with_scroll(
+        &self,
+        tree: &DomTree,
+        id: NodeId,
+        scroll: &ResolvedScrollState,
+    ) -> Option<crate::Rect> {
+        let mut rect = self.svg_element_rect(tree, id)?;
+        let movement = scroll.movement_for(id);
+        rect.x += movement.0;
+        rect.y += movement.1;
+        Some(rect)
+    }
+
+    fn word_rects("""
+
+
+def patch_paint_round10(root: Path):
+    path = root / "crates/obscura-render/src/paint.rs"
+    return patch(path, [("svg child geometry", TR10_PAINT_OLD, TR10_PAINT_NEW)], marker=MARKER10_SVG)
+
+
+TR10_OPS_OLD = """        let Some(rect) = prepared.viewport_rect_with_scroll(nid, scroll) else {
+            return String::new();
+        };
+        let Some((client_width, client_height)) = prepared.client_size(nid) else {
+            return String::new();
+        };
+        let Some(client_rects) = prepared.viewport_client_rects_with_scroll(nid, scroll) else {
+            return String::new();
+        };"""
+
+TR10_OPS_NEW = """        // __OBSCURA_LAYOUT_PARITY_R10_OPS__ SVG graphics elements have no CSS
+        // box; derive their viewport rect from the enclosing <svg> geometry.
+        let mut svg_child = false;
+        let rect = match prepared.viewport_rect_with_scroll(nid, scroll) {
+            Some(rect) => rect,
+            None => {
+                let Some(dom) = gs.dom.as_ref() else {
+                    return String::new();
+                };
+                let Some(rect) = prepared.viewport_svg_element_rect_with_scroll(
+                    dom, nid, scroll,
+                ) else {
+                    return String::new();
+                };
+                svg_child = true;
+                rect
+            }
+        };
+        let (client_width, client_height) = if svg_child {
+            (0.0, 0.0)
+        } else {
+            let Some(size) = prepared.client_size(nid) else {
+                return String::new();
+            };
+            size
+        };
+        let client_rects = if svg_child {
+            vec![rect]
+        } else {
+            let Some(rects) = prepared.viewport_client_rects_with_scroll(nid, scroll) else {
+                return String::new();
+            };
+            rects
+        };"""
+
+
+def patch_ops_round10(root: Path):
+    path = root / "crates/obscura-js/src/ops.rs"
+    return patch(path, [("svg child geometry op", TR10_OPS_OLD, TR10_OPS_NEW)], marker=MARKER10_OPS)
+
+
+TR10_JS_OFFSET_OLD = """  get offsetWidth() {
+    if (this._isViewportSizeRoot()) return globalThis.innerWidth || 1280;
+    const metrics = this._renderBoxMetrics();
+    return metrics ? metrics.offsetWidth : this.getBoundingClientRect().width;
+  }
+  get offsetHeight() {
+    if (this._isViewportSizeRoot()) return globalThis.innerHeight || 720;
+    const metrics = this._renderBoxMetrics();
+    return metrics ? metrics.offsetHeight : this.getBoundingClientRect().height;
+  }"""
+
+TR10_JS_OFFSET_NEW = """  get offsetWidth() {
+    // __OBSCURA_LAYOUT_PARITY_R10_JS__ SVG elements do not implement
+    // HTMLElement's offset metrics in Chromium.
+    if (this instanceof SVGElement) return undefined;
+    if (this._isViewportSizeRoot()) return globalThis.innerWidth || 1280;
+    const metrics = this._renderBoxMetrics();
+    return metrics ? metrics.offsetWidth : this.getBoundingClientRect().width;
+  }
+  get offsetHeight() {
+    if (this instanceof SVGElement) return undefined;
+    if (this._isViewportSizeRoot()) return globalThis.innerHeight || 720;
+    const metrics = this._renderBoxMetrics();
+    return metrics ? metrics.offsetHeight : this.getBoundingClientRect().height;
+  }"""
+
+TR10_JS_CLIENT_OLD = """  get clientWidth() {
+    // In standards mode only the root element exposes the viewport. Body is
+    // an ordinary box; treating it as another viewport breaks libraries that
+    // measure the page's body or a full-viewport sizing sentinel.
+    if (this.tagName === 'HTML') return globalThis.innerWidth || 1280;
+    const metrics = this._renderClientMetrics();
+    return metrics ? metrics.width : 100;
+  }
+  get clientHeight() {
+    if (this.tagName === 'HTML') return globalThis.innerHeight || 720;
+    const metrics = this._renderClientMetrics();
+    return metrics ? metrics.height : 20;
+  }"""
+
+TR10_JS_CLIENT_NEW = """  get clientWidth() {
+    // In standards mode only the root element exposes the viewport. Body is
+    // an ordinary box; treating it as another viewport breaks libraries that
+    // measure the page's body or a full-viewport sizing sentinel.
+    if (this instanceof SVGElement && this.tagName.toLowerCase() !== 'svg') return 0;
+    if (this.tagName === 'HTML') return globalThis.innerWidth || 1280;
+    const metrics = this._renderClientMetrics();
+    return metrics ? metrics.width : 100;
+  }
+  get clientHeight() {
+    if (this instanceof SVGElement && this.tagName.toLowerCase() !== 'svg') return 0;
+    if (this.tagName === 'HTML') return globalThis.innerHeight || 720;
+    const metrics = this._renderClientMetrics();
+    return metrics ? metrics.height : 20;
+  }"""
+
+TR10_JS_SCROLL_OLD = """  get scrollWidth() {
+    if (this._isViewportSizeRoot()) {"""
+TR10_JS_SCROLL_NEW = """  get scrollWidth() {
+    if (this instanceof SVGElement && this.tagName.toLowerCase() !== 'svg') return 0;
+    if (this._isViewportSizeRoot()) {"""
+
+TR10_JS_SCROLL_H_OLD = """  get scrollHeight() {
+    if (this._isViewportSizeRoot()) {"""
+TR10_JS_SCROLL_H_NEW = """  get scrollHeight() {
+    if (this instanceof SVGElement && this.tagName.toLowerCase() !== 'svg') return 0;
+    if (this._isViewportSizeRoot()) {"""
+
+
+def patch_bootstrap_round10(root: Path):
+    path = root / "crates/obscura-js/js/bootstrap.js"
+    return patch(path, [
+        ("svg offset metrics", TR10_JS_OFFSET_OLD, TR10_JS_OFFSET_NEW),
+        ("svg client metrics", TR10_JS_CLIENT_OLD, TR10_JS_CLIENT_NEW),
+        ("svg scroll width", TR10_JS_SCROLL_OLD, TR10_JS_SCROLL_NEW),
+        ("svg scroll height", TR10_JS_SCROLL_H_OLD, TR10_JS_SCROLL_H_NEW),
+    ], marker=MARKER10_JS)
+
+
+TR10_INLINE_OLD = """                for owner in &item.owner_boxes {
+                    let empty = owner.start == owner.end;
+                    let intersects = if empty {
+                        // A zero-width owner (a `<br>` marker) sits exactly at
+                        // the end of the line it terminates.
+                        (owner.start >= line_start && owner.start <= line_end)
+                    } else {
+                        owner.start < line_end && owner.end > line_start
+                    };
+                    if !intersects {
+                        continue;
+                    }"""
+
+TR10_INLINE_NEW = """                for owner in &item.owner_boxes {
+                    let empty = owner.start == owner.end;
+                    // __OBSCURA_LAYOUT_PARITY_R10_INLINE__ A non-empty inline
+                    // owner belongs to a visual line only when one of that
+                    // line's glyphs lies inside its source range. Comparing
+                    // source bounds alone produced a phantom zero-width
+                    // fragment on the adjacent line whenever a soft wrap fell
+                    // exactly at the owner boundary, inflating the element's
+                    // union rect across both lines.
+                    let intersects = if empty {
+                        // A zero-width owner (a `<br>` marker) sits exactly at
+                        // the end of the line it terminates.
+                        (owner.start >= line_start && owner.start <= line_end)
+                    } else {
+                        owner.start < line_end
+                            && owner.end > line_start
+                            && run.glyphs.iter().any(|glyph| {
+                                let glyph_start = paragraph_start + glyph.start;
+                                let glyph_end = paragraph_start + glyph.end;
+                                owner.start < glyph_end && owner.end > glyph_start
+                            })
+                    };
+                    if !intersects {
+                        continue;
+                    }"""
+
+
+def patch_inline_round10(root: Path):
+    path = root / "crates/obscura-render/src/inline.rs"
+    return patch(path, [("inline owner wrap fragment", TR10_INLINE_OLD, TR10_INLINE_NEW)], marker=MARKER10_INLINE)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: layout_patch.py <obscura-source-root>")
@@ -1216,7 +3134,18 @@ def main():
     for step in (patch_bootstrap, patch_lib, patch_style, patch_paint, patch_inline, patch_dom,
                  patch_dom_round2, patch_inline_round2, patch_taffy_round2,
                  patch_dom_round2_baselines, patch_dom_round2_baselines_fn,
-                 patch_dom_round2_space):
+                 patch_dom_round2_space, patch_bootstrap_round3, patch_style_round3,
+                 patch_dom_round4,
+                 patch_dom_round5,
+                 patch_dom_round6,
+                 patch_dom_round8,
+                 patch_dom_round9,
+                 patch_taffy_round7_baseline,
+                 patch_dom_round7_grid_gap,
+                 patch_paint_round10,
+                 patch_ops_round10,
+                 patch_bootstrap_round10,
+                 patch_inline_round10):
         rc = step(root)
         if rc:
             return rc

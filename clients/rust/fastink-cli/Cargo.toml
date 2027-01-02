@@ -1,0 +1,15 @@
+[package]
+name = "fastink-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "fastink: render a URL to Markdown through the local fastink-engine, or serve it over MCP"
+
+[[bin]]
+name = "fastink"
+path = "src/main.rs"
+
+[dependencies]
+fastink-client = { path = "../fastink-client" }
+serde_json = "1"

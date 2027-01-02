@@ -9,6 +9,8 @@
 //! with a challenge / 403 / captcha, and are then rebuilt as a whole: new
 //! profile, new proxy, new browser context, same engine.
 
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -19,6 +21,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::browser::{BrowserStats, Engine};
+use crate::resilience::{now_ms, BlockClass, SessionBudget, Survival};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -236,7 +239,7 @@ const LOCALES: [(&str, &str, &[&str]); 15] = [
     ("ru-RU", "Europe/Moscow", &["ru-RU", "ru"]),
 ];
 
-const CHROME_VERSIONS: [u32; 5] = [143, 144, 145, 146, 147];
+const CHROME_VERSIONS: [u32; 6] = [143, 144, 145, 146, 147, 148];
 const HARDWARE_CONCURRENCY: [u32; 6] = [4, 6, 8, 8, 12, 16];
 const DEVICE_MEMORY: [u32; 3] = [4, 8, 8];
 
@@ -252,6 +255,13 @@ pub struct Identity {
     pub platform: String,
     pub ua_platform: String,
     pub ua_platform_version: String,
+    /// Every `Sec-CH-UA-*` / `Sec-CH-Prefers-*` Client Hint the device
+    /// profile claims, produced by the same generator as the User-Agent. The
+    /// engine and the HTTP client read this map instead of re-deriving hints
+    /// from the UA, so the page, the wire headers and `getHighEntropyValues`
+    /// all report the very same values.
+    #[serde(default)]
+    pub ua_client_hints: BTreeMap<String, String>,
     pub locale: String,
     pub timezone: String,
     pub languages: Vec<String>,
@@ -277,10 +287,7 @@ pub struct Identity {
 /// Enterprise fleet machines render with a software rasteriser and no GPU.
 /// SwiftShader is left out on purpose: CreepJS flags it as `hasSwiftShader`
 /// (`like headless` 6%), while llvmpipe stays at 0%.
-const ENTERPRISE_GPUS: [(&str, &str); 1] = [(
-    "Mesa",
-    "llvmpipe (LLVM 18.1.8, 256 bits)",
-)];
+const ENTERPRISE_GPUS: [(&str, &str); 1] = [("Mesa", "llvmpipe (LLVM 18.1.8, 256 bits)")];
 
 const ENTERPRISE_SCREENS: &[(u32, u32, f64)] = &[
     (1366, 768, 1.0),
@@ -310,6 +317,7 @@ impl Identity {
             languages.insert(0, device.locale.clone());
         }
         let os = device.os.clone();
+        let ua_client_hints = device_profile::wire_claim(&device).hints;
         let ua_platform = unquote(&device.sec_ch_ua_platform);
         let ua_platform_version = unquote(&device.sec_ch_ua_platform_version);
         Self {
@@ -320,6 +328,7 @@ impl Identity {
             platform: device.platform.clone(),
             ua_platform,
             ua_platform_version,
+            ua_client_hints,
             locale: device.locale.clone(),
             timezone: device.timezone.clone(),
             languages,
@@ -406,6 +415,7 @@ impl Identity {
         put("doNotTrack", Value::Null);
         put("uaPlatform", json!(self.ua_platform));
         put("uaPlatformVersion", json!(self.ua_platform_version));
+        put("uaClientHints", json!(self.ua_client_hints));
         put("locale", json!(self.locale));
         put("timezone", json!(self.timezone));
         put("screen", screen);
@@ -511,6 +521,10 @@ impl Session {
         self.renders.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    pub fn renders(&self) -> u64 {
+        self.renders.load(Ordering::Relaxed)
+    }
+
     pub fn cookie_header(&self) -> Option<String> {
         let cookies = self.cookies.lock().unwrap();
         (!cookies.is_empty()).then(|| cookies.join("; "))
@@ -530,7 +544,9 @@ impl Session {
     }
 
     pub fn expires_in_seconds(&self) -> u64 {
-        self.expires.saturating_duration_since(Instant::now()).as_secs()
+        self.expires
+            .saturating_duration_since(Instant::now())
+            .as_secs()
     }
 
     /// The five components that make up one session identity. A session is a
@@ -571,9 +587,47 @@ pub struct SessionSeed {
     pub backend: Backend,
     pub identity: Identity,
     pub proxy: Option<String>,
+    /// Persistent per-session storage directory (`--storage-dir` on the
+    /// engine). `None` keeps the engine's private temporary store, which is
+    /// isolated per session but discarded when the session is retired.
+    pub storage_dir: Option<PathBuf>,
+}
+
+/// Filesystem-safe directory name for one named session key: a readable
+/// prefix plus a short digest so two keys never share a storage directory.
+pub fn session_dir_name(key: &str) -> String {
+    let prefix: String = key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(32)
+        .collect();
+    let digest = Sha256::digest(key.as_bytes());
+    let suffix: String = digest
+        .iter()
+        .take(4)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{prefix}-{suffix}")
 }
 
 pub type Launcher = Box<dyn Fn(&SessionSeed) -> Result<Arc<dyn Engine>, String> + Send + Sync>;
+
+struct NamedSession {
+    session: Arc<Session>,
+    last_used: Instant,
+}
+
+#[derive(Default)]
+struct SessionTable {
+    current: Option<Arc<Session>>,
+    named: HashMap<String, NamedSession>,
+}
 
 pub struct SessionManager {
     policy: Policy,
@@ -581,10 +635,16 @@ pub struct SessionManager {
     proxies: Vec<String>,
     strong_proxies: Vec<String>,
     launch: Launcher,
-    current: tokio::sync::Mutex<Option<Arc<Session>>>,
+    table: tokio::sync::Mutex<SessionTable>,
     serial: AtomicU64,
     rebuilds: AtomicU64,
     consecutive_burns: AtomicU64,
+    survival: Survival,
+    storage_root: Option<PathBuf>,
+    idle_timeout: Duration,
+    max_sessions: usize,
+    named_reuses: AtomicU64,
+    named_created: AtomicU64,
 }
 
 impl SessionManager {
@@ -601,11 +661,42 @@ impl SessionManager {
             proxies,
             strong_proxies,
             launch,
-            current: tokio::sync::Mutex::new(None),
+            table: tokio::sync::Mutex::new(SessionTable::default()),
             serial: AtomicU64::new(0),
             rebuilds: AtomicU64::new(0),
             consecutive_burns: AtomicU64::new(0),
+            survival: Survival::new(SessionBudget::default()),
+            storage_root: None,
+            idle_timeout: ttl,
+            max_sessions: 16,
+            named_reuses: AtomicU64::new(0),
+            named_created: AtomicU64::new(0),
         }
+    }
+
+    /// Give every named session its own persistent engine storage directory
+    /// under `root` (cookie/localStorage jars stay isolated per session).
+    pub fn with_storage_root(mut self, root: PathBuf) -> Self {
+        self.storage_root = Some(root);
+        self
+    }
+
+    /// Cap the number of live named sessions (least recently used retired on
+    /// overflow) and the idle window after which one is retired.
+    pub fn with_session_limits(mut self, max_sessions: usize, idle_timeout: Duration) -> Self {
+        self.max_sessions = max_sessions.max(1);
+        self.idle_timeout = idle_timeout;
+        self
+    }
+
+    /// Replace the default render/age budget for proactive session rotation.
+    pub fn with_budget(mut self, budget: SessionBudget) -> Self {
+        self.survival = Survival::new(budget);
+        self
+    }
+
+    pub fn survival(&self) -> &Survival {
+        &self.survival
     }
 
     pub fn policy(&self) -> Policy {
@@ -624,7 +715,7 @@ impl SessionManager {
         nanos ^ serial.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((std::process::id() as u64) << 32)
     }
 
-    fn create(&self) -> Result<Arc<Session>, String> {
+    fn create_with(&self, key: Option<&str>) -> Result<Arc<Session>, String> {
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         let seed = self.fresh_seed(serial);
         let pool = if self.policy.enterprise() && !self.strong_proxies.is_empty() {
@@ -632,16 +723,40 @@ impl SessionManager {
         } else {
             &self.proxies
         };
-        let proxy = (!pool.is_empty()).then(|| pool[(serial as usize) % pool.len()].clone());
+        let proxy = (!pool.is_empty()).then(|| {
+            let offset = serial as usize % pool.len();
+            let mut rotated: Vec<String> = pool[offset..].to_vec();
+            rotated.extend_from_slice(&pool[..offset]);
+            self.survival
+                .best_proxy(&rotated, now_ms())
+                .unwrap_or_else(|| pool[offset].clone())
+        });
         let identity = Identity::generate(seed, self.policy);
         let id = format!("s-{seed:016x}");
+        let storage_dir = self
+            .storage_root
+            .as_ref()
+            .map(|root| root.join(session_dir_name(key.unwrap_or("default"))));
         let seed = SessionSeed {
             id: id.clone(),
             backend: self.backend(),
             identity: identity.clone(),
             proxy: proxy.clone(),
+            storage_dir,
         };
         let engine = (self.launch)(&seed)?;
+        crate::metrics::log_event(
+            "info",
+            "session_create",
+            serde_json::json!({
+                "session_id": id,
+                "key": key.unwrap_or("default"),
+                "policy": self.policy.as_str(),
+                "backend": self.backend().as_str(),
+                "proxy": seed.proxy.is_some(),
+                "storage_dir": seed.storage_dir.as_ref().map(|path| path.display().to_string()),
+            }),
+        );
         Ok(Arc::new(Session::new(
             id,
             self.backend(),
@@ -654,8 +769,19 @@ impl SessionManager {
 
     fn retire(&self, session: Arc<Session>) {
         self.rebuilds.fetch_add(1, Ordering::Relaxed);
+        crate::metrics::log_event(
+            "info",
+            "session_retire",
+            serde_json::json!({
+                "session_id": session.id,
+                "identity_hash": session.identity_hash,
+                "age_seconds": session.age_seconds(),
+                "renders": session.renders(),
+                "burned": session.is_burned(),
+            }),
+        );
         tokio::spawn(async move {
-            session.engine.shutdown().await;
+            session.engine.retire().await;
         });
     }
 
@@ -663,36 +789,153 @@ impl SessionManager {
     /// session is replaced as a whole (new identity, new proxy, new context)
     /// before the request is served.
     pub async fn acquire(&self) -> Result<Arc<Session>, String> {
-        let mut guard = self.current.lock().await;
+        let mut guard = self.table.lock().await;
         let now = Instant::now();
-        if let Some(session) = guard.as_ref() {
-            if !session.needs_rebuild(now) {
+        if let Some(session) = guard.current.as_ref() {
+            let expired = session.needs_rebuild(now);
+            let budget_spent = self
+                .survival
+                .budget()
+                .exhausted(session.renders(), session.age_seconds());
+            if !expired && !budget_spent {
                 return Ok(Arc::clone(session));
             }
-            if let Some(old) = guard.take() {
+            if let Some(old) = guard.current.take() {
                 self.retire(old);
             }
         }
-        let session = self.create()?;
-        *guard = Some(Arc::clone(&session));
+        let session = self.create_with(None)?;
+        guard.current = Some(Arc::clone(&session));
         Ok(session)
+    }
+
+    /// The session bound to `key` (one identity, proxy exit, cookie jar and
+    /// storage directory per key). An empty key or `default` shares the
+    /// process-wide session. TTL, the survival render budget, the idle window
+    /// and the LRU cap all retire the whole group and rebuild it fresh.
+    pub async fn acquire_named(&self, key: &str) -> Result<Arc<Session>, String> {
+        let key = key.trim();
+        if key.is_empty() || key == "default" {
+            return self.acquire().await;
+        }
+        let mut guard = self.table.lock().await;
+        let now = Instant::now();
+        if let Some(entry) = guard.named.get(key) {
+            let expired = entry.session.needs_rebuild(now)
+                || now.duration_since(entry.last_used) >= self.idle_timeout
+                || self
+                    .survival
+                    .budget()
+                    .exhausted(entry.session.renders(), entry.session.age_seconds());
+            if !expired {
+                let session = Arc::clone(&entry.session);
+                if let Some(entry) = guard.named.get_mut(key) {
+                    entry.last_used = now;
+                }
+                self.named_reuses.fetch_add(1, Ordering::Relaxed);
+                return Ok(session);
+            }
+            if let Some(old) = guard.named.remove(key) {
+                self.retire(old.session);
+            }
+        }
+        while guard.named.len() >= self.max_sessions {
+            let oldest = guard
+                .named
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone());
+            match oldest {
+                Some(oldest) => {
+                    if let Some(old) = guard.named.remove(&oldest) {
+                        self.retire(old.session);
+                    }
+                }
+                None => break,
+            }
+        }
+        let session = self.create_with(Some(key))?;
+        self.named_created.fetch_add(1, Ordering::Relaxed);
+        guard.named.insert(
+            key.to_owned(),
+            NamedSession {
+                session: Arc::clone(&session),
+                last_used: now,
+            },
+        );
+        Ok(session)
+    }
+
+    /// Retire expired and idle named sessions; returns how many were retired.
+    pub async fn reap_idle(&self) -> usize {
+        let now = Instant::now();
+        let mut retired = Vec::new();
+        {
+            let mut guard = self.table.lock().await;
+            let stale: Vec<String> = guard
+                .named
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.session.needs_rebuild(now)
+                        || now.duration_since(entry.last_used) >= self.idle_timeout
+                })
+                .map(|(key, _)| key.clone())
+                .collect();
+            for key in stale {
+                if let Some(entry) = guard.named.remove(&key) {
+                    retired.push(entry.session);
+                }
+            }
+        }
+        for session in &retired {
+            self.retire(Arc::clone(session));
+        }
+        retired.len()
     }
 
     /// Mark a session burned and drop it; the next request starts afresh.
     /// The backend stays exactly the same. Returns the number of consecutive
     /// burned renders since the last successful one.
     pub async fn burn(&self, session: &Arc<Session>) -> u64 {
+        self.burn_class(session, BlockClass::Forbidden).await
+    }
+
+    /// Burn with the origin's block class: the graded backoff escalates for
+    /// that tier, the exit IP is penalised and quarantined, and the whole
+    /// identity group (seed + proxy + cookie jar + TLS profile + canvas/audio
+    /// seeds) is retired together.
+    pub async fn burn_class(&self, session: &Arc<Session>, class: BlockClass) -> u64 {
+        self.survival
+            .on_block(session.proxy.as_deref(), class, now_ms());
         session.burn();
-        let mut guard = self.current.lock().await;
+        let mut guard = self.table.lock().await;
         if guard
+            .current
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, session))
         {
-            if let Some(old) = guard.take() {
+            if let Some(old) = guard.current.take() {
                 self.retire(old);
             }
         }
+        let burned_key = guard
+            .named
+            .iter()
+            .find(|(_, entry)| Arc::ptr_eq(&entry.session, session))
+            .map(|(key, _)| key.clone());
+        if let Some(key) = burned_key {
+            if let Some(old) = guard.named.remove(&key) {
+                self.retire(old.session);
+            }
+        }
         self.consecutive_burns.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// A rate-limited (429) render: graded backoff and an exit-IP penalty, but
+    /// the identity group survives and stays current.
+    pub async fn backoff(&self, session: &Arc<Session>, class: BlockClass) {
+        self.survival
+            .on_block(session.proxy.as_deref(), class, now_ms());
     }
 
     /// A clean render resets the consecutive burn streak.
@@ -700,20 +943,38 @@ impl SessionManager {
         self.consecutive_burns.store(0, Ordering::SeqCst);
     }
 
+    /// A clean render on a live session: resets the burn streak and restores
+    /// the exit IP's reputation.
+    pub fn note_success_in(&self, session: &Session) {
+        self.consecutive_burns.store(0, Ordering::SeqCst);
+        self.survival.on_success(session.proxy.as_deref(), now_ms());
+    }
+
     pub fn consecutive_burns(&self) -> u64 {
         self.consecutive_burns.load(Ordering::SeqCst)
     }
 
     pub fn worker_pid(&self) -> Option<u32> {
-        let guard = self.current.try_lock().ok()?;
-        guard.as_ref()?.engine.worker_pid()
+        let guard = self.table.try_lock().ok()?;
+        if let Some(session) = guard.current.as_ref() {
+            return session.engine.worker_pid();
+        }
+        guard
+            .named
+            .values()
+            .find_map(|entry| entry.session.engine.worker_pid())
     }
 
     pub async fn browser_stats(&self) -> BrowserStats {
-        let current = self.current.lock().await;
-        current
-            .as_ref()
-            .map(|session| session.engine.stats())
+        let table = self.table.lock().await;
+        if let Some(session) = table.current.as_ref() {
+            return session.engine.stats();
+        }
+        table
+            .named
+            .values()
+            .next()
+            .map(|entry| entry.session.engine.stats())
             .unwrap_or_default()
     }
 
@@ -722,13 +983,44 @@ impl SessionManager {
     }
 
     pub async fn shutdown(&self) {
-        if let Some(session) = self.current.lock().await.take() {
+        let (current, named) = {
+            let mut table = self.table.lock().await;
+            let current = table.current.take();
+            let named: Vec<Arc<Session>> = table
+                .named
+                .drain()
+                .map(|(_, entry)| entry.session)
+                .collect();
+            (current, named)
+        };
+        if let Some(session) = current {
+            session.engine.shutdown().await;
+        }
+        for session in named {
             session.engine.shutdown().await;
         }
     }
 
     pub async fn report(&self) -> Value {
-        let current = self.current.lock().await;
+        let table = self.table.lock().await;
+        let named: Vec<Value> = table
+            .named
+            .iter()
+            .map(|(key, entry)| {
+                let session = &entry.session;
+                json!({
+                    "key": key,
+                    "id": session.id,
+                    "identity_hash": session.identity_hash,
+                    "age_seconds": session.age_seconds(),
+                    "expires_in_seconds": session.expires_in_seconds(),
+                    "idle_seconds": entry.last_used.elapsed().as_secs(),
+                    "renders": session.renders(),
+                    "burned": session.is_burned(),
+                    "proxy": session.proxy.is_some(),
+                })
+            })
+            .collect();
         json!({
             "policy": self.policy.as_str(),
             "backend": self.backend().as_str(),
@@ -737,7 +1029,15 @@ impl SessionManager {
             "consecutive_burns": self.consecutive_burns(),
             "proxies": self.proxies.len(),
             "strong_proxies": self.strong_proxies.len(),
-            "current": current.as_ref().map(|session| session.report()),
+            "storage_root": self.storage_root.as_ref().map(|root| root.display().to_string()),
+            "idle_timeout_seconds": self.idle_timeout.as_secs(),
+            "max_sessions": self.max_sessions,
+            "named_sessions": named.len(),
+            "named_reuses": self.named_reuses.load(Ordering::Relaxed),
+            "named_created": self.named_created.load(Ordering::Relaxed),
+            "named": named,
+            "resilience": self.survival.report(now_ms()),
+            "current": table.current.as_ref().map(|session| session.report()),
         })
     }
 }
@@ -792,8 +1092,14 @@ mod tests {
         let first = Identity::generate(42, Policy::Economy);
         let second = Identity::generate(42, Policy::Economy);
         let other = Identity::generate(43, Policy::Economy);
-        assert_eq!(first.identity_hash(Backend::Fastink), second.identity_hash(Backend::Fastink));
-        assert_ne!(first.identity_hash(Backend::Fastink), other.identity_hash(Backend::Fastink));
+        assert_eq!(
+            first.identity_hash(Backend::Fastink),
+            second.identity_hash(Backend::Fastink)
+        );
+        assert_ne!(
+            first.identity_hash(Backend::Fastink),
+            other.identity_hash(Backend::Fastink)
+        );
         assert_eq!(first.timezone, second.timezone);
         assert_eq!(first.webgl_renderer, second.webgl_renderer);
         assert_eq!(first.canvas_seed, second.canvas_seed);
@@ -811,7 +1117,10 @@ mod tests {
     #[test]
     fn stealth_profile_is_enterprise_software_rendering() {
         let identity = Identity::generate(7, Policy::Stealth);
-        assert!(identity.webgl_renderer.contains("SwiftShader") || identity.webgl_renderer.contains("llvmpipe"));
+        assert!(
+            identity.webgl_renderer.contains("SwiftShader")
+                || identity.webgl_renderer.contains("llvmpipe")
+        );
         assert_eq!(identity.device_memory, 8);
         assert_eq!(identity.hardware_concurrency, 4);
     }
@@ -860,8 +1169,18 @@ mod tests {
         assert_eq!(seen.len(), 1);
         assert!(first.identity.device.coherence_score >= device_profile::MIN_COHERENCE_SCORE);
         let components = first.components();
-        for key in ["seed", "proxy_exit", "cookie_jar", "tls_profile", "canvas_seed", "audio_seed"] {
-            assert!(components.get(key).is_some(), "session component {key} missing");
+        for key in [
+            "seed",
+            "proxy_exit",
+            "cookie_jar",
+            "tls_profile",
+            "canvas_seed",
+            "audio_seed",
+        ] {
+            assert!(
+                components.get(key).is_some(),
+                "session component {key} missing"
+            );
         }
         // Burning swaps the whole group: new seed and new canvas/audio seeds.
         manager.burn(&first).await;
@@ -888,7 +1207,10 @@ mod tests {
             "speechVoices",
             "coherenceScore",
         ] {
-            assert!(value.get(key).is_some(), "device profile json missing {key}");
+            assert!(
+                value.get(key).is_some(),
+                "device profile json missing {key}"
+            );
         }
         assert_eq!(value["plugins"].as_array().unwrap().len(), 5);
         assert_eq!(value["mimeTypes"].as_array().unwrap().len(), 2);
@@ -964,5 +1286,185 @@ mod tests {
         let session = manager.acquire().await.unwrap();
         assert_eq!(session.proxy.as_deref(), Some("http://strong"));
         assert_eq!(session.backend, Backend::Fastink);
+    }
+
+    #[tokio::test]
+    async fn session_budget_rotates_the_group_before_it_burns() {
+        use crate::resilience::SessionBudget;
+        let manager =
+            manager(Policy::Economy, Duration::from_secs(2400)).with_budget(SessionBudget {
+                max_renders: 3,
+                max_age_seconds: 3600,
+            });
+        let first = manager.acquire().await.unwrap();
+        for _ in 0..3 {
+            first.count_render();
+        }
+        let second = manager.acquire().await.unwrap();
+        assert_ne!(second.id, first.id);
+        assert_ne!(second.identity_hash, first.identity_hash);
+        assert_ne!(second.identity.seed, first.identity.seed);
+        assert_eq!(
+            second.proxy, first.proxy,
+            "same exit keeps the reputation score"
+        );
+        assert!(!first.is_burned());
+        assert_eq!(manager.rebuilds(), 1);
+        // The fresh session starts with a zero render budget.
+        assert_eq!(second.renders(), 0);
+    }
+
+    #[tokio::test]
+    async fn rate_limited_backoff_keeps_the_session_and_penalises_the_exit() {
+        let manager = manager(Policy::Economy, Duration::from_secs(2400));
+        let first = manager.acquire().await.unwrap();
+        manager.backoff(&first, BlockClass::RateLimited).await;
+        assert!(!first.is_burned());
+        assert_eq!(manager.rebuilds(), 0);
+        let again = manager.acquire().await.unwrap();
+        assert_eq!(again.id, first.id, "429 does not retire the identity group");
+        let report = manager.report().await;
+        assert_eq!(report["resilience"]["block_counts"]["rate_limited"], 1);
+        let exit = report["resilience"]["reputation"]["http://127.0.0.1:8080"].clone();
+        assert_eq!(exit["blocks"], 1);
+        assert!(exit["score"].as_f64().unwrap() < 100.0);
+        assert!(exit["quarantined_for_ms"].as_u64().unwrap() > 0);
+    }
+
+    fn recording_manager(
+        ttl: Duration,
+        seen: std::sync::Arc<std::sync::Mutex<Vec<(String, Option<std::path::PathBuf>)>>>,
+    ) -> SessionManager {
+        SessionManager::new(
+            Policy::Economy,
+            ttl,
+            vec!["http://a".into(), "http://b".into()],
+            Vec::new(),
+            Box::new(move |seed| {
+                seen.lock()
+                    .unwrap()
+                    .push((seed.id.clone(), seed.storage_dir.clone()));
+                Ok(Arc::new(StubEngine) as Arc<dyn Engine>)
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn named_sessions_isolate_identity_cookies_and_storage() {
+        let root = std::env::temp_dir().join(format!("fastink-sessions-{}", std::process::id()));
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let manager = recording_manager(Duration::from_secs(2400), std::sync::Arc::clone(&seen))
+            .with_storage_root(root.clone());
+        let alpha = manager.acquire_named("alpha").await.unwrap();
+        let alpha_again = manager.acquire_named("alpha").await.unwrap();
+        assert_eq!(alpha.id, alpha_again.id);
+        alpha.store_cookies(["sid=alpha".to_string()]);
+        let beta = manager.acquire_named("beta").await.unwrap();
+        assert_ne!(alpha.id, beta.id);
+        assert_ne!(alpha.identity_hash, beta.identity_hash);
+        assert!(
+            beta.cookie_header().is_none(),
+            "cookie jars stay per session"
+        );
+        assert_eq!(alpha.cookie_header().as_deref(), Some("sid=alpha"));
+        let storage_a = alpha_storage(&seen, &alpha.id).expect("alpha has a storage dir");
+        let storage_b = alpha_storage(&seen, &beta.id).expect("beta has a storage dir");
+        assert_ne!(storage_a, storage_b);
+        assert!(storage_a.starts_with(&root));
+        assert_eq!(manager.report().await["named_sessions"], 2);
+        // Default key shares the process-wide session.
+        let default = manager.acquire().await.unwrap();
+        let default_again = manager.acquire_named("default").await.unwrap();
+        assert_eq!(default.id, default_again.id);
+        assert_ne!(default.id, alpha.id);
+    }
+
+    fn alpha_storage(
+        seen: &std::sync::Arc<std::sync::Mutex<Vec<(String, Option<std::path::PathBuf>)>>>,
+        id: &str,
+    ) -> Option<std::path::PathBuf> {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .find(|(seen_id, _)| seen_id == id)
+            .and_then(|(_, path)| path.clone())
+    }
+
+    #[tokio::test]
+    async fn named_sessions_evict_least_recently_used() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let manager = recording_manager(Duration::from_secs(2400), std::sync::Arc::clone(&seen))
+            .with_session_limits(2, Duration::from_secs(600));
+        let first = manager.acquire_named("one").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let second = manager.acquire_named("two").await.unwrap();
+        // Touch "one" so "two" becomes least recently used.
+        let touched = manager.acquire_named("one").await.unwrap();
+        assert_eq!(touched.id, first.id);
+        let third = manager.acquire_named("three").await.unwrap();
+        assert_ne!(third.id, second.id);
+        let report = manager.report().await;
+        assert_eq!(report["named_sessions"], 2);
+        assert!(report["named"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["id"] != second.id));
+    }
+
+    #[tokio::test]
+    async fn idle_named_session_is_reaped_and_rebuilt() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let manager = recording_manager(Duration::from_secs(2400), std::sync::Arc::clone(&seen))
+            .with_session_limits(4, Duration::from_millis(30));
+        let first = manager.acquire_named("idle").await.unwrap();
+        assert_eq!(manager.reap_idle().await, 0);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(manager.reap_idle().await, 1);
+        let second = manager.acquire_named("idle").await.unwrap();
+        assert_ne!(second.id, first.id);
+        assert_ne!(second.identity_hash, first.identity_hash);
+    }
+
+    #[tokio::test]
+    async fn expired_named_session_is_rebuilt_on_acquire() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let manager = recording_manager(Duration::from_millis(40), std::sync::Arc::clone(&seen));
+        let first = manager.acquire_named("ttl").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let second = manager.acquire_named("ttl").await.unwrap();
+        assert_ne!(second.id, first.id);
+        assert_ne!(second.identity_hash, first.identity_hash);
+        assert_eq!(manager.rebuilds(), 1);
+    }
+
+    #[test]
+    fn storage_dir_names_are_safe_and_distinct() {
+        let a = session_dir_name("tenant/../alpha");
+        assert!(!a.contains('/'));
+        assert!(!a.contains(".."));
+        assert_eq!(a, session_dir_name("tenant/../alpha"));
+        assert_ne!(a, session_dir_name("tenant-alpha"));
+    }
+
+    #[tokio::test]
+    async fn quarantined_exit_is_avoided_by_the_next_session() {
+        let manager = SessionManager::new(
+            Policy::Economy,
+            Duration::from_secs(2400),
+            vec!["http://a".into(), "http://b".into()],
+            Vec::new(),
+            Box::new(|_| Ok(Arc::new(StubEngine) as Arc<dyn Engine>)),
+        );
+        let first = manager.acquire().await.unwrap();
+        assert_eq!(first.proxy.as_deref(), Some("http://a"));
+        manager.burn_class(&first, BlockClass::Forbidden).await;
+        let second = manager.acquire().await.unwrap();
+        assert_eq!(second.proxy.as_deref(), Some("http://b"));
+        assert_ne!(second.identity_hash, first.identity_hash);
+        let report = manager.report().await;
+        let exits = &report["resilience"]["reputation"];
+        assert_eq!(exits["http://a"]["blocks"], 1);
+        assert_eq!(exits["http://a"]["available"], false);
     }
 }
