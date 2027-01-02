@@ -87,6 +87,79 @@ ps -eo pid,args | grep 'fastink-engine worker' | grep -- '--obscura-executable'
 - `l3_browser.engine` 也应是 `obscura`，`l4_camoufox` 在没走 L4 时保持 0 增长。
 - 进程参数里 worker 带 `--obscura-executable /opt/obscura/obscura`，说明换的就是这个文件。
 
+## 从 Release 取二进制手工部署（obscura-20270102-30e8f1e）
+
+临时机编好、还没走 `deploy-engine.sh` 时，可以按这一节手工把二进制放到 `/opt/obscura/obscura`。
+
+- Release：<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-30e8f1e>
+- 资产：`obscura-linux-x64-c9dab98d`（87,751,760 字节，fastink main `30e8f1e`）
+- sha256：`c9dab98d09147a598371551e69e34bb1693ad8a52b870836e1a118ce2d3cff0f`
+- 说明文件：`obscura-20270102-30e8f1e-notes.md`（同一 Release 里）
+
+在这个 Release 上也可以直接走脚本：`scripts/deploy-engine.sh --release-tag obscura-20270102-30e8f1e --asset obscura-linux-x64-c9dab98d --dry-run`，通过后再去掉 `--dry-run`。
+
+### 1. 下载到临时目录
+
+私有仓库的 Release 资产要带 token（从 `/root/.config/ck-git/github.com.token` 读，经 0600 的 curl 配置传，不进命令行、不打印）：
+
+```sh
+umask 077
+CFG=/tmp/gh-curl.cfg
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /root/.config/ck-git/github.com.token)" > "$CFG"
+TMP=$(mktemp -d /tmp/obscura-dl.XXXXXX)
+curl -sSL -K "$CFG" -o "$TMP/obscura-linux-x64-c9dab98d" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-30e8f1e/obscura-linux-x64-c9dab98d
+rm -f "$CFG"
+ls -l "$TMP/obscura-linux-x64-c9dab98d"   # 应为 87751760 字节
+```
+
+### 2. 校验 sha256
+
+```sh
+echo "c9dab98d09147a598371551e69e34bb1693ad8a52b870836e1a118ce2d3cff0f  $TMP/obscura-linux-x64-c9dab98d" | sha256sum -c -
+```
+
+输出 `OK` 才继续；不匹配就删掉临时目录、不要动 `/opt/obscura`。
+
+### 3. 备份旧二进制并替换
+
+```sh
+cp -p /opt/obscura/obscura /opt/obscura/obscura.bak-$(date +%m%d-%H%M)
+sha256sum /opt/obscura/obscura.bak-*        # 留个底，回滚时对照
+install -m 0755 "$TMP/obscura-linux-x64-c9dab98d" /opt/obscura/obscura.new
+sync
+mv -f /opt/obscura/obscura.new /opt/obscura/obscura
+sha256sum /opt/obscura/obscura              # 应等于上面的 c9dab98d...
+```
+
+### 4. 重启 FastInk 8793
+
+先停掉 8793 的进程组（`restart-fastink.sh` 见到端口还在监听会直接退出，不停就一直跑老引擎）：
+
+```sh
+PID=$(ss -ltnp | awk '$4 ~ /:8793$/ {print $0}' | grep -o 'pid=[0-9]*' | cut -d= -f2)
+PGID=$(ps -o pgid= -p "$PID" | tr -d ' ')
+kill -TERM -- "-$PGID"
+GITHUB_USER= GITHUB_PASS= GITHUB_CODE= bash /root/oc/restart-fastink.sh
+```
+
+环境变量传空串，是为了不让旧密码/验证码在无人值守时卡住重启。
+
+### 5. 部署后自检
+
+```sh
+sleep 3
+curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://127.0.0.1:8793/stats    # 期望 200
+curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -40
+ps -eo pid,args | grep 'fastink-engine worker' | grep -- '--obscura-executable'
+```
+
+- `/stats` 返回 200，`browser.engine` 是 `obscura`；
+- `browser.launches`、`requests` 归零（确认是新进程）；
+- worker 参数里带 `--obscura-executable /opt/obscura/obscura`。
+
+10 秒内 `/stats` 不回 200，或 `browser.engine` 不对，按上一节「怎么回滚」手工换回 `obscura.bak-<日期>` 再重启。
+
 ## 怎么回滚
 
 ### 自动回滚

@@ -1,4 +1,5 @@
 mod browser;
+mod challenge;
 mod dispatch;
 mod extract;
 mod fixtures;
@@ -177,6 +178,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             chromium_executable: worker_args.chromium_executable.clone(),
             engine_stealth: args.engine_stealth,
             spoof: (args.spoof == Spoof::Identity).then(|| "identity".to_string()),
+            policy: args.policy,
         })
         .await;
     }
@@ -269,6 +271,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         engine_executable: engine_executable.clone(),
         reference: false,
         engine_stealth: args.engine_stealth,
+        policy: args.policy,
         spoof: (args.spoof == Spoof::Identity).then(|| "identity".to_string()),
         cgroup,
         chromium_executable: args

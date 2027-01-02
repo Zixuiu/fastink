@@ -258,6 +258,8 @@ pub struct Identity {
     pub dpr: f64,
     pub hardware_concurrency: u32,
     pub device_memory: u32,
+    #[serde(default)]
+    pub fonts: Vec<String>,
 }
 
 /// Enterprise fleet machines render with a software rasteriser and no GPU.
@@ -301,6 +303,9 @@ impl Identity {
         } else {
             rng.pick(profile.gpus)
         };
+        let fonts = device_profile::DeviceProfile::from_seed(seed, Some(profile.name))
+            .map(|device| device.fonts)
+            .unwrap_or_default();
         Self {
             seed,
             os: profile.name.to_owned(),
@@ -329,6 +334,7 @@ impl Identity {
             } else {
                 *rng.pick(&DEVICE_MEMORY)
             },
+            fonts,
         }
     }
 
@@ -393,6 +399,9 @@ impl Identity {
                 "dpr": self.dpr,
             },
             "fingerprintSeed": self.seed as f64,
+            "fonts": self.fonts,
+            "audio_noise_seed": self.audio_seed,
+            "canvas_noise_seed": self.canvas_seed,
         })
         .to_string()
     }
@@ -413,6 +422,7 @@ impl Identity {
             "webgl_renderer": self.webgl_renderer,
             "canvas_seed": self.canvas_seed,
             "audio_seed": self.audio_seed,
+            "fonts": self.fonts,
             "screen_width": self.screen_width,
             "screen_height": self.screen_height,
             "dpr": self.dpr,

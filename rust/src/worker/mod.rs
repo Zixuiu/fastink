@@ -3,6 +3,7 @@
 //! stats snapshots on stdout. No Camoufox, no Firefox, no Playwright.
 
 pub mod cdp;
+pub mod challenge;
 pub mod engine;
 pub mod error;
 pub mod guard;
@@ -38,6 +39,7 @@ pub struct WorkerConfig {
     pub chromium_executable: Option<PathBuf>,
     pub engine_stealth: bool,
     pub spoof: Option<String>,
+    pub policy: crate::session::Policy,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +81,7 @@ pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>>
         chromium_executable: config.chromium_executable,
         engine_stealth: config.engine_stealth,
         spoof: config.spoof,
+        policy: config.policy,
     })?;
     let (sender, mut receiver) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
@@ -177,6 +180,16 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
         }
         Err(WorkerError::Access(message)) => {
             json!({"id": id, "status": 422, "body": {"error": message}})
+        }
+        Err(WorkerError::Challenge) => {
+            json!({
+                "id": id,
+                "status": 409,
+                "body": {
+                    "error": crate::challenge::CHALLENGE_DETECTED,
+                    "challenge_detected": true,
+                }
+            })
         }
         Err(WorkerError::Timeout) => {
             json!({"id": id, "status": 504, "body": {"error": "Render timed out"}})

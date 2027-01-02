@@ -58,34 +58,163 @@ pub const CHALLENGE_REMAINING: &str = r#"(() => {
     return fields.length > 0 && fields.every(field => !field.value);
 })()"#;
 
-pub const TURNSTILE_TOKEN_LENGTH: &str = r#"(() => {
+/// Snapshot of everything the challenge detector needs in one round trip:
+/// the rendered HTML (marker scan), the title and the token field state.
+pub const CHALLENGE_PROBE: &str = r#"(() => {
     const fields = Array.from(document.querySelectorAll(
         'input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"], '
         + 'input[name="g-recaptcha-response"], textarea[name="g-recaptcha-response"], '
         + 'input[name="h-captcha-response"], textarea[name="h-captcha-response"]'
     ));
-    if (!fields.length) return -1;
-    return Math.max(...fields.map(field => (field.value || '').length));
+    const token_length = fields.length ? Math.max(...fields.map(field => (field.value || '').length)) : -1;
+    return {
+        html: document.documentElement ? document.documentElement.outerHTML : '',
+        title: document.title || '',
+        token_length: token_length,
+    };
 })()"#;
 
-pub const CHALLENGE_TITLE: &str =
-    r#"(() => /just a moment|checking your browser|verify you are human/i.test(document.title || ''))()"#;
-
-pub const CHALLENGE_FRAME: &str =
-    r#"(() => Boolean(document.querySelector('iframe[src*="challenges.cloudflare.com"]')))()"#;
-
-pub const DISMISS_CONSENT: &str = r#"(() => {
-    const labels = ['got it', 'accept all', 'accept cookies', 'accept', 'i agree', 'agree',
-        '同意', '我同意', '接受', '知道了'];
-    for (const element of document.querySelectorAll('button, [role="button"], a')) {
-        const text = (element.innerText || '').trim().toLowerCase();
-        if (!text || text.length > 30 || element.offsetParent === null) continue;
-        if (labels.some(label => text === label || text.includes(label))) {
-            element.click();
-            return text;
+/// Hits the Turnstile widget the way a person would: find the checkbox
+/// (open shadow roots first, then hit test with elementFromPoint) and fire
+/// the whole pointer sequence instead of a bare click. Layout dependent:
+/// elementFromPoint needs real boxes (CAPY-317); without them the DOM lookup
+/// is the fallback and the result reports clicked=false when nothing is hit.
+pub const TURNSTILE_CLICK: &str = r#"(() => {
+    const WIDGET = /turnstile|cf-chl|challenge/i;
+    let inChallengeFrame = false;
+    try {
+        inChallengeFrame = /(^|\.)challenges\.cloudflare\.com$/.test(location.hostname || '');
+    } catch (error) {}
+    const checkboxes = [];
+    const others = [];
+    const hits = [];
+    const seen = new Set();
+    const add = (bucket, el, how, point) => {
+        if (!el || seen.has(el)) return;
+        seen.add(el);
+        bucket.push({ el: el, how: how, point: point });
+    };
+    const isCheckbox = (el) => {
+        try {
+            if ((el.tagName || '').toUpperCase() === 'INPUT' && String(el.type || '').toLowerCase() === 'checkbox') return true;
+            return el.getAttribute && el.getAttribute('role') === 'checkbox';
+        } catch (error) { return false; }
+    };
+    const looksTurnstile = (el) => {
+        try {
+            const hint = String(el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
+            if (WIDGET.test(hint)) return true;
+            return (el.tagName || '').toUpperCase() === 'IFRAME' && /challenges\.cloudflare\.com/.test(String(el.src || ''));
+        } catch (error) { return false; }
+    };
+    const walk = (root, depth) => {
+        if (!root || depth > 6) return;
+        let controls = [];
+        try {
+            controls = Array.from(root.querySelectorAll('input[type="checkbox"], [role="checkbox"], label, button'));
+        } catch (error) {}
+        for (const el of controls) {
+            if (isCheckbox(el)) add(checkboxes, el, 'dom', null);
+            else if (inChallengeFrame || looksTurnstile(el)) add(others, el, 'dom', null);
+        }
+        let all = [];
+        try { all = Array.from(root.querySelectorAll('*')); } catch (error) {}
+        for (const el of all) {
+            if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
+        }
+    };
+    walk(document, 0);
+    let width = 320, height = 120;
+    try {
+        width = Math.min(Math.max(window.innerWidth || 0, 320), 480);
+        height = Math.min(Math.max(window.innerHeight || 0, 0), 160);
+    } catch (error) {}
+    for (let y = 8; y <= height; y += 8) {
+        for (let x = 8; x <= width; x += 8) {
+            let el = null;
+            try { el = document.elementFromPoint(x, y); } catch (error) {}
+            if (!el || el === document.documentElement || el === document.body) continue;
+            if (isCheckbox(el)) { add(checkboxes, el, 'hit', { x: x, y: y }); continue; }
+            if (el.shadowRoot) {
+                let inner = [];
+                try {
+                    inner = Array.from(el.shadowRoot.querySelectorAll('input[type="checkbox"], [role="checkbox"], label, button'));
+                } catch (error) {}
+                const boxes = inner.filter(isCheckbox);
+                for (const node of boxes) add(checkboxes, node, 'shadow', { x: x, y: y });
+                if (!boxes.length && inner.length) add(others, inner[0], 'shadow-control', { x: x, y: y });
+                if (!inner.length && (inChallengeFrame || looksTurnstile(el))) add(others, el, 'hit-host', { x: x, y: y });
+                continue;
+            }
+            if (looksTurnstile(el)) { add(others, el, 'hit-widget', { x: x, y: y }); continue; }
+            if (inChallengeFrame) add(hits, el, 'hit-frame', { x: x, y: y });
         }
     }
-    return '';
+    const target = checkboxes[0] || others[0] || hits[0];
+    if (!target) return { clicked: false, why: 'no-target', frame: inChallengeFrame };
+    const el = target.el;
+    let rect = null;
+    try { rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null; } catch (error) {}
+    const x = target.point ? target.point.x : Math.round((rect ? rect.left + rect.width / 2 : 0));
+    const y = target.point ? target.point.y : Math.round((rect ? rect.top + rect.height / 2 : 0));
+    const base = {
+        bubbles: true, cancelable: true, composed: true, view: window,
+        clientX: x, clientY: y, screenX: x, screenY: y,
+        button: 0, buttons: 1, detail: 1, pointerId: 1, pointerType: 'mouse',
+        isPrimary: true, width: 1, height: 1, pressure: 0.5,
+    };
+    const fire = (type, Ctor, extra) => {
+        let event = null;
+        try {
+            event = new Ctor(type, Object.assign({}, base, extra || {}));
+        } catch (error) {
+            event = new Event(type, { bubbles: true, cancelable: true, composed: true });
+        }
+        try { el.dispatchEvent(event); } catch (error) {}
+    };
+    try { if (el.focus) el.focus(); } catch (error) {}
+    fire('pointerover', PointerEvent, null);
+    fire('pointerenter', PointerEvent, null);
+    fire('pointermove', PointerEvent, { buttons: 0, pressure: 0 });
+    fire('pointerdown', PointerEvent, null);
+    fire('mousedown', MouseEvent, null);
+    fire('pointerup', PointerEvent, { buttons: 0 });
+    fire('mouseup', MouseEvent, { buttons: 0 });
+    fire('click', MouseEvent, { buttons: 0 });
+    fire('pointerout', PointerEvent, { buttons: 0 });
+    fire('pointerleave', PointerEvent, { buttons: 0 });
+    return {
+        clicked: true,
+        how: target.how,
+        frame: inChallengeFrame,
+        found_checkboxes: checkboxes.length,
+        x: x,
+        y: y,
+        tag: (el.tagName || '').toLowerCase(),
+        role: el.getAttribute ? (el.getAttribute('role') || '') : '',
+    };
+})()"#;
+
+/// Viewport point of the Turnstile widget in the top document (checkbox side
+/// of the widget box), used by the CDP input fallback.
+pub const TURNSTILE_WIDGET_POINT: &str = r#"(() => {
+    const selectors = [
+        '.cf-turnstile',
+        '[class*="cf-turnstile"]',
+        'iframe[src*="challenges.cloudflare.com"]',
+        '[name="cf-turnstile-response"]',
+    ];
+    for (const selector of selectors) {
+        let el = null;
+        try { el = document.querySelector(selector); } catch (error) {}
+        if (!el) continue;
+        let rect = null;
+        try { rect = el.getBoundingClientRect(); } catch (error) {}
+        if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+        const offset = selector === '[name="cf-turnstile-response"]' ? 0 : Math.min(30, rect.width / 2);
+        return { x: rect.left + offset, y: rect.top + rect.height / 2, width: rect.width, height: rect.height };
+    }
+    return null;
 })()"#;
 
 pub const REFS: &str = r#"(() => Array.from(document.querySelectorAll('a[href], button')).map(element => ({
@@ -143,18 +272,6 @@ pub fn click(selector: &str) -> String {
     element.click();
     return true;
 }})({selector})"#,
-        selector = Value::String(selector.to_string()),
-    )
-}
-
-pub fn click_any(selector: &str) -> String {
-    format!(
-        r#"(() => {{
-    const element = document.querySelector({selector});
-    if (!element) return false;
-    element.click();
-    return true;
-}})()"#,
         selector = Value::String(selector.to_string()),
     )
 }

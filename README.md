@@ -30,6 +30,10 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 反爬线读法：普通站与 Cloudflare Turnstile demo 是必须够到的线；Kasada / DataDome 现在是公认的开放缺口（见 [CONTRIBUTING.md](CONTRIBUTING.md) 的能力定位），没通过就写「不过」，失败必须带 `challenge_detected=true`。
 
+最新实测（2027-01-02，含 OffscreenCanvas WebGL 补丁的新编引擎）：CreepJS `chromium: false`、`headless 0%`、lies 2 条（Screen / Fonts），已进第 3 行 `lies < 5` 门线，WebGL 段出数据（params 78 / exts 66 / SwiftShader）；10 profile PSS 95 分位稳态 120.4–120.5 MB（多数 profile 落在 60–110 MB，重页 CreepJS 到 120 MB 档）、峰值 131.1–132.5 MB（在 ≤180 门线内）。逐项数字与出处见 [rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
+
+已知缺口：Kasada / DataDome / Shape 的交互挑战不过，需要真人或商业打码，不在本项目范围。渲染后检测到挑战一律返回干净的 409 `CHALLENGE_DETECTED`（`challenge_detected=true`），不返回假 HTML，也不换引擎。
+
 ## 目前的实测性能
 
 统一口径（指标、样本数、并发档位、复现命令）见 [rust/docs/perf-standard.md](rust/docs/perf-standard.md)，Linux 用 `rust/benchmark.py` 采集：缓存命中预热 1 次后同 URL 50 次；串行静态页 30 次、轻动态页 20 次；并发档位 N=4 / N=8，各 16 个请求且每次用**互不相同**的 URL，判定为 HTTP 200 且快照内容校验通过。看数时连同 `backend_used`、`worker_slots` 一起看。
@@ -51,7 +55,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 | 改前：一个引擎进程挂 4 条 CDP 连接（= 4 个 V8 isolate，同机四页并发） | 176.9 MB | 222.5 MB |
 | 改后：一个槽位一个引擎进程（单 V8 isolate） | 68.8–120.5 MB，95 分位 120.5 MB | 69.2–131.1 MB，95 分位 131.1 MB |
 
-最重的是 CreepJS（两个 profile 稳态 110.2 / 120.5 MB，峰值 113.1 / 131.1 MB），其余四页稳态 68.8–99.4 MB、峰值 69.2–102.8 MB。按实测如实写：稳态多数落在 60–110 MB，CreepJS 会到 110–120 MB；峰值已从 172–205 MB 压到 ≤131 MB，**没有**进到 110 MB 以内，所以门线写「稳态 60–110 / 峰值 ≤180」。同一 profile 重跑 CreepJS 有 ±50 MB 波动（单跑一次 111.5、另一次 180.2 MB 峰值）；固定这 10 个 profile 连跑两轮：稳态 95 分位 120.5 / 120.4 MB，峰值 95 分位 131.1 / 132.5 MB，两轮一致，上表是第一轮。
+最重的是 CreepJS（两个 profile 稳态 110.2 / 120.5 MB，峰值 113.1 / 131.1 MB），其余四页稳态 68.8–99.4 MB、峰值 69.2–102.8 MB。按实测如实写：稳态多数落在 60–110 MB，CreepJS 会到 110–120 MB；峰值已从 172–205 MB 压到 ≤131.1 MB（第二轮复跑 132.5 MB），**没有**进到 110 MB 以内，所以门线写「稳态 60–110 / 峰值 ≤180」。同一 profile 重跑 CreepJS 有 ±50 MB 波动（单跑一次 111.5、另一次 180.2 MB 峰值）；固定这 10 个 profile 连跑两轮：稳态 95 分位 120.5 / 120.4 MB，峰值 95 分位 131.1 / 132.5 MB，两轮一致，上表是第一轮。
 
 另给缓存命中延迟（命中缓存的 p50/p95/p99）与静态页 / 轻动态页在并发 N=4、N=8（互不相同的 URL）的 p50/p95/p99 和实测 RSS。
 
@@ -64,6 +68,7 @@ single-flight 是**去重**不是并发：同一缓存 key 的并发请求只渲
 - 一次请求只用一套身份，落在启动时定的那一档 profile 上（`--policy economy|stealth`）；运行期间不换档、不升级、不回退。
 - 会话 = 一套身份指纹 + 一个代理 + 一个 cookie jar + 一个引擎 context。TTL 默认 40 分钟（`--session-ttl-seconds`），到期整体重建；遇到挑战页 / 403 / 429 / 422 也会把当前会话标记 burned 并整体重建（新种子、新指纹、新代理、空 cookie），**烧毁重建不换档**。
 - 连续 3 次被质询（中间没有成功渲染）返回 409 `BLOCKED_CHALLENGE`，由调用方自己决定要不要换 policy；任何一次成功渲染都会把连续计数清零。
+- 交互挑战三层（都在 fastink-engine 进程内，不换身份、不换引擎）：① 检测层：渲染完扫 HTML 里的 `cf-challenge` / Turnstile / `px-captcha` / DataDome 标记，命中就带 `challenge_detected=true` 返回 409 `CHALLENGE_DETECTED`；② 轻量自解只在 `policy=stealth` 试：`elementFromPoint` 找 Turnstile checkbox 派 pointerdown/mousedown/pointerup/mouseup/click 全序列，等 5–15 秒轮询 `cf_clearance`，拿到就同一会话同一 profile 带着 cookie 重跑原请求，没拿到返回 409 `CHALLENGE_DETECTED`（`policy=economy` 不试，允许失败）；③ Kasada / DataDome / Shape 不做自解，明确写「不过」。
 - 缓存是进程内 L0 LRU（`--cache-max-mib` 默认 16 MiB，TTL 默认 5 分钟）。缓存 key = `sha256(url + Accept + Accept-Language + 出口 IP + policy)`，所以 `policy=stealth` 的结果永远不会给 `policy=economy` 用。
 - single-flight 是**去重**不是并发：同一个缓存 key 的并发未命中只让一个请求进渲染，其余等待后拿同一份结果；并发上限是下面的 worker 槽位。
 

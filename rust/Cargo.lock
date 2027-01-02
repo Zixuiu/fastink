@@ -455,6 +455,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-profile"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -525,6 +534,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "clap",
+ "device-profile",
  "futures-util",
  "libc",
  "reqwest",

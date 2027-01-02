@@ -273,6 +273,25 @@ fn font_family_lookup_candidates(name: &str) -> Vec<String> {
     }
     out
 }
+
+/// Whether the host FreeType/font catalog can actually resolve a family
+/// (directly, through the metric-compatible alias table, or a bundled face).
+pub fn font_family_available(family: &str) -> bool {
+    let normalized = family.trim().trim_matches(|c| c == '"' || c == '\'')
+        .trim().to_ascii_lowercase();
+    if normalized.is_empty() { return false; }
+    if matches!(normalized.as_str(),
+        "sans-serif" | "serif" | "monospace" | "cursive" | "fantasy"
+        | "system-ui" | "ui-sans-serif" | "ui-serif" | "ui-monospace"
+        | "math" | "emoji" | "fangsong" | "-apple-system") {
+        return true;
+    }
+    if bundled_family_for_css_token(&normalized).is_some() { return true; }
+    let Some(catalog) = system_font_catalog() else { return false; };
+    font_family_lookup_candidates(&normalized)
+        .iter()
+        .any(|candidate| catalog.by_family.contains_key(candidate))
+}
 // ---- end __OBSCURA_LAZY_FONT_CATALOG__ ----
 '''
 
