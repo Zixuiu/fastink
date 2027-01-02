@@ -464,7 +464,7 @@ mod tests {
         assert!(events.len() > 1);
         let total: f64 = events.iter().map(|event| event.delta_y).sum();
         assert!((total - 900.0).abs() < 1.0);
-        assert!(events[0].delta_y > *events.last().unwrap().delta_y);
+        assert!(events[0].delta_y > events.last().unwrap().delta_y);
         let first_gap = events[1].gap_ms;
         let last_gap = events.last().unwrap().gap_ms;
         assert!(last_gap > 0.0);
