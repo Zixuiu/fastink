@@ -114,6 +114,9 @@ python3 tools/device_profile_surface_probe.py --binary <obscura> --profile profi
   不在本轮清单里。
 - `bootstrap.js` 的 `Function.prototype.toString` 覆盖仍在（给其它 JS 实现的 DOM 门面
   打 `[native code]` 标记）；要删它得把整个 DOM 搬进 Rust。
-- CreepJS 的 `like headless` 在本轮共享源码树编译出的二进制上为 13%
-  （`hasSwiftShader`、`noTaskbar` 两项），与本轮改动无关（改动前同机基线二进制同样是
-  13%），来自别的线程对 `/root/obscura` 的 WebGL / 屏幕改动。
+- CreepJS 的 `like headless` 在用 `tools/device-profile-surface-sample.json` 当
+  `FASTINK_DEVICE_PROFILE` 时为 13%（`hasSwiftShader`、`noTaskbar` 两项），根因是这个
+  验收样例本身像无头机（`availHeight == height`、SwiftShader 渲染串），不是引擎行为
+  （CAPY-409：同一二进制用线上真实下发的档案跑为 0%）。样例已改为 `Mesa` /
+  `llvmpipe (LLVM 18.1.8, 256 bits)` 与 `availHeight 1040`，`device_profile_surface_probe.py`
+  载入档案时会校验这两点。
