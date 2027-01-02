@@ -319,4 +319,5 @@ pub const NAVIGATION_STATUS: &str = r#"(() => {
     return entry && typeof entry.responseStatus === 'number' ? entry.responseStatus : 0;
 })()"#;
 
-pub const DOCUMENT_HTML: &str = "document.documentElement ? document.documentElement.outerHTML : ''";
+pub const DOCUMENT_HTML: &str =
+    "document.documentElement ? document.documentElement.outerHTML : ''";

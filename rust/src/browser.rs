@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::control::PageRequest;
 use crate::platform::{Group, Limit};
 use crate::targets::{Action, Target};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -36,6 +37,16 @@ pub trait Engine: Send + Sync {
         target: &'a Target,
         token: Option<String>,
     ) -> BoxFuture<'a, Reply>;
+
+    fn page<'a>(&'a self, _session: Option<String>, request: PageRequest) -> BoxFuture<'a, Reply> {
+        let action = request.action_name();
+        Box::pin(async move {
+            (
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"ok": false, "action": action, "reason": "page control unsupported by this engine"}),
+            )
+        })
+    }
 
     fn warmup<'a>(&'a self) -> BoxFuture<'a, ()> {
         Box::pin(async {})
@@ -188,7 +199,9 @@ struct PendingReply {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum JobTarget {
     Warmup,
-    Fixture { fixture: String },
+    Fixture {
+        fixture: String,
+    },
     Target {
         url: String,
         main_selector: String,
@@ -198,6 +211,12 @@ enum JobTarget {
         actions: Option<Vec<Action>>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         allow_images: bool,
+    },
+    Page {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(flatten)]
+        request: PageRequest,
     },
     DomQuery {
         url: String,
@@ -291,6 +310,18 @@ impl Browser {
                 (
                     StatusCode::GATEWAY_TIMEOUT,
                     json!({"error": "Render timed out"}),
+                )
+            })
+    }
+
+    pub async fn page(&self, session: Option<String>, request: PageRequest) -> Reply {
+        let job = JobTarget::Page { session, request };
+        timeout(Duration::from_secs(70), self.submit(job))
+            .await
+            .unwrap_or_else(|_| {
+                (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    json!({"error": "Page action timed out"}),
                 )
             })
     }
@@ -483,6 +514,10 @@ impl Engine for Browser {
         Box::pin(async move {
             Browser::warmup(self).await;
         })
+    }
+
+    fn page<'a>(&'a self, session: Option<String>, request: PageRequest) -> BoxFuture<'a, Reply> {
+        Box::pin(async move { Browser::page(self, session, request).await })
     }
 
     fn dom_query<'a>(

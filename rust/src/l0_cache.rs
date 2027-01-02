@@ -220,10 +220,7 @@ impl Entry {
 
 fn approx_bytes(output: &Value, validators: &Validators) -> usize {
     serde_json::to_vec(output).map_or(0, |bytes| bytes.len())
-        + validators
-            .etag
-            .as_ref()
-            .map_or(0, |value| value.len())
+        + validators.etag.as_ref().map_or(0, |value| value.len())
         + validators
             .last_modified
             .as_ref()
@@ -243,7 +240,6 @@ fn inner_remove(inner: &mut Inner, key: &Key) {
     }
     inner.order.retain(|item| item != key);
 }
-
 
 /// Single-flight gate: concurrent requests for the same cache key wait for one
 /// leader instead of all hitting the upstream at once.
@@ -419,14 +415,35 @@ mod tests {
 
     #[test]
     fn cache_key_digest_includes_policy_and_headers() {
-        let economy = Key::new("http://example.test/page", Some("text/html"), Some("en-US"), "economy");
-        let stealth = Key::new("http://example.test/page", Some("text/html"), Some("en-US"), "stealth");
+        let economy = Key::new(
+            "http://example.test/page",
+            Some("text/html"),
+            Some("en-US"),
+            "economy",
+        );
+        let stealth = Key::new(
+            "http://example.test/page",
+            Some("text/html"),
+            Some("en-US"),
+            "stealth",
+        );
         assert_ne!(economy.digest(), stealth.digest());
-        let other_accept = Key::new("http://example.test/page", Some("application/json"), Some("en-US"), "economy");
+        let other_accept = Key::new(
+            "http://example.test/page",
+            Some("application/json"),
+            Some("en-US"),
+            "economy",
+        );
         assert_ne!(economy.digest(), other_accept.digest());
         assert_eq!(
             economy.digest(),
-            Key::new("http://example.test/page", Some("text/html"), Some("en-US"), "economy").digest()
+            Key::new(
+                "http://example.test/page",
+                Some("text/html"),
+                Some("en-US"),
+                "economy"
+            )
+            .digest()
         );
         assert_eq!(economy.digest().len(), 64);
     }

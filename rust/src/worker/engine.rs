@@ -91,7 +91,8 @@ impl Launched {
         let deadline = Instant::now() + Duration::from_secs(5);
         let port = loop {
             if let Ok(text) = std::fs::read_to_string(&ready) {
-                let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+                let value: Value =
+                    serde_json::from_str(&text).map_err(|error| error.to_string())?;
                 let port = value
                     .get("port")
                     .and_then(Value::as_u64)
@@ -253,7 +254,8 @@ pub fn engine_arguments(
 }
 
 pub fn free_port() -> Result<u16, String> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
+    let listener =
+        std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
     listener
         .local_addr()
         .map(|address| address.port())
@@ -272,7 +274,10 @@ async fn browser_ws_url(endpoint: &str) -> Result<String, String> {
         .await
         .map_err(|error| error.to_string())?;
     if !response.status().is_success() {
-        return Err(format!("CDP version endpoint returned {}", response.status()));
+        return Err(format!(
+            "CDP version endpoint returned {}",
+            response.status()
+        ));
     }
     let text = response.text().await.map_err(|error| error.to_string())?;
     let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
