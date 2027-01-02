@@ -12,6 +12,8 @@ computed style（阈值 >2px）后的结果。
 | `golden-2027-01-02-expanded.json` / `.md` | 扩容到 94 站的完整结果：元素通过率 33.2%（14427/43423，50 个计分站；另 29 STRUCT、15 ERROR） |
 | `layout-report-2027-01-02.md` | 扩容版基准报告：逐站表、题材通过率、七类布局特征差距统计 |
 | `layout-baseline.json` | 门槛基线：总通过率 + 50 个计分站的逐站通过率 |
+| `golden-2027-01-02-r6-fonts.json` / `.md` | 字体回退链对齐后（34 站，装 DejaVu+Liberation）：39.4%（5307/13455，28 计分页） |
+| `golden-2027-01-02-r6-nodejavu.json` / `.md` | 同二进制、fontconfig 只留 Liberation（34 站，不装 DejaVu）：38.4%（5807/15138，30 计分页） |
 
 口径：
 

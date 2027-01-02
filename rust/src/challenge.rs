@@ -112,13 +112,19 @@ mod tests {
 
     #[test]
     fn flags_the_four_tracked_challenge_families() {
-        assert!(html_markers("<html><body class=\"cf-challenge-running\"></body></html>")
-            .contains(&"cf-challenge"));
-        assert!(html_markers("<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script>")
-            .contains(&"turnstile"));
+        assert!(
+            html_markers("<html><body class=\"cf-challenge-running\"></body></html>")
+                .contains(&"cf-challenge")
+        );
+        assert!(html_markers(
+            "<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script>"
+        )
+        .contains(&"turnstile"));
         assert!(html_markers("<div id=\"px-captcha\"></div>").contains(&"px-captcha"));
-        assert!(html_markers("<script src=\"https://geo.captcha-delivery.com/captcha/\"></script>")
-            .contains(&"datadome"));
+        assert!(html_markers(
+            "<script src=\"https://geo.captcha-delivery.com/captcha/\"></script>"
+        )
+        .contains(&"datadome"));
         assert!(html_markers("<title>Just a moment...</title>").contains(&"cloudflare"));
         assert!(html_markers("<p>Verify you are human</p>").contains(&"turnstile"));
     }
