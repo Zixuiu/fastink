@@ -94,3 +94,60 @@ stealth 相对 economy 的行为差异只在「设备档 + 代理档」：企业
    - 现象：抓到 SwiftShader 身份的 stealth 会话，CreepJS `like headless` 6%（`hasSwiftShader`），其余 0%、lies 0；同一身份把 WebGL 换成 llvmpipe 后回到 0%。
    - 修复：`rust/src/session.rs` 的 `ENTERPRISE_GPUS` 只保留 `Mesa` / `llvmpipe (LLVM 18.1.8, 256 bits)`（软件渲染无 GPU 的设定不变，但不再用被 CreepJS 点名的 SwiftShader 字符串）。
    - 修后：stealth `like headless` 0%，`cargo test --release` 57 passed。
+
+## 整机验收总表（2027-01-02，临时机 f6b864c7e79d，economy + stealth 两档）
+
+基线：提交时最新 main `304fc6e`（含 CAPY-356 V8 50/50、CAPY-359 Navigator lies 清零、CAPY-361 canvas 噪点种子与 stealth GPU 池），加本轮一处小修（见下「附带修复」）。
+
+**编译**（`/root/obscura` 清成干净上游树后打全部 kernel / font / layout / memory 补丁，`flock /tmp/cargo-build.lock`，一机一路 `-j4`）：
+
+- `obscura`（release-dist）：87,796,816 字节，sha256 `3a907fb01c36b71cdda129ec08168edbfcaa97aa3c0d9d32f42c4d92bd88cab7`
+- `fastink-engine`：19,513,872 字节，sha256 `92ee1e00c38a92a10c2b1f47d16f552f37c4044cbdc4032c8a5aac8a1b4b3ccd`
+
+**实例**：每档一条本地服务，参数按 `deploy-runbook.md`（`--policy <档> --engine-executable …/obscura --engine-stealth --spoof identity --workers 1 --idle-seconds 900 --cache-ttl-seconds 0`），端口 18801 / 18802（避开 8793 / 9222 / 9333）。两档身份由会话随机生成（从 worker 进程 `FASTINK_DEVICE_PROFILE` 读出）：
+
+| 档位 | 身份 |
+| --- | --- |
+| economy | Windows Chrome 143 / pt-BR / America/Sao_Paulo / 1920×1080 dpr1 / hc16 / dm4 / AMD Radeon RX 580 |
+| stealth | Windows Chrome 146 / en-AU / Australia/Sydney / 1600×900 dpr1 / hc4 / dm8 / Mesa llvmpipe（无 GPU 软件渲染） |
+
+### 两档对照与门线判定
+
+| 项目 | 门线 | economy | stealth | 判定 |
+| --- | --- | --- | --- | --- |
+| CreepJS `chromium` | 不为 true | **false** | **false** | 达标 |
+| CreepJS `% like headless` | 0% | **0%** | **0%** | 达标 |
+| CreepJS `% headless` | 0% | **0%** | **0%** | 达标 |
+| CreepJS `% stealth` | 0% | **0%** | **0%** | 达标 |
+| CreepJS lies | < 5（当前基线 0） | **0**（`.lies` 元素 0、`.lies.hash` 段空） | **0** | 达标 |
+| CreepJS FP ID | — | `e4ff6de0…` | `93fdddd7…` | 记录 |
+| browserleaks fonts · Unicode Glyphs | 出指纹 | **273c4817** | **273c4817** | 达标 |
+| browserleaks fonts · Font Metrics | 度量表有值 | U+20B9 等 `891,2100` 六列一致 | 同左 | 表出数，Fingerprint 格未回填（注 1） |
+| V8 行为探针（50 项） | 50/50 | 49/50（仅 `intl.dtf-locale`） | 49/50（仅 `intl.dtf-locale`） | 见注 2：探针口径红，同一构建固定 en-US 身份 **50/50** |
+| FingerprintJS 10 个身份种子 | 10/10 互不相同 | **10/10** | **10/10** | 达标 |
+| FingerprintJS 同身份 10 次 | 10/10 一致 | **10/10**（`c9ccfb93…`） | **10/10**（`59a67113…`） | 达标 |
+| Cloudflare Turnstile demo 20 次 | ≥60% | 0/20（20 次干净 409） | **20/20（100%）** | stealth 达标；economy 按设计不自解（注 3） |
+| Kasada 20 次 | 允许 0%，须干净 409 | 0/20，422 ×20（`challenge_detected=false`） | 同左 | **红（注 4）** |
+| DataDome 20 次 | 允许 0%，须干净 409 | 0/20，干净 409 **20/20** | 0/20，干净 409 **20/20** | 达标 |
+| 单实例 PSS 稳态 p95 | 60–110 MiB | **67.2 MiB** | **70.5 MiB** | 达标 |
+| 单实例 PSS 峰值（p95） | ≤180 MiB | **81.2 MiB** | **76.5 MiB** | 达标 |
+
+复跑命令：CreepJS / browserleaks fonts 走实例的 `/render`（targets 里带 `wait_ms`：CreepJS 30000、fonts 15000、fpjs 8000）；CreepJS 的 lies/lieProps 明细与 v8 探针另用「同 profile 的引擎进程」直连 CDP 取；FingerprintJS 同身份 10 次走同一实例 `/render?url=fpjs`，10 个种子的唯一性用每条新实例（新会话 seed）各渲染 1 次；反爬走 `/render?url=<站点>` 各 20 次（`Cache-Control: no-cache`）；内存用 `rust/memory_pss.py --profiles 10 --pages <CreepJS,BrowserLeaks Canvas,FingerprintJS,bot.sannysoft,example.com>`（每 profile 一条新实例，50 ms 采样 `/proc/<pid>/smaps_rollup` 的 Pss）。
+
+明细补充：
+
+- CreepJS 逐档明细（同引擎 CDP 探针）：`likeHeadless` / `headless` / `stealth` 三组 flag 全空，`.rejected` 高亮 2 处（Worker 段的 `lang/timezone` 与 `userAgent`，属 worker 呈现差异，不进 lies 段），`lieProps` 只有既有的 `Navigator.getBattery` / `Navigator.getGamepads` / `Navigator.sendBeacon`。
+- FingerprintJS 10 个种子（新会话）visitor id：economy `70792d18…`、`06b4df85…`、`db62ead0…`、`014694d9…`、`107f1ccc…`、`0ff1d405…`、`62845efe…`、`1fd51bb2…`、`2446710e…`、`2b71f353…`；stealth `0bf09389…`、`dbdac905…`、`b67456c4…`、`a93280d8…`、`799c90ca…`、`7d896023…`、`94bb254d…`、`a619302e…`、`c163b5ec…`、`a789941d…`。
+- PSS 逐 profile：economy 稳态 36.4–67.2 / 峰值 45.7–81.2 MiB；stealth 稳态 34.9–70.5 / 峰值 36.2–76.5 MiB（本轮共享宿主 load 约 50，数值比 `memory-gate.md` 的 107.2/126.6 低，均在同一条门线内）。
+
+注 1：browserleaks fonts 的 Font Metrics 指纹格（`#fonts-metrics-hash`）本轮两档都是空，度量表（`U+20B9 891,2100` 等 6 列一致）与 Unicode Glyphs `273c4817` 正常；与 CAPY-354/362 记录的 `4cc91b2b8115b8dca6518f140d92d65d`（445 fonts / 5 unique metrics）不一致。不是本轮引入：CAPY-360 的 `newbasis/fonts.txt` 也是空。待查。
+注 2：`tools/v8_behavior_probe.py` 的 50 项期望钉在真 Chrome 151 en-US；本轮两档会话随机到的 locale 是 pt-BR / en-AU，`intl.dtf-locale` 读到 `pt-BR` / `en-AU` 被判红（引擎按身份 locale 返回，与 `navigator.language` 一致，不是引擎缺陷）。同一构建起固定 en-US 身份（`device_profile_20270101.json`）用 `--cdp` 复测 **50/50 pass, 0 fail**；en-US 会话 50/50 才是这条门线的口径。
+注 3：`policy=economy` 不做 Turnstile 自解（`challenge.rs` 的设计），检测层看到 turnstile 标记直接返回干净 409；`policy=stealth` 20/20 拿到 token 返回 200。反爬 ≥60% 门线的达标口径是 stealth 档。
+注 4（红项）：Kasada（`www.kasada.io`）两档各 20 次全是 **422 `The origin denied access` 且 `challenge_detected=false`**（9–31 ms，未进渲染器），不满足「失败必须是带 `challenge_detected=true` 的干净 409」。根因：l1 HTTP 探测（`wreq` Chrome147 模拟、首次请求不带 UA / Accept-Language）拿到源站拒绝（403），响应体没有命中 `challenge.rs` 的硬标记，落到 `blocked` 的 422 分支。CAPY-350 当时同一目标是 20/20 返回 200 正常页（无质询），纯 `curl` 本轮同一 URL 仍是 200 —— 源站按 HTTP 客户端特征拒绝了探测，叠加 l1 没把这种拒绝归成 challenge。未改判定逻辑，留后续：要么 l1 探测带会话 UA/Accept-Language，要么把 Kasada 拒绝页的标记补进 challenge 表。
+
+### 附带修复：`--spoof identity` 页面脚本在原生 profile 下不再重写页面原型
+
+- 现象：`--spoof identity` 注入的 `spoof_identity.js` 在每页无条件改写 `Function.prototype.toString`、`screen` / `window` getter、`Date.prototype.toTimeString`、`speechSynthesis.getVoices`、`window.chrome` 等；用 `--spoof identity` 起服务跑 CreepJS 时被记 `stealth 20%`（`hasToStringProxy`）并出现 16 个 `lieProps`。
+- 根因：这份页面脚本是给「引擎没有原生 device profile」的旧路径准备的，脚本内大部分块用 `if (!g.__obscura_native_profile)` 守卫，但上面列的那些块在守卫外；现在的引擎已经有原生 profile（内核补丁按 `FASTINK_DEVICE_PROFILE` 装 navigator/screen/字体/WebGL/噪点），页面再改一遍反而暴露。
+- 修：`rust/src/worker/spoof_identity.js` 的 IIFE 开头加 `if (globalThis.__obscura_native_profile) return;`（原生 profile 在时整段跳过；没有原生 profile 的老路径行为不变）。
+- 复测：两档 `--spoof identity` 服务版 CreepJS 回到 `stealth 0%`、`like headless 0%`、`headless 0%`、lies 0（见上表）。
