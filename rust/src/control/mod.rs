@@ -15,6 +15,9 @@ pub mod wait;
 mod acceptance;
 
 #[cfg(test)]
+mod perf_bench;
+
+#[cfg(test)]
 mod real_engine;
 
 pub use action::{
