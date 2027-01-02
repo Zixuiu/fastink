@@ -611,6 +611,9 @@ mod tests {
     #[test]
     fn client_routes_requests_through_http_proxy_env() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _ssrf_guard = crate::ssrf::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let env = EnvGuard::new();
         env.clear_all();
         let (proxy_url, proxy_requests, proxy_thread) =
@@ -645,6 +648,9 @@ mod tests {
     #[test]
     fn no_proxy_env_bypasses_the_configured_proxy() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _ssrf_guard = crate::ssrf::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let env = EnvGuard::new();
         env.clear_all();
         let (origin_url, origin_requests, origin_thread) =
