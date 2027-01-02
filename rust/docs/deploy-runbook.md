@@ -4,6 +4,109 @@
 升级以前是手工下载 Release 资产、备份、替换、重启、看 `/stats`；现在固定成 `scripts/deploy-engine.sh`。
 本文写清什么时候换、怎么换、怎么确认新引擎生效、以及怎么回滚。
 
+## 服务端 fastink-engine 部署到永久机（fastink-engine-20270102-34aea42）
+
+这一节换的是 **8793 上跑的服务二进制** `fastink-engine`（永久机 `/root/.capy/work/fastink-bin/` 下那份），不是 `/opt/obscura/obscura`。引擎二进制本次不变，不用动 `/opt/obscura`；永久机只下载、替换、重启，**不编译**。
+
+- Release：<https://github.com/Zixuiu/fastink/releases/tag/fastink-engine-20270102-34aea42>
+- 资产：`fastink-engine-linux-x64-9c5c6538`（19,519,256 字节，fastink main `34aea42`）
+- sha256：`9c5c653811d103bf4e78aed76634d4c2e4186920e3928fa92631d44b2d1e90ab`
+- 说明文件：`fastink-engine-20270102-34aea42-notes.md`（同一 Release 里）
+- 本版内含：CAPY-355 内存优化（`/render` 后 `malloc_trim(0)`；worker 起引擎时带 `MALLOC_TRIM_THRESHOLD_=65536`、`MALLOC_MMAP_THRESHOLD_=131072`、`OBSCURA_COMPACT_CDP=1`；稳态 PSS 95 分位 122.7 → 107.2–107.9 MiB）。
+
+### 1. 下载到临时目录
+
+私有仓库的 Release 资产要带 token（从 `/root/.config/ck-git/github.com.token` 读，经 0600 的 curl 配置传，不进命令行、不打印）：
+
+```sh
+umask 077
+CFG=/tmp/gh-curl.cfg
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /root/.config/ck-git/github.com.token)" > "$CFG"
+TMP=$(mktemp -d /tmp/fastink-dl.XXXXXX)
+curl -sSL -K "$CFG" -o "$TMP/fastink-engine-linux-x64-9c5c6538" \
+  https://github.com/Zixuiu/fastink/releases/download/fastink-engine-20270102-34aea42/fastink-engine-linux-x64-9c5c6538
+rm -f "$CFG"
+ls -l "$TMP/fastink-engine-linux-x64-9c5c6538"   # 应为 19519256 字节
+```
+
+### 2. 校验 sha256
+
+```sh
+echo "9c5c653811d103bf4e78aed76634d4c2e4186920e3928fa92631d44b2d1e90ab  $TMP/fastink-engine-linux-x64-9c5c6538" | sha256sum -c -
+```
+
+输出 `OK` 才继续；不匹配就删掉临时目录，别动 `/root/.capy/work/fastink-bin/`。
+
+### 3. 备份旧二进制并替换
+
+```sh
+ls -l /root/.capy/work/fastink-bin/
+cp -p /root/.capy/work/fastink-bin/camoufox-replay /root/.capy/work/fastink-bin/camoufox-replay.bak-$(date +%m%d-%H%M)
+sha256sum /root/.capy/work/fastink-bin/camoufox-replay.bak-*
+install -m 0755 "$TMP/fastink-engine-linux-x64-9c5c6538" /root/.capy/work/fastink-bin/fastink-engine.new
+sync
+mv -f /root/.capy/work/fastink-bin/fastink-engine.new /root/.capy/work/fastink-bin/fastink-engine
+sha256sum /root/.capy/work/fastink-bin/fastink-engine   # 应等于上面的 9c5c6538...
+rm -rf "$TMP"
+```
+
+二进制名随单引擎重构从 `camoufox-replay` 改成了 `fastink-engine`。若 `/root/oc/restart-fastink.sh` 里还写死旧文件名，把脚本里的可执行路径一起改成 `/root/.capy/work/fastink-bin/fastink-engine`。
+
+### 4. 启动命令行（按 main 上真实的参数名）
+
+```sh
+/root/.capy/work/fastink-bin/fastink-engine \
+  --port 8793 \
+  --policy economy \
+  --engine-executable /opt/obscura/obscura \
+  --engine-stealth \
+  --spoof identity \
+  --workers 1 \
+  --idle-seconds 900 \
+  --targets /root/.capy/work/fastink-bin/targets.json \
+  --cfsolve-bin <永久机现有的 cfsolve 可执行路径> \
+  --cfsolve-profiles <永久机现有的 cfsolve profiles 路径>
+```
+
+`--targets`、`--cfsolve-bin`、`--cfsolve-profiles` 三个路径沿用永久机现有启动脚本里的值（`ps -eo args | grep 'fastink-engine --port 8793'` 或 `/root/oc/restart-fastink.sh` 里就能看到），只有参数名和上面这行对齐。`--idle-seconds 900` 沿用线上原来的空闲回收时间。
+
+旧参数名 → main 上的现状（逐个用 `fastink-engine --help` 对齐过）：
+
+| 旧脚本里的写法 | 现在怎么写 |
+| --- | --- |
+| `--obscura-executable /opt/obscura/obscura` | `--engine-executable /opt/obscura/obscura`（旧名仍作别名接受） |
+| `--obscura-stealth` | `--engine-stealth`（旧名仍作别名接受） |
+| `--spoof camoufox` | `--spoof identity`（`--spoof` 现在只接受 `none` 或 `identity`，`camoufox` 已删除） |
+| `--worker rust` | 已删除，不再需要（单二进制单运行时，worker 子命令由服务自己拉起） |
+| `--camoufox-executable …` | 已删除（Camoufox 路径随单引擎重构移除） |
+| `--workers=N`（更早叫 `--obscura-workers`） | `--workers N`（默认 4，启动时按 cgroup 内存上限裁） |
+
+### 5. 重启 8793
+
+先停掉 8793 的进程组（`restart-fastink.sh` 见到端口还在监听会直接退出）：
+
+```sh
+PID=$(ss -ltnp | awk '$4 ~ /:8793$/ {print $0}' | grep -o 'pid=[0-9]*' | cut -d= -f2)
+PGID=$(ps -o pgid= -p "$PID" | tr -d ' ')
+kill -TERM -- "-$PGID"
+GITHUB_USER= GITHUB_PASS= GITHUB_CODE= bash /root/oc/restart-fastink.sh
+```
+
+### 6. 部署后自检
+
+```sh
+sleep 3
+curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://127.0.0.1:8793/stats    # 期望 200
+curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -30
+ps -eo args | grep 'fastink-engine --port 8793'
+```
+
+- `/stats` 返回 200，`browser.engine` 是 `obscura`；
+- `browser.launches`、`requests` 归零（确认是新进程）；
+- 进程参数是 `--engine-executable /opt/obscura/obscura`、`--engine-stealth`、`--spoof identity`，不再是旧参数名。
+
+10 秒内 `/stats` 不回 200，就把备份 `camoufox-replay.bak-<月日-时分>` 换回去、改回旧脚本的参数，再重启。
+
 ## 什么时候该换
 
 要换引擎只在下面几种情况，其它时候保持现状：
