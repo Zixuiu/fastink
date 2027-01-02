@@ -5603,6 +5603,15 @@ const _canvasMeasureText = __obscuraCore.ops.op_canvas_measure_text;
   if (typeof __obscuraCore === 'object' && __obscuraCore && __obscuraCore.ops
       && typeof __obscuraCore.ops.op_canvas_skia_finalize === 'function') return;""",
         ),
+        (
+            "skia legacy draw noise skip",
+            """function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
+  if (!globalThis.__obscura_stealth) return;""",
+            """function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) {
+  if (!globalThis.__obscura_stealth) return;
+  if (typeof __obscuraCore === 'object' && __obscuraCore && __obscuraCore.ops
+      && typeof __obscuraCore.ops.op_canvas_skia_finalize === 'function') return;""",
+        ),
     ]
     for name, anchor, repl in edits:
         if repl in src:
