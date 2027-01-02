@@ -253,6 +253,85 @@ impl StateChange {
     }
 }
 
+/// Final error class of a page action. Only `TimeoutError` and `Crashed`
+/// (the connection dropped or the worker/engine died) are retryable; `Missing`,
+/// `Stale` and `Failure` are semantic 4xx-style failures that must not be retried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ErrorKind {
+    TimeoutError,
+    Missing,
+    Stale,
+    Crashed,
+    Failure,
+}
+
+impl ErrorKind {
+    pub fn classify(reason: &str) -> Self {
+        let lower = reason.to_ascii_lowercase();
+        if lower.contains("timeouterror")
+            || lower.contains("timed out")
+            || lower.contains("timeout")
+        {
+            return ErrorKind::TimeoutError;
+        }
+        if lower.contains("stale") {
+            return ErrorKind::Stale;
+        }
+        if lower.contains("crashed")
+            || lower.contains("cdp connection closed")
+            || lower.contains("worker died")
+        {
+            return ErrorKind::Crashed;
+        }
+        if lower.contains("matched no element")
+            || lower.contains("does not exist")
+            || lower.contains("element not found")
+            || lower.contains("no element")
+            || lower.contains("not found")
+        {
+            return ErrorKind::Missing;
+        }
+        ErrorKind::Failure
+    }
+
+    /// Only transport-level failures are worth retrying; a missing element or
+    /// a stale ref will fail again identically.
+    pub fn retryable(self) -> bool {
+        matches!(self, ErrorKind::TimeoutError | ErrorKind::Crashed)
+    }
+}
+
+/// Optional session state restored after a page is rebuilt under its old
+/// session id: cookie pairs (`"name=value"`) and localStorage entries.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PageRestore {
+    #[serde(default)]
+    pub cookies: Vec<String>,
+    #[serde(default)]
+    pub local_storage: std::collections::BTreeMap<String, String>,
+}
+
+/// Options for rebuilding a crashed page session in place.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RecoverOptions {
+    /// Explicit URL to reopen; the service falls back to the last URL it saw.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Reopen the last known URL after the page/context is rebuilt.
+    #[serde(default = "default_true")]
+    pub reopen: bool,
+    #[serde(default)]
+    pub restore: Option<PageRestore>,
+}
+
+pub fn default_true() -> bool {
+    true
+}
+
+fn default_attempts() -> u32 {
+    1
+}
+
 /// The single reply shape of every control action. `ok == false` always
 /// carries a non-empty `reason`; success is never reported for a failed step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -269,6 +348,12 @@ pub struct ActionResult {
     pub state_change: Option<StateChange>,
     #[serde(default)]
     pub data: Value,
+    /// Final error class; absent on success.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ErrorKind>,
+    /// How many attempts the action took (1 = no retry).
+    #[serde(default = "default_attempts")]
+    pub attempts: u32,
 }
 
 impl ActionResult {
@@ -281,23 +366,29 @@ impl ActionResult {
             session_id: None,
             state_change: None,
             data: Value::Null,
+            error_kind: None,
+            attempts: 1,
         }
     }
 
     pub fn failure(action: &str, reason: impl Into<String>) -> Self {
         let reason = reason.into();
+        let reason = if reason.is_empty() {
+            "action failed".to_string()
+        } else {
+            reason
+        };
+        let error_kind = Some(ErrorKind::classify(&reason));
         Self {
             ok: false,
             action: action.into(),
             kind: None,
-            reason: Some(if reason.is_empty() {
-                "action failed".into()
-            } else {
-                reason
-            }),
+            reason: Some(reason),
             session_id: None,
             state_change: None,
             data: Value::Null,
+            error_kind,
+            attempts: 1,
         }
     }
 
@@ -321,6 +412,16 @@ impl ActionResult {
 
     pub fn with_data(mut self, data: Value) -> Self {
         self.data = data;
+        self
+    }
+
+    pub fn with_error_kind(mut self, kind: ErrorKind) -> Self {
+        self.error_kind = Some(kind);
+        self
+    }
+
+    pub fn with_attempts(mut self, attempts: u32) -> Self {
+        self.attempts = attempts.max(1);
         self
     }
 
@@ -461,6 +562,8 @@ pub enum PageRequest {
     Open,
     Navigate {
         url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u64>,
     },
     Snapshot,
     Click {
@@ -493,6 +596,14 @@ pub enum PageRequest {
         action: StateAction,
     },
     Close,
+    /// Rebuild a crashed page/context under the same session id, optionally
+    /// reopening a URL and restoring cookie/localStorage state.
+    Recover {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restore: Option<PageRestore>,
+    },
 }
 
 impl PageRequest {
@@ -510,6 +621,7 @@ impl PageRequest {
             PageRequest::Cookies { .. } => "cookies",
             PageRequest::State { .. } => "state",
             PageRequest::Close => "close",
+            PageRequest::Recover { .. } => "recover",
         }
     }
 }
@@ -539,6 +651,10 @@ pub trait BrowserPage: Send + Sync {
             "state",
             "session state persistence unsupported by this engine",
         )
+    }
+    async fn recover(&self, session: &str, options: RecoverOptions) -> ActionResult {
+        let _ = (session, options);
+        ActionResult::failure("recover", "page recovery unsupported by this engine")
     }
 }
 
@@ -853,6 +969,82 @@ mod tests {
         assert!(change.dom_changed);
         assert!(!change.title_changed);
         assert!(!StateChange::between(None, None).changed);
+    }
+
+    #[test]
+    fn error_kind_classifies_transport_and_semantic_failures() {
+        assert_eq!(
+            ErrorKind::classify("navigation failed: Failure(\"TimeoutError\")"),
+            ErrorKind::TimeoutError
+        );
+        assert_eq!(
+            ErrorKind::classify("action timed out after 45s"),
+            ErrorKind::TimeoutError
+        );
+        assert_eq!(
+            ErrorKind::classify("selector `#x` matched no element"),
+            ErrorKind::Missing
+        );
+        assert_eq!(
+            ErrorKind::classify("ref `e3` is stale: element was removed; take a new snapshot"),
+            ErrorKind::Stale
+        );
+        assert_eq!(ErrorKind::classify("WorkerCrashed"), ErrorKind::Crashed);
+        assert_eq!(
+            ErrorKind::classify("CDP connection closed"),
+            ErrorKind::Crashed
+        );
+        assert_eq!(
+            ErrorKind::classify("click events were not dispatched"),
+            ErrorKind::Failure
+        );
+        assert!(ErrorKind::TimeoutError.retryable());
+        assert!(ErrorKind::Crashed.retryable());
+        assert!(!ErrorKind::Missing.retryable());
+        assert!(!ErrorKind::Stale.retryable());
+        assert!(!ErrorKind::Failure.retryable());
+    }
+
+    #[test]
+    fn failure_carries_error_kind_and_attempts() {
+        let failure = ActionResult::failure("click", "selector `#nope` matched no element");
+        assert_eq!(failure.error_kind, Some(ErrorKind::Missing));
+        assert_eq!(failure.attempts, 1);
+        let ok = ActionResult::success("click");
+        assert_eq!(ok.error_kind, None);
+        assert_eq!(ok.attempts, 1);
+        let wire = serde_json::to_value(ActionResult::success("click")).unwrap();
+        assert_eq!(wire["attempts"], 1);
+        assert!(wire.get("error_kind").is_none());
+    }
+
+    #[test]
+    fn recover_request_round_trips_on_the_wire() {
+        let wire = json!({
+            "op": "recover",
+            "url": "http://a/",
+            "restore": {"cookies": ["a=b"], "local_storage": {"k": "v"}}
+        });
+        let request: PageRequest = serde_json::from_value(wire).unwrap();
+        assert_eq!(request.action_name(), "recover");
+        match request {
+            PageRequest::Recover { url, restore } => {
+                assert_eq!(url.as_deref(), Some("http://a/"));
+                let restore = restore.expect("restore");
+                assert_eq!(restore.cookies, vec!["a=b".to_string()]);
+                assert_eq!(
+                    restore.local_storage.get("k").map(String::as_str),
+                    Some("v")
+                );
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+        assert_eq!(
+            serde_json::from_value::<PageRequest>(json!({"op": "recover"}))
+                .unwrap()
+                .action_name(),
+            "recover"
+        );
     }
 
     #[test]

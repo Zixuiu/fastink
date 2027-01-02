@@ -19,6 +19,7 @@ mod acceptance;
 mod real_engine;
 
 pub use action::{
-    decode_reply, ActionResult, BrowserPage, CookieRequest, CookieSpec, ElementRef, Locator,
-    PageRequest, PageSnapshot, Rect, StateAction, StateChange, StateDigest,
+    decode_reply, ActionResult, BrowserPage, CookieRequest, CookieSpec, ElementRef, ErrorKind,
+    Locator, PageRequest, PageRestore, PageSnapshot, RecoverOptions, Rect, StateAction,
+    StateChange, StateDigest,
 };

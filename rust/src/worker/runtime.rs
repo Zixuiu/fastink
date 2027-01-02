@@ -17,7 +17,7 @@ use super::guard::{self, Counters, Guard, Origin};
 use super::js;
 use super::page::{header, NavResponse, Page, PageContext};
 use super::page_ops;
-use crate::control::{ActionResult, PageRequest};
+use crate::control::{ActionResult, ErrorKind, PageRequest, PageRestore};
 
 const PAGE_RENDERS: u32 = 4;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(50);
@@ -148,6 +148,7 @@ pub struct Runtime {
 /// so the engine capacity contract matches the render path.
 struct PageSession {
     slot: usize,
+    instance: Arc<Instance>,
     context: PageContext,
     page: Page,
     seed: page_ops::Seed,
@@ -681,6 +682,15 @@ impl Runtime {
         let action = request.action_name();
         match request {
             PageRequest::Open => Ok(json!(self.page_open().await)),
+            PageRequest::Recover { url, restore } => {
+                let Some(id) = session.filter(|id| !id.is_empty()) else {
+                    return Ok(json!(ActionResult::failure(
+                        action,
+                        "session_id is required"
+                    )));
+                };
+                Ok(json!(self.page_recover(id, url, restore).await))
+            }
             other => {
                 let Some(id) = session.filter(|id| !id.is_empty()) else {
                     return Ok(json!(ActionResult::failure(
@@ -697,12 +707,16 @@ impl Runtime {
                 };
                 let _serial = session.lock.lock().await;
                 if matches!(&other, PageRequest::Close) {
-                    self.pages.lock().await.remove(&id);
-                    session.page.close().await;
-                    session.context.close().await;
-                    self.note_closed_context(session.slot).await;
-                    self.release(session.slot).await;
+                    self.drop_session(&id, &session).await;
                     return Ok(json!(ActionResult::success(action).with_session(&id)));
+                }
+                if !session.instance.alive().await {
+                    self.drop_session(&id, &session).await;
+                    return Ok(json!(system_failure(
+                        action,
+                        &id,
+                        format!("browser engine for session `{id}` crashed")
+                    )));
                 }
                 let outcome = tokio::time::timeout(
                     Duration::from_secs(45),
@@ -712,13 +726,60 @@ impl Runtime {
                 .unwrap_or_else(|_| {
                     ActionResult::failure(action, "action timed out after 45s").with_session(&id)
                 });
+                if !outcome.ok && !session.instance.alive().await {
+                    self.drop_session(&id, &session).await;
+                    let reason = format!(
+                        "browser engine for session `{id}` crashed: {}",
+                        outcome.reason.unwrap_or_default()
+                    );
+                    return Ok(json!(system_failure(action, &id, reason)));
+                }
                 Ok(json!(outcome))
             }
         }
     }
 
+    async fn drop_session(&self, id: &str, session: &Arc<PageSession>) {
+        self.pages.lock().await.remove(id);
+        session.page.close().await;
+        session.context.close().await;
+        self.note_closed_context(session.slot).await;
+        self.release(session.slot).await;
+    }
+
+    /// Rebuild a page/context under the session id a crashed worker lost.
+    async fn page_recover(
+        self: &Arc<Self>,
+        id: String,
+        url: Option<String>,
+        restore: Option<PageRestore>,
+    ) -> ActionResult {
+        let existing = self.pages.lock().await.remove(&id);
+        if let Some(old) = existing {
+            let _serial = old.lock.lock().await;
+            old.page.close().await;
+            old.context.close().await;
+            self.note_closed_context(old.slot).await;
+            self.release(old.slot).await;
+        }
+        let reopen = url.filter(|url| !url.is_empty()).map(|url| (url, restore));
+        self.open_page(Some(id), reopen).await
+    }
+
     async fn page_open(self: &Arc<Self>) -> ActionResult {
-        let action = "open";
+        self.open_page(None, None).await
+    }
+
+    /// Allocate a slot and a fresh page context. With a fixed id the session is
+    /// rebuilt under the name the caller already holds (recover); an optional
+    /// `(url, restore)` reopens the page and reinstates cookie/localStorage state.
+    async fn open_page(
+        self: &Arc<Self>,
+        fixed_id: Option<String>,
+        reopen: Option<(String, Option<PageRestore>)>,
+    ) -> ActionResult {
+        let recover = fixed_id.is_some();
+        let action = if recover { "recover" } else { "open" };
         let acquired = tokio::time::timeout(Duration::from_secs(30), self.acquire()).await;
         let (slot, instance) = match acquired {
             Ok(Ok(pair)) => pair,
@@ -745,7 +806,7 @@ impl Runtime {
             }
         };
         let serial = self.page_serial.fetch_add(1, Ordering::Relaxed);
-        let id = format!("p-{}-{}", std::process::id(), serial + 1);
+        let id = fixed_id.unwrap_or_else(|| format!("p-{}-{}", std::process::id(), serial + 1));
         let seed = page_ops::Seed::new(
             serial.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17) ^ (instance.pid as u64),
         );
@@ -754,23 +815,120 @@ impl Runtime {
             page_ops::PageRefs::new(page_ops::PageEvaluator::new(&page), id.clone(), id.clone());
         let session = Arc::new(PageSession {
             slot,
+            instance: Arc::clone(&instance),
             context,
-            page,
+            page: page.clone(),
             seed,
             lock: Mutex::new(()),
             refs: Mutex::new(refs),
         });
-        self.pages.lock().await.insert(id.clone(), session);
-        let data = json!({
+        self.pages
+            .lock()
+            .await
+            .insert(id.clone(), Arc::clone(&session));
+        let mut data = json!({
             "url": probe.as_ref().map(|digest| digest.url.clone()).unwrap_or_default(),
             "title": probe.as_ref().map(|digest| digest.title.clone()).unwrap_or_default(),
             "ready_state": probe.as_ref().map(|digest| digest.ready_state.clone()).unwrap_or_default(),
             "active_sessions": self.pages.lock().await.len(),
         });
+        if let Some((url, restore)) = reopen {
+            if let Some(restore) = restore.as_ref() {
+                restore_cookies(&page, &url, &restore.cookies).await;
+            }
+            let nav =
+                page_ops::navigate(&page, &id, &url, Duration::from_secs(30), &session.seed).await;
+            if !nav.ok {
+                let reason = nav
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "reopen navigation failed".to_string());
+                let kind = nav
+                    .error_kind
+                    .unwrap_or_else(|| ErrorKind::classify(&reason));
+                return ActionResult::failure(action, reason)
+                    .with_session(&id)
+                    .with_error_kind(kind);
+            }
+            if let Some(restore) = restore.as_ref() {
+                restore_storage(&page, &restore.local_storage).await;
+            }
+            data = json!({
+                "url": nav.data.get("url").cloned().unwrap_or(Value::Null),
+                "title": probe.as_ref().map(|digest| digest.title.clone()).unwrap_or_default(),
+                "ready_state": probe.as_ref().map(|digest| digest.ready_state.clone()).unwrap_or_default(),
+                "reopened": true,
+                "restored_cookies": restore.as_ref().map(|r| r.cookies.len()).unwrap_or(0),
+                "restored_local_storage": restore.as_ref().map(|r| r.local_storage.len()).unwrap_or(0),
+                "active_sessions": self.pages.lock().await.len(),
+            });
+        } else if recover {
+            data["reopened"] = json!(false);
+        }
         ActionResult::success(action)
             .with_session(&id)
             .with_data(data)
     }
+}
+
+fn system_failure(action: &str, session: &str, reason: String) -> ActionResult {
+    ActionResult::failure(action, reason)
+        .with_session(session)
+        .with_error_kind(ErrorKind::Crashed)
+}
+
+async fn restore_cookies(page: &Page, url: &str, pairs: &[String]) {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return;
+    };
+    let origin = format!(
+        "{}://{}",
+        parsed.scheme(),
+        parsed
+            .host_str()
+            .map(|host| match parsed.port() {
+                Some(port) => format!("{host}:{port}"),
+                None => host.to_string(),
+            })
+            .unwrap_or_default()
+    );
+    let cookies: Vec<Value> = pairs
+        .iter()
+        .filter_map(|pair| pair.split_once('='))
+        .filter(|(name, _)| !name.trim().is_empty())
+        .map(|(name, value)| json!({"name": name.trim(), "value": value.trim(), "url": origin}))
+        .collect();
+    if cookies.is_empty() {
+        return;
+    }
+    let _ = page
+        .cdp
+        .call(
+            "Network.setCookies",
+            json!({"cookies": cookies}),
+            Some(&page.session),
+        )
+        .await;
+}
+
+async fn restore_storage(page: &Page, entries: &std::collections::BTreeMap<String, String>) {
+    if entries.is_empty() {
+        return;
+    }
+    let Ok(map) = serde_json::to_string(entries) else {
+        return;
+    };
+    let script = format!(
+        r#"(() => {{
+            const entries = {map};
+            let count = 0;
+            for (const key of Object.keys(entries)) {{
+                try {{ localStorage.setItem(key, entries[key]); count += 1; }} catch (error) {{}}
+            }}
+            return count;
+        }})()"#
+    );
+    let _ = page.evaluate(&script).await;
 }
 
 async fn run_page_request(session: &PageSession, id: &str, request: PageRequest) -> ActionResult {
@@ -778,8 +936,11 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
     let seed = &session.seed;
     let mut dom = session.refs.lock().await;
     match request {
-        PageRequest::Navigate { url } => {
-            let result = page_ops::navigate(page, id, &url, Duration::from_secs(30), seed).await;
+        PageRequest::Navigate { url, timeout_ms } => {
+            let timeout = timeout_ms
+                .map(|ms| Duration::from_millis(ms.clamp(50, 44_000)))
+                .unwrap_or_else(|| Duration::from_secs(30));
+            let result = page_ops::navigate(page, id, &url, timeout, seed).await;
             if result.ok {
                 dom.on_navigation();
             }
@@ -796,7 +957,7 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
         PageRequest::Screenshot { full_page } => page_ops::screenshot(page, id, full_page).await,
         PageRequest::Cookies { request } => super::page_cookies::cookies(page, id, &request).await,
         PageRequest::State { action } => super::page_cookies::state(page, id, &action).await,
-        PageRequest::Open | PageRequest::Close => {
+        PageRequest::Open | PageRequest::Close | PageRequest::Recover { .. } => {
             ActionResult::failure("page", "unexpected operation").with_session(id)
         }
     }
