@@ -58,7 +58,7 @@ cd rust && cargo build --release --features engine-js-v8 -j4
 - obscura 实例稳态 PSS 63.5–64.1 MiB、峰值 82.0–89.9 MiB（第三轮复测）；
 - 单个 `fastink-engine` worker 进程的目标槽位预算按 90 MB/实例计算。
 
-本轮没有把 V8 拉进 fastink-engine 的默认构建，所以生产内存口径没有变化；`obscura` 的 V8 内存已包含在上面 PSS 里。小沙箱的对比 micro-bench 见下一节（本轮如果排队编译未完成，则以现有两条构建数据为准，并在下一次复测补齐）。
+本轮没有把 V8 拉进 fastink-engine 的默认构建，所以生产内存口径没有变化；`obscura` 的 V8 内存已包含在上面 PSS 里。小沙箱的独立 micro-bench 本轮因机器编译锁被其他构建长时间占用未能跑完；V8 的独立二进制体积/构建耗时以本表 obscura 的 87.8 MB / 9m45s 为上限参考，下一次复测补齐。
 
 ## 代价 / 收益清单
 
