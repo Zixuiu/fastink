@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 
 pub const CONTENT_TYPE: &str = "text/html; charset=utf-8";
 const MAX_HTML_BYTES: usize = 1_048_576;
+const DENIED_BODY_LIMIT: usize = 65_536;
 const DENIED_STATUSES: [u16; 5] = [401, 403, 407, 429, 451];
 const CHALLENGE_MARKERS: [&[u8]; 11] = [
     b"cf-browser-verification",
@@ -249,13 +250,20 @@ pub async fn fetch_with(
         last_modified: response.headers().get(header::LAST_MODIFIED).cloned(),
     };
 
-    // Denial is terminal even when the response body exceeds the HTML budget.
+    // Denial is terminal even when the response body exceeds the HTML budget;
+    // a denied page still gets a bounded read so its vendor challenge markers
+    // (a DataDome 403 interstitial) can be told apart from a plain denial.
+    let denied = DENIED_STATUSES.contains(&status.as_u16());
     let mut body = Vec::new();
-    if !challenge && !DENIED_STATUSES.contains(&status.as_u16()) {
+    if !challenge {
+        let limit = if denied { DENIED_BODY_LIMIT } else { MAX_HTML_BYTES };
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| FetchError::Transport)?;
-            if chunk.len() > MAX_HTML_BYTES - body.len() {
+            if chunk.len() > limit - body.len() {
+                if denied {
+                    break;
+                }
                 return Err(FetchError::TooLarge);
             }
             body.extend_from_slice(&chunk);

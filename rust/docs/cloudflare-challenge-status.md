@@ -103,9 +103,29 @@ obscura fetch --stealth --wait 15 --timeout 30 --dump html "https://nopecha.com/
 
 全部在 `fastink-engine` 进程里做，不换身份、不换档、不换引擎；上层不假装能过整页质询。
 
-1. **检测层（渲染后）**：`rust/src/challenge.rs` 扫渲染结果 HTML 的挑战标记（`cf-challenge` / `cf-browser-verification` / `challenge-platform` / `cf-chl`、Turnstile 的 `challenges.cloudflare.com/turnstile` 或空的 `cf-turnstile-response` 字段、`px-captcha`、DataDome 的 `captcha-delivery` / `datadome-captcha`），再看 `document.title`。命中就由 worker 返回 409 `{"error":"CHALLENGE_DETECTED","challenge_detected":true}`，服务层烧会话并原样透传（带 `backend_used`/`session_id`/`identity_hash`），**不返回假 HTML**。
+1. **检测层（渲染后）**：`rust/src/challenge.rs` 扫渲染结果 HTML 的挑战标记（`cf-challenge` / `cf-browser-verification`、Turnstile 的 `challenges.cloudflare.com/turnstile` 或空的 `cf-turnstile-response` 字段、`px-captcha`、DataDome 的 `captcha-delivery` / `datadome-captcha`），再看 `document.title`。裸的 `cf-chl` 前缀不在硬标记里：每个嵌入的 widget 的 token 字段 id 都叫 `cf-chl-widget-<id>_response`，会误伤已有 token 的普通页。命中就由 worker 返回 409 `{"error":"CHALLENGE_DETECTED","challenge_detected":true}`，服务层烧会话并原样透传（带 `backend_used`/`session_id`/`identity_hash`），**不返回假 HTML**。
 2. **轻量自解（只在 `policy=stealth` 试；`policy=economy` 直接 409）**：`rust/src/worker/challenge.rs`。先派真实指针事件序列到 Turnstile checkbox——`rust/src/worker/js.rs::TURNSTILE_CLICK` 先在开放 shadow root 里找 `input[type=checkbox]`/`[role=checkbox]`/`label`/`button`，再用 `document.elementFromPoint(x, y)` 在挑战 iframe 的上下文里网格命中（closed shadow root 拿不到节点，命中测试是唯一入口），然后按 `pointerover → pointerenter → pointermove → pointerdown → mousedown → pointerup → mouseup → click → pointerout → pointerleave` 全序列派发（`composed: true` 跨 shadow 边界），不是只派 `click()`。之后 15 秒内每 500ms 轮询 `Network.getAllCookies` 里的 `cf_clearance`（或 token 字段变非空）；cookie 出现就用同一会话、同一 profile、同一 context 重跑原请求再走一遍检测层；失败返回 409 `CHALLENGE_DETECTED`。
    - **layout 依赖点**：`elementFromPoint` 要真实盒子几何（CAPY-317 taffy layout）。没 layout 时它返回 `null`，JS 回落到开放 shadow root 的 DOM 查找，找不到就 `clicked=false`，自解老实失败返回 409，不会瞎点坐标。
 3. **Kasada / DataDome / Shape / PerimeterX**：明确不做自解，检测到就返回干净的 409。README 已留一行：「已知缺口，需要真人或商业打码，不在本项目范围」。
 
 实测数据与验收结果见 CAPY-331 报告（`reports/CAPY-331.md`）。
+
+## 2027-01-02 实测（CAPY-350，临时机 e043b9d7c006，stealth 档，每站 20 次）
+
+环境：`main` 上 rebase 后的 `feat/capy-331-turnstile-three-layers`（含 CAPY-350 的两处修正），干净上游 Obscura 树 `5bafa46` + `build.sh --patch` 的 `release-dist` 二进制，`fastink-engine --policy stealth --engine-stealth --cache-ttl-seconds 0 --workers 1`，`/render?url=<站点>` 带 `Cache-Control: no-cache` 逐次请求（禁用缓存，每次都真渲染）。
+
+| 站点 | 次数 | 通过（200） | 通过率 | 干净 409 `CHALLENGE_DETECTED` | 失败但没标 challenge |
+| --- | --- | --- | --- | --- | --- |
+| Cloudflare Turnstile demo（`demo.turnstile.workers.dev`，公开测试 sitekey） | 20 | 20 | **100%** | 0 | 0 |
+| Kasada（`www.kasada.io`） | 20 | 20 | 100% | 0 | 0 |
+| DataDome（`datadome.co/bot-management/`） | 20 | 0 | **0%** | 20 | 0 |
+
+- `/stats`：`requests=60`、`browser_requests=40`（Turnstile + Kasada 各 20 次渲染）、`blocked=20`（DataDome 全在 HTTP 探测层判成 409，不进渲染器）、`failed=0`、`l0_cache=0`、`replayed_304=0`、`consecutive_burns=0`。
+- Turnstile 20 次耗时 2.39–3.12 s（均值 2.74 s），Kasada 2.21–5.14 s（3.46 s），DataDome 0.03–0.09 s（0.06 s）。第 1 次 Turnstile 请求渲染后探到 `markers=["turnstile"]`（token 字段为空）走了自解轮询，同一次请求内拿到 token 变成 200；其余 19 次渲染完 token 已经填好，直接 200。
+- Kasada 说明：`www.kasada.io` 从该出口拿到的是 200 正常页，没有出现 Kasada 质询页，所以 20 次全是 200；它不作为「过 Kasada 质询」的证据。
+- DataDome 20 次全部 409 `{"error":"CHALLENGE_DETECTED","challenge_detected":true}`（HTTP 探测看到 403 且正文带 `captcha-delivery`），0 次 422「origin denied」、0 次未标 challenge 的失败。
+
+本轮修的两处缺陷（都在分支上，已合 main）：
+
+1. **`cf-chl` 硬标记会把已出 token 的普通页误判成质询**：Turnstile 组件渲染后 token 字段 id 是 `cf-chl-widget-<id>_response`，命中 `cf-chl` 后 `detected()` 永远为真，20 次全变 15 s 后 409（通过率 0%）。修复：硬标记去掉裸 `cf-chl`，只保留 `cf-challenge` / `cf-browser-verification` 等。
+2. **403 页面不读正文，DataDome 被判成 422**：`l1_http.rs` 之前对 401/403/407/429/451 直接不读 body，`challenge_page()` 无从看到 `captcha-delivery`，返回 422 且不带 `challenge_detected`。修复：被拒状态也读最多 64 KiB 正文再分类（超限就停读，仍是拒绝终态），带 DataDome 标记的 403 归 409 `CHALLENGE_DETECTED`。

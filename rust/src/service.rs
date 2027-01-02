@@ -1096,6 +1096,31 @@ mod tests {
         assert_eq!(report(&service, None).await["blocked"], 1);
     }
 
+    async fn datadome_page() -> impl IntoResponse {
+        (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, CONTENT_TYPE)],
+            "<script src=\"https://ct.captcha-delivery.com/c.js\"></script><p>Please enable JS</p>",
+        )
+    }
+
+    #[tokio::test]
+    async fn datadome_denied_page_is_a_clean_409_not_a_422() {
+        let origin = spawn(Router::new().route("/dd", get(datadome_page))).await;
+        let engine = MockEngine::new(None, None);
+        let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/dd")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::CONFLICT);
+        assert_eq!(reply.1["error"], "CHALLENGE_DETECTED");
+        assert_eq!(reply.1["challenge_detected"], true);
+        assert!(engine.calls().is_empty());
+    }
+
     #[tokio::test]
     async fn challenge_without_solver_returns_409_without_fake_html() {
         let origin = spawn(Router::new().route("/challenge", get(challenge_page))).await;

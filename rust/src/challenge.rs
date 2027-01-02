@@ -15,11 +15,13 @@ pub const CHALLENGE_DETECTED: &str = "CHALLENGE_DETECTED";
 /// "turnstile" is not listed: it also appears on ordinary pages that embed
 /// the widget, so the widget itself is judged from its live token field too.
 /// Cloudflare's `challenge-platform` script is also left out: it is injected
-/// on ordinary protected pages once the visitor is already cleared.
+/// on ordinary protected pages once the visitor is already cleared, and so is
+/// the bare `cf-chl` prefix: every embedded widget names its token field
+/// `cf-chl-widget-<id>_response`, which would flag a page whose widget has
+/// already produced a token.
 pub const HTML_MARKERS: &[(&str, &str)] = &[
     ("cf-challenge", "cf-challenge"),
     ("cf-browser-verification", "cf-challenge"),
-    ("cf-chl", "cf-challenge"),
     ("just a moment", "cloudflare"),
     ("checking your browser", "cloudflare"),
     ("verify you are human", "turnstile"),
@@ -157,6 +159,20 @@ mod tests {
             title_challenge: false,
         };
         assert!(!copy.detected());
+    }
+
+    #[test]
+    fn solved_turnstile_widget_id_is_not_a_hard_marker() {
+        let html = "<div class=\"cf-turnstile\"><div><input type=\"hidden\" name=\"cf-turnstile-response\" id=\"cf-chl-widget-q3sks_response\" value=\"0.abc\"></div></div><script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script>";
+        let markers = html_markers(html);
+        assert!(markers.contains(&"turnstile"));
+        assert!(!markers.contains(&"cf-challenge"));
+        let state = ChallengeState {
+            markers,
+            token_length: 21,
+            title_challenge: false,
+        };
+        assert!(!state.detected());
     }
 
     #[test]
