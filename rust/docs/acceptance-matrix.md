@@ -58,7 +58,7 @@
 | 20/20 门线 | `tools/layout_diff.py` + `tools/layout-diff/fixtures/`（20 页）；`rust/docs/layout-parity-harness.md` 记三轮：失败页 20/20 → 5/20 → **0/20**，最大像素误差 727 → 259 → **2.0px**，超阈值对 47 → 19 → 0；第二轮 commit `95be4fa`（`04c4af5` 记第一轮数据）；`reports/CAPY-317.md` | 达标 |
 
 缺口：
-- 20/20 的逐页结果只在文档 / 报告里，仓库内没有提交 `layout-diff.json`；`layout-parity-harness.md` 第二轮之后（`63c289f`、`7c8b0a3` 等）没有复跑记录，属「未见证据」。
+- 20/20 的逐页结果只在文档 / 报告里；2027-01-02 起 34 真站 golden 的 JSON/报告已入库（`bench/layout-results/golden-2027-01-02.{json,md}`），`layout-parity-harness.md` 记了「写前/写后」的数字与口径（CAPY-388）。
 - categorical 样式差异仍有 8 条（06/13/17 页颜色与字体串，不影响几何），文档已如实记。
 - 20 个 fixture 是 `file://` 内置页，不是公网站点；文档承认没有对真实站点做过完整 parity。
 
