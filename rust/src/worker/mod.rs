@@ -9,6 +9,7 @@ pub mod error;
 pub mod guard;
 pub mod js;
 pub mod page;
+pub mod page_ops;
 pub mod runtime;
 pub mod snapshot;
 pub mod turnstile;
@@ -25,7 +26,14 @@ use tokio::sync::mpsc;
 use error::WorkerError;
 use runtime::{Runtime, Settings, TargetRequest};
 
-const FIXTURES: &[&str] = &["static", "changed", "dynamic", "denied", "challenge", "busy"];
+const FIXTURES: &[&str] = &[
+    "static",
+    "changed",
+    "dynamic",
+    "denied",
+    "challenge",
+    "busy",
+];
 
 pub struct WorkerConfig {
     pub fixture_port: u16,
@@ -66,6 +74,12 @@ enum TargetSpec {
         #[serde(default)]
         trace: bool,
     },
+    Page {
+        #[serde(default)]
+        session: Option<String>,
+        #[serde(flatten)]
+        request: crate::control::PageRequest,
+    },
 }
 
 pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>> {
@@ -104,7 +118,10 @@ pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>>
         loop {
             cadence.tick().await;
             let stats = stats_runtime.stats().await;
-            if stats_sender.send(json!({ "stats": stats }).to_string()).is_err() {
+            if stats_sender
+                .send(json!({ "stats": stats }).to_string())
+                .is_err()
+            {
                 break;
             }
         }
@@ -171,6 +188,7 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
                 })
                 .await
         }
+        TargetSpec::Page { session, request } => runtime.page_op(session, request).await,
     };
     match outcome {
         Ok(body) => {

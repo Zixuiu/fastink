@@ -103,7 +103,7 @@ async fn handle(http: &reqwest::Client, config: &Config, message: &Value) -> Opt
     let result = match method {
         "initialize" => Ok(initialize(&params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": [render_tool()]})),
+        "tools/list" => Ok(json!({"tools": tools()})),
         "tools/call" => call_tool(http, config, &params).await,
         other => Err((-32601, format!("method not found: {other}"))),
     };
@@ -150,12 +150,224 @@ fn render_tool() -> Value {
     })
 }
 
+fn page_tool(name: &str, title: &str, description: &str, schema: Value) -> Value {
+    json!({
+        "name": name,
+        "title": title,
+        "description": description,
+        "inputSchema": schema,
+        "annotations": {"readOnlyHint": false, "openWorldHint": true}
+    })
+}
+
+fn session_property() -> Value {
+    json!({"type": "string", "description": "Session id returned by page_open."})
+}
+
+fn locator_property() -> Value {
+    json!({
+        "type": "object",
+        "description": "Element locator: exactly one of selector (CSS), ref (e1..eN from page_snapshot) or x/y viewport coordinates.",
+        "properties": {
+            "selector": {"type": "string"},
+            "ref": {"type": "string"},
+            "x": {"type": "number"},
+            "y": {"type": "number"}
+        },
+        "additionalProperties": false
+    })
+}
+
+fn page_tools() -> Vec<Value> {
+    vec![
+        page_tool(
+            "page_open",
+            "Open a browser page",
+            "Open a live browser page session and return its session_id. Close it with page_close when done.",
+            json!({"type": "object", "properties": {}, "additionalProperties": false}),
+        ),
+        page_tool(
+            "page_navigate",
+            "Navigate a page session",
+            "Navigate an open page session to an http(s) URL and report the resulting state change.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "url": {"type": "string", "description": "Absolute http or https URL."}
+                },
+                "required": ["session_id", "url"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_snapshot",
+            "Snapshot a page session",
+            "Return the page state: url, title, readiness, aria tree, element refs and DOM hash.",
+            json!({
+                "type": "object",
+                "properties": {"session_id": session_property()},
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_click",
+            "Click an element",
+            "Humanized click on the element resolved by selector, aria ref or viewport coordinates.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "locator": locator_property()
+                },
+                "required": ["session_id", "locator"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_fill",
+            "Fill a form field",
+            "Click the field, replace its content with the given text via real key events and verify the read-back value.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "locator": locator_property(),
+                    "text": {"type": "string"}
+                },
+                "required": ["session_id", "locator", "text"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_type_text",
+            "Type into the focused element",
+            "Type text into the currently focused editable element using humanized key events.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "text": {"type": "string"}
+                },
+                "required": ["session_id", "text"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_press_key",
+            "Press a key",
+            "Dispatch a key press such as Enter, Tab, Escape, ArrowDown or Control+a.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "key": {"type": "string"}
+                },
+                "required": ["session_id", "key"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_scroll",
+            "Scroll the page",
+            "Humanized wheel scroll by delta_px (positive scrolls down) and report the resulting position.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "delta_px": {"type": "integer"}
+                },
+                "required": ["session_id", "delta_px"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_screenshot",
+            "Screenshot the page",
+            "Capture the page as a PNG (base64) and report its byte size and dimensions.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "full_page": {"type": "boolean"}
+                },
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_close",
+            "Close a page session",
+            "Close the page session and release its browser slot.",
+            json!({
+                "type": "object",
+                "properties": {"session_id": session_property()},
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
+    ]
+}
+
+fn tools() -> Vec<Value> {
+    let mut list = vec![render_tool()];
+    list.extend(page_tools());
+    list
+}
+
+async fn call_page_tool(
+    http: &reqwest::Client,
+    config: &Config,
+    name: &str,
+    arguments: &Value,
+) -> Result<Value, (i64, String)> {
+    let op = name
+        .strip_prefix("page_")
+        .ok_or_else(|| (-32602, format!("unknown tool: {name}")))?;
+    let base = config.endpoint.trim_end_matches('/');
+    let url = format!("{base}/page/{op}");
+    let payload = if arguments.is_object() {
+        arguments.clone()
+    } else {
+        json!({})
+    };
+    let response = match http.post(&url).json(&payload).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            return Ok(tool_error(format!("{name} failed: {error}")));
+        }
+    };
+    let status = response.status();
+    let body = body_json(response).await;
+    let ok = body.get("ok").and_then(Value::as_bool) == Some(true);
+    let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string());
+    if ok {
+        return Ok(json!({
+            "content": [{"type": "text", "text": text}],
+            "isError": false,
+        }));
+    }
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .or_else(|| body.get("error").and_then(Value::as_str))
+        .unwrap_or("action failed");
+    Ok(tool_error(format!(
+        "{name} failed ({status}): {reason}\n{text}"
+    )))
+}
+
 async fn call_tool(
     http: &reqwest::Client,
     config: &Config,
     params: &Value,
 ) -> Result<Value, (i64, String)> {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    if name.starts_with("page_") {
+        let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+        return call_page_tool(http, config, name, &arguments).await;
+    }
     if name != "render" {
         return Err((-32602, format!("unknown tool: {name}")));
     }
@@ -171,7 +383,8 @@ async fn call_tool(
     };
     let status = response.status();
     let body = body_json(response).await;
-    if status.is_success() && body.get("challenge_detected").and_then(Value::as_bool) != Some(true) {
+    if status.is_success() && body.get("challenge_detected").and_then(Value::as_bool) != Some(true)
+    {
         let text = body
             .get("snapshot")
             .and_then(Value::as_str)
@@ -236,5 +449,50 @@ mod tests {
         let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
         assert!(pairs.contains(&("url".into(), "https://example.com/a?b=1".into())));
         assert!(pairs.contains(&("policy".into(), "stealth".into())));
+    }
+
+    #[test]
+    fn tools_include_render_and_the_page_control_surface() {
+        let listed = tools();
+        let names: Vec<&str> = listed
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(names.first().copied(), Some("render"));
+        for expected in [
+            "page_open",
+            "page_navigate",
+            "page_snapshot",
+            "page_click",
+            "page_fill",
+            "page_type_text",
+            "page_press_key",
+            "page_scroll",
+            "page_screenshot",
+            "page_close",
+        ] {
+            assert!(names.contains(&expected), "missing tool {expected}");
+        }
+        assert_eq!(names.len(), 11);
+    }
+
+    #[test]
+    fn page_tool_schemas_require_a_session_and_locator_shape() {
+        let listed = tools();
+        let click = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_click")
+            .unwrap();
+        assert_eq!(click["inputSchema"]["required"][0], "session_id");
+        assert_eq!(click["inputSchema"]["required"][1], "locator");
+        assert_eq!(
+            click["inputSchema"]["properties"]["locator"]["properties"]["ref"]["type"],
+            "string"
+        );
+        let navigate = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_navigate")
+            .unwrap();
+        assert_eq!(navigate["inputSchema"]["required"][1], "url");
     }
 }

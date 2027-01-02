@@ -1,5 +1,6 @@
 mod browser;
 mod challenge;
+mod control;
 mod dispatch;
 mod extract;
 mod fixtures;
@@ -121,7 +122,12 @@ fn humanize_traces(kind: HumanizeKind, count: usize, seed: u64) -> Vec<serde_jso
                     .collect();
                 let points: Vec<[f64; 2]> = samples
                     .iter()
-                    .map(|sample| [(sample.x * 100.0).round() / 100.0, (sample.y * 100.0).round() / 100.0])
+                    .map(|sample| {
+                        [
+                            (sample.x * 100.0).round() / 100.0,
+                            (sample.y * 100.0).round() / 100.0,
+                        ]
+                    })
                     .collect();
                 traces.push(json!({
                     "seed": trace_seed,
@@ -212,7 +218,11 @@ struct Args {
     /// with a stronger proxy tier. Both run the same fastink-engine binary.
     #[arg(long, value_enum, default_value = "economy", global = true)]
     policy: Policy,
-    #[arg(long = "engine-executable", alias = "obscura-executable", global = true)]
+    #[arg(
+        long = "engine-executable",
+        alias = "obscura-executable",
+        global = true
+    )]
     engine_executable: Option<PathBuf>,
     /// Chromium executable used only as the benchmark/recording reference.
     #[arg(long, global = true)]
@@ -372,15 +382,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .as_deref()
             .map(Path::canonicalize)
             .transpose()?;
-        let parent = args.cgroup_root.or_else(|| {
-            main_cgroup.as_deref()?.parent().map(Path::to_path_buf)
-        });
+        let parent = args
+            .cgroup_root
+            .or_else(|| main_cgroup.as_deref()?.parent().map(Path::to_path_buf));
         match parent {
             Some(root) => {
                 let root = root.canonicalize()?;
                 if let Some(main) = &main_cgroup {
                     if main.parent() != Some(root.as_path()) {
-                        return Err("The worker cgroup parent must be the parent of --main-cgroup".into());
+                        return Err(
+                            "The worker cgroup parent must be the parent of --main-cgroup".into(),
+                        );
                     }
                 }
                 let limit = platform::Limit {
@@ -396,7 +408,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     #[cfg(unix)]
-    if let Some(main) = args.main_cgroup.as_deref().map(Path::canonicalize).transpose()? {
+    if let Some(main) = args
+        .main_cgroup
+        .as_deref()
+        .map(Path::canonicalize)
+        .transpose()?
+    {
         platform::configure_memory_cap(&main, rss_mib * 1024 * 1024)
             .map_err(|error| format!("Cannot configure the main cgroup: {error}"))?;
     }
@@ -534,7 +551,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         None => {
             if !args.no_prewarm {
                 let warm = Arc::clone(&service);
-                tokio::spawn(async move { warm.warmup().await; });
+                tokio::spawn(async move {
+                    warm.warmup().await;
+                });
             }
             web_server(args.port, Arc::clone(&service)).await
         }

@@ -32,7 +32,7 @@ pub use v8_backend::V8Sandbox;
 
 #[cfg(feature = "engine-js-v8")]
 mod v8_backend {
-    use super::{TransformSandbox, valid_output};
+    use super::{valid_output, TransformSandbox};
     use deno_core::v8;
     use deno_core::{JsRuntime, RuntimeOptions};
     use serde_json::Value;
@@ -48,13 +48,15 @@ mod v8_backend {
         let context = v8::Local::new(scope, context);
         let scope = &mut v8::ContextScope::new(scope, context);
         let value = v8::Local::new(scope, value);
-        value.to_string(scope).map(|text| text.to_rust_string_lossy(scope))
+        value
+            .to_string(scope)
+            .map(|text| text.to_rust_string_lossy(scope))
     }
 
     impl TransformSandbox for V8Sandbox {
         fn run(&self, source: &str, html: &str) -> Option<Value> {
-            let create_params = v8::CreateParams::default()
-                .heap_limits(2 * 1024 * 1024, 16 * 1024 * 1024);
+            let create_params =
+                v8::CreateParams::default().heap_limits(2 * 1024 * 1024, 16 * 1024 * 1024);
             let mut runtime = JsRuntime::new(RuntimeOptions {
                 create_params: Some(create_params),
                 is_main: true,

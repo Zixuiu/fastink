@@ -286,10 +286,7 @@ pub struct Identity {
 /// Enterprise fleet machines render with a software rasteriser and no GPU.
 /// SwiftShader is left out on purpose: CreepJS flags it as `hasSwiftShader`
 /// (`like headless` 6%), while llvmpipe stays at 0%.
-const ENTERPRISE_GPUS: [(&str, &str); 1] = [(
-    "Mesa",
-    "llvmpipe (LLVM 18.1.8, 256 bits)",
-)];
+const ENTERPRISE_GPUS: [(&str, &str); 1] = [("Mesa", "llvmpipe (LLVM 18.1.8, 256 bits)")];
 
 const ENTERPRISE_SCREENS: &[(u32, u32, f64)] = &[
     (1366, 768, 1.0),
@@ -546,7 +543,9 @@ impl Session {
     }
 
     pub fn expires_in_seconds(&self) -> u64 {
-        self.expires.saturating_duration_since(Instant::now()).as_secs()
+        self.expires
+            .saturating_duration_since(Instant::now())
+            .as_secs()
     }
 
     /// The five components that make up one session identity. A session is a
@@ -761,8 +760,7 @@ impl SessionManager {
     /// the exit IP's reputation.
     pub fn note_success_in(&self, session: &Session) {
         self.consecutive_burns.store(0, Ordering::SeqCst);
-        self.survival
-            .on_success(session.proxy.as_deref(), now_ms());
+        self.survival.on_success(session.proxy.as_deref(), now_ms());
     }
 
     pub fn consecutive_burns(&self) -> u64 {
@@ -858,8 +856,14 @@ mod tests {
         let first = Identity::generate(42, Policy::Economy);
         let second = Identity::generate(42, Policy::Economy);
         let other = Identity::generate(43, Policy::Economy);
-        assert_eq!(first.identity_hash(Backend::Fastink), second.identity_hash(Backend::Fastink));
-        assert_ne!(first.identity_hash(Backend::Fastink), other.identity_hash(Backend::Fastink));
+        assert_eq!(
+            first.identity_hash(Backend::Fastink),
+            second.identity_hash(Backend::Fastink)
+        );
+        assert_ne!(
+            first.identity_hash(Backend::Fastink),
+            other.identity_hash(Backend::Fastink)
+        );
         assert_eq!(first.timezone, second.timezone);
         assert_eq!(first.webgl_renderer, second.webgl_renderer);
         assert_eq!(first.canvas_seed, second.canvas_seed);
@@ -877,7 +881,10 @@ mod tests {
     #[test]
     fn stealth_profile_is_enterprise_software_rendering() {
         let identity = Identity::generate(7, Policy::Stealth);
-        assert!(identity.webgl_renderer.contains("SwiftShader") || identity.webgl_renderer.contains("llvmpipe"));
+        assert!(
+            identity.webgl_renderer.contains("SwiftShader")
+                || identity.webgl_renderer.contains("llvmpipe")
+        );
         assert_eq!(identity.device_memory, 8);
         assert_eq!(identity.hardware_concurrency, 4);
     }
@@ -926,8 +933,18 @@ mod tests {
         assert_eq!(seen.len(), 1);
         assert!(first.identity.device.coherence_score >= device_profile::MIN_COHERENCE_SCORE);
         let components = first.components();
-        for key in ["seed", "proxy_exit", "cookie_jar", "tls_profile", "canvas_seed", "audio_seed"] {
-            assert!(components.get(key).is_some(), "session component {key} missing");
+        for key in [
+            "seed",
+            "proxy_exit",
+            "cookie_jar",
+            "tls_profile",
+            "canvas_seed",
+            "audio_seed",
+        ] {
+            assert!(
+                components.get(key).is_some(),
+                "session component {key} missing"
+            );
         }
         // Burning swaps the whole group: new seed and new canvas/audio seeds.
         manager.burn(&first).await;
@@ -954,7 +971,10 @@ mod tests {
             "speechVoices",
             "coherenceScore",
         ] {
-            assert!(value.get(key).is_some(), "device profile json missing {key}");
+            assert!(
+                value.get(key).is_some(),
+                "device profile json missing {key}"
+            );
         }
         assert_eq!(value["plugins"].as_array().unwrap().len(), 5);
         assert_eq!(value["mimeTypes"].as_array().unwrap().len(), 2);
@@ -1035,12 +1055,11 @@ mod tests {
     #[tokio::test]
     async fn session_budget_rotates_the_group_before_it_burns() {
         use crate::resilience::SessionBudget;
-        let manager = manager(Policy::Economy, Duration::from_secs(2400)).with_budget(
-            SessionBudget {
+        let manager =
+            manager(Policy::Economy, Duration::from_secs(2400)).with_budget(SessionBudget {
                 max_renders: 3,
                 max_age_seconds: 3600,
-            },
-        );
+            });
         let first = manager.acquire().await.unwrap();
         for _ in 0..3 {
             first.count_render();
@@ -1049,7 +1068,10 @@ mod tests {
         assert_ne!(second.id, first.id);
         assert_ne!(second.identity_hash, first.identity_hash);
         assert_ne!(second.identity.seed, first.identity.seed);
-        assert_eq!(second.proxy, first.proxy, "same exit keeps the reputation score");
+        assert_eq!(
+            second.proxy, first.proxy,
+            "same exit keeps the reputation score"
+        );
         assert!(!first.is_burned());
         assert_eq!(manager.rebuilds(), 1);
         // The fresh session starts with a zero render budget.

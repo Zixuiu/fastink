@@ -144,7 +144,10 @@ impl Stage {
             inner.clearances.remove(&key);
             return None;
         }
-        inner.clearances.get(&key).map(|entry| entry.clearance.clone())
+        inner
+            .clearances
+            .get(&key)
+            .map(|entry| entry.clearance.clone())
     }
 
     pub async fn solve(&self, url: &str) -> Outcome {
@@ -156,10 +159,8 @@ impl Stage {
         };
         self.attempts.fetch_add(1, Ordering::Relaxed);
         let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
-        let work = std::env::temp_dir().join(format!(
-            "fastink-cfsolve-{}-{serial}",
-            std::process::id()
-        ));
+        let work =
+            std::env::temp_dir().join(format!("fastink-cfsolve-{}-{serial}", std::process::id()));
         // cfsolve requires the directory argument to be absent or empty.
         let _ = fs::remove_dir_all(&work);
         let mut command = Command::new(&self.config.binary);
@@ -234,9 +235,10 @@ impl Stage {
     pub async fn solve_token(&self, url: &str) -> Option<String> {
         match self.solve(url).await {
             Outcome::Token(token) => Some(token),
-            Outcome::Clearance(_) | Outcome::Unsolved | Outcome::TimedOut | Outcome::Unavailable => {
-                None
-            }
+            Outcome::Clearance(_)
+            | Outcome::Unsolved
+            | Outcome::TimedOut
+            | Outcome::Unavailable => None,
         }
     }
 
@@ -339,7 +341,12 @@ enum Parsed {
 }
 
 fn parse_solver_output(stdout: &str) -> Option<Parsed> {
-    for line in stdout.lines().rev().map(str::trim).filter(|l| !l.is_empty()) {
+    for line in stdout
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    {
         if let Some(position) = line.find("cf_clearance=") {
             let value = line[position..]
                 .split(|c: char| c == ';' || c.is_whitespace())

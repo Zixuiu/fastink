@@ -1,0 +1,91 @@
+# BrowserPage 控制层（Rust）
+
+交互式页面控制面：服务端的 `BrowserPage` trait + worker 侧真 CDP 动作、HTTP `/page/*`
+会话端点、MCP `page_*` 十个工具。既有 `/render` 契约完全没动。
+
+## 组成
+
+| 层 | 文件 | 内容 |
+| --- | --- | --- |
+| 类型 / trait | `rust/src/control.rs` | `Locator`（selector / ref / x,y 三路）、`ElementRef`、`PageState`、`StateDigest` / `StateChange`、`ActionResult`、`PageRequest`、`BrowserPage` trait、`decode_reply` |
+| worker 动作 | `rust/src/worker/page_ops.rs` | 8 个真 CDP 动作：`navigate`、`snapshot`、`click`、`fill`、`type_text`、`press_key`、`scroll`、`screenshot` |
+| worker 会话表 | `rust/src/worker/runtime.rs` | `Runtime::page_op`：`open` 占一个 worker 槽位；会话在 `close` 时释放槽位并关 page/context |
+| 传输 | `rust/src/browser.rs`、`rust/src/worker/mod.rs` | 新增 worker 目标 `kind: "page"`（`session` + `PageRequest` flatten），复用现有 worker 子进程标准输入输出 |
+| HTTP | `rust/src/service.rs` | `POST /page/<op>`（open / navigate / snapshot / click / fill / type_text / press_key / scroll / screenshot / close），也接受 `POST /page` + body 里的 `op` |
+| MCP | `rust/src/mcp.rs` | `page_open`、`page_navigate`、`page_snapshot`、`page_click`、`page_fill`、`page_type_text`、`page_press_key`、`page_scroll`、`page_screenshot`、`page_close` |
+
+## 各动作的真实原语
+
+- **navigate**：`Page.goto`（`Page.navigate` + 网络/DOM 就绪等待），返回 HTTP 状态、最终 URL、body 字节数。
+- **snapshot**：`Runtime.evaluate` 取 url/title/readyState/outerHTML/正文长度，`Accessibility.getFullAXTree`
+  生成 aria 文本，`refs()` 给 e1..eN，DOM 用 sha256 做 `dom_hash`。
+- **click**：locator 三路解析——CSS 走 `DOM.getDocument` + `DOM.querySelector` 校验节点存在，
+  ref 走与 `refs()` 同一列表 `a[href], button` 的下标，坐标直接用 x/y；解析出矩形后调
+  `Page.human_click`（Fitts 贝塞尔移动 + 按键停顿）。
+- **fill**：解析元素 → JS 聚焦并选中已有内容 → 真点击聚焦 → 清选 → `human_type` 逐字符真键事件
+  → 读回字段值，和传入文本不一致就返回 `ok=false`（不假装成功）。
+- **type_text**：先确认 `document.activeElement` 可编辑，否则失败；再用 `human_type`。
+- **press_key**：`Input.dispatchKeyEvent` keyDown/keyUp，支持 Enter/Tab/Escape/方向键/PageUp 等命名键
+  和 `Control+a` 这类修饰键组合。
+- **scroll**：前后各取一次 `scrollY / scrollHeight / innerHeight`，`Page.human_scroll` 真滚轮事件，
+  没挪动就返回 `ok=false`（附带 `at_bottom` 等信息）。
+- **screenshot**：`Page.captureScreenshot`（PNG，`full_page` 时 `captureBeyondViewport`），解码后校验
+  PNG 魔数、宽高非零，返回 `png_base64 / bytes / width / height`。
+
+## ActionResult
+
+所有 HTTP 动作都返回同一个 JSON：
+
+```json
+{
+  "ok": true,
+  "action": "click",
+  "session_id": "p-1234-1",
+  "state_change": {
+    "changed": true,
+    "url_changed": false,
+    "dom_changed": true,
+    "title_changed": false,
+    "before": {"url": "...", "title": "...", "ready_state": "complete", "dom_hash": "..."},
+    "after": {"url": "...", "title": "...", "ready_state": "complete", "dom_hash": "..."}
+  },
+  "data": {"element": {"kind": "selector", "target": "#btn", "rect": {"x": 8, "y": 52, "width": 70, "height": 21}}}
+}
+```
+
+失败时 `ok=false` 且 `reason` 必非空，HTTP 状态码为 422（未知端点 404、JSON 非法 422）。
+MCP 侧 `isError` 跟着 `ok` 走。
+
+## HTTP 端点
+
+```
+POST /page/open        {}
+  -> {"ok":true,"session_id":"p-1234-1","action":"open",...}
+POST /page/navigate    {"session_id":"..","url":"https://.."}
+POST /page/snapshot    {"session_id":".."}
+POST /page/click       {"session_id":"..","locator":{"selector":"#btn"}}
+                       locator 也可以 {"ref":"e2"} 或 {"x":120,"y":90}
+POST /page/fill        {"session_id":"..","locator":{"selector":"#name"},"text":"Rust"}
+POST /page/type_text   {"session_id":"..","text":"abc"}
+POST /page/press_key   {"session_id":"..","key":"Enter"}   （或 "Control+a"）
+POST /page/scroll      {"session_id":"..","delta_px":600}
+POST /page/screenshot  {"session_id":"..","full_page":false}
+POST /page/close       {"session_id":".."}
+```
+
+`locator` 必须且只能是三路之一；混用、缺字段、ref 不是 `e<数字>` 都会直接被拒。
+
+## 依赖
+
+没有新增 crate：复用 `base64`、`sha2`、`serde_json`、`url`、`axum`；`reqwest` 从已有依赖上打开
+`json` feature（同一版本，不引入新 crate）。
+
+## 测试
+
+- 单测：`control.rs`（locator 三路与拒绝、PageRequest 线格式、StateChange、decode_reply）、
+  `worker/page_ops.rs`（命名键/单字符键解析、DOM 哈希、ref/selector 定位脚本）、
+  `mcp.rs`（11 个工具与参数 schema）、`service.rs`（/page 错误分支永不当成功）。
+- 真引擎集成测试：`rust/tests/page_control.rs`，用 `FASTINK_TEST_ENGINE`（或本机
+  `/root/work/rel/obscura`）起 `fastink-engine --engine-executable <obscura>`，对本地 fixture 站跑
+  「点击改文本、ref 点击、缺元素失败、填表 + 回车提交、滚动到底、截图非空、关会话后 404/422」。
+  没有引擎二进制时测试显式打印 skipped，不伪造通过。
