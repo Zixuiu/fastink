@@ -324,6 +324,22 @@ pub async fn resolve(
     })
 }
 
+fn element_center(element: &ElementRef) -> Result<(f64, f64, f64, f64), String> {
+    let rect = element
+        .rect
+        .clone()
+        .ok_or_else(|| "located element has no box".to_string())?;
+    if element.kind == "coordinates" {
+        return Ok((rect.x, rect.y, 0.0, 0.0));
+    }
+    Ok((
+        rect.x + rect.width / 2.0,
+        rect.y + rect.height / 2.0,
+        rect.width,
+        rect.height,
+    ))
+}
+
 fn dom_failure(
     action: &str,
     session: &str,
