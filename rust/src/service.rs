@@ -12,7 +12,9 @@ use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use crate::browser::Reply;
-use crate::control::{decode_reply, ActionResult, BrowserPage, Locator, PageRequest};
+use crate::control::{
+    decode_reply, ActionResult, BrowserPage, CookieRequest, Locator, PageRequest, StateAction,
+};
 use crate::dispatch::{
     after_fetch, is_blocked_challenge, is_challenge_detected, HttpStep, BLOCKED_CHALLENGE,
 };
@@ -1071,6 +1073,26 @@ impl BrowserPage for Service {
         .await
     }
 
+    async fn cookies(&self, session: &str, request: &CookieRequest) -> ActionResult {
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Cookies {
+                request: request.clone(),
+            },
+        )
+        .await
+    }
+
+    async fn state(&self, session: &str, action: &StateAction) -> ActionResult {
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::State {
+                action: action.clone(),
+            },
+        )
+        .await
+    }
+
     async fn close(&self, session: &str) -> ActionResult {
         self.run_page_request(Some(session.to_string()), PageRequest::Close)
             .await
@@ -1165,6 +1187,30 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
                 service.screenshot(&session, full_page).await
+            }
+        }
+        "cookies" => {
+            if session.is_empty() {
+                missing_session("cookies")
+            } else {
+                match serde_json::from_value::<CookieRequest>(payload.clone()) {
+                    Ok(request) => service.cookies(&session, &request).await,
+                    Err(error) => {
+                        ActionResult::failure("cookies", format!("invalid cookie request: {error}"))
+                    }
+                }
+            }
+        }
+        "state" => {
+            if session.is_empty() {
+                missing_session("state")
+            } else {
+                match serde_json::from_value::<StateAction>(payload.clone()) {
+                    Ok(action) => service.state(&session, &action).await,
+                    Err(error) => {
+                        ActionResult::failure("state", format!("invalid state request: {error}"))
+                    }
+                }
             }
         }
         "close" => {
@@ -2417,6 +2463,71 @@ mod tests {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["ok"], false);
         assert!(body["reason"].as_str().unwrap().contains("delta_px"));
+
+        let (status, body) = page_body(
+            page_http(
+                &service,
+                "/page/cookies",
+                &axum::body::Bytes::from_static(br#"{"action":"get"}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["action"], "cookies");
+        assert!(body["reason"]
+            .as_str()
+            .unwrap()
+            .contains("session_id is required"));
+
+        let (status, body) = page_body(
+            page_http(
+                &service,
+                "/page/cookies",
+                &axum::body::Bytes::from_static(br#"{"session_id":"p-1","action":"leak"}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["ok"], false);
+        assert!(body["reason"]
+            .as_str()
+            .unwrap()
+            .contains("invalid cookie request"));
+
+        let (status, body) = page_body(
+            page_http(
+                &service,
+                "/page/state",
+                &axum::body::Bytes::from_static(br#"{"action":"save","name":"alice"}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["action"], "state");
+        assert!(body["reason"]
+            .as_str()
+            .unwrap()
+            .contains("session_id is required"));
+
+        let (status, body) = page_body(
+            page_http(
+                &service,
+                "/page/state",
+                &axum::body::Bytes::from_static(br#"{"session_id":"p-1","action":"explode"}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["ok"], false);
+        assert!(body["reason"]
+            .as_str()
+            .unwrap()
+            .contains("invalid state request"));
 
         let (status, _) = page_body(
             page_http(

@@ -6129,6 +6129,22 @@ mod ssrf_allowlist_tests {
     }
 
     #[test]
+    fn ipv6_metadata_and_link_local_stay_blocked_even_when_allowlisted() {
+        let spec = "fd00:ec2::254,fe80::/10,::/0";
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "fd00:ec2::254".parse().unwrap()
+        ));
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "fe80::1".parse().unwrap()
+        ));
+        assert!(ssrf_always_forbidden_ip("fd00:ec2::254".parse().unwrap()));
+        assert!(ssrf_always_forbidden_ip("fe80::1".parse().unwrap()));
+        assert!(!ssrf_always_forbidden_ip("2001:4860:4860::8888".parse().unwrap()));
+    }
+
+    #[test]
     fn default_without_allowlist_keeps_private_networks_blocked() {
         assert!(!ssrf_allowlist_allows_ip_in("", v4("127.0.0.1")));
         assert!(!ssrf_allowlist_allows_ip_in("", v4("10.1.2.3")));
@@ -6182,13 +6198,23 @@ mod ssrf_allowlist_tests {
 
         std::env::set_var(
             SSRF_ALLOWLIST_ENV,
-            "169.254.169.254,169.254.0.0/16,0.0.0.0/0,168.63.129.16",
+            "169.254.169.254,169.254.0.0/16,168.63.129.16",
         );
         assert!(is_forbidden_ip(v4("169.254.169.254")));
         assert!(is_forbidden_ip(v4("169.254.170.2")));
         assert!(is_forbidden_ip(v4("168.63.129.16")));
         assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
         assert!(is_forbidden_ip(v4("127.0.0.1")));
+
+        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "0.0.0.0/0,169.254.169.254,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(!is_forbidden_ip(v4("127.0.0.1")));
 
         std::env::remove_var(SSRF_ALLOWLIST_ENV);
         assert!(is_forbidden_ip(v4("127.0.0.1")));
@@ -6321,6 +6347,62 @@ pub fn ssrf_allowlist_allows_ip_in(spec: &str, ip: IpAddr) -> bool {
         if idx != -1:
             src = src[:idx].rstrip("\n") + "\n" + SSRF_ALLOWLIST_TESTS.lstrip("\n")
             print(f"upgraded ssrf allowlist tests in {ssrf_path}")
+    if "ipv6_metadata_and_link_local_stay_blocked_even_when_allowlisted" not in src:
+        ipv6_test = """    #[test]
+    fn ipv6_metadata_and_link_local_stay_blocked_even_when_allowlisted() {
+        let spec = "fd00:ec2::254,fe80::/10,::/0";
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "fd00:ec2::254".parse().unwrap()
+        ));
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "fe80::1".parse().unwrap()
+        ));
+        assert!(ssrf_always_forbidden_ip("fd00:ec2::254".parse().unwrap()));
+        assert!(ssrf_always_forbidden_ip("fe80::1".parse().unwrap()));
+        assert!(!ssrf_always_forbidden_ip("2001:4860:4860::8888".parse().unwrap()));
+    }
+
+"""
+        test_anchor = """    #[test]
+    fn default_without_allowlist_keeps_private_networks_blocked() {"""
+        if src.count(test_anchor) == 1:
+            src = src.replace(test_anchor, ipv6_test + test_anchor, 1)
+            print(f"upgraded ssrf allowlist ipv6 tests in {ssrf_path}")
+    old_wildcard_test = """        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "169.254.169.254,169.254.0.0/16,0.0.0.0/0,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+"""
+    new_wildcard_test = """        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "169.254.169.254,169.254.0.0/16,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+
+        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "0.0.0.0/0,169.254.169.254,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(!is_forbidden_ip(v4("127.0.0.1")));
+"""
+    if src.count(old_wildcard_test) == 1:
+        src = src.replace(old_wildcard_test, new_wildcard_test, 1)
+        print(f"fixed wildcard allowlist assertion in {ssrf_path}")
     with open(ssrf_path, "w", encoding="utf-8") as fh:
         fh.write(src)
     if not _patch_once(

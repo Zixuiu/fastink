@@ -611,6 +611,9 @@ mod tests {
     #[test]
     fn client_routes_requests_through_http_proxy_env() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _ssrf_guard = crate::ssrf::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let env = EnvGuard::new();
         env.clear_all();
         let (proxy_url, proxy_requests, proxy_thread) =
@@ -619,7 +622,10 @@ mod tests {
         let client = client().unwrap();
         drop(env);
         let previous_allowlist = std::env::var(crate::ssrf::ALLOWLIST_ENV).ok();
-        std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1");
+        std::env::set_var(
+            crate::ssrf::ALLOWLIST_ENV,
+            "127.0.0.1,proxy-check.invalid",
+        );
 
         let reply = fetch_on_current_thread(&client, "http://proxy-check.invalid/hello").unwrap();
         let head = proxy_requests
@@ -642,6 +648,9 @@ mod tests {
     #[test]
     fn no_proxy_env_bypasses_the_configured_proxy() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _ssrf_guard = crate::ssrf::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let env = EnvGuard::new();
         env.clear_all();
         let (origin_url, origin_requests, origin_thread) =

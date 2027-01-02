@@ -21,6 +21,7 @@ pub enum FailureKind {
     Transport,
     Verification,
     Unsupported,
+    Stale,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -192,6 +193,16 @@ pub async fn locate(
             }
         };
         if !resolved.found {
+            if let Some(reason) = resolved.stale {
+                return Err(ActionError::new(
+                    FailureKind::Stale,
+                    format!(
+                        "{} is stale: element was {reason}; take a new snapshot",
+                        locator.describe()
+                    ),
+                )
+                .with_attempts(attempts, steps));
+            }
             last_kind = FailureKind::Missing;
             last_detail = format!("{} not found", locator.describe());
             if !sleep_retry(policy, deadline).await {

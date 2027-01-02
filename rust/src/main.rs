@@ -81,7 +81,7 @@ enum Action {
 
 #[derive(clap::Args)]
 struct PageArgs {
-    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, close.
+    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, close.
     op: String,
     /// Session id returned by `page open`.
     #[arg(long)]
@@ -113,6 +113,33 @@ struct PageArgs {
     /// Capture the whole scrollable document for `screenshot`.
     #[arg(long)]
     full_page: bool,
+    /// Sub-action for `cookies` (get/set/clear) and `state` (save/load/clear).
+    #[arg(long)]
+    action: Option<String>,
+    /// Cookie name for `cookies --action set` or state name for `state`.
+    #[arg(long)]
+    name: Option<String>,
+    /// Cookie value for `cookies --action set`.
+    #[arg(long)]
+    value: Option<String>,
+    /// Cookie domain for `cookies --action set`.
+    #[arg(long)]
+    domain: Option<String>,
+    /// Cookie path for `cookies --action set`.
+    #[arg(long)]
+    path: Option<String>,
+    /// Cookie expiry in unix seconds for `cookies --action set`.
+    #[arg(long)]
+    expires: Option<f64>,
+    /// Mark the cookie httpOnly for `cookies --action set`.
+    #[arg(long)]
+    http_only: bool,
+    /// Mark the cookie secure for `cookies --action set`.
+    #[arg(long)]
+    secure: bool,
+    /// Cookie sameSite (Lax, Strict, None) for `cookies --action set`.
+    #[arg(long)]
+    same_site: Option<String>,
     /// fastink-engine address (default $FASTINK_ENDPOINT or http://127.0.0.1:8793).
     #[arg(short = 'e', long)]
     endpoint: Option<String>,
@@ -158,6 +185,33 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     }
     if args.full_page {
         payload["full_page"] = serde_json::json!(true);
+    }
+    if let Some(action) = &args.action {
+        payload["action"] = serde_json::json!(action);
+    }
+    if let Some(name) = &args.name {
+        payload["name"] = serde_json::json!(name);
+    }
+    if let Some(value) = &args.value {
+        payload["value"] = serde_json::json!(value);
+    }
+    if let Some(domain) = &args.domain {
+        payload["domain"] = serde_json::json!(domain);
+    }
+    if let Some(path) = &args.path {
+        payload["path"] = serde_json::json!(path);
+    }
+    if let Some(expires) = args.expires {
+        payload["expires"] = serde_json::json!(expires);
+    }
+    if args.http_only {
+        payload["httpOnly"] = serde_json::json!(true);
+    }
+    if args.secure {
+        payload["secure"] = serde_json::json!(true);
+    }
+    if let Some(same_site) = &args.same_site {
+        payload["sameSite"] = serde_json::json!(same_site);
     }
     payload
 }
@@ -974,6 +1028,67 @@ mod tests {
         let mut args = dom_args();
         args.point = Some("nope".into());
         assert!(dom_args_query(&args).is_err());
+    }
+
+    #[test]
+    fn page_cookie_and_state_args_map_to_the_http_payload() {
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "cookies",
+            "--session",
+            "p-1",
+            "--action",
+            "set",
+            "--name",
+            "session",
+            "--value",
+            "abc",
+            "--domain",
+            "127.0.0.1",
+            "--path",
+            "/",
+            "--expires",
+            "1900000000",
+            "--http-only",
+            "--secure",
+            "--same-site",
+            "Lax",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        assert_eq!(args.op, "cookies");
+        let payload = page_payload(&args);
+        assert_eq!(payload["session_id"], "p-1");
+        assert_eq!(payload["action"], "set");
+        assert_eq!(payload["name"], "session");
+        assert_eq!(payload["value"], "abc");
+        assert_eq!(payload["domain"], "127.0.0.1");
+        assert_eq!(payload["path"], "/");
+        assert_eq!(payload["expires"], 1900000000.0);
+        assert_eq!(payload["httpOnly"], true);
+        assert_eq!(payload["secure"], true);
+        assert_eq!(payload["sameSite"], "Lax");
+
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "state",
+            "--session",
+            "p-1",
+            "--action",
+            "save",
+            "--name",
+            "alice",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        let payload = page_payload(&args);
+        assert_eq!(payload["action"], "save");
+        assert_eq!(payload["name"], "alice");
+        assert_eq!(payload["session_id"], "p-1");
     }
 
     #[test]
