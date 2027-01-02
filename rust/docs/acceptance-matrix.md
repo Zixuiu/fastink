@@ -1,10 +1,11 @@
 # 八阶段施工图验收对照表（逐条核对）
 
-核对日期：2027-01-02 09:00，基线 `origin/main` = `1556ebf`（含 PR #96–#101；只读仓库 + 既有 docs / Captain artifacts `reports/`，本轮不编译、不改引擎代码）。
+核对日期：2027-01-02 16:30，基线 `origin/main` = `b9a028b`（含 PR #96–#145；只读仓库 + 既有 docs / Captain artifacts `reports/`，本轮不编译、不改引擎代码、不改 `.rs`）。
 
 判定口径只用仓库里能指到的证据：具体文件 + 提交号（或 Captain artifacts 的报告文件名）。仓库里找不到记录的写「未见证据」。
 
 > 说明：`rust/docs/roadmap.md` 已在 2027-01-02 刷新到与 main 一致（八阶段现状与最新实测数字以它为准）；本表按 main 的实际提交与文档核对，冲突时以各专题文档为准。
+> 2027-01-02 16:30 这次同步补入了 CAPY-458（L2 稳定性验收）、CAPY-461（排版第 7 轮）、CAPY-435 / CAPY-472（SSRF 防线）、CAPY-491（入口覆盖清点）的实测数字与缺口，每个数字都注明「口径 / 来源文件 / 测试日期」。CAPY-481（排版第 8 轮）与 CAPY-479（SSRF 单测收尾）在本次同步时 Captain artifacts `reports/` 里还没有报告，未纳入任何数字或「通过」结论；报告出来后另行补充。
 
 ## 波次看板（W0–W9，2027-01-02 09:00）
 
@@ -14,7 +15,7 @@
 | W1 | 身份原生 | 🔄 进行中 | CAPY-396，`wave/2`（`12e61eb`） | 原生 V8 getter 已落 plugins/mimeTypes、battery、speechSynthesis、window position；待 `lies < 5` 放行 v5 与 W3 |
 | W2 | TLS | ✅ 已完成 | PR #99（CAPY-391） | ClientHello fixture 29 个（Chrome 120–148）、`tls_acceptance` **60/60**（10 seed × 143–148）、`tls_fixture_diff` 14/29（135–148 通过，120–134 为历史基线，见 [network-fingerprint-alignment.md](network-fingerprint-alignment.md)） |
 | W3 | 换 V8 | 🔄 进行中 | CAPY-398 | probe 红 ≤3 放行 W6 |
-| W4 | 排版 | 🔄 进行中 | CAPY-394 / CAPY-405（issue #95） | 元素级（2px 内）：94 站基线 **33.2%**（50 计分页、PASS 0）；34 站子集 **44.9%**（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比，未达 95% |
+| W4 | 排版 | 🔄 进行中 | CAPY-394 / CAPY-405 / CAPY-461（issue #95） | 元素级（2px 内），三组数字口径不同不可互比：94 站基线 **33.2%**（50 计分页、PASS 0，CAPY-430，`golden-2027-01-02-expanded`）；34 站子集 r6 **44.9%**（28 计分页、PASS 1，CAPY-441，`golden-2027-01-02-fg-r6`）；同 34 站 r7 **46.4%**（6116/13190，27 计分页、页面分类 PASS 1 / FAIL 26 / STRUCT 7 / ERROR 0，CAPY-461，`golden-2027-01-02-fg-r7`）。均未达 95% |
 | W5 | paint | 🔄 进行中 | CAPY-397 | — |
 | W6 | blob Worker | 🔄 进行中 | CAPY-392 | 目标第一个非 0 token + pcap |
 | W7 | 行为层 | 🆕 已排队 | CAPY-402 | 目标 AUC < 0.6 → `bench/humanize/v1.json` |
@@ -30,7 +31,7 @@
 | --- | --- | --- | --- |
 | 0 | CI 焊门（anti-regression、source-guard + binary-guard、ps/ldd/grep 三条红线） | **达标** | 2027-01-02 09:00 起 `main` 已开 required status checks（`source-guard`、`binary-guard`），另加 `lang-gate`（W0）；源码 guard 已扩到拦 `Command::new("chromium"/"google-chrome"/"chrome"/"firefox")`（本轮补齐） |
 | 1 | JS 伪装下沉 Rust（native_bindings、getter `[native code]`、bootstrap 无 canvas/audio 噪点注入） | **达标** | 无（本轮已整份删除 `spoof_identity.js`，并清掉 bootstrap/webgl.js 里 Firefox 专用的 JS WebGL/navigator 伪装；Canvas2D/WebGL 的 DOM 门面仍在 JS，但绘图/噪点/身份值都走 Rust op 或 profile） |
-| 2 | taffy layout + elementFromPoint，layout 20/20 门线 | **达标（内置 fixture 20/20；真站未达）** | 20/20 结果只记在文档里，仓库内没有提交布局 diff 的 JSON；真站 golden 元素级（2px 内）：94 站基线 **33.2%**（50 计分页、PASS 0）；34 站子集 **44.9%**（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比，未达 95%（W4/CAPY-394/405，issue #95） |
+| 2 | taffy layout + elementFromPoint，layout 20/20 门线 | **达标（内置 fixture 20/20；真站未达）** | 20/20 结果只记在文档里，仓库内没有提交布局 diff 的 JSON；真站 golden 元素级（2px 内，三组口径不同不可互比）：94 站基线 **33.2%**（50 计分页、PASS 0，CAPY-430）；34 站子集 r6 **44.9%**（28 计分页、PASS 1，CAPY-441）；同 34 站 r7 **46.4%**（6116/13190，27 计分页、PASS 1 / FAIL 26 / STRUCT 7，CAPY-461）；均未达 95%（W4/CAPY-394/405/461，issue #95） |
 | 3 | TLS 字节级 fixture（ClientHello 逐字节 diff）、JA4/CH/HTTP2 | **达标** | 只锁定 Chrome 145–147；最新 Chrome Stable 159 JA4 已变，wreq 最高 148，明确「就近沿用 143–147」 |
 | 4 | canvas(skia+seed 噪点)/WebGL/字体/音频真身 | **达标** | WebGL 软件身份是 profile 值（llvmpipe/SwiftShader 字符串），可选 SwiftShader helper 默认关且未单独实测 |
 | 5 | V8 行为探针 67/67 | **达标** | 原 50 项 + 新增 17 项（Error.stack async 帧 2 项、getter/Proxy/`__defineGetter__`/构造函数 name/UAData 三重检查 15 项）；en-US 与 en-AU 身份均 67/67（CAPY-379，2027-01-02） |
@@ -77,7 +78,7 @@
 
 缺口：
 - 20/20 的逐页结果只在文档 / 报告里；2027-01-02 起 34 真站 golden 的 JSON/报告已入库（`bench/layout-results/golden-2027-01-02.{json,md}`），`layout-parity-harness.md` 记了「写前/写后」的数字与口径（CAPY-388）。
-- 真站 golden 元素级（2px 内）：94 站基线 **33.2%**（50 计分页、PASS 0）；34 站子集 **44.9%**（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比，**未达 95% 目标**，属 W4（CAPY-394 / CAPY-405，issue #95）。原始结果见 `bench/layout-results/golden-2027-01-02-expanded.json`、`golden-2027-01-02-fg-r6.json`。
+- 真站 golden 元素级（2px 内，三组口径不同不可互比）：94 站基线 **33.2%**（50 计分页、PASS 0）；34 站子集 r6 **44.9%**（28 计分页、PASS 1）；同 34 站 r7 **46.4%**（6116/13190，27 计分页、PASS 1 / FAIL 26 / STRUCT 7 / ERROR 0）。**均未达 95% 目标**，属 W4（CAPY-394 / CAPY-405 / CAPY-461，issue #95）。原始结果见 `bench/layout-results/golden-2027-01-02-expanded.json`、`golden-2027-01-02-fg-r6.json`、`golden-2027-01-02-fg-r7.json`（及对应 `-base` 写前结果）。
 - categorical 样式差异仍有 8 条（06/13/17 页颜色与字体串，不影响几何），文档已如实记。
 - 20 个 fixture 是 `file://` 内置页，不是公网站点；文档承认没有对真实站点做过完整 parity。
 
@@ -162,6 +163,69 @@
   `fingerprint-baseline` / `memory-gate` 仍需要带引擎的机器单独补跑后放入 `raw/`。
 - 全绿 PR #68 仍 open 未合（等用户定），且它是 2027-01-01 空检测那一轮开的。
 - `bench/detection/results/` 在 main 上现在有这一轮的 5 份结果，但只有 1 个 seed，周报的跨 seed 趋势还看不出东西。
+
+## L2 动作入口、稳定性与安全（2027-01-02 实测补充）
+
+本节数字均来自 Captain artifacts `reports/` 里的实测报告（每条注明口径与测试日期），并已同步到各专题文档；本表只做汇总，不新增未验证的「通过」结论。
+
+### L2 稳定性与性能（CAPY-458，2027-01-02，临时机 e09483，debug 构建）
+
+口径：真 `obscura` 引擎（`/root/work/rel/obscura`）+ 本地 fixture，`rust/src/control/acceptance.rs` 验收套件（`--ignored`，无任何 mock 返回值）；PSS 取 `/proc/<pid>/smaps_rollup`（该机未装 smem）。来源：`reports/CAPY-458.md`、`rust/docs/l2-stability-acceptance.md`、PR #142（merge `4aff4e5`）。
+
+| 项目 | 实测 | 备注 |
+| --- | --- | --- |
+| 八动作（control + agent 层） | navigate 1078 ms / snapshot 144 ms / click 230 ms / fill 99 ms / type_text 80 ms / press_key 39 ms / scroll 81 ms / screenshot 21 ms（PNG 27751 B） | 单次实测；导航含本地 fixture 首字节 |
+| 八动作（`page_ops` 同一实现） | 总 4161 ms：navigate 585 / snapshot 87 / click 809 / fill 922 / type_text 302 / press_key 111 / scroll 1112 / screenshot 108 ms | 与上一行实现路径不同，不可逐项对比 |
+| 超时 | 导航 300 ms 门限实测 306 ms 返回 `TimeoutError`；`wait_for_selector` 250 ms 超时 | 修复前超时被压成 `Failure("Error")` |
+| 元素不存在 | click `#does-not-exist` 321 ms 返回 `FailureKind::Missing`（`not found`） | |
+| 失效引用 | 移除元素后旧 ref 27 ms 返回 `FailureKind::Stale`，未误点其它元素；`page_ops` 返回 `ref e3 is stale: element was removed; take a new snapshot` | 快照把 `eN` 写到 `data-fastink-ref` 标记，按标记解析 |
+| 多页面 / Session 隔离 | 同 context 两页 title、JS 变量、输入值、滚动位置互不影响；两 context 间 cookie、localStorage 互不可见 | |
+| 页面关闭与回收 | 关两 context 后 page target=3；3 轮开/关 PSS 64.4 → 64.2 → 64.2 MiB，前后差 -7.1 MiB（门线 ≤15 MiB） | 这是关页回收口径 |
+| 连续操作内存（30 轮 × 8 动作） | 0 失败；PSS 稳态中位 **58.9 MiB**、稳态 p95 **75.4 MiB**、峰值 **80.9 MiB**；前 1/3 p95 80.9 → 后 1/3 p95 65.3（增长 -15.6 MiB，门线 ≤10 MiB） | 门线沿用稳态 ≤110 / 峰值 ≤110 MiB；与阶段 7 的 10-profile 轮转口径不同，不可混比 |
+| 并发跨页 | 两页各 8 轮并行 fill+click：A=`A-0..A-7`，B=`B-0..B-7`，无串页 | 同页 8 个并发 click 调试时见过只落 3/8，未纳入门线（见已知缺口） |
+| 引擎基线 PSS | 9.0 MiB | |
+
+测试结果（同日同机）：验收套件 1 passed（35.99 s）；`cargo test --locked --bin fastink-engine -- --test-threads=1` **190 passed / 0 failed**（默认并行模式下仓库既有的 deno/V8 用例在该机会 SIGABRT，单线程全绿，与本次改动无关）；`rust/tests/page_control.rs` **15/16**（`e03` 失败，见已知缺口）。
+
+### SSRF 防线（CAPY-435 / CAPY-472，2027-01-02）
+
+- **CAPY-435**（PR #125 合 `a4eb45c`、PR #129 合 `15a3ad9`；来源 `reports/CAPY-435.md`）：三处防线统一为「默认拦私网/内网，只有 `OBSCURA_SSRF_ALLOWLIST` 列出的 IP/CIDR/主机名放行，云元数据地址永远拦」；引擎启动参数不再无条件带 `--allow-private-network`（仅 `OBSCURA_ALLOW_PRIVATE_NETWORK=1` 显式 opt-in）；L1 HTTP 客户端每一跳（仍限 10 跳）与 `/render?url=` 都过同一策略。同日临时机 e09483 `cargo test -j2`（带 #129 的分支）：fastink-engine **177 passed / 0 failed**、`layout_gate` **5 passed / 0 failed**。
+- **CAPY-472**（PR #139 合 `85857535`；来源 `reports/CAPY-472.md`）：修 SSRF 审查高危项 H1 / M2 / M3 / M5 / M6——引擎侧云元数据与链路本地地址先于白名单判定（含 Azure WireServer `168.63.129.16`、`169.254.0.0/16`、`::ffff:` 映射形式）；`/dom/query`（static 与 live，含 MCP `dom_query`）走服务侧检查、命中返 403 `BlockedBySSRF`；DNS 解析失败 fail-closed（`DNS resolution failed for <host>`）且 `localhost.` 尾点按本地处理；`/render` 拒绝 `user:pass@` userinfo 且日志脱敏。验证状态：`kernel_patch.py` 幂等重跑通过（`test_kernel_patch_idempotency.py`：`PASS first run` / `PASS second run is a no-op`），PR 三道检查全绿；**本机（e09483）`cargo test -j2` 与 `cargo test -p obscura-ssrf` 因编译锁被占未跑成，新增单测尚未在本机实测通过**，待空闲机器补跑。
+- **CAPY-479**（SSRF 单测收尾）：本次同步时 Captain artifacts `reports/` 里尚未产出报告（NOTES 记「引擎 7/7 已过，fastink 定向重跑排队」），未纳入任何数字或结论。
+
+### 排版第 7 轮（CAPY-461，2027-01-02，临时机 e8b8efc63863）
+
+口径：隔离探针与 Chromium 156 + DejaVu 对照（2px 内 / 总元素）；34 站 golden 取自 CAPY-441 基线 JSON 的 34 个 URL，`--wait-ms 800 --timeout-ms 40000`。来源：`reports/CAPY-461.md`、PR #141（merge `5231e20`）、`bench/layout-results/golden-2027-01-02-fg-r7{,-base}.{json,md}`。
+
+| 探针页 | 写前（round-6） | 写后（round-7） |
+| --- | ---: | ---: |
+| 01-gap-percent | 60/60 | 61/61 |
+| 02-flex-grid-edges | 37/38 | **39/39** |
+| 03-inline-flex-wrap | 20/21 | 21/22 |
+| 04-mixed-cases | 45/45 | 46/46 |
+| 05-grid-rowgap-percent | 23/39 | **39/39** |
+| 06-flex-baseline | 5/25 | **23/25**（剩 2 项是 `scrollHeight` 差 5–8px，与 baseline 位置无关） |
+
+34 站 golden：页面分类写前写后均为 PASS 1 / FAIL 26 / STRUCT 7 / ERROR 0；元素-元素对写前 6116/13193 = **46.4%**、写后 6116/13190 = **46.4%**（`flex` 桶 2878/5763 = 49.9%，`grid` 桶 1998/2255 = 88.6%）；这 34 个站点没有页面用到 flex baseline 与 grid 自动高度百分比 row-gap，真站数字不动，缺陷由隔离探针页证明已修。**与 CAPY-430 的 94 站 33.2%、CAPY-441 的 34 站 44.9% 口径不同，不可互比。**
+
+### 入口覆盖清点（CAPY-491，2027-01-02，永久机只读，未编译）
+
+来源：`reports/CAPY-491.md`（对应 `main` @ `5878b48`，PR #145 docs-only）。`main` 的 `/page/*` 只分发 10 个动作：open / navigate / snapshot / click / fill / type_text / press_key / scroll / screenshot / close（`rust/src/service.rs:1109-1177`），MCP 工具 10 个（`rust/src/mcp.rs:224-354`），CLI 同 10 个（`rust/src/main.rs:82-83`）。
+
+| 入口 | 自动化覆盖 | 缺口 |
+| --- | --- | --- |
+| HTTP `POST /page/*` | 10 个动作都有直连真引擎 E2E（`rust/tests/page_control.rs` e01–e16，默认跑）+ `control/acceptance.rs`（`#[ignore]`）+ `service.rs` 3 个 `/page` 单测 | `e03` 已知失败；`POST /page`（body 传 `op`）无用例；`full_page=true` 未断言整页尺寸 |
+| MCP `page_*` | 单测只核对 12 个工具清单与 `page_click`/`page_navigate` schema；E2E `e16` **只调了 `page_snapshot` 一个工具** | 其余 9 个 MCP 工具调用路径、MCP 错误封装（缺参 `isError`、未知工具 `-32602`）无自动化 |
+| CLI `fastink-engine page <op>` | E2E `e16` **只覆盖 `page open` / `page navigate` / `page snapshot`**（`--json`）；`main.rs` 单测只测 `dom` 子命令 | 其余 7 个动作参数组装与退出码、CLI 失败路径（非零退出 + stderr `reason`）无自动化；`page_payload` 无单测 |
+
+### 已知缺口（L2 入口与验收，2027-01-02）
+
+- **e03 内联链接 0×0**：`rust/tests/page_control.rs` 16 项中 **15 通过 / 1 失败**；`e03_locate_input_by_selector_and_ref` 对页内 `<a href="/page2">`（内联链接）报 `zero-size box`，`Range.getBoundingClientRect()` 兜底在当前内联布局下也未拿到非零矩形；且 `e03` 未先 snapshot，测的是旧式下标回退路径，不覆盖 `data-fastink-ref` 标记路径。影响：内联 `<a>`/`<span>` 按矩形点击/填写在引擎修好内联布局前可能 422。来源 `reports/CAPY-458.md`、`reports/CAPY-491.md`（2027-01-02 实测）。
+- **MCP E2E 只覆盖 snapshot**：见上表，MCP 其余 9 个工具仅有底层 `/page/<op>` 共享实现覆盖，入口层无自动化（CAPY-491，2027-01-02 清点）。
+- **CLI E2E 只覆盖 3 个动作**（open / navigate / snapshot）：其余 7 个动作与失败路径无自动化（CAPY-491，2027-01-02 清点）。
+- **未合入/未实现能力**：cookies、多标签（tab）、上传（upload）、下载（download）、崩溃恢复（recover 入口层）、自然语言任务（`/page/task`）在 `main` 上没有路由、实现或测试；`recover` 只有内部 `agent::recovery` 单测，`task` 只有设计稿 `rust/docs/agent-task.md`（CAPY-491，2027-01-02 清点）。
+- **同页并发点击**：CAPY-458 调试时见过同页 8 个 click 并发只落 3/8，未纳入验收门线（`reports/CAPY-458.md`，2027-01-02）。
+- **CAPY-472 新单测未本机实测**：引擎侧与 `obscura-ssrf` 的新增单测未在临时机跑完（编译锁被占），待补跑留档（`reports/CAPY-472.md`，2027-01-02）。
 
 ## 规格红线与当前证据
 
