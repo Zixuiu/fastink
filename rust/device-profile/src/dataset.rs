@@ -213,7 +213,9 @@ impl Dataset {
                 // Nodes whose parents are outside the embedded subset are sampled
                 // as roots: the dataset conversion keeps the full parent closure,
                 // so this only triggers on a malformed dataset.
-                return Err(format!("dataset nodes have a dependency cycle: {remaining:?}"));
+                return Err(format!(
+                    "dataset nodes have a dependency cycle: {remaining:?}"
+                ));
             }
         }
 
@@ -271,11 +273,7 @@ impl Dataset {
             if !node.parents.iter().all(|p| sampled.contains_key(p)) {
                 continue;
             }
-            let parent_indices = node
-                .parents
-                .iter()
-                .map(|p| sampled[p])
-                .collect::<Vec<_>>();
+            let parent_indices = node.parents.iter().map(|p| sampled[p]).collect::<Vec<_>>();
             let leaf = node.cpt.lookup(&parent_indices);
             let drawn = match leaf {
                 Some(Cpt::Leaf { values, probs }) => weighted_pick(values, probs, &mut rng),

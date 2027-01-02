@@ -500,8 +500,8 @@ impl Service {
             }
             let block = BlockClass::from_response(result.0, &result.1);
             let challenge_detected = block.is_some_and(BlockClass::burns_identity);
-            let worker_blocked =
-                is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
+            let worker_blocked = is_blocked_challenge(result.0, &result.1)
+                || is_challenge_detected(result.0, &result.1);
             match block {
                 Some(class) if class.burns_identity() => {
                     let streak = self.sessions.burn_class(&session, class).await;
@@ -530,7 +530,10 @@ impl Service {
             );
             return result;
         }
-        (StatusCode::SERVICE_UNAVAILABLE, json!({"error": "RuntimeError"}))
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": "RuntimeError"}),
+        )
     }
 
     pub async fn extract(&self, source: &str, html: &[u8]) -> Option<Value> {
@@ -610,8 +613,8 @@ impl Service {
             }
             let block = BlockClass::from_response(result.0, &result.1);
             let challenge_detected = block.is_some_and(BlockClass::burns_identity);
-            let worker_blocked =
-                is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
+            let worker_blocked = is_blocked_challenge(result.0, &result.1)
+                || is_challenge_detected(result.0, &result.1);
             match block {
                 Some(class) if class.burns_identity() => {
                     let streak = self.sessions.burn_class(&session, class).await;
@@ -628,23 +631,23 @@ impl Service {
                 }
             }
             self.stamp(&mut result.1, &session, challenge_detected);
-            self.log_render(
-                "fixture",
-                fixture,
-                &session,
-                result.0,
-                challenge_detected,
-            );
+            self.log_render("fixture", fixture, &session, result.0, challenge_detected);
             if result.0 == StatusCode::OK {
                 self.cache
-                    .insert(key.clone(), Entry::new(result.1.clone(), Validators::default()))
+                    .insert(
+                        key.clone(),
+                        Entry::new(result.1.clone(), Validators::default()),
+                    )
                     .await;
             } else if refresh {
                 self.cache.remove(&key).await;
             }
             return result;
         }
-        (StatusCode::SERVICE_UNAVAILABLE, json!({"error": "RuntimeError"}))
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": "RuntimeError"}),
+        )
     }
 
     async fn http(&self, fixture: &str, validators: Option<&Validators>) -> HttpResult {
@@ -953,6 +956,14 @@ impl BrowserPage for Service {
         if url.trim().is_empty() {
             return ActionResult::failure("navigate", "navigate needs a non-empty url")
                 .with_session(session);
+        }
+        if let Ok(parsed) = url::Url::parse(url) {
+            if matches!(parsed.scheme(), "http" | "https") {
+                if let Err(blocked) = crate::ssrf::check_url_async(&parsed).await {
+                    return ActionResult::failure("navigate", format!("BlockedBySSRF: {blocked}"))
+                        .with_session(session);
+                }
+            }
         }
         self.run_page_request(
             Some(session.to_string()),
@@ -2458,5 +2469,26 @@ mod tests {
         let response = render_request(&service, &query, &HeaderMap::new()).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(engine.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn page_navigate_applies_the_ssrf_guard() {
+        let engine = MockEngine::new(None, None);
+        let service = shared_service(
+            "http://127.0.0.1:1",
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
+        let result = service
+            .navigate("p-1", "http://169.254.169.254/latest/meta-data/")
+            .await;
+        assert!(!result.ok);
+        assert!(
+            result.reason.unwrap().contains("BlockedBySSRF"),
+            "metadata address must be refused before reaching the worker"
+        );
+        assert!(engine.calls().is_empty());
     }
 }

@@ -143,7 +143,10 @@ async fn concurrent_render_survives_409_burn() {
     let client = reqwest::Client::new();
     wait_ready(&client, service_port).await;
 
-    let slow_url = render_url(service_port, &format!("http://127.0.0.1:{origin_port}/slow"));
+    let slow_url = render_url(
+        service_port,
+        &format!("http://127.0.0.1:{origin_port}/slow"),
+    );
     let slow_client = client.clone();
     let slow = tokio::spawn(async move {
         let reply = slow_client
@@ -235,7 +238,10 @@ async fn send_request(
     })
     .to_string()
         + "\n";
-    stdin.write_all(line.as_bytes()).await.expect("write worker job");
+    stdin
+        .write_all(line.as_bytes())
+        .await
+        .expect("write worker job");
     stdin.flush().await.expect("flush worker job");
 }
 
@@ -285,7 +291,13 @@ async fn timed_out_job_releases_worker_slot() {
         "stalled render times out: {stalled}"
     );
 
-    send_request(&mut stdin, 2, &format!("http://127.0.0.1:{origin_port}/ok"), None).await;
+    send_request(
+        &mut stdin,
+        2,
+        &format!("http://127.0.0.1:{origin_port}/ok"),
+        None,
+    )
+    .await;
     let second = next_reply(&mut lines, 2).await;
     assert_eq!(
         second.get("status").and_then(Value::as_u64),

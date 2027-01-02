@@ -86,11 +86,7 @@ pub async fn handle(service: &Service, body: &Bytes) -> Response {
     let reply = match l1_http::fetch(&service.client, url, None).await {
         Ok(reply) => reply,
         Err(_) => {
-            return error_response(
-                StatusCode::BAD_GATEWAY,
-                "fetch_failed",
-                "page fetch failed",
-            )
+            return error_response(StatusCode::BAD_GATEWAY, "fetch_failed", "page fetch failed")
         }
     };
     if reply.challenged() {
