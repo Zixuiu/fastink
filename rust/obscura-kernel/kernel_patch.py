@@ -94,7 +94,7 @@ function _obscuraFontAvailable(family) {
 function _obscuraNoisePixels(data, w, h) {
   if (!data) return;
   var noise = __obscuraCore.ops.op_obscura_canvas_pixel_noise;
-  if (typeof noise === 'function') noise(data, w, h);
+  if (typeof noise === 'function') noise(new Uint8Array(data.buffer, data.byteOffset || 0, data.byteLength), w, h);
 }
 var _obscuraNoisedCanvases = typeof WeakSet === 'function' ? new WeakSet() : null;
 function _obscuraNoiseCanvas(canvas) {
@@ -332,7 +332,7 @@ function _obscuraNoiseAudio(buffer) {
     var nch = buffer.numberOfChannels || 1;
     for (var c = 0; c < nch; c++) {
       var ch = buffer.getChannelData(c);
-      if (ch && ch.buffer) noise(ch, c);
+      if (ch && ch.buffer) noise(new Uint8Array(ch.buffer, ch.byteOffset || 0, ch.byteLength), c);
     }
   } catch (e) {}
 }
@@ -8601,7 +8601,7 @@ FORGED_NOISE_HELPERS = r"""function _obscuraNoiseAlphaRect(ctx, x0, y0, x1, y1) 
   var buf = ctx && ctx._buf;
   if (!buf) return;
   var noise = __obscuraCore.ops.op_obscura_canvas_noise;
-  if (typeof noise === 'function') noise(buf, ctx._w, ctx._h, x0, y0, x1, y1);
+  if (typeof noise === 'function') noise(new Uint8Array(buf.buffer, buf.byteOffset || 0, buf.byteLength), ctx._w, ctx._h, x0, y0, x1, y1);
 }
 function _obscuraNoisePath(ctx, path) {
   if (!globalThis.__obscura_stealth) return;
