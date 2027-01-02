@@ -7,7 +7,7 @@
 
 | 层 | 文件 | 内容 |
 | --- | --- | --- |
-| 类型 / trait | `rust/src/control.rs` | `Locator`（selector / ref / x,y 三路）、`ElementRef`、`PageState`、`StateDigest` / `StateChange`、`ActionResult`、`PageRequest`、`BrowserPage` trait、`decode_reply` |
+| 类型 / trait | `rust/src/control/action.rs` | `Locator`（selector / ref / x,y 三路）、`ElementRef`、`PageState`、`StateDigest` / `StateChange`、`ActionResult`、`PageRequest`、`BrowserPage` trait、`decode_reply` |
 | worker 动作 | `rust/src/worker/page_ops.rs` | 8 个真 CDP 动作：`navigate`、`snapshot`、`click`、`fill`、`type_text`、`press_key`、`scroll`、`screenshot` |
 | worker 会话表 | `rust/src/worker/runtime.rs` | `Runtime::page_op`：`open` 占一个 worker 槽位；会话在 `close` 时释放槽位并关 page/context |
 | 传输 | `rust/src/browser.rs`、`rust/src/worker/mod.rs` | 新增 worker 目标 `kind: "page"`（`session` + `PageRequest` flatten），复用现有 worker 子进程标准输入输出 |
@@ -15,7 +15,7 @@
 | MCP | `rust/src/mcp.rs` | `page_open`、`page_navigate`、`page_snapshot`、`page_click`、`page_fill`、`page_type_text`、`page_press_key`、`page_scroll`、`page_screenshot`、`page_close`（与 `render`、`dom_query` 并存） |
 | CLI | `rust/src/main.rs` | `fastink-engine page <op>`，参数 `--session/--url/--selector/--ref/--x/--y/--text/--key/--delta-px/--full-page/--endpoint/--json`，同样走 `POST /page/<op>` |
 
-三个入口共用同一套实现：CLI 与 MCP 都通过 `mcp::post_page` 打到服务的 `/page/<op>`，服务端 `Service` 实现 `BrowserPage` trait，最终由 worker 的 `Runtime::page_op` 在真 CDP 页面上执行；不存在各写一套的分叉。
+三个入口共用同一套实现：CLI 与 MCP 都通过 `mcp::post_page` 打到服务的 `/page/<op>`，服务端 `Service` 实现 `BrowserPage` trait，最终由 worker 的 `Runtime::page_op` 在真 CDP 页面上执行；不存在各写一套的分叉。三入口的逐项一致性（字段、超时、错误码）核对见 [docs/page-control-entry-consistency.md](../../docs/page-control-entry-consistency.md)。
 
 ## 各动作的真实原语
 
