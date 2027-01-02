@@ -999,24 +999,6 @@ macro_rules! slot_getter {
     };
 }
 
-macro_rules! slot_bool_getter {
-    ($name:ident, $ctor:literal, $slot:literal) => {
-        fn $name<'s>(
-            scope: &mut v8::PinScope<'s, '_>,
-            args: v8::FunctionCallbackArguments<'s>,
-            mut rv: v8::ReturnValue<'s, v8::Value>,
-        ) {
-            if !check_receiver(scope, args.this(), $ctor) {
-                throw_illegal(scope);
-                return;
-            }
-            let value = load_slot(scope, args.this(), $slot)
-                .map_or(false, |value| value.is_true());
-            rv.set(v8::Boolean::new(scope, value).into());
-        }
-    };
-}
-
 slot_getter!(mime_type_getter, "MimeType", "obscura.MimeType.type");
 slot_getter!(mime_description_getter, "MimeType", "obscura.MimeType.description");
 slot_getter!(mime_suffixes_getter, "MimeType", "obscura.MimeType.suffixes");
