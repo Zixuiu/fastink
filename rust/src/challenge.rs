@@ -29,6 +29,7 @@ pub const HTML_MARKERS: &[(&str, &str)] = &[
     ("px-captcha", "px-captcha"),
     ("captcha-delivery", "datadome"),
     ("datadome-captcha", "datadome"),
+    ("vercel security checkpoint", "vercel-checkpoint"),
 ];
 
 pub const TITLE_MARKERS: &[&str] = &[

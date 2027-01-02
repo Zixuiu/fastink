@@ -384,7 +384,7 @@ impl Service {
                             // to the renderer; a challenge page is reported as a
                             // clean 409, other denials stay 422.
                             if !(challenge && solver) {
-                                if reply.challenge_page() || challenge {
+                                if reply.challenge_page() || reply.denied_challenge() || challenge {
                                     return Probe::Reply((
                                         StatusCode::CONFLICT,
                                         json!({
@@ -1126,6 +1126,60 @@ mod tests {
         assert_eq!(reply.1["error"], "CHALLENGE_DETECTED");
         assert_eq!(reply.1["challenge_detected"], true);
         assert!(engine.calls().is_empty());
+    }
+
+    async fn kasada_checkpoint_page() -> impl IntoResponse {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let html = "<!DOCTYPE html><html><head><title>Vercel Security Checkpoint</title></head><body><div class=\"spinner\"></div></body></html>";
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(html.as_bytes()).unwrap();
+        (
+            StatusCode::FORBIDDEN,
+            [
+                (header::CONTENT_TYPE, CONTENT_TYPE),
+                (header::CONTENT_ENCODING, "gzip"),
+            ],
+            encoder.finish().unwrap(),
+        )
+    }
+
+    async fn kasada_kpsdk_page() -> impl IntoResponse {
+        (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, CONTENT_TYPE)],
+            "<script src=\"/kpsdk/v1/init.js\"></script>",
+        )
+    }
+
+    #[tokio::test]
+    async fn kasada_denials_are_a_clean_409_not_a_422() {
+        for path in ["/kasada-checkpoint", "/kasada-kpsdk"] {
+            let router = Router::new()
+                .route("/kasada-checkpoint", get(kasada_checkpoint_page))
+                .route("/kasada-kpsdk", get(kasada_kpsdk_page));
+            let origin = spawn(router).await;
+            let engine = MockEngine::new(None, None);
+            let service = shared_service(
+                &origin,
+                &engine,
+                Policy::Economy,
+                Duration::from_secs(2400),
+                None,
+            );
+            let reply = service
+                .tracked(
+                    service.render_target(&target(&format!("{origin}{path}")), None),
+                    5,
+                )
+                .await;
+            assert_eq!(reply.0, StatusCode::CONFLICT, "{path}");
+            assert_eq!(reply.1["error"], "CHALLENGE_DETECTED", "{path}");
+            assert_eq!(reply.1["challenge_detected"], true, "{path}");
+            assert!(engine.calls().is_empty(), "{path}");
+        }
     }
 
     #[tokio::test]

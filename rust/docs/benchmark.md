@@ -81,7 +81,7 @@ python3 rust/benchmark.py \
 | 站点 | 通过/总数 | 通过率 | 95% Wilson 区间 | challenge_detected | 失败但未标 challenge | 响应分布 | 门线 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Cloudflare Turnstile demo | 0/20 | 0.0% | 0.0%–16.1% | 20 | 0 | 20×409 `CHALLENGE_DETECTED` | 允许失败，失败必须标 challenge ✅ |
-| Kasada demo | 0/20 | 0.0% | 0.0%–16.1% | 0 | 20 | 20×422 `The origin denied access` | 允许失败；但 422 未标 challenge ⚠️ |
+| Kasada demo | 0/20 | 0.0% | 0.0%–16.1% | 0 | 20 | 20×422 `The origin denied access` → 已修正为 20×409，见下一节 | 允许失败，失败必须标 challenge（修正后 ✅） |
 | DataDome demo | 0/20 | 0.0% | 0.0%–16.1% | 20 | 0 | 20×409 `CHALLENGE_DETECTED` | 允许失败，失败必须标 challenge ✅ |
 | reCAPTCHA v3 demo | 20/20 | 100.0% | 83.9%–100.0% | 0 | 0 | 20×200 | 无经济档门线 |
 | **普通站对照（example.com）** | **20/20** | **100.0%** | 83.9%–100.0% | 0 | 0 | 20×200，p50 175.2 ms / mean 192.6 ms | **≥95% ✅** |
@@ -119,6 +119,21 @@ python3 rust/benchmark.py \
 - 扩样合计 **222/240 = 92.5%**；扣掉 gnu.org 后 **220/220 = 100%**。
 - `gnu.org` 20 次里 18 次是 502（超时，~20 s），原因是这个出口 IP 被 gnu.org 拖死：同一时刻从本机 `curl https://www.gnu.org/` 三次全部超时（`000`）。属出口 IP / 对方站点问题，不是渲染失败。
 - `www.rust-lang.org` 会 301 到 apex 域，L1 预检不跟随重定向会 502；换 apex 域后 20/20。这是已知行为（`redirect(Policy::none())`），扩样时按最终 URL 测。
+
+### 2027-01-02 04:4x UTC，临时机 e043b9d7c006（Kasada 403 改判 409 后复测）
+
+上一节留下的 Kasada 20×422 违反「失败必须干净返回 409 `CHALLENGE_DETECTED`」的验收规则，本轮修掉后在同一台机、同一服务参数（`--port 8925 --policy economy --spoof identity --workers 1 --cache-ttl-seconds 0`）下复测三站，每站 20 次：`python3 rust/benchmark.py --base-url http://127.0.0.1:8925 --group antibot --policy economy --antibot-runs 20 --keep-samples`。
+
+| 站点 | 修正前 | 修正后 | challenge_detected | 失败未标 challenge |
+| --- | --- | --- | --- | --- |
+| Kasada demo（`www.kasada.io`） | 20×422 `The origin denied access` | **20×409 `CHALLENGE_DETECTED`** | 20 | 0 |
+| DataDome demo | 20×409 | 20×409（不变） | 20 | 0 |
+| Cloudflare Turnstile demo | 20×409 | 20×409（不变） | 20 | 0 |
+| 普通站对照 example.com | 20×200 | 20×200（不变） | 0 | 0 |
+
+- **根因**：Kasada demo 站在本轮拿到的 403 回包其实是 Vercel 边缘的质询页（`<title>Vercel Security Checkpoint</title>`），但它带 `Content-Encoding: gzip`，L1 探测流式读到的还是压缩字节，`challenge_page()` 在压缩字节里找不到任何明文标记，于是按「普通拒绝」回 422。回包本身不含 `Kasada` / `kpsdk` 字样。
+- **修复**：`l1_http.rs` 读完正文后按 `Content-Encoding` 解压 gzip / brotli（有界、失败回退原字节）；`challenge.rs` 硬标记加 `vercel security checkpoint`；新增 `denied_challenge()`——只在 401/403/407/429/451 上再认 `kpsdk` / `x-kpsdk` / `kasada` / `the origin denied access` 这类反爬拒绝特征（不在 200 页面上生效，避免把正文提到 Kasada 的正常页误判）。服务层分类改为 `challenge_page() || denied_challenge() || cf-mitigated` 归 409，无任何特征的普通 403（如正文只有 `Access denied`）仍是 422。
+- 单测：`l1_http`（gzip 解码、Kasada 仅限拒绝状态、普通 403 不算 challenge）+ `service`（gzip 的 Vercel checkpoint 403 与裸 `kpsdk` 403 都回 409 且不进渲染器），`cargo test -j4` 61 passed。
 
 ### 2027-01-01 18:5x UTC，临时机 cd11（重构接口合入前）
 
