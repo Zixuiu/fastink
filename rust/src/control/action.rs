@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::wait::WaitCondition;
+
 /// Three locator channels: a CSS selector, an aria ref from `refs()` (e1..eN)
 /// or an explicit viewport coordinate.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -117,6 +119,18 @@ impl ElementRef {
     }
 }
 
+/// One rendered list item found in the live DOM (covers virtual lists,
+/// where only the visible window of items exists in the document).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotItem {
+    pub index: i64,
+    pub tag: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    pub text: String,
+    pub visible: bool,
+}
+
 /// Full page observation: the state a caller reasons about after each step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PageSnapshot {
@@ -128,6 +142,10 @@ pub struct PageSnapshot {
     pub refs: Value,
     pub dom_hash: String,
     pub visible_text_len: usize,
+    /// Rendered list items from the largest list container on the page; a
+    /// virtual list reports exactly the window it has mounted right now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<SnapshotItem>,
 }
 
 /// Cheap state fingerprint captured before/after every action.
@@ -363,6 +381,61 @@ pub enum StateAction {
     Clear { name: String },
 }
 
+/// Options for the `scroll` action: wheel delta, element-into-view or a
+/// lazy-load scroll-to-bottom loop (bounded by steps and total timeout).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScrollOptions {
+    #[serde(default)]
+    pub delta_px: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locator: Option<Locator>,
+    #[serde(default)]
+    pub to_bottom: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_steps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<String>,
+}
+
+impl ScrollOptions {
+    pub fn wheel(delta_px: i64) -> Self {
+        Self {
+            delta_px,
+            ..Self::default()
+        }
+    }
+
+    /// Exactly one scroll mode must be requested.
+    pub fn mode(&self) -> Result<ScrollMode, String> {
+        let has_locator = self.locator.is_some();
+        if let Some(locator) = &self.locator {
+            locator.kind()?;
+        }
+        let modes = usize::from(self.delta_px != 0)
+            + usize::from(has_locator)
+            + usize::from(self.to_bottom);
+        if modes != 1 {
+            return Err("scroll needs exactly one of `delta_px`, `locator` or `to_bottom`".into());
+        }
+        if self.delta_px != 0 {
+            return Ok(ScrollMode::Wheel);
+        }
+        if has_locator {
+            return Ok(ScrollMode::IntoView);
+        }
+        Ok(ScrollMode::ToBottom)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollMode {
+    Wheel,
+    IntoView,
+    ToBottom,
+}
+
 /// Wire request for one browser page operation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -388,6 +461,21 @@ pub enum PageRequest {
     Scroll {
         #[serde(default)]
         delta_px: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locator: Option<Locator>,
+        #[serde(default)]
+        to_bottom: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_steps: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block: Option<String>,
+    },
+    Wait {
+        condition: WaitCondition,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
     },
     Screenshot {
         #[serde(default)]
@@ -415,6 +503,7 @@ impl PageRequest {
             PageRequest::TypeText { .. } => "type_text",
             PageRequest::PressKey { .. } => "press_key",
             PageRequest::Scroll { .. } => "scroll",
+            PageRequest::Wait { .. } => "wait",
             PageRequest::Screenshot { .. } => "screenshot",
             PageRequest::Cookies { .. } => "cookies",
             PageRequest::State { .. } => "state",
@@ -436,6 +525,19 @@ pub trait BrowserPage: Send + Sync {
     async fn type_text(&self, session: &str, text: &str) -> ActionResult;
     async fn press_key(&self, session: &str, key: &str) -> ActionResult;
     async fn scroll(&self, session: &str, delta_px: i64) -> ActionResult;
+    async fn scroll_with(&self, session: &str, options: &ScrollOptions) -> ActionResult {
+        let _ = (session, options);
+        ActionResult::failure("scroll", "extended scroll unsupported by this engine")
+    }
+    async fn wait(
+        &self,
+        session: &str,
+        condition: &WaitCondition,
+        timeout_ms: u64,
+    ) -> ActionResult {
+        let _ = (session, condition, timeout_ms);
+        ActionResult::failure("wait", "wait_for unsupported by this engine")
+    }
     async fn screenshot(&self, session: &str, full_page: bool) -> ActionResult;
     async fn close(&self, session: &str) -> ActionResult;
     async fn cookies(&self, session: &str, request: &CookieRequest) -> ActionResult {
@@ -553,6 +655,58 @@ mod tests {
                 .action_name(),
             "scroll"
         );
+    }
+
+    #[test]
+    fn scroll_options_pick_exactly_one_mode() {
+        assert_eq!(ScrollOptions::wheel(600).mode().unwrap(), ScrollMode::Wheel);
+        let into = ScrollOptions {
+            locator: Some(Locator {
+                selector: Some("#row".into()),
+                ..Locator::default()
+            }),
+            block: Some("center".into()),
+            ..ScrollOptions::default()
+        };
+        assert_eq!(into.mode().unwrap(), ScrollMode::IntoView);
+        let bottom = ScrollOptions {
+            to_bottom: true,
+            max_steps: Some(5),
+            timeout_ms: Some(4000),
+            ..ScrollOptions::default()
+        };
+        assert_eq!(bottom.mode().unwrap(), ScrollMode::ToBottom);
+        assert!(ScrollOptions::default().mode().is_err());
+        let both = ScrollOptions {
+            delta_px: 200,
+            to_bottom: true,
+            ..ScrollOptions::default()
+        };
+        assert!(both.mode().is_err());
+        let bad_locator = ScrollOptions {
+            locator: Some(Locator::default()),
+            ..ScrollOptions::default()
+        };
+        assert!(bad_locator.mode().is_err());
+    }
+
+    #[test]
+    fn wait_request_round_trips_on_the_wire() {
+        let wire = json!({
+            "op": "wait",
+            "condition": {"kind": "selector", "selector": "#done", "state": "absent"},
+            "timeout_ms": 1500
+        });
+        let parsed: PageRequest = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(parsed.action_name(), "wait");
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), wire);
+        let scroll: PageRequest = serde_json::from_value(json!({
+            "op": "scroll",
+            "to_bottom": true,
+            "max_steps": 4
+        }))
+        .unwrap();
+        assert_eq!(scroll.action_name(), "scroll");
     }
 
     #[test]

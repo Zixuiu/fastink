@@ -34,8 +34,9 @@
 - **type_text**：先确认 `document.activeElement` 可编辑，否则失败；再用 `human_type`。
 - **press_key**：`Input.dispatchKeyEvent` keyDown/keyUp，支持 Enter/Tab/Escape/方向键/PageUp 等命名键
   和 `Control+a` 这类修饰键组合。
-- **scroll**：前后各取一次 `scrollY / scrollHeight / innerHeight`，`Page.human_scroll` 真滚轮事件，
-  没挪动就返回 `ok=false`（附带 `at_bottom` 等信息）。
+- **scroll**：三种模式（恰好一种）：`delta_px` 滚轮（前后取 `scrollY / scrollHeight / innerHeight`，
+  没挪动返回 `ok=false`）、`locator` 滚到元素可见（`scrollIntoView`，回 `in_viewport`）、`to_bottom`
+  滚到底并等待懒加载新内容（`max_steps` / `timeout_ms` 双限）。细节见 [dynamic-page-compat.md](dynamic-page-compat.md)。
 - **screenshot**：`Page.captureScreenshot`（PNG，`full_page` 时 `captureBeyondViewport`），解码后校验
   PNG 魔数、宽高非零，返回 `png_base64 / bytes / width / height`。
 
@@ -76,6 +77,9 @@ POST /page/fill        {"session_id":"..","locator":{"selector":"#name"},"text":
 POST /page/type_text   {"session_id":"..","text":"abc"}
 POST /page/press_key   {"session_id":"..","key":"Enter"}   （或 "Control+a"）
 POST /page/scroll      {"session_id":"..","delta_px":600}
+                       {"session_id":"..","locator":{"selector":"#row-99"},"block":"center"}
+                       {"session_id":"..","to_bottom":true,"max_steps":10,"timeout_ms":10000}
+POST /page/wait        {"session_id":"..","wait_for":{"kind":"selector","selector":"#done"},"timeout_ms":5000}
 POST /page/screenshot  {"session_id":"..","full_page":false}
 POST /page/cookies     {"session_id":"..","action":"get"|"set"|"clear", ...}
 POST /page/state       {"session_id":"..","action":"save"|"load"|"clear","name":".."}
@@ -83,6 +87,8 @@ POST /page/close       {"session_id":".."}
 ```
 
 `cookies` 与 `state` 的字段、存储路径与安全边界见 [cookie-state-persistence.md](cookie-state-persistence.md)。
+
+任意成功的动作都可以附加 `wait_for` + `timeout_ms`（先做动作再等条件，不满足则整步报失败）。
 
 `locator` 必须且只能是三路之一；混用、缺字段、ref 不是 `e<数字>` 都会直接被拒。
 `navigate` 与 `/render` 共用 SSRF 守卫：私网/元数据地址不在 `OBSCURA_SSRF_ALLOWLIST` 里会被
@@ -104,6 +110,9 @@ fastink-engine page click --session p-1-1 --selector '#btn'
 fastink-engine page type_text --session p-1-1 --text abc
 fastink-engine page press_key --session p-1-1 --key Enter
 fastink-engine page scroll --session p-1-1 --delta-px 600
+fastink-engine page scroll --session p-1-1 --to-bottom --max-steps 10 --timeout-ms 10000
+fastink-engine page wait --session p-1-1 --wait-for 'selector:#done' --timeout-ms 5000
+fastink-engine page navigate --session p-1-1 --url http://127.0.0.1:9000/spa --wait-for 'selector:#to-about'
 fastink-engine page screenshot --session p-1-1 --full-page
 fastink-engine page close --session p-1-1
 ```
