@@ -9450,7 +9450,51 @@ def apply_audio_offline(src_root):
     rc = _ensure_patch(boot, "createBiquadFilter() { return new _BiquadFilterNode(this); }",
                        OFFLINE_AUDIO_METHODS_ANCHOR, OFFLINE_AUDIO_METHODS_REPL,
                        "offline audio graph methods")
+    if rc:
+        return rc
+    rc = _ensure_patch(boot, "node._delayPos",
+                       OFFLINE_COMPRESSOR_DELAY_ANCHOR, OFFLINE_COMPRESSOR_DELAY_REPL,
+                       "offline compressor latency")
+    if rc:
+        return rc
+    rc = _ensure_patch(boot, "node._delay || (node._delay = channels.map",
+                       OFFLINE_COMPRESSOR_DELAY_HEAD_ANCHOR, OFFLINE_COMPRESSOR_DELAY_HEAD_REPL,
+                       "offline compressor delay state")
     return rc
+
+
+OFFLINE_COMPRESSOR_DELAY_ANCHOR = """          lastGr = gr;
+          const gain = Math.pow(10, -gr / 20) * 27.81;
+          for (const channel of channels) channel[i] *= gain;
+        }
+        node._env = env;
+        node.reduction = -lastGr;"""
+
+OFFLINE_COMPRESSOR_DELAY_REPL = """          lastGr = gr;
+          const gain = Math.pow(10, -gr / 20) * 27.81;
+          for (let c = 0; c < channels.length; c++) {
+            const line = delay[c];
+            const y = channels[c][i] * gain;
+            channels[c][i] = line[delayPos];
+            line[delayPos] = y;
+          }
+          delayPos = (delayPos + 1) & 255;
+        }
+        node._env = env;
+        node.reduction = -lastGr;
+        node._delayPos = delayPos;"""
+
+OFFLINE_COMPRESSOR_DELAY_HEAD_ANCHOR = """        let env = node._env || 0;
+        let lastGr = 0;
+        for (let i = 0; i < size; i++) {"""
+
+OFFLINE_COMPRESSOR_DELAY_HEAD_REPL = """        let env = node._env || 0;
+        let lastGr = 0;
+        // Chrome's DynamicsCompressorNode has ~6 ms of latency: delay the
+        // compressed output by 256 frames (zeros at the start of the render).
+        const delay = node._delay || (node._delay = channels.map(() => new Float32Array(256)));
+        let delayPos = node._delayPos || 0;
+        for (let i = 0; i < size; i++) {"""
 
 
 def apply_forged_noise(src_root):
@@ -11651,8 +11695,17 @@ fn op_obscura_canvas_pixel_noise(#[buffer] pixels: &mut [u8], width: u32, height
 
 #[op2(fast)]
 fn op_obscura_audio_noise(#[buffer] samples: &mut [u8], channel: u32) -> bool {
+    // Chrome's DynamicsCompressorNode has a 6 ms (265 samples at 44.1 kHz)
+    // latency: the first samples of an offline render are exact zeros. The
+    // seeded noise starts after that silent region so a detector summing the
+    // first 100 samples sees browser-like silence, and covers the 4096-sample
+    // fingerprint window that follows.
+    const DELAY_BYTES: usize = 256 * 4;
+    if samples.len() <= DELAY_BYTES {
+        return samples.len() % 4 == 0;
+    }
     ::device_profile::noise::audio_channel_noise(
-        samples,
+        &mut samples[DELAY_BYTES..],
         channel,
         crate::device_profile::audio_noise_seed(),
     )
