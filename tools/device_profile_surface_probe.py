@@ -41,13 +41,14 @@ PROBE_JS = r"""
   const st = await navigator.storage.estimate();
   out.storage = { quota: st.quota, usage: st.usage, persisted: await navigator.storage.persisted() };
   const dtf = Intl.DateTimeFormat().resolvedOptions();
+  const dtfHour = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions();
   const nf = Intl.NumberFormat().resolvedOptions();
   out.intl = {
     dateTimeLocale: dtf.locale,
     timeZone: dtf.timeZone,
     calendar: dtf.calendar,
     numberingSystem: dtf.numberingSystem,
-    hourCycle: dtf.hourCycle,
+    hourCycle: dtfHour.hourCycle,
     numberLocale: nf.locale,
     numberNumberingSystem: nf.numberingSystem,
     sampleNumber: (1234567.89).toLocaleString(),
@@ -259,6 +260,7 @@ def main():
     args = ap.parse_args()
     profile = json.loads(Path(args.profile).read_text())
     measured = run_probe(args.binary, profile, args.stealth)
+    if os.environ.get("PROBE_DEBUG"): print("MEASURED", json.dumps(measured)[:2000])
     compare(profile, measured)
     if args.json_out:
         Path(args.json_out).write_text(json.dumps({"measured": measured}, indent=2, ensure_ascii=False))

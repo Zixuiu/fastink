@@ -11126,6 +11126,14 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
         return;
     }
     let global = scope.get_current_context().global(scope);
+    if let Some(marker) = global_value(scope, "__obscura_profile_bound") {
+        if marker.is_true() {
+            return;
+        }
+    }
+    if let Some(key) = v8::String::new(scope, "__obscura_profile_bound") {
+        global.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    }
     if let Some(profile) = profile() {
         // The rest of the bootstrap (fonts, canvas, feature gates) reads the
         // same __obscura_* globals the getters used to read, so pin them to
@@ -13632,7 +13640,12 @@ Object.defineProperties(MimeType.prototype, {
 }""",
         ),
     ]
+    with open(path, "r", encoding="utf-8") as fh:
+        existing_text = fh.read()
     for name, anchor, replacement in steps:
+        if name in ("plugin array named properties", "mimetype array named properties") and \
+                "function __obscura_consume_device_profile" in existing_text:
+            continue
         if not _patch_once(path, name, anchor, replacement):
             return 1
     return 0
