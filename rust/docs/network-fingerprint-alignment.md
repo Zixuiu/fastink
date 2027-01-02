@@ -355,4 +355,4 @@ priority `exclusive=true / depends_on=0 / weight=256`），没有独立 `PRIORIT
 | `tls_acceptance`（10 seed × 声称版本） | 30/30（145–147） | 60/60 PASS（10 seed × 143–148） |
 | UA/CH 单一事实源 | Python `_wire_claim` + Rust 分散推导，无 Prefers-*，无跨语言互校 | `wire_claim`/`WireClaim` 唯一生成器 + `uaClientHints` 贯通会话/引擎/HTTP 客户端 + `wire_claim_crosscheck.py` 70/70 |
 | HTTP/2 帧序探针 | 只查 SETTINGS/WINDOW_UPDATE/伪头顺序/低熵 CH | 加查首波帧序、HEADERS flags/priority/无 padding、无 PRIORITY 帧 |
-| 引擎回归 | — | `cargo test --locked` __CARGOTEST__；v8 行为探针 __V8__；CreepJS __CREEP__ |
+| 引擎回归 | — | `cargo test --locked` 80 项全过（fastink-engine 63 + device-profile 4 + profile 集成 13）；v8 行为探针 __V8__；CreepJS __CREEP__ |
