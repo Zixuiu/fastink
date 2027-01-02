@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::page::Page;
 use crate::control::{
-    ActionResult, ElementRef, Locator, LocatorKind, PageState, Rect, StateChange, StateDigest,
+    ActionResult, ElementRef, Locator, LocatorKind, PageSnapshot, Rect, StateChange, StateDigest,
 };
 
 /// Element list behind `refs()` (e1..eN); kept identical to the snapshot
@@ -125,7 +125,7 @@ pub async fn digest(page: &Page) -> Option<StateDigest> {
     }
 }
 
-pub async fn state(page: &Page) -> Result<PageState, String> {
+pub async fn state(page: &Page) -> Result<PageSnapshot, String> {
     let probe = page
         .evaluate(PROBE)
         .await
@@ -152,7 +152,7 @@ pub async fn state(page: &Page) -> Result<PageState, String> {
         hasher.update(digest.dom_hash.as_bytes());
         format!("st-{}", &hex(&hasher.finalize())[..16])
     };
-    Ok(PageState {
+    Ok(PageSnapshot {
         state_id,
         url: digest.url,
         title: digest.title,
@@ -690,7 +690,7 @@ pub async fn scroll(page: &Page, session: &str, delta_px: i64, seed: &Seed) -> A
         .unwrap_or(0.0);
     let at_bottom = y_after + viewport >= height - 1.0;
     let after = digest(page).await;
-    let change = StateChange::between(before, after);
+    let change = StateChange::between(before.clone(), after);
     let moved = (y_after - y_before).abs() >= 1.0;
     let data = json!({
         "delta_px": delta_px,

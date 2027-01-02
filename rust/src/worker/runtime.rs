@@ -555,8 +555,12 @@ impl Runtime {
         }
     }
 
-    pub async fn render_target(self: &Arc<Self>, request: &TargetRequest) -> Result<Value, WorkerError> {
-        let origin = Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
+    pub async fn render_target(
+        self: &Arc<Self>,
+        request: &TargetRequest,
+    ) -> Result<Value, WorkerError> {
+        let origin =
+            Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
         let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
@@ -608,23 +612,16 @@ impl Runtime {
         query: &browser_core::LocatorQuery,
     ) -> Result<Value, WorkerError> {
         use browser_core::ElementLocator;
-        let origin =
-            Origin::parse(url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
+        let origin = Origin::parse(url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
         let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
             let context = PageContext::new(&cdp).await?;
             let outcome = async {
                 let page = context.new_page().await?;
-                let guard = guard::install(
-                    &page,
-                    &origin,
-                    true,
-                    false,
-                    Arc::clone(&self.counters),
-                )
-                .await
-                .ok();
+                let guard = guard::install(&page, &origin, true, false, Arc::clone(&self.counters))
+                    .await
+                    .ok();
                 let result = async {
                     page.goto(url, Duration::from_secs(15)).await?;
                     let dom = browser_core::LiveDom::new(PageEvaluator { page: &page });

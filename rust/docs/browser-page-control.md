@@ -12,7 +12,10 @@
 | worker 会话表 | `rust/src/worker/runtime.rs` | `Runtime::page_op`：`open` 占一个 worker 槽位；会话在 `close` 时释放槽位并关 page/context |
 | 传输 | `rust/src/browser.rs`、`rust/src/worker/mod.rs` | 新增 worker 目标 `kind: "page"`（`session` + `PageRequest` flatten），复用现有 worker 子进程标准输入输出 |
 | HTTP | `rust/src/service.rs` | `POST /page/<op>`（open / navigate / snapshot / click / fill / type_text / press_key / scroll / screenshot / close），也接受 `POST /page` + body 里的 `op` |
-| MCP | `rust/src/mcp.rs` | `page_open`、`page_navigate`、`page_snapshot`、`page_click`、`page_fill`、`page_type_text`、`page_press_key`、`page_scroll`、`page_screenshot`、`page_close` |
+| MCP | `rust/src/mcp.rs` | `page_open`、`page_navigate`、`page_snapshot`、`page_click`、`page_fill`、`page_type_text`、`page_press_key`、`page_scroll`、`page_screenshot`、`page_close`（与 `render`、`dom_query` 并存） |
+| CLI | `rust/src/main.rs` | `fastink-engine page <op>`，参数 `--session/--url/--selector/--ref/--x/--y/--text/--key/--delta-px/--full-page/--endpoint/--json`，同样走 `POST /page/<op>` |
+
+三个入口共用同一套实现：CLI 与 MCP 都通过 `mcp::post_page` 打到服务的 `/page/<op>`，服务端 `Service` 实现 `BrowserPage` trait，最终由 worker 的 `Runtime::page_op` 在真 CDP 页面上执行；不存在各写一套的分叉。
 
 ## 各动作的真实原语
 
@@ -80,12 +83,32 @@ POST /page/close       {"session_id":".."}
 没有新增 crate：复用 `base64`、`sha2`、`serde_json`、`url`、`axum`；`reqwest` 从已有依赖上打开
 `json` feature（同一版本，不引入新 crate）。
 
+## CLI
+
+```
+fastink-engine page open -e http://127.0.0.1:8793
+fastink-engine page navigate --session p-1-1 --url http://127.0.0.1:9000/ --json
+fastink-engine page snapshot --session p-1-1 --json
+fastink-engine page fill --session p-1-1 --selector '#name' --text Rust
+fastink-engine page click --session p-1-1 --selector '#btn'
+fastink-engine page type_text --session p-1-1 --text abc
+fastink-engine page press_key --session p-1-1 --key Enter
+fastink-engine page scroll --session p-1-1 --delta-px 600
+fastink-engine page screenshot --session p-1-1 --full-page
+fastink-engine page close --session p-1-1
+```
+
+动作失败（HTTP 非 200 或 `ok=false`）时进程返回非零退出码并把 `reason` 打到 stderr。
+
 ## 测试
 
 - 单测：`control.rs`（locator 三路与拒绝、PageRequest 线格式、StateChange、decode_reply）、
   `worker/page_ops.rs`（命名键/单字符键解析、DOM 哈希、ref/selector 定位脚本）、
   `mcp.rs`（11 个工具与参数 schema）、`service.rs`（/page 错误分支永不当成功）。
-- 真引擎集成测试：`rust/tests/page_control.rs`，用 `FASTINK_TEST_ENGINE`（或本机
-  `/root/work/rel/obscura`）起 `fastink-engine --engine-executable <obscura>`，对本地 fixture 站跑
-  「点击改文本、ref 点击、缺元素失败、填表 + 回车提交、滚动到底、截图非空、关会话后 404/422」。
-  没有引擎二进制时测试显式打印 skipped，不伪造通过。
+- 真引擎端到端测试：`rust/tests/page_control.rs`，用 `FASTINK_TEST_ENGINE`（或本机
+  `/root/obscura/target/release-dist/obscura` 等路径）起 `fastink-engine --engine-executable <obscura>`，
+  对本地 fixture HTTP 服务跑 16 个用例（e01–e16）：打开测试页、snapshot、定位（selector/ref/缺元素）、
+  fill、type_text（含无焦点失败）、press_key Enter 提交表单、click 改 DOM、scroll 到底、screenshot PNG、
+  多页面隔离、多 Session 隔离、关闭与槽位回收、超时与错误（30s 真超时 + 422/404）、连续操作稳定性、
+  3 路并发会话正确性、CLI 与 MCP 入口调用同一 `/page` 核心。没有引擎二进制时测试显式打印 skipped，
+  不伪造通过。

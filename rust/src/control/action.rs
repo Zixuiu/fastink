@@ -119,7 +119,7 @@ impl ElementRef {
 
 /// Full page observation: the state a caller reasons about after each step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PageState {
+pub struct PageSnapshot {
     pub state_id: String,
     pub url: String,
     pub title: String,

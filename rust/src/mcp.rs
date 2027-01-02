@@ -359,30 +359,42 @@ fn tools() -> Vec<Value> {
     list
 }
 
+/// `POST /page/<op>` on the running service; shared by the MCP `page_*`
+/// tools and the `page` CLI subcommand so both speak to the same BrowserPage.
+pub async fn post_page(
+    config: &Config,
+    op: &str,
+    payload: &Value,
+) -> Result<(reqwest::StatusCode, Value), Box<dyn Error>> {
+    let base = config.endpoint.trim_end_matches('/');
+    let url = format!("{base}/page/{op}");
+    let payload = if payload.is_object() {
+        payload.clone()
+    } else {
+        json!({})
+    };
+    let response = client()?.post(url.as_str()).json(&payload).send().await?;
+    let status = response.status();
+    let body = body_json(response).await;
+    Ok((status, body))
+}
+
 async fn call_page_tool(
     http: &reqwest::Client,
     config: &Config,
     name: &str,
     arguments: &Value,
 ) -> Result<Value, (i64, String)> {
+    let _ = http;
     let op = name
         .strip_prefix("page_")
         .ok_or_else(|| (-32602, format!("unknown tool: {name}")))?;
-    let base = config.endpoint.trim_end_matches('/');
-    let url = format!("{base}/page/{op}");
-    let payload = if arguments.is_object() {
-        arguments.clone()
-    } else {
-        json!({})
-    };
-    let response = match http.post(url.as_str()).json(&payload).send().await {
+    let (status, body) = match post_page(config, op, arguments).await {
         Ok(response) => response,
         Err(error) => {
             return Ok(tool_error(format!("{name} failed: {error}")));
         }
     };
-    let status = response.status();
-    let body = body_json(response).await;
     let ok = body.get("ok").and_then(Value::as_bool) == Some(true);
     let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string());
     if ok {
@@ -534,6 +546,7 @@ mod tests {
             .collect();
         assert_eq!(names.first().copied(), Some("render"));
         for expected in [
+            "dom_query",
             "page_open",
             "page_navigate",
             "page_snapshot",
@@ -547,7 +560,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
-        assert_eq!(names.len(), 11);
+        assert_eq!(names.len(), 12);
     }
 
     #[test]
