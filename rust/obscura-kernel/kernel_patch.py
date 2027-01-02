@@ -9306,7 +9306,7 @@ def apply_js_engine_net(src_root):
 
 CANVAS_NATIVE_MASK_JS = r"""
 /* __OBSCURA_CANVAS_NATIVE_MASK__ */
-(function () {
+function _obscuraMarkCanvasNatives() {
   try {
     if (typeof _markNative !== 'function') return;
     var targets = [
@@ -9334,7 +9334,7 @@ CANVAS_NATIVE_MASK_JS = r"""
       }
     }
   } catch (e) {}
-})();
+}
 """
 
 
@@ -9463,6 +9463,9 @@ const _canvasModes = new Set([""",
             src = src[:close] + "\n" + CANVAS_NATIVE_MASK_JS + src[close:]
         else:
             src += CANVAS_NATIVE_MASK_JS
+    init_anchor = "  try { if (typeof _createCanvas2DClass === 'function' && !_canvas2DClass) _canvas2DClass = _createCanvas2DClass(); } catch (e) {}"
+    if init_anchor in src and "_obscuraMarkCanvasNatives()" not in src:
+        src = src.replace(init_anchor, init_anchor + "\n  try { if (typeof _obscuraMarkCanvasNatives === 'function') _obscuraMarkCanvasNatives(); } catch (e) {}", 1)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
     return 0
