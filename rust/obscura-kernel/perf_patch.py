@@ -198,7 +198,7 @@ def patch_ops(root: Path) -> int:
         print(f"FAIL ops anchor found {count} times")
         return 1
     src = src.replace(anchor_block, replacement, 1)
-    marker = "// Called after the box and its computed fixed position has been resolved."
+    marker = "// Called after the box and its computed fixed position have been resolved."
     if src.count(marker) != 1:
         print(f"FAIL ops marker found {src.count(marker)} times")
         return 1
