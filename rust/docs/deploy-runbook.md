@@ -1,6 +1,75 @@
 # 引擎升级与回滚 Runbook（永久机）
 
-## 最新：上线包 v3 — obscura + fastink-engine 一起换到 obscura-20270102-818c048（CAPY-364 峰值内存 + 21d19cb spoof 早退）
+## 最新：上线包 v4 — obscura + fastink-engine 一起换到 obscura-20270102-e9d52df（CAPY-374 阶段1 清理）
+
+这一节把**引擎和服务端两个二进制一起换**（`/opt/obscura/obscura` 与 `/root/.capy/work/fastink-bin/fastink-engine`），基线 main 提交 `e9d52df`。永久机只下载、替换、重启，**不编译**。
+
+- Release：<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-e9d52df>
+- `obscura-linux-x64-e00706ae`：87,768,144 字节，sha256 `e00706ae1811208d3948830b4f2a55b123e4228c733dc5401fa8fd728592fb74`
+- `fastink-engine-linux-x64-2daa492c`：19,459,600 字节，sha256 `2daa492c6f0d761da74253b53970d89f224eedc10847d45ab46aeffa20d33820`
+- 说明文件：`obscura-20270102-e9d52df-notes.md`（同一 Release）
+- 本版内含：CAPY-374 阶段 1 清理 `51b21c9`（删页面侧 `spoof_identity.js` 与 `spoof.rs`，`kernel_patch.py` 去掉 Firefox WebGL JS 伪装整块）、`9155fe6` 的 `/render` `settle_ms` 与 V8 探针 locale 口径修复。
+- 引擎是**上游 obscura 干净树** `d7f03a4` 重新跑 `build.sh --patch` 整编的产物（旧脏树会被幂等补丁跳过、残留 Firefox JS 伪装）；已确认补丁后 `bootstrap.js` 里 `_obscuraWebGLFFParams` / `_obscuraWebGLExtensions2FF` 计数为 0。
+- 验收（临时机 065ae2b054b3，2027-01-02）：V8 探针（固定 en-US 身份）**50/50**；CreepJS stealth 实例 `chromium: false`、like headless / headless / stealth 全 **0%**、lies **0**；browserleaks fonts 出表（Unicode Glyphs `273c4817`、U+20B9 `891,2100`，无退化）；`rust/memory_pss.py`（stealth，10 profile × 5 页）稳态 p95 **66.5 MiB**、峰值 p95 **102.6 MiB**；Release 资产回取 sha256 一致。
+
+### 1. 下载到临时目录
+
+私有仓库的 Release 资产要带 token（从 `/root/.config/ck-git/github.com.token` 读，经 0600 的 curl 配置传，不进命令行、不打印）：
+
+```sh
+umask 077
+CFG=/tmp/gh-curl.cfg
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /root/.config/ck-git/github.com.token)" > "$CFG"
+TMP=$(mktemp -d /tmp/fastink-dl.XXXXXX)
+curl -sSL -K "$CFG" -o "$TMP/obscura-linux-x64-e00706ae" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-e9d52df/obscura-linux-x64-e00706ae
+curl -sSL -K "$CFG" -o "$TMP/fastink-engine-linux-x64-2daa492c" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-e9d52df/fastink-engine-linux-x64-2daa492c
+rm -f "$CFG"
+ls -l "$TMP"   # 87768144 + 19459600 字节
+```
+
+### 2. 校验 sha256
+
+```sh
+printf '%s  %s\n' \
+  e00706ae1811208d3948830b4f2a55b123e4228c733dc5401fa8fd728592fb74 "$TMP/obscura-linux-x64-e00706ae" \
+  2daa492c6f0d761da74253b53970d89f224eedc10847d45ab46aeffa20d33820 "$TMP/fastink-engine-linux-x64-2daa492c" | sha256sum -c -
+```
+
+两行都是 `OK` 才继续；不匹配就删掉临时目录，别动线上二进制。
+
+### 3. 备份旧二进制并替换两个
+
+```sh
+cp -p /opt/obscura/obscura /opt/obscura/obscura.bak-$(date +%m%d-%H%M)
+install -m 0755 "$TMP/obscura-linux-x64-e00706ae" /opt/obscura/obscura.new
+sync
+mv -f /opt/obscura/obscura.new /opt/obscura/obscura
+sha256sum /opt/obscura/obscura    # e00706ae...
+
+cp -p /root/.capy/work/fastink-bin/fastink-engine /root/.capy/work/fastink-bin/fastink-engine.bak-$(date +%m%d-%H%M)
+install -m 0755 "$TMP/fastink-engine-linux-x64-2daa492c" /root/.capy/work/fastink-bin/fastink-engine.new
+sync
+mv -f /root/.capy/work/fastink-bin/fastink-engine.new /root/.capy/work/fastink-bin/fastink-engine
+sha256sum /root/.capy/work/fastink-bin/fastink-engine   # 2daa492c...
+rm -rf "$TMP"
+```
+
+### 4. 重启 8793 并自检
+
+```sh
+pkill -f '/root/.capy/work/fastink-bin/fastink-engine --port 8793' || true
+sleep 2
+bash /root/oc/restart-fastink.sh
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8793/api/health   # 200
+curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -30    # engine=obscura, running=true
+ps -eo args | grep 'fastink-engine --port 8793'
+```
+
+启动参数与下一节相同（`--port 8793 --policy economy --engine-executable /opt/obscura/obscura --engine-stealth --spoof identity --workers 1 --idle-seconds 900 --targets /root/.capy/work/fastink-bin/targets.json`）。10 秒内 `/api/health` 不回 200，就把两个 `.bak-*` 换回去再重启，别留在半升级状态。
+
+## 上一版：上线包 v3 — obscura + fastink-engine 一起换到 obscura-20270102-818c048（CAPY-364 峰值内存 + 21d19cb spoof 早退）
 
 这一节把**引擎和服务端两个二进制一起换**（`/opt/obscura/obscura` 与 `/root/.capy/work/fastink-bin/fastink-engine`），基线 main 提交 `818c048`。永久机只下载、替换、重启，**不编译**。
 
