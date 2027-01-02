@@ -329,6 +329,7 @@ function _obscuraNoiseAudio(buffer) {
   try {
     var noise = __obscuraCore.ops.op_obscura_audio_noise;
     if (typeof noise !== 'function') return;
+    if ((buffer.length || 0) < 4096) return;
     var nch = buffer.numberOfChannels || 1;
     for (var c = 0; c < nch; c++) {
       var ch = buffer.getChannelData(c);
@@ -5960,6 +5961,9 @@ def main():
         rc = apply_skia_canvas(str(root))
         if rc:
             return rc
+        rc = apply_audio_offline(str(root))
+        if rc:
+            return rc
         rc = apply_clean_getimagedata(str(root))
         if rc:
             return rc
@@ -6023,6 +6027,9 @@ def main():
         if rc:
             return rc
         rc = apply_skia_canvas(str(root))
+        if rc:
+            return rc
+        rc = apply_audio_offline(str(root))
         if rc:
             return rc
         rc = apply_clean_getimagedata(str(root))
@@ -9395,6 +9402,55 @@ function _obscuraMarkCanvasNatives() {
   } catch (e) {}
 }
 """
+
+
+OFFLINE_AUDIO_NODE_ANCHOR = """const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+OFFLINE_AUDIO_NODE_REPL = """class _BiquadFilterNode extends _OfflineNode {
+  constructor(context, options = {}) {
+    if (!(context instanceof _OfflineAudioContext)) throw new TypeError("Expected an OfflineAudioContext");
+    super(context, 1, 1, options);
+    this.type = 'lowpass';
+    this.frequency = _newAudioParam(context, 350, 0, context.sampleRate / 2);
+    this.detune = _newAudioParam(context, 0, -153600, 153600);
+    this.Q = _newAudioParam(context, 1, 0.0001, 1000);
+    this.gain = _newAudioParam(context, 0, -40, 40);
+  }
+}
+globalThis.BiquadFilterNode = _BiquadFilterNode;
+
+const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+OFFLINE_AUDIO_METHODS_ANCHOR = """  createBufferSource() { return new _AudioBufferSourceNode(this); }
+  async startRendering() {"""
+
+OFFLINE_AUDIO_METHODS_REPL = """  createBufferSource() { return new _AudioBufferSourceNode(this); }
+  createBiquadFilter() { return new _BiquadFilterNode(this); }
+  createStereoPanner() { return new _GainNode(this); }
+  createConvolver() { return new _GainNode(this); }
+  createDelay(maxDelayTime = 1) { return new _GainNode(this); }
+  createWaveShaper() { return new _GainNode(this); }
+  createIIRFilter() { return new _GainNode(this); }
+  createScriptProcessor() { return new _GainNode(this); }
+  createPeriodicWave() { return { _real: new Float32Array(2), _imag: new Float32Array(2) }; }
+  createChannelSplitter(numberOfOutputs = 6) { return new _ChannelSplitter(this, {numberOfOutputs}); }
+  createChannelMerger(numberOfInputs = 6) { return new _ChannelMerger(this, {numberOfInputs}); }
+  get listener() { return this._listener || (this._listener = _obscuraAudioListener(this)); }
+  async startRendering() {"""
+
+
+def apply_audio_offline(src_root):
+    """Complete the offline audio graph surface (biquad filter, listener)."""
+    boot = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    rc = _ensure_patch(boot, "class _BiquadFilterNode extends _OfflineNode",
+                       OFFLINE_AUDIO_NODE_ANCHOR, OFFLINE_AUDIO_NODE_REPL,
+                       "offline biquad node")
+    if rc:
+        return rc
+    rc = _ensure_patch(boot, "createBiquadFilter() { return new _BiquadFilterNode(this); }",
+                       OFFLINE_AUDIO_METHODS_ANCHOR, OFFLINE_AUDIO_METHODS_REPL,
+                       "offline audio graph methods")
+    return rc
 
 
 def apply_forged_noise(src_root):
