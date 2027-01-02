@@ -10545,6 +10545,30 @@ SNAPSHOT_SCREEN_REPL = """        const descriptor = Object.getOwnPropertyDescri
         }"""
 
 
+OFFSCREEN_WEBGL_ANCHOR = """    getContext(type) {
+      const state = record(this);
+      if (arguments.length < 1) throw new TypeError('Missing context identifier');
+      if (`${type}` !== '2d' || !globalThis.document) return null;"""
+
+OFFSCREEN_WEBGL_REPL = """    getContext(type, options = undefined) {
+      const state = record(this);
+      if (arguments.length < 1) throw new TypeError('Missing context identifier');
+      const kind = `${type}`;
+      if (kind === 'webgl' || kind === 'experimental-webgl' || kind === 'webgl2') {
+        if (state.context) {
+          const Context2D = _canvas2DClass ??= _createCanvas2DClass();
+          if (state.context instanceof Context2D) return null;
+          return typeof __obscuraWebGL2Context === 'function' &&
+            __obscuraWebGL2Context(state.context) === (kind === 'webgl2') ? state.context : null;
+        }
+        if (typeof __obscuraCreateWebGL !== 'function') return null;
+        const gl = __obscuraCreateWebGL(this, options, kind === 'webgl2');
+        if (gl) state.context = gl;
+        return gl;
+      }
+      if (kind !== '2d' || !globalThis.document) return null;"""
+
+
 def apply_webgl_identity(src_root):
     """Give every build a software-rendering WebGL identity.
 
@@ -10584,6 +10608,11 @@ def apply_webgl_identity(src_root):
     rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
                        "__obscura_webgl_vendor", WEBGL_IDENTITY_BOOTSTRAP_ANCHOR,
                        WEBGL_IDENTITY_BOOTSTRAP_REPL, "webgl gpu env override")
+    if rc:
+        return rc
+    rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+                       "__obscuraCreateWebGL(this, options, kind === 'webgl2')",
+                       OFFSCREEN_WEBGL_ANCHOR, OFFSCREEN_WEBGL_REPL, "offscreen webgl getContext")
     if rc:
         return rc
     webgl = os.path.join(src_root, "crates/obscura-js/js/webgl.js")

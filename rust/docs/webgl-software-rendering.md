@@ -215,3 +215,18 @@ obscura fetch --stealth --wait 1 \
 | `getExtension('NOT_AN_EXTENSION')` | `null` |
 | `getParameter(0x1F03)` | `null` |
 | WebGL2 + WebGL1 同一页面 | 都能取到上下文（默认每 context 一个 helper） |
+
+### OffscreenCanvas 也走软件 WebGL（CAPY-345）
+
+`kernel_patch.py` 的 `apply_webgl_identity` 之前只改了 `HTMLCanvasElement.prototype.getContext`，引擎自带的 JS `OffscreenCanvas` 只实现了 `2d`，所以 `new OffscreenCanvas(256,256).getContext('webgl')` 返回 `null`。CreepJS 在 `'OffscreenCanvas' in window` 时**优先用 OffscreenCanvas 取 WebGL**，于是整段 WebGL 判成 `blocked`（`fp.canvasWebgl` 为空）。
+
+补丁把 `OffscreenCanvas.getContext` 的 `webgl` / `experimental-webgl` / `webgl2` 也接到 `__obscuraCreateWebGL`（与 `HTMLCanvasElement` 同一个软件 WebGL 层、同一套身份和扩展表），并以 `__obscuraCreateWebGL(this, options, kind === 'webgl2')` 作幂等标记。
+
+复测（干净上游 `d7f03a4` + 最新 kernel_patch 新编，`FASTINK_DEVICE_PROFILE` 走 20270101 linux 身份）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 主框架 `HTMLCanvasElement` | 对象，`[object WebGLRenderingContext]`，36 扩展，SwiftShader 身份 |
+| 主框架 `OffscreenCanvas` | 同上（修复前 `null`） |
+| iframe 内 `HTMLCanvasElement` / `OffscreenCanvas` | 同上 |
+| CreepJS WebGL 段 | 修复前 `images/pixels/params(0)/exts(0)/gpu: blocked`；修复后 `images d7c5d5a9 / pixels 91afe69e / params (78) 57a605ae / exts (66) 1de0171c`，gpu 显示 SwiftShader 串 |
