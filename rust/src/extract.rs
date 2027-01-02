@@ -36,9 +36,8 @@ mod v8_backend {
 
     fn global_to_string(runtime: &mut JsRuntime, value: v8::Global<v8::Value>) -> Option<String> {
         let context = runtime.main_context();
-        let scope = &mut v8::HandleScope::new(runtime.v8_isolate());
-        let context = v8::Local::new(scope, context);
-        let scope = &mut v8::ContextScope::new(scope, context);
+        let isolate = runtime.v8_isolate();
+        v8::scope_with_context!(let scope, isolate, &context);
         let value = v8::Local::new(scope, value);
         value.to_string(scope).map(|text| text.to_rust_string_lossy(scope))
     }
