@@ -15,7 +15,7 @@
   StaleElementRef / Timeout / Unsupported / Backend / Source`，`kind()` 给 HTTP / MCP
   用的稳定错误码（`ambiguous_locator`、`stale_element_ref` 等）。
 - 多通道定位与带版本的 `ElementRef` 生命周期见
-  [locator-element-ref.md](locator-element-ref.md)（`browser-core` 库内提供，尚未接入 `/page/*`）。
+  [locator-element-ref.md](locator-element-ref.md)（已接入 `/page/*`、MCP `page_*` 与 CLI `page`）。
 
 ## 八个核心 trait
 
@@ -48,9 +48,8 @@
   响应 `{"ok": true, "backend": "...", "count": n, "elements": [...]}`。
   `backend` 默认 `static`（拉取 HTML 或解析内联 HTML）；`live` 走 worker 渲染页。
 - `fastink-engine dom <url> --selector h1 [--json]`，可选
-  `--selector-all / --id / --text [--exact] [--tag] / --point x,y / --box <css>`
-  与 `--html <markup>`、`--backend static|live`。
+  `--selector-all / --id / --text [--exact] [--tag] / --xpath / --role [--name] [--exact] / --ref /
+  --point x,y / --box <css>` 与 `--html <markup>`、`--backend static|live`。
 - MCP 工具 `dom_query`（`url` + `query` + 可选 `backend`）。
-- `xpath` / `role` / `ref` 三种查询目前只能通过 `POST /dom/query` 的 JSON 或 MCP `dom_query`
-  的 `query` 传入；CLI `dom` 子命令仍只有 `--selector / --selector-all / --id / --text / --point / --box`，
-  MCP 工具描述里也只列了这五种查询形态。
+- `xpath` / `role` / `ref` 三种查询在 HTTP `POST /dom/query`、MCP `dom_query` 与 CLI `dom`
+  （`--xpath / --role [--name] [--exact] / --ref`）三处都可用，MCP 工具描述已同步。

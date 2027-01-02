@@ -8,51 +8,93 @@ use serde_json::Value;
 
 use super::wait::WaitCondition;
 
-/// Three locator channels: a CSS selector, an aria ref from `refs()` (e1..eN)
-/// or an explicit viewport coordinate.
+/// Multi-channel locator. Every configured channel is tried in the fixed
+/// priority order ElementRef → CSS → Role/Text → XPath → coordinates; the
+/// first channel that matches wins. Existing single-channel calls
+/// (`selector`, `ref`, `x`/`y`) keep working unchanged.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Locator {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "css", skip_serializing_if = "Option::is_none")]
     pub selector: Option<String>,
-    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "ref",
+        alias = "element_ref",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub ref_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xpath: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y: Option<f64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum LocatorKind {
-    Selector(String),
-    Ref(String),
-    Coordinates { x: f64, y: f64 },
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambiguity: Option<browser_core::AmbiguityPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
 }
 
 impl Locator {
-    /// Exactly one channel must be populated; mixed or empty locators fail
-    /// instead of silently guessing a target.
-    pub fn kind(&self) -> Result<LocatorKind, String> {
-        let selector = self
-            .selector
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let ref_id = self
-            .ref_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let coordinates = self.x.is_some() || self.y.is_some();
+    /// Flat payload keys that belong to a locator. `text` is shared with the
+    /// fill value, so `fill` excludes it when reading a flat payload.
+    pub fn has_flat_fields(payload: &Value, include_text: bool) -> bool {
+        [
+            "selector",
+            "css",
+            "ref",
+            "element_ref",
+            "role",
+            "name",
+            "exact",
+            "tag",
+            "xpath",
+            "x",
+            "y",
+            "ambiguity",
+            "timeout_ms",
+        ]
+        .iter()
+        .any(|key| payload.get(*key).is_some())
+            || (include_text && payload.get("text").is_some())
+    }
+
+    fn trimmed(value: &Option<String>) -> Option<&str> {
+        value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// Validate the locator and translate it into the shared `TargetQuery`
+    /// priority chain. At least one channel is required; coordinates need
+    /// both finite x and y; refs keep the e1..eN snapshot format.
+    pub fn target_query(&self) -> Result<browser_core::TargetQuery, String> {
+        let selector = Self::trimmed(&self.selector);
+        let ref_id = Self::trimmed(&self.ref_id);
+        let role = Self::trimmed(&self.role);
+        let text = Self::trimmed(&self.text);
+        let xpath = Self::trimmed(&self.xpath);
+        let point = self.x.is_some() || self.y.is_some();
         let channels = usize::from(selector.is_some())
             + usize::from(ref_id.is_some())
-            + usize::from(coordinates);
-        if channels != 1 {
-            return Err("locator needs exactly one of selector, ref or x/y".into());
+            + usize::from(role.is_some())
+            + usize::from(text.is_some())
+            + usize::from(xpath.is_some())
+            + usize::from(point);
+        if channels == 0 {
+            return Err(
+                "locator needs at least one of selector, ref, role, text, xpath or x/y".into(),
+            );
         }
-        if let Some(selector) = selector {
-            return Ok(LocatorKind::Selector(selector.to_string()));
-        }
+        let mut target = browser_core::TargetQuery::default();
         if let Some(ref_id) = ref_id {
             let valid = ref_id.strip_prefix('e').is_some_and(|rest| {
                 !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())
@@ -60,14 +102,45 @@ impl Locator {
             if !valid {
                 return Err(format!("invalid ref `{ref_id}`: expected e1..eN"));
             }
-            return Ok(LocatorKind::Ref(ref_id.to_string()));
+            target.element_ref = Some(ref_id.to_string());
         }
-        match (self.x, self.y) {
-            (Some(x), Some(y)) if x.is_finite() && y.is_finite() => {
-                Ok(LocatorKind::Coordinates { x, y })
+        if let Some(selector) = selector {
+            target.css = Some(selector.to_string());
+        }
+        if let Some(role) = role {
+            target.role = Some(browser_core::RoleQuery {
+                role: role.to_string(),
+                name: Self::trimmed(&self.name).map(str::to_string),
+                exact: self.exact.unwrap_or(false),
+            });
+        }
+        if let Some(text) = text {
+            target.text = Some(browser_core::TextQuery {
+                text: text.to_string(),
+                exact: self.exact.unwrap_or(false),
+                tag: Self::trimmed(&self.tag).map(str::to_string),
+            });
+        }
+        if let Some(xpath) = xpath {
+            target.xpath = Some(xpath.to_string());
+        }
+        if point {
+            match (self.x, self.y) {
+                (Some(x), Some(y)) if x.is_finite() && y.is_finite() => {
+                    target.point = Some(browser_core::PointQuery { x, y });
+                }
+                _ => return Err("coordinate locator needs both finite x and y".into()),
             }
-            _ => Err("coordinate locator needs both finite x and y".into()),
         }
+        if let Some(ambiguity) = self.ambiguity {
+            target.ambiguity = ambiguity;
+        }
+        target.timeout_ms = self.timeout_ms.unwrap_or(0);
+        Ok(target)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.target_query().map(|_| ())
     }
 }
 
@@ -102,6 +175,14 @@ impl ElementRef {
             kind: "ref".into(),
             target: ref_id.into(),
             rect: Some(rect),
+        }
+    }
+
+    pub fn located(kind: &str, target: &str, rect: Option<Rect>) -> Self {
+        Self {
+            kind: kind.into(),
+            target: target.into(),
+            rect,
         }
     }
 
@@ -197,6 +278,8 @@ pub struct ActionResult {
     pub ok: bool,
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
@@ -211,6 +294,7 @@ impl ActionResult {
         Self {
             ok: true,
             action: action.into(),
+            kind: None,
             reason: None,
             session_id: None,
             state_change: None,
@@ -223,6 +307,7 @@ impl ActionResult {
         Self {
             ok: false,
             action: action.into(),
+            kind: None,
             reason: Some(if reason.is_empty() {
                 "action failed".into()
             } else {
@@ -232,6 +317,12 @@ impl ActionResult {
             state_change: None,
             data: Value::Null,
         }
+    }
+
+    pub fn failure_kind(action: &str, kind: impl Into<String>, reason: impl Into<String>) -> Self {
+        let mut result = Self::failure(action, reason);
+        result.kind = Some(kind.into());
+        result
     }
 
     pub fn with_session(mut self, session_id: &str) -> Self {
@@ -411,7 +502,7 @@ impl ScrollOptions {
     pub fn mode(&self) -> Result<ScrollMode, String> {
         let has_locator = self.locator.is_some();
         if let Some(locator) = &self.locator {
-            locator.kind()?;
+            locator.validate()?;
         }
         let modes = usize::from(self.delta_px != 0)
             + usize::from(has_locator)
@@ -582,51 +673,94 @@ mod tests {
             selector: Some("#submit".into()),
             ..Locator::default()
         };
-        assert_eq!(css.kind().unwrap(), LocatorKind::Selector("#submit".into()));
+        assert_eq!(css.target_query().unwrap().css.as_deref(), Some("#submit"));
 
         let reference = Locator {
             ref_id: Some("e3".into()),
             ..Locator::default()
         };
-        assert_eq!(reference.kind().unwrap(), LocatorKind::Ref("e3".into()));
+        assert_eq!(
+            reference.target_query().unwrap().element_ref.as_deref(),
+            Some("e3")
+        );
 
         let point = Locator {
             x: Some(12.0),
             y: Some(34.0),
             ..Locator::default()
         };
+        let target = point.target_query().unwrap();
         assert_eq!(
-            point.kind().unwrap(),
-            LocatorKind::Coordinates { x: 12.0, y: 34.0 }
+            target.point.as_ref().map(|p| (p.x, p.y)),
+            Some((12.0, 34.0))
         );
+
+        let role = Locator {
+            role: Some("button".into()),
+            name: Some("Submit".into()),
+            ..Locator::default()
+        };
+        let target = role.target_query().unwrap();
+        assert_eq!(target.role.unwrap().name.as_deref(), Some("Submit"));
+
+        let xpath = Locator {
+            xpath: Some("//li".into()),
+            ..Locator::default()
+        };
+        assert_eq!(xpath.target_query().unwrap().xpath.as_deref(), Some("//li"));
     }
 
     #[test]
-    fn locator_rejects_missing_mixed_and_bad_channels() {
-        assert!(Locator::default().kind().is_err());
+    fn locator_accepts_multiple_channels_for_the_priority_chain() {
         let mixed = Locator {
             selector: Some("#a".into()),
+            ref_id: Some("e1".into()),
             x: Some(1.0),
             y: Some(2.0),
             ..Locator::default()
         };
-        assert!(mixed.kind().is_err());
+        let target = mixed.target_query().unwrap();
+        let kinds: Vec<&str> = target
+            .channels()
+            .iter()
+            .map(|(kind, _)| kind.as_str())
+            .collect();
+        assert_eq!(kinds, ["element_ref", "css", "point"]);
+    }
+
+    #[test]
+    fn locator_rejects_missing_and_malformed_channels() {
+        assert!(Locator::default().target_query().is_err());
         let bad_ref = Locator {
             ref_id: Some("ref-1".into()),
             ..Locator::default()
         };
-        assert!(bad_ref.kind().is_err());
+        assert!(bad_ref.target_query().is_err());
         let half_point = Locator {
             x: Some(1.0),
             ..Locator::default()
         };
-        assert!(half_point.kind().is_err());
+        assert!(half_point.target_query().is_err());
     }
 
     #[test]
-    fn locator_deserializes_ref_alias() {
+    fn locator_deserializes_ref_alias_and_flat_aliases() {
         let locator: Locator = serde_json::from_value(json!({"ref": "e7"})).unwrap();
-        assert_eq!(locator.kind().unwrap(), LocatorKind::Ref("e7".into()));
+        assert_eq!(
+            locator.target_query().unwrap().element_ref.as_deref(),
+            Some("e7")
+        );
+        let aliases: Locator =
+            serde_json::from_value(json!({"css": "#a", "element_ref": "e2"})).unwrap();
+        assert_eq!(aliases.selector.as_deref(), Some("#a"));
+        assert_eq!(aliases.ref_id.as_deref(), Some("e2"));
+    }
+
+    #[test]
+    fn flat_fields_are_detected_without_stealing_fill_text() {
+        let payload = json!({"session_id": "p-1", "text": "hello"});
+        assert!(!Locator::has_flat_fields(&payload, false));
+        assert!(Locator::has_flat_fields(&payload, true));
     }
 
     #[test]

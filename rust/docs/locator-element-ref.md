@@ -1,9 +1,8 @@
 # 统一元素定位与 ElementRef 生命周期
 
-> **状态（main `d50ab22`，2027-01-02）**：本层目前只在 `browser-core` 库与测试里提供，**尚未接入**
-> HTTP `/page/*`、MCP `page_*`、CLI `page` 所在的 `rust/src/control*` 与 `worker/page_ops.rs`
-> （`rust/src/main.rs` 里 `mod locator_live` 只在 `#[cfg(test)]` 下编译）。三个控制入口仍使用
-> 无版本的下标 ref 与单通道三选一定位，现状见 [docs/page-control-entry-consistency.md](../../docs/page-control-entry-consistency.md)。
+> **状态（main，2027-01-02）**：本层已接入生产路径：HTTP `/page/*`、MCP `page_*`、CLI `page`
+> 都经 `worker/page_ops.rs` 的 `LiveRefDom<PageEvaluator>` + `locate_target` 解析定位器，
+> `RefRegistry` 按 session/page/document/dom_version 校验 ref。旧的单通道写法继续可用。
 
 `browser-core` 提供统一元素定位器与带版本的元素引用（纯 Rust，无 Python/Node/Playwright）。
 页面内 JS 只用来执行页面自身的 DOM 查询（`document.evaluate` / `querySelector` / `MutationObserver`），
@@ -65,24 +64,30 @@ Role 的隐式角色映射（`a[href]`→link、`input[type=checkbox]`→checkbo
 活页侧 `LiveRefDom<E>` 提供 `snapshot(selector)`、`resolve_ref(id)`、`on_navigation()`、
 `mark_dom_changed()`，并实现 `ElementLocator`，可直接交给 `locate_target` 做优先级链解析。
 
-## 与 BrowserPage 控制层（PR #131 / CAPY-437）的当前差异
+## 接入方式（已接线）
 
-主干 `rust/src/control/action.rs` 的 `Locator` 目前是「三选一」单通道（selector / ref / x,y），
-其中 `ref` 是每次调用时 `a[href], button` 列表的下标（`e1..eN`），没有版本或文档标识，
-页面导航/大改后同一个 `e1` 会静默指向新元素；也没有 Role / XPath / 文本 / 优先级链。
-本层补上的正是这部分：
-
-- 带版本与文档标识的 `ElementRef`（`ref_id/token/document_id/dom_version/session_id/page_id`）与
-  `RefRegistry`/`LiveRefDom` 过期校验；
-- `TargetQuery` 多通道按 ElementRef → CSS → Role/Text → XPath → 坐标 的固定优先级解析，
-  歧义策略、超时、错误码；
-- XPath 与 ARIA Role/无障碍名称定位（活页 JS + 静态 Rust 各一套同规则实现）。
-
-计划接入方式（**尚未实现**，当前 `/page/snapshot` 仍返回无版本的 `e1..eN` 列表）：`/page/snapshot`
-返回 `LiveRefDom::snapshot()` 的 `ElementRef` 列表，`click`/`fill` 等把 `Locator.ref_id` 交给
-`locate_target(&LiveRefDom, &TargetQuery, Some(registry))`；`navigate` 后调用
-`LiveRefDom::on_navigation()`；旧的 `e1..eN` 客户端仍可用 `TargetQuery::element_ref("e1")`。
-本分支未改 437 的 `rust/src/control*` 与 `worker/page_ops.rs`，接入需要后续单独 PR。
+- `rust/src/control/action.rs` 的 `Locator` 现在接受多路通道：`ref`/`element_ref`、`selector`/`css`、
+  `role` + `name`、`text` + `tag`、`xpath`、`x`/`y`，可选 `ambiguity`（`error` 默认 / `first`）与
+  `timeout_ms`；`Locator::target_query()` 把它们交给 `browser_core::TargetQuery`，按
+  **ElementRef → CSS → Role → Text → XPath → 坐标** 的顺序解析（`browser_core::locate_target`）。
+  混用通道时前一路命中即停止；`ref` 过期直接返回 `stale_element_ref`，不会回退到 CSS。
+- `rust/src/worker/runtime.rs` 的每个 `PageSession` 持有一份 `LiveRefDom<PageEvaluator>`。`/page/snapshot`
+  调用 `LiveRefDom::snapshot()`，在 `data-fastink-ref` 上写入带版本的 token，并把 `refs` 以
+  `e1..eN` 为键的对象返回（值为完整 `browser_core::ElementRef`：`ref_id/token/session_id/page_id/
+  document_id/dom_version/tag/element_id/text`）；`navigate` 成功后调用 `on_navigation()`；
+  `click`/`fill` 通过 `locate_target(&LiveRefDom, &TargetQuery, Some(registry))` 解析。
+- 三个入口字段统一：HTTP `POST /page/click|fill` 与 MCP `page_click`/`page_fill` 都同时接受嵌套
+  `locator: {...}` 和扁平字段（`selector`/`ref`/`role`/`name`/`text`/`xpath`/`x`/`y` 等）；CLI
+  `page click|fill` 的 `--selector/--ref/--role/--name/--match-text/--xpath/--x/--y` 构造同一个嵌套
+  `locator`。`fill` 的顶层 `text` 始终是输入值，文本定位通道需放在 `locator.text`（CLI 用 `--match-text`）。
+- 过期 / 未知 / 跨 session-page / 导航 / DOM 大改 / 元素被移除的 ref 在 `/page/*` 返回 HTTP 422，
+  `ActionResult.kind = "stale_element_ref"`，`reason` 为 `RefRegistry`/`LiveRefDom` 给出的原因文本；
+  MCP 与 CLI 在错误文本里带出同一个 `stale_element_ref` 码。
+- 旧客户端不取快照直接传 `ref: "e1"` 时，首次会按当前 DOM 补发一次快照 ref 以保持兼容；一旦
+  快照过，旧 ref 在导航或大 DOM 变更后按上述规则过期报错。
+- `/dom/query` 的 `xpath` / `role` / `ref` 三种查询同时可用：HTTP JSON、MCP `dom_query`，
+  以及 CLI `dom --xpath / --role [--name] [--exact] / --ref`。`ref` 查询按 `data-fastink-ref`
+  属性匹配（与服务页快照写入的属性一致）。
 
 ## 依赖
 
@@ -95,3 +100,6 @@ Role 的隐式角色映射（`a[href]`→link、`input[type=checkbox]`→checkbo
   优先级链、歧义、超时、`LiveRefDom`（canned 评估器）。
 - `cargo test -p fastink-engine locator_live`：真引擎（Obscura）对本地 fixture 页面跑
   Role/Name、XPath、CSS 回退、歧义、超时、迟到元素、ref 解析、导航过期、80 节点变更过期、元素移除过期。
+- `cargo test --test page_control`（真引擎 fixture）：`e17` 优先级链（ref 优先于 CSS、XPath 与 Role 命中、
+  扁平写法）、`e18` DOM 变化后旧 ref 在 HTTP / MCP / CLI 三个入口都报 `stale_element_ref`、
+  `e19` CLI `dom` 与 MCP `dom_query` 的 `xpath` / `role` / `ref` 查询。

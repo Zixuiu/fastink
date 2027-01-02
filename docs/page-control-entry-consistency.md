@@ -1,15 +1,14 @@
 # 页面控制三入口一致性核对（HTTP / MCP / CLI）
 
-核对基线：`main` b7ebb997；2027-01-02 在 `main` d50ab22 复检：PR #135 的版本化 `ElementRef` 与多通道定位链只在
-`browser-core` 库内提供（见 [locator-element-ref.md](../rust/docs/locator-element-ref.md)），未接入三个入口；
-2027-01-02 在 `main` `5878b48` 再复检：PR #142 已把快照 ref 绑定到 `data-fastink-ref` 标记（元素移除报 `stale`），
-但三个入口仍只有十个动作（open / navigate / snapshot / click / fill / type_text / press_key / scroll /
-screenshot / close），第 4 节已按现状改写。
+核对基线：`main` b7ebb997；2027-01-02 已把 #135 的版本化 `ElementRef` 与多通道定位链接入三个入口
+（见 [locator-element-ref.md](../rust/docs/locator-element-ref.md)「接入方式（已接线）」），并吸收 PR #142 的
+`data-fastink-ref` 快照标记（现由 `LiveRefDom` 写入带版本 token）。main `22eee8c` 的 PR #146/#150 新增
+`cookies` / `state` / `task` 动作（共 13 个），下表已按现状列出；第 1、4 节已随接线更新。
 核对范围：`POST /page/*`、MCP `page_*` 工具、CLI `fastink-engine page <op>`。
 结论：三个入口共用同一条执行链路（CLI 与 MCP 都调 `mcp::post_page` 打到服务的 `/page/<op>`，
 服务端 `Service` 实现 `BrowserPage`，最终由 worker 的 `Runtime::page_op` 在 CDP 上执行），
-动作集合与字段名一致；差异集中在 **入口层的错误封装、参数校验位置、超时上限**，以及
-**没有带版本的 ElementRef 过期协议**（只有快照标记的 stale 检测）。详见 [browser-page-control.md](../rust/docs/browser-page-control.md)。
+动作集合与字段名一致；差异集中在 **入口层的错误封装、参数校验位置、超时上限**。ElementRef 过期已改走
+每个 session 的 `LiveRefDom + RefRegistry` 带版本协议（第 4 节）。详见 [browser-page-control.md](../rust/docs/browser-page-control.md)。
 
 ## 1. 动作集合与字段名
 
@@ -26,16 +25,19 @@ screenshot / close），第 4 节已按现状改写。
 | screenshot | `screenshot` | `page_screenshot` | `screenshot` | `session_id`（`full_page` 可选，默认 `false`） |
 | cookies | `cookies` | `page_cookies` | `cookies` | `session_id`, `action`（`get`/`set`/`clear`） |
 | state | `state` | `page_state` | `state` | `session_id`, `action`（`save`/`load`/`clear`）, `name` |
+| task | `task` | `page_task` | `task` | `task`（`url` 可选，`limits` 可选） |
 | close | `close` | `page_close` | `close` | `session_id` |
 
 - 字段名三入口统一：`session_id`、`url`、`locator`、`text`、`key`、`delta_px`、`full_page`。
   CLI 的 `--session`、`--delta-px`、`--full-page` 分别映射为这三个字段（`rust/src/main.rs:122-161`）。
-- 动作集合没有缺项：HTTP 的 10 个核心分支（另有 cookies/state 两个扩展动作）在 `rust/src/service.rs:1085-1144`，MCP 的 10 个核心工具（另加 `page_cookies`、`page_state`）在
-  `rust/src/mcp.rs:224-354`，CLI 的动作名是自由字符串（`rust/src/main.rs:82-83`），由服务端校验。
+- 动作集合没有缺项：HTTP 的分支在 `rust/src/service.rs:1273-1370`（`page_http`），MCP 的 13 个 `page_*` 工具
+  （加 `render`、`dom_query` 共 15 个）在 `rust/src/mcp.rs:225-419`，CLI 的动作名是自由字符串（`rust/src/main.rs:86-90`），由服务端校验。
 - HTTP 额外接受 `POST /page` + body 里的 `op`（`service.rs:1068-1078`）；MCP 与 CLI 只用 `/page/<op>`。
-- locator 形态：HTTP 既接受 `{"locator":{...}}` 也接受扁平的 `selector`/`ref`/`x`/`y`（`service.rs:909-924`）；
-  MCP 只声明嵌套 `locator`（`mcp.rs:210-222`），CLI 只构造嵌套 `locator`（`main.rs:130-147`）。
-  三处最终都走同一个 `Locator::kind()`，混用/缺通道/非法 ref 的拒绝规则一致（`control/action.rs:33-69`）。
+- locator 形态：HTTP 与 MCP 都同时接受 `{"locator":{...}}` 嵌套和扁平的
+  `selector`/`css`/`ref`/`element_ref`/`role`/`name`/`text`/`tag`/`xpath`/`x`/`y`/`ambiguity`/`timeout_ms`
+  字段；CLI `page` 用对应参数构造同一个嵌套 `locator`（文本定位通道用 `--match-text`，`--text` 仍是 fill 的值）。
+  多通道按 ref → selector → role → text → xpath → 坐标 的优先级链解析（`control/action.rs` 的
+  `Locator::target_query()` + `worker/page_ops.rs` 的 `locate_target`）。
 - HTTP `POST /page/scroll` 的 `delta_px` 必须是整数，否则 422（`service.rs:1117-1126`）；
   MCP schema 声明 integer（`mcp.rs:322`）；CLI `--delta-px` 可选，缺省由服务端拒绝。三处行为一致。
 
@@ -50,6 +52,7 @@ screenshot / close），第 4 节已按现状改写。
 | open 抢槽位 | `worker/runtime.rs:727-734` | 30s | `ok=false`，`reason="no free browser slot within 30s"` |
 | 服务→worker 提交 | `browser.rs:318-327` | 70s | 504 `{"error":"Page action timed out"}` → `decode_reply` 转成 422 ActionResult |
 | MCP / CLI 的 HTTP 客户端 | `mcp.rs:33-37` | 90s | 传输层错误；MCP 转成 `isError` 文本，CLI 返回非零退出码 |
+| `state load` 内部导航 | `worker/page_cookies.rs`（两次 30s `Page.goto`） | 45s 外层上限 | `ok=false`，`reason="action timed out after 45s"` |
 
 注意点：
 
@@ -80,21 +83,19 @@ screenshot / close），第 4 节已按现状改写。
 
 ## 4. ElementRef 过期
 
-当前代码里**没有带版本的 ElementRef 过期协议**：`ElementRef` 只有 `kind`/`target`/`rect` 三个字段
-（`control/action.rs:82-87`），没有 `state_id` 或签发时间；`PageSnapshot.state_id`（`control/action.rs:123`）
-也没有被任何动作校验。但自 PR #142（`4aff4e5`）起，快照会把 `eN` 打到元素的 `data-fastink-ref` 上
-（`worker/js.rs`），`worker/page_ops.rs` 的 `ref_rect` 按标记解析：快照后元素被移除时返回
-`ref eN is stale: element was removed; take a new snapshot`，不会静默命中下一个元素；只有没做过快照的
-旧式调用仍回退到 `a[href], button` 的下标（`LEGACY_REFS_SELECTOR`）。因此：
+每个 `/page` session 在 `worker/runtime.rs` 里持有一份 `LiveRefDom` + `RefRegistry`（scope 为当前
+session id，`document_id` 在 navigate 后递增，`dom_version` 在每次快照递增，活页 MutationObserver 统计大改）：
 
-- ref 格式非法：三入口都返回 422，`reason="invalid ref `x`: expected e1..eN"`（`control/action.rs:59`）。
-- 快照后元素被移除：三入口都返回 422，`reason` 含 `stale`（见 `rust/docs/l2-stability-acceptance.md`）。
-- ref 下标越界（无快照回退路径）：返回 422，`reason="ref `eN` does not exist on the page"`。
-- 三入口在过期检测上一致（都走同一个 `/page/<op>` 实现）；错误码层面没有单独的「ref 过期」码，仍是 422。
+- `/page/snapshot` 返回 `e1..eN` 的版本化 ref（含 `token`/`document_id`/`dom_version`/`session_id`/`page_id`）；
+- 导航、新快照、大 DOM 变更（≥ max(32, 30% 节点)）或元素移除后，旧 ref 返回 HTTP 422，
+  `ActionResult.kind = "stale_element_ref"`，`reason` 直接来自 `RefError`（导航 / DOM changed significantly /
+  元素脱离文档 / 跨 session-page / 未知 ref）；MCP 与 CLI 错误文本带同一个 `stale_element_ref` 码；
+- ref 过期不会回退到同一 locator 里的 CSS/其它通道。格式非法的 ref 仍返回 422
+  `invalid ref `x`: expected e1..eN`。
 
 ## 5. 结论
 
 - 动作集合、字段名、必填参数、成功返回结构：三入口一致。
 - navigate 30s、动作 45s：三入口一致（统一在 worker 施加）；`open` 无 45s 上限、服务端 70s 兜底返回非 ActionResult。
-- ElementRef 过期：无带版本协议；快照后的 ref 靠 `data-fastink-ref` 标记能报 `stale`，未快照的旧式下标调用仍可能静默错点；越界/格式错误三入口都是 422 且原因一致。
+- ElementRef 过期：三入口共用 `RefRegistry`/`LiveRefDom`，旧 ref 报 `stale_element_ref`（422 / isError / 非零退出）。
 - 未知端点 404、非法 JSON 422：HTTP 层一致；MCP 把 `page_*` 的未知工具/缺参降级为 `isError` 文本而不是 JSON-RPC `-32602`。

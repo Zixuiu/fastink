@@ -9,6 +9,7 @@ pub mod screenshot;
 pub mod scroll;
 pub mod session_store;
 pub mod state;
+pub mod task;
 pub mod wait;
 
 #[cfg(test)]
@@ -19,7 +20,7 @@ mod real_engine;
 
 pub use action::{
     decode_reply, ActionResult, BrowserPage, CookieRequest, CookieSpec, ElementRef, Locator,
-    LocatorKind, PageRequest, PageSnapshot, Rect, ScrollMode, ScrollOptions, SnapshotItem,
-    StateAction, StateChange, StateDigest,
+    PageRequest, PageSnapshot, Rect, ScrollMode, ScrollOptions, SnapshotItem, StateAction,
+    StateChange, StateDigest,
 };
 pub use wait::WaitCondition;
