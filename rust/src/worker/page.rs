@@ -1,9 +1,9 @@
 //! Browser contexts and pages driven over CDP.
 
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
-
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{json, Map, Value};
@@ -94,7 +94,10 @@ async fn initialize_child_target(
     }
 }
 
-fn attributed_request(event: &super::cdp::Event, target: &TargetSummary) -> Option<AttributedRequest> {
+fn attributed_request(
+    event: &super::cdp::Event,
+    target: &TargetSummary,
+) -> Option<AttributedRequest> {
     let params = &event.params;
     let url = params.pointer("/request/url")?.as_str()?.to_string();
     let method = params
@@ -107,7 +110,10 @@ fn attributed_request(event: &super::cdp::Event, target: &TargetSummary) -> Opti
         .and_then(Value::as_str)
         .unwrap_or("Other")
         .to_string();
-    let frame_id = params.get("frameId").and_then(Value::as_str).map(String::from);
+    let frame_id = params
+        .get("frameId")
+        .and_then(Value::as_str)
+        .map(String::from);
     let initiator = params.get("initiator").cloned().unwrap_or(Value::Null);
     let script_url = initiator
         .get("url")
@@ -223,7 +229,10 @@ impl PageContext {
                                         .get("executionContextId")
                                         .and_then(Value::as_i64)
                                     {
-                                        contexts.lock().await.retain(|(existing, _)| *existing != id);
+                                        contexts
+                                            .lock()
+                                            .await
+                                            .retain(|(existing, _)| *existing != id);
                                     }
                                 }
                                 "Runtime.executionContextsCleared" => {
@@ -248,6 +257,10 @@ impl PageContext {
             init_scripts: Arc::new(Mutex::new(Vec::new())),
             requests: Arc::new(Mutex::new(Vec::new())),
             cursor: Arc::new(Mutex::new((0.0, 0.0))),
+            console_errors: Arc::new(AtomicU32::new(0)),
+            inflight: Arc::new(Mutex::new(HashSet::new())),
+            last_activity: Arc::new(Mutex::new(Instant::now())),
+            history: Arc::new(Mutex::new(NavHistory::default())),
         };
         {
             let mut session_targets = page.session_targets.lock().await;
@@ -304,6 +317,19 @@ pub struct Page {
     init_scripts: Arc<Mutex<Vec<String>>>,
     requests: Arc<Mutex<Vec<AttributedRequest>>>,
     cursor: Arc<Mutex<(f64, f64)>>,
+    console_errors: Arc<AtomicU32>,
+    inflight: Arc<Mutex<HashSet<String>>>,
+    last_activity: Arc<Mutex<Instant>>,
+    history: Arc<Mutex<NavHistory>>,
+}
+
+/// Document-level navigation history for back/go-forward. The engine's
+/// `Page.navigate` does not push `window.history` entries, so the control
+/// layer records every successful `goto` URL itself.
+#[derive(Debug, Clone, Default)]
+pub struct NavHistory {
+    pub entries: Vec<String>,
+    pub index: usize,
 }
 
 pub struct NavResponse {
@@ -346,6 +372,9 @@ impl Page {
         let session_targets = Arc::clone(&self.session_targets);
         let init_scripts = Arc::clone(&self.init_scripts);
         let requests = Arc::clone(&self.requests);
+        let console_errors = Arc::clone(&self.console_errors);
+        let inflight = Arc::clone(&self.inflight);
+        let last_activity = Arc::clone(&self.last_activity);
         tokio::spawn(async move {
             loop {
                 match events.recv().await {
@@ -458,12 +487,38 @@ impl Page {
                                     target_type: "page".to_string(),
                                     target_url: String::new(),
                                 });
+                            if let Some(request_id) =
+                                event.params.get("requestId").and_then(Value::as_str)
+                            {
+                                inflight
+                                    .lock()
+                                    .await
+                                    .insert(format!("{session}:{request_id}"));
+                                *last_activity.lock().await = Instant::now();
+                            }
                             if let Some(record) = attributed_request(&event, &target) {
                                 let mut list = requests.lock().await;
                                 if list.len() >= MAX_TRACE_REQUESTS {
                                     list.remove(0);
                                 }
                                 list.push(record);
+                            }
+                        }
+                        "Network.loadingFinished" | "Network.loadingFailed" => {
+                            if let Some(request_id) =
+                                event.params.get("requestId").and_then(Value::as_str)
+                            {
+                                let suffix = format!(":{request_id}");
+                                inflight.lock().await.retain(|key| !key.ends_with(&suffix));
+                                *last_activity.lock().await = Instant::now();
+                            }
+                        }
+                        "Runtime.exceptionThrown" => {
+                            console_errors.fetch_add(1, Ordering::Relaxed);
+                        }
+                        "Runtime.consoleAPICalled" => {
+                            if event.params.get("type").and_then(Value::as_str) == Some("error") {
+                                console_errors.fetch_add(1, Ordering::Relaxed);
                             }
                         }
                         _ => {}
@@ -479,8 +534,53 @@ impl Page {
         self.requests.lock().await.clone()
     }
 
+    /// Record a successful navigation in the control-layer history.
+    pub async fn record_navigation(&self, url: &str) {
+        let mut history = self.history.lock().await;
+        if history.entries.last().map(String::as_str) == Some(url) {
+            return;
+        }
+        if !history.entries.is_empty() {
+            let keep = history.index + 1;
+            history.entries.truncate(keep);
+        }
+        if history.entries.len() >= 64 {
+            history.entries.remove(0);
+            history.index = history.index.saturating_sub(1);
+        }
+        history.entries.push(url.to_string());
+        history.index = history.entries.len() - 1;
+    }
+
+    pub async fn navigation_history(&self) -> (Vec<String>, usize) {
+        let history = self.history.lock().await;
+        (history.entries.clone(), history.index)
+    }
+
+    pub async fn restore_navigation_history(&self, entries: Vec<String>, index: usize) {
+        let mut history = self.history.lock().await;
+        history.entries = entries;
+        history.index = index.min(history.entries.len().saturating_sub(1));
+    }
+
+    /// Console errors and uncaught exceptions seen on this page so far.
+    pub fn console_error_count(&self) -> u32 {
+        self.console_errors.load(Ordering::Relaxed)
+    }
+
+    /// In-flight network request count and when network activity last changed.
+    pub async fn network_activity(&self) -> (usize, Instant) {
+        let inflight = self.inflight.lock().await.len();
+        let last = *self.last_activity.lock().await;
+        (inflight, last)
+    }
+
     pub async fn targets(&self) -> Vec<TargetSummary> {
         self.targets.lock().await.values().cloned().collect()
+    }
+
+    pub async fn dispatch_input(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.cdp.call(method, params, Some(&self.session)).await
     }
 
     pub async fn evaluate(&self, expression: &str) -> Result<Value, String> {
@@ -505,7 +605,10 @@ impl Page {
                 .unwrap_or("evaluation failed");
             return Err(text.to_string());
         }
-        Ok(result.pointer("/result/value").cloned().unwrap_or(Value::Null))
+        Ok(result
+            .pointer("/result/value")
+            .cloned()
+            .unwrap_or(Value::Null))
     }
 
     pub async fn goto(&self, url: &str, timeout: Duration) -> Result<NavResponse, WorkerError> {
@@ -561,14 +664,16 @@ impl Page {
                     }
                     match event.method.as_str() {
                         "Network.requestWillBeSent" => {
-                            let is_document =
-                                event.params.get("type").and_then(Value::as_str) == Some("Document");
+                            let is_document = event.params.get("type").and_then(Value::as_str)
+                                == Some("Document");
                             let same_frame = match (&frame_id, event.params.get("frameId")) {
                                 (Some(expected), Some(actual)) => expected == actual,
                                 _ => true,
                             };
                             if is_document && same_frame {
-                                if let Some(id) = event.params.get("requestId").and_then(Value::as_str) {
+                                if let Some(id) =
+                                    event.params.get("requestId").and_then(Value::as_str)
+                                {
                                     main_request = Some(id.to_string());
                                     status = None;
                                     headers.clear();
@@ -578,8 +683,8 @@ impl Page {
                             }
                         }
                         "Network.responseReceived" => {
-                            let is_document =
-                                event.params.get("type").and_then(Value::as_str) == Some("Document");
+                            let is_document = event.params.get("type").and_then(Value::as_str)
+                                == Some("Document");
                             let matches = event
                                 .params
                                 .get("requestId")
@@ -592,7 +697,8 @@ impl Page {
                                         .and_then(Value::as_u64)
                                         .map(|code| code as u16);
                                     headers = read_headers(response.get("headers"));
-                                    if let Some(value) = response.get("url").and_then(Value::as_str) {
+                                    if let Some(value) = response.get("url").and_then(Value::as_str)
+                                    {
                                         final_url = value.to_string();
                                     }
                                 }
@@ -649,6 +755,7 @@ impl Page {
                 .and_then(|value| value.as_str().map(|text| text.as_bytes().to_vec()));
         }
         let status = status.ok_or_else(|| WorkerError::Failure("Error".into()))?;
+        self.record_navigation(&final_url).await;
         Ok(NavResponse {
             status,
             headers,
@@ -657,7 +764,11 @@ impl Page {
         })
     }
 
-    pub async fn evaluate_in_context(&self, context_id: i64, expression: &str) -> Result<Value, String> {
+    pub async fn evaluate_in_context(
+        &self,
+        context_id: i64,
+        expression: &str,
+    ) -> Result<Value, String> {
         let result = self
             .cdp
             .call(
@@ -680,7 +791,10 @@ impl Page {
                 .unwrap_or("evaluation failed");
             return Err(text.to_string());
         }
-        Ok(result.pointer("/result/value").cloned().unwrap_or(Value::Null))
+        Ok(result
+            .pointer("/result/value")
+            .cloned()
+            .unwrap_or(Value::Null))
     }
 
     /// True once the origin has issued a Cloudflare clearance cookie into
@@ -715,7 +829,12 @@ impl Page {
         eprintln!(
             "turnstile contexts={:?} targets={:?}",
             contexts,
-            self.targets.lock().await.values().map(|t| (t.target_type.clone(), t.target_url.clone())).collect::<Vec<_>>()
+            self.targets
+                .lock()
+                .await
+                .values()
+                .map(|t| (t.target_type.clone(), t.target_url.clone()))
+                .collect::<Vec<_>>()
         );
         let mut order: Vec<(Option<i64>, String)> = contexts
             .iter()
@@ -737,7 +856,11 @@ impl Page {
                     // Only a checkbox reached through the DOM / an open shadow
                     // root receives the dispatched sequence; a hit on the
                     // shadow host does not cross into a closed shadow tree.
-                    let direct = value.get("found_checkboxes").and_then(Value::as_u64).unwrap_or(0) > 0
+                    let direct = value
+                        .get("found_checkboxes")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                        > 0
                         || value.get("how").and_then(Value::as_str) == Some("shadow");
                     if direct {
                         return value;
@@ -763,11 +886,7 @@ impl Page {
     }
 
     async fn input_click(&self, x: f64, y: f64) -> bool {
-        for (kind, buttons) in [
-            ("mouseMoved", 0),
-            ("mousePressed", 1),
-            ("mouseReleased", 0),
-        ] {
+        for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
             let clicked = self
                 .cdp
                 .call(
@@ -791,7 +910,14 @@ impl Page {
         true
     }
 
-    async fn dispatch_mouse(&self, kind: &str, x: f64, y: f64, buttons: i64, click_count: i64) -> bool {
+    async fn dispatch_mouse(
+        &self,
+        kind: &str,
+        x: f64,
+        y: f64,
+        buttons: i64,
+        click_count: i64,
+    ) -> bool {
         self.cdp
             .call(
                 "Input.dispatchMouseEvent",
@@ -830,11 +956,14 @@ impl Page {
             }
         }
         *self.cursor.lock().await = (land_x, land_y);
-        if !self.dispatch_mouse("mousePressed", land_x, land_y, 1, 1).await {
+        if !self
+            .dispatch_mouse("mousePressed", land_x, land_y, 1, 1)
+            .await
+        {
             return false;
         }
         tokio::time::sleep(Duration::from_millis(
-            crate::humanize::click_dwell_ms(seed) as u64,
+            crate::humanize::click_dwell_ms(seed) as u64
         ))
         .await;
         self.dispatch_mouse("mouseReleased", land_x, land_y, 0, 1)
@@ -942,7 +1071,8 @@ impl Page {
                         entry.get("name").and_then(Value::as_str),
                         entry.get("href").and_then(Value::as_str),
                     ) {
-                        map.entry(name.trim().to_string()).or_insert_with(|| href.to_string());
+                        map.entry(name.trim().to_string())
+                            .or_insert_with(|| href.to_string());
                     }
                 }
                 map
@@ -950,7 +1080,11 @@ impl Page {
             .unwrap_or_default();
         let tree = self
             .cdp
-            .call("Accessibility.getFullAXTree", json!({}), Some(&self.session))
+            .call(
+                "Accessibility.getFullAXTree",
+                json!({}),
+                Some(&self.session),
+            )
             .await
             .map_err(|_| WorkerError::Failure("Error".into()))?;
         let nodes = tree
@@ -982,7 +1116,11 @@ impl Page {
     pub async fn close(&self) {
         let _ = self
             .cdp
-            .call("Target.closeTarget", json!({"targetId": self.target_id}), None)
+            .call(
+                "Target.closeTarget",
+                json!({"targetId": self.target_id}),
+                None,
+            )
             .await;
     }
 }
