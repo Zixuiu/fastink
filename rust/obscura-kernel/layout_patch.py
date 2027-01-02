@@ -1674,10 +1674,14 @@ fn synthesize_flat_inline_rects(
         while let Some(node) = stack.pop() {
             if node != id {
                 if let Some(rect) = rects.get(&node) {
+                    let replaced = tree
+                        .borrow_node(node)
+                        .and_then(|n| n.as_element().map(|e| crate::inline::is_replaced(e.local.as_ref())))
+                        .unwrap_or(false);
                     if rect.width > 0.0 && rect.height > 0.0
                         && styles
                             .get(&node)
-                            .is_some_and(|s| s.display != crate::Display::Inline)
+                            .is_some_and(|s| s.display != crate::Display::Inline || replaced)
                     {
                         pieces.push(*rect);
                     }
@@ -1750,6 +1754,94 @@ def patch_dom_round4(root: Path):
     ], marker=MARKER4)
 
 
+# ------------------------------------------- round 5: closed details content boxes
+
+MARKER5 = "__OBSCURA_LAYOUT_PARITY_R5__"
+
+D5_RENDERED_CHILDREN_OLD = """    // Box-tree traversal needs only this predicate, not an owned copy of the
+    // node's text and attributes.
+    let Some(closed_details) = tree.with_node(id, is_closed_html_details) else {
+        return Vec::new();
+    };
+    if !closed_details {
+        return tree.children(id);
+    }
+    first_html_summary_child(tree, id).into_iter().collect()
+}"""
+
+D5_RENDERED_CHILDREN_NEW = """    tree.children(id)
+}"""
+
+D5_DESC_LINKS_OLD = """    let links = |id| {
+        tree.with_node(id, |node| {
+            (node.first_child, node.next_sibling, is_closed_html_details(node))
+        }).unwrap_or_default()
+    };"""
+
+D5_DESC_LINKS_NEW = """    let links = |id| {
+        tree.with_node(id, |node| {
+            (node.first_child, node.next_sibling, false)
+        }).unwrap_or_default()
+    };"""
+
+D5_CASCADE_HOOK_OLD = """    if passes.generated_content {
+        resolve_css_counters(tree, &mut styles);
+    }
+    let cascade_time = t1.elapsed();"""
+
+D5_CASCADE_HOOK_NEW = """    if passes.generated_content {
+        resolve_css_counters(tree, &mut styles);
+    }
+    mark_closed_details_content_hidden(tree, &mut styles);
+    let cascade_time = t1.elapsed();"""
+
+D5_HELPER_ANCHOR = """#[cfg(feature = "paint")]
+fn synthesize_flat_inline_rects("""
+
+D5_HELPER_NEW = """#[cfg(feature = "paint")]
+fn mark_closed_details_content_hidden(
+    tree: &DomTree,
+    styles: &mut HashMap<NodeId, crate::LayoutStyle>,
+) {
+    let mut closed = Vec::new();
+    for id in rendered_descendants(tree, tree.document()) {
+        if tree.with_node(id, is_closed_html_details).unwrap_or(false) {
+            closed.push(id);
+        }
+    }
+    for id in closed {
+        for child in tree.children(id) {
+            let is_summary = tree.with_node(child, |node| {
+                node.as_element().is_some_and(|name| {
+                    name.local.as_ref() == "summary"
+                        && name.ns.as_ref() == "http://www.w3.org/1999/xhtml"
+                })
+            }).unwrap_or(false);
+            if is_summary {
+                continue;
+            }
+            for descendant in std::iter::once(child).chain(rendered_descendants(tree, child)) {
+                if let Some(style) = styles.get_mut(&descendant) {
+                    style.effectively_invisible = true;
+                }
+            }
+        }
+    }
+}
+
+fn synthesize_flat_inline_rects("""
+
+
+def patch_dom_round5(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("closed details rendered children", D5_RENDERED_CHILDREN_OLD, D5_RENDERED_CHILDREN_NEW),
+        ("closed details descendant links", D5_DESC_LINKS_OLD, D5_DESC_LINKS_NEW),
+        ("closed details cascade hook", D5_CASCADE_HOOK_OLD, D5_CASCADE_HOOK_NEW),
+        ("closed details hidden helper", D5_HELPER_ANCHOR, D5_HELPER_NEW),
+    ], marker=MARKER5)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: layout_patch.py <obscura-source-root>")
@@ -1759,7 +1851,8 @@ def main():
                  patch_dom_round2, patch_inline_round2, patch_taffy_round2,
                  patch_dom_round2_baselines, patch_dom_round2_baselines_fn,
                  patch_dom_round2_space, patch_bootstrap_round3, patch_style_round3,
-                 patch_dom_round4):
+                 patch_dom_round4,
+                 patch_dom_round5):
         rc = step(root)
         if rc:
             return rc
