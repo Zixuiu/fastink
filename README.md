@@ -12,7 +12,7 @@
 >
 > **⚠️ 红线 3：WebGL 默认软件渲染。** 默认身份走软件渲染（`Mesa` / `llvmpipe`）；要真 GPU 渲染得自己编 `webgl-swiftshader` feature 并开对应环境变量（见 [rust/docs/webgl-software-rendering.md](rust/docs/webgl-software-rendering.md)）。
 
-fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-engine`、一个自研引擎**，全程不换身份。
+fastink = 缓存 + 单一会话渲染服务：**一套自研引擎（Obscura 内核）、两个可执行文件**——服务端 `fastink-engine`（HTTP / CLI / MCP / worker）与引擎 `obscura`（由服务端按需拉起，走 CDP），全程不换引擎、不换身份。运行时不含 Camoufox / Firefox / Chromium。
 
 同一个 URL 的响应在进程内缓存（L0，默认 5 分钟 TTL），未命中才渲染；渲染只用一套自洽的浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声、WebGL、布局等），进程运行期间不换引擎、不换身份、不回退。
 
@@ -129,9 +129,9 @@ fastink mcp [--endpoint http://127.0.0.1:8793] [--policy economy|stealth]
 
 挂 Claude Desktop / Cursor 的 `mcpServers` 片段、CLI 与 Python 绑定的用法、以及 MCP 冒烟脚本 `clients/test_mcp.py` 见 [clients/README.md](clients/README.md)。
 
-## 单二进制怎么跑（一条命令验收）
+## 服务端单二进制怎么跑（一条命令验收）
 
-`fastink-engine` 这**同一个二进制**三个角色都干：起 axum 服务（`/api/health`、`/stats`、`/render`）、命令行渲染一个 URL（`fastink-engine render <url>`）、以及在 stdio 上说 MCP（`fastink-engine mcp`）。后两个只是到本机 `/render` 的 HTTP 客户端，不另起进程、不启动浏览器。独立的 `fastink` CLI（`clients/rust/fastink-cli`）是同一个协议的另一份客户端实现，输出的 Markdown 转换在它那边；`fastink-engine mcp` 返回的是 `/render` 的 aria 快照文本。
+`fastink-engine` 这**同一个二进制**三个角色都干（引擎是另外一份由它按需拉起的 `obscura` 二进制）：起 axum 服务（`/api/health`、`/stats`、`/render`）、命令行渲染一个 URL（`fastink-engine render <url>`）、以及在 stdio 上说 MCP（`fastink-engine mcp`）。后两个只是到本机 `/render` 的 HTTP 客户端，不另起进程、不启动浏览器。独立的 `fastink` CLI（`clients/rust/fastink-cli`）是同一个协议的另一份客户端实现，输出的 Markdown 转换在它那边；`fastink-engine mcp` 返回的是 `/render` 的 aria 快照文本。
 
 ```sh
 # 起服务（需要一份 obscura 引擎二进制；默认从 PATH 找 obscura，也可 --engine-executable 指定）
@@ -160,7 +160,7 @@ BIN=rust/target/release/fastink-engine ENGINE=/path/to/obscura tools/single-bina
 
 | # | 验收项 | 通过条件 | 怎么测 |
 | --- | --- | --- | --- |
-| 1 | 单二进制 | `ldd` 不依赖 `libmozjs` / `libxul` / 任何 Camoufox 的 `.so`；`ps` 里没有 `camoufox`、`firefox` 进程；server / CLI / MCP 三个角色来自同一个 `fastink-engine` 二进制 | `tools/single-binary-accept.sh`（一条命令：起服务 → `/api/health` → `/stats` → `/render` 诚实 409 + 真实页 → `fastink-engine render` / `fastink-engine mcp` 握手 → `ldd` / `ps`）；也可单独看 `ldd target/release/fastink-engine \| grep -Ei 'mozjs\|xul\|firefox\|camou'` 无输出、渲染期间 `ps -eo comm,args \| grep -Ei 'camoufox\|firefox'`（排除 grep 自身）无输出 |
+| 1 | 单引擎（服务端单二进制） | `ldd` 不依赖 `libmozjs` / `libxul` / 任何 Camoufox 的 `.so`；`ps` 里没有 `camoufox`、`firefox` 进程；server / CLI / MCP 三个角色来自同一个 `fastink-engine` 二进制；渲染引擎只有一个 `obscura` 进程（由 `fastink-engine` 拉起） | `tools/single-binary-accept.sh`（一条命令：起服务 → `/api/health` → `/stats` → `/render` 诚实 409 + 真实页 → `fastink-engine render` / `fastink-engine mcp` 握手 → `ldd` / `ps`）；也可单独看 `ldd target/release/fastink-engine \| grep -Ei 'mozjs\|xul\|firefox\|camou'` 无输出、渲染期间 `ps -eo comm,args \| grep -Ei 'camoufox\|firefox'`（排除 grep 自身）无输出 |
 | 2 | 内存 | 10 页渲染（10 个不同 profile）PSS：**稳态 ≤110 MB、峰值 ≤110 MB**（重度检测页 CreepJS 单列，见下面内存实测） | `rust/memory_pss.py`（或 `smem -P fastink-engine`）报每实例 PSS，取 10 页的 95 分位；没装 smem 时读 `/proc/<pid>/smaps_rollup` 的 `Pss` 并在输出里标来源 |
 | 3 | CreepJS | **lie < 5**，且 **layout 一项 0 红**（layout 相关条目全绿） | CreepJS 检测页，`policy=economy`，10 个 seed，逐 seed 记录 `lies` 与 layout 段红项数 |
 | 4 | FingerprintJS | **10 个 seed 的指纹哈希两两不同**，且 **同一个 seed 跑 10 次哈希完全一致** | FingerprintJS demo 页，10 seed × 1 次对唯一性，抽 1 个 seed × 10 次对稳定性 |
@@ -289,28 +289,16 @@ python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group detection,ant
 python3 rust/accept_session.py --base-url http://127.0.0.1:8793 --policy stealth
 ```
 
-## 渲染会话（Python 侧）
+## 渲染会话（Rust 侧）
 
-Python 侧拆成几块，入口统一为 `/render?url=...&policy=economy|stealth`：
+旧的 Python 渲染层（`session.py`、`browser_runtime.py`、`fingerprint.py`、`obscura_forged_runner.py`、`rust/browser_worker.py` 等）已在 2027-01-01 单引擎重构（`fade478`）中删除。当前会话与渲染路径全在 `rust/src`：
 
-- `device_profile.py`：设备 Profile 分布系统。按 BrowserForge / fpgen 的真实配比（哪个 OS 配哪些 GPU、哪些分辨率真实存在、locale 配哪些时区与语言、字体包按 OS 与 locale 排好序）生成一份完整 JSON（os、ua、完整 `Sec-CH-UA-*` client hints、platform、hardware_concurrency、device_memory、screen、timezone、locale、languages、有序 fonts、WebGL vendor/renderer/extensions、canvas/audio 噪声种子、do_not_track），禁止交叉拼档；`validate_profile` 校验一份 profile，`validate_identity` 校验由它推出的身份并拒绝串档。CLI：`python3 device_profile.py --profile random` 或 `--profile fixed=xxx.json`。
-- `fingerprint.py`：把一份 device profile 转成引擎身份（含 context options 里的 `Sec-CH-UA-*` 头与 document-start init 脚本），不再自带分布表。
-- `obscura_forged_runner.py`：只负责启动 `fastink-engine` 引擎并连 CDP。
-- `session.py`：把身份 + 代理 + cookie jar + TTL 绑成一个会话；TTL 默认 40 分钟，到期或遇到 403/质询/验证码标记即整体重建（新身份、下一个代理、空 cookie），档位保持不变；连续 3 次烧毁返回 `BLOCKED_CHALLENGE`，由调用方自己换档。
-- `extract.py`：纯离线把 HTML 变成正文与 Markdown。
-- `browser_runtime.py`：引擎进程生命周期与并发槽位，`BrowserRuntime(sessions=...)` 把会话身份与 cookie 注入每个 context，新会话第一次使用前先访问目标站首页/about 热身。
+- 服务 `fastink-engine` 用它自己的 `worker` 子命令起一个 Rust worker 进程，二者走 stdin/stdout 的逐行 JSON 协议（`rust/src/browser.rs`）。
+- worker 用 CDP 驱动唯一的引擎进程 `obscura serve`（回环端口 + WebSocket，`rust/src/worker/engine.rs`）；一个槽位一个引擎进程。
+- 身份由服务下发的 `FASTINK_DEVICE_PROFILE` / `FASTINK_IDENTITY` / `TZ` 环境变量交给 worker，再由引擎的原生 V8 getter 安装，不再注入页面侧 spoof 脚本。
+- 设备 Profile 分布数据由 `rust/device-profile` 与 `profile_gen.py` 生成；`extract.py` 仍是离线 HTML → 正文/Markdown 工具。
 
-每个响应都带 `backend_used` / `policy` / `session_id` / `identity_hash` / `challenge_detected`（成功时还有 `snapshot` / `refs`）。与 Rust `/render` 的约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
-
-## 脚本会话（CDP）
-
-`browser_runtime.py --cdp-port` 用同一个引擎起一个可被外部脚本接管的会话，通过 `--cdp-port` 暴露回环 CDP 端口，就绪后输出一行 `{"cdp": "http://127.0.0.1:<port>", "pid": ...}`。会话期间保持运行，进程退出时关闭，不经过缓存和 `/stats`。
-
-```sh
-python3 browser_runtime.py --cdp-port 9334
-```
-
-外部脚本用 Playwright 的 `connect_over_cdp` 或任意 CDP 客户端连上后自行新建 context 和页面，适合走多步表单、登录等需要脚本逐步操作的流程。
+每个响应都带 `backend_used` / `policy` / `session_id` / `identity_hash` / `challenge_detected`（成功时还有 `snapshot` / `refs`）。架构说明见 [rust/docs/architecture.md](rust/docs/architecture.md)，进程与通信细节见 [rust/docs/worker-protocol.md](rust/docs/worker-protocol.md)。
 
 ## 用法与接口
 
