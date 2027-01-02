@@ -60,12 +60,23 @@ Role 的隐式角色映射（`a[href]`→link、`input[type=checkbox]`→checkbo
 活页侧 `LiveRefDom<E>` 提供 `snapshot(selector)`、`resolve_ref(id)`、`on_navigation()`、
 `mark_dom_changed()`，并实现 `ElementLocator`，可直接交给 `locate_target` 做优先级链解析。
 
-## 与 BrowserPage 控制层（CAPY-437）的接口
+## 与 BrowserPage 控制层（PR #131 / CAPY-437）的当前差异
 
-437 的 `/page/*` 会话层继续拥有 HTTP/MCP 端点和动作实现；本层只提供
-`browser-core` 的定位与引用服务，`LocatorQuery`/`TargetQuery` 可直接序列化进请求体，
-`ElementRef` 结构带 `ref_id/token/document_id/dom_version` 供快照返回与下一次调用校验。
-本分支不改 437 的 `rust/src/control.rs` 与 `page_ops.rs`，避免冲突。
+主干 `rust/src/control/action.rs` 的 `Locator` 目前是「三选一」单通道（selector / ref / x,y），
+其中 `ref` 是每次调用时 `a[href], button` 列表的下标（`e1..eN`），没有版本或文档标识，
+页面导航/大改后同一个 `e1` 会静默指向新元素；也没有 Role / XPath / 文本 / 优先级链。
+本层补上的正是这部分：
+
+- 带版本与文档标识的 `ElementRef`（`ref_id/token/document_id/dom_version/session_id/page_id`）与
+  `RefRegistry`/`LiveRefDom` 过期校验；
+- `TargetQuery` 多通道按 ElementRef → CSS → Role/Text → XPath → 坐标 的固定优先级解析，
+  歧义策略、超时、错误码；
+- XPath 与 ARIA Role/无障碍名称定位（活页 JS + 静态 Rust 各一套同规则实现）。
+
+接入方式：`/page/snapshot` 返回 `LiveRefDom::snapshot()` 的 `ElementRef` 列表，`click`/`fill` 等把
+`Locator.ref_id` 交给 `locate_target(&LiveRefDom, &TargetQuery, Some(registry))`；`navigate` 后调用
+`LiveRefDom::on_navigation()`；旧的 `e1..eN` 客户端仍可用 `TargetQuery::element_ref("e1")`。
+本分支不改 437 的 `rust/src/control*` 与 `worker/page_ops.rs`，避免冲突。
 
 ## 依赖
 
