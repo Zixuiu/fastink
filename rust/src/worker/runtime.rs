@@ -18,6 +18,16 @@ use super::page::{header, NavResponse, Page, PageContext};
 const PAGE_RENDERS: u32 = 4;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(50);
 
+/// Per-render deadline; `FASTINK_RENDER_TIMEOUT_MS` overrides the default.
+fn render_timeout() -> Duration {
+    std::env::var("FASTINK_RENDER_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(RENDER_TIMEOUT)
+}
+
 pub struct Settings {
     pub fixture_port: u16,
     pub contexts: usize,
@@ -255,9 +265,8 @@ impl Runtime {
                             None => true,
                         };
                         if !alive {
-                            if inner.active > 0 {
-                                return Err(WorkerError::Failure("RuntimeError".into()));
-                            }
+                            // A dead engine is replaced on the spot; other
+                            // slots being busy must not turn this into 502.
                             self.stop_slot(&mut inner, index).await;
                         }
                         if inner.slots[index].instance.is_none() {
@@ -412,7 +421,7 @@ impl Runtime {
         let origin = Origin::parse(&origin_url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
-        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+        let outcome = tokio::time::timeout(render_timeout(), async {
             self.fixture_pool_render(&instance, index, &cdp, &url, &origin).await
         })
         .await;
@@ -536,7 +545,7 @@ impl Runtime {
         let origin = Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
-        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+        let outcome = tokio::time::timeout(render_timeout(), async {
             let context = PageContext::new(&cdp).await?;
             let outcome = async {
                 let page = context.new_page().await?;

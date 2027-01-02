@@ -480,48 +480,63 @@ impl Service {
     /// failures as they are. A challenge / 403 / captcha burns the session so
     /// the next request starts on a fresh identity of the same backend.
     async fn render_in_session(&self, target: &Target, token: Option<String>) -> Reply {
-        let session = match self.session().await {
-            Ok(session) => session,
-            Err(reply) => return reply,
-        };
-        self.stats.count(Event::BrowserRequest);
-        self.stats.count_backend(session.backend);
-        session.count_render();
-        if token.is_some() {
-            self.stats.count(Event::L2);
-        }
-        let mut result = session.engine.render_target(target, token).await;
-        let block = BlockClass::from_response(result.0, &result.1);
-        let challenge_detected = block.is_some_and(BlockClass::burns_identity);
-        let worker_blocked =
-            is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
-        match block {
-            Some(class) if class.burns_identity() => {
-                let streak = self.sessions.burn_class(&session, class).await;
-                if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
-                    result = blocked_challenge();
+        for attempt in 0..3 {
+            let session = match self.session().await {
+                Ok(session) => session,
+                Err(reply) => return reply,
+            };
+            if session.engine.is_retiring() {
+                if attempt < 2 {
+                    continue;
                 }
+                break;
             }
-            Some(class) => self.sessions.backoff(&session, class).await,
-            None => {
-                if result.0 == StatusCode::OK {
-                    self.sessions.note_success_in(&session);
-                    self.stats.count(Event::BrowserHit);
-                    if let Some(fields) = result.1.as_object_mut() {
-                        fields.remove("main_sha256");
+            self.stats.count(Event::BrowserRequest);
+            self.stats.count_backend(session.backend);
+            session.count_render();
+            if token.is_some() {
+                self.stats.count(Event::L2);
+            }
+            let mut result = session.engine.render_target(target, token.clone()).await;
+            if is_session_retired(&result) {
+                if attempt < 2 {
+                    continue;
+                }
+                break;
+            }
+            let block = BlockClass::from_response(result.0, &result.1);
+            let challenge_detected = block.is_some_and(BlockClass::burns_identity);
+            let worker_blocked =
+                is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
+            match block {
+                Some(class) if class.burns_identity() => {
+                    let streak = self.sessions.burn_class(&session, class).await;
+                    if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                        result = blocked_challenge();
+                    }
+                }
+                Some(class) => self.sessions.backoff(&session, class).await,
+                None => {
+                    if result.0 == StatusCode::OK {
+                        self.sessions.note_success_in(&session);
+                        self.stats.count(Event::BrowserHit);
+                        if let Some(fields) = result.1.as_object_mut() {
+                            fields.remove("main_sha256");
+                        }
                     }
                 }
             }
+            self.stamp(&mut result.1, &session, challenge_detected);
+            self.log_render(
+                "target",
+                target.url.as_str(),
+                &session,
+                result.0,
+                challenge_detected,
+            );
+            return result;
         }
-        self.stamp(&mut result.1, &session, challenge_detected);
-        self.log_render(
-            "target",
-            target.url.as_str(),
-            &session,
-            result.0,
-            challenge_detected,
-        );
-        result
+        (StatusCode::SERVICE_UNAVAILABLE, json!({"error": "RuntimeError"}))
     }
 
     pub async fn extract(&self, source: &str, html: &[u8]) -> Option<Value> {
@@ -578,49 +593,64 @@ impl Service {
             }
         }
 
-        let session = match self.session().await {
-            Ok(session) => session,
-            Err(reply) => return reply,
-        };
-        self.stats.count(Event::BrowserRequest);
-        self.stats.count_backend(session.backend);
-        session.count_render();
-        let mut result = session.engine.render(fixture).await;
-        let block = BlockClass::from_response(result.0, &result.1);
-        let challenge_detected = block.is_some_and(BlockClass::burns_identity);
-        let worker_blocked =
-            is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
-        match block {
-            Some(class) if class.burns_identity() => {
-                let streak = self.sessions.burn_class(&session, class).await;
-                if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
-                    result = blocked_challenge();
+        for attempt in 0..3 {
+            let session = match self.session().await {
+                Ok(session) => session,
+                Err(reply) => return reply,
+            };
+            if session.engine.is_retiring() {
+                if attempt < 2 {
+                    continue;
+                }
+                break;
+            }
+            self.stats.count(Event::BrowserRequest);
+            self.stats.count_backend(session.backend);
+            session.count_render();
+            let mut result = session.engine.render(fixture).await;
+            if is_session_retired(&result) {
+                if attempt < 2 {
+                    continue;
+                }
+                break;
+            }
+            let block = BlockClass::from_response(result.0, &result.1);
+            let challenge_detected = block.is_some_and(BlockClass::burns_identity);
+            let worker_blocked =
+                is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
+            match block {
+                Some(class) if class.burns_identity() => {
+                    let streak = self.sessions.burn_class(&session, class).await;
+                    if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                        result = blocked_challenge();
+                    }
+                }
+                Some(class) => self.sessions.backoff(&session, class).await,
+                None => {
+                    if result.0 == StatusCode::OK {
+                        self.sessions.note_success_in(&session);
+                        self.stats.count(Event::BrowserHit);
+                    }
                 }
             }
-            Some(class) => self.sessions.backoff(&session, class).await,
-            None => {
-                if result.0 == StatusCode::OK {
-                    self.sessions.note_success_in(&session);
-                    self.stats.count(Event::BrowserHit);
-                }
+            self.stamp(&mut result.1, &session, challenge_detected);
+            self.log_render(
+                "fixture",
+                fixture,
+                &session,
+                result.0,
+                challenge_detected,
+            );
+            if result.0 == StatusCode::OK {
+                self.cache
+                    .insert(key.clone(), Entry::new(result.1.clone(), Validators::default()))
+                    .await;
+            } else if refresh {
+                self.cache.remove(&key).await;
             }
+            return result;
         }
-        self.stamp(&mut result.1, &session, challenge_detected);
-        self.log_render(
-            "fixture",
-            fixture,
-            &session,
-            result.0,
-            challenge_detected,
-        );
-        if result.0 == StatusCode::OK {
-            self.cache
-                .insert(key, Entry::new(result.1.clone(), Validators::default()))
-                .await;
-        } else if refresh {
-            self.cache.remove(&key).await;
-        }
-        result
+        (StatusCode::SERVICE_UNAVAILABLE, json!({"error": "RuntimeError"}))
     }
 
     async fn http(&self, fixture: &str, validators: Option<&Validators>) -> HttpResult {
@@ -687,6 +717,11 @@ fn blocked_challenge() -> Reply {
         StatusCode::CONFLICT,
         json!({"error": BLOCKED_CHALLENGE}),
     )
+}
+
+fn is_session_retired(reply: &Reply) -> bool {
+    reply.0 == StatusCode::SERVICE_UNAVAILABLE
+        && reply.1.get("error").and_then(Value::as_str) == Some("SessionRetired")
 }
 
 fn fetch_error(error: FetchError) -> Reply {
