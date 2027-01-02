@@ -9304,7 +9304,11 @@ CANVAS_NATIVE_MASK_JS = r"""
       globalThis.CanvasRenderingContext2D,
       globalThis.HTMLCanvasElement,
       globalThis.OffscreenCanvasRenderingContext2D,
-      globalThis.OffscreenCanvas
+      globalThis.OffscreenCanvas,
+      globalThis.TextMetrics,
+      globalThis.ImageData,
+      globalThis.CanvasGradient,
+      globalThis.CanvasPattern
     ];
     for (var i = 0; i < targets.length; i++) {
       var C = targets[i];
