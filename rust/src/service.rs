@@ -12,8 +12,7 @@ use tokio::time::timeout;
 
 use crate::browser::Reply;
 use crate::dispatch::{
-    after_fetch, burns_session, is_blocked_challenge, is_challenge_detected, HttpStep,
-    BLOCKED_CHALLENGE,
+    after_fetch, is_blocked_challenge, is_challenge_detected, HttpStep, BLOCKED_CHALLENGE,
 };
 use crate::extract::{valid_output, StaticExtractor};
 use crate::fixtures::Fixtures;
@@ -22,6 +21,7 @@ use crate::l1_http::{
     digest, fetch, fetch_with, main_digest, Client, FetchError, RequestOptions, Validators,
 };
 use crate::l2_cfsolve::{Outcome, Solver};
+use crate::resilience::BlockClass;
 use crate::session::{Backend, Policy, Session, SessionManager};
 use crate::stats::{Event, Stats};
 use crate::targets::{Action, Target, Targets};
@@ -482,19 +482,26 @@ impl Service {
             self.stats.count(Event::L2);
         }
         let mut result = session.engine.render_target(target, token).await;
-        let challenge_detected = burns_session(result.0, &result.1);
+        let block = BlockClass::from_response(result.0, &result.1);
+        let challenge_detected = block.is_some_and(BlockClass::burns_identity);
         let worker_blocked =
             is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
-        if challenge_detected {
-            let streak = self.sessions.burn(&session).await;
-            if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
-                result = blocked_challenge();
+        match block {
+            Some(class) if class.burns_identity() => {
+                let streak = self.sessions.burn_class(&session, class).await;
+                if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                    result = blocked_challenge();
+                }
             }
-        } else if result.0 == StatusCode::OK {
-            self.sessions.note_success();
-            self.stats.count(Event::BrowserHit);
-            if let Some(fields) = result.1.as_object_mut() {
-                fields.remove("main_sha256");
+            Some(class) => self.sessions.backoff(&session, class).await,
+            None => {
+                if result.0 == StatusCode::OK {
+                    self.sessions.note_success_in(&session);
+                    self.stats.count(Event::BrowserHit);
+                    if let Some(fields) = result.1.as_object_mut() {
+                        fields.remove("main_sha256");
+                    }
+                }
             }
         }
         self.stamp(&mut result.1, &session, challenge_detected);
@@ -570,17 +577,24 @@ impl Service {
         self.stats.count_backend(session.backend);
         session.count_render();
         let mut result = session.engine.render(fixture).await;
-        let challenge_detected = burns_session(result.0, &result.1);
+        let block = BlockClass::from_response(result.0, &result.1);
+        let challenge_detected = block.is_some_and(BlockClass::burns_identity);
         let worker_blocked =
             is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
-        if challenge_detected {
-            let streak = self.sessions.burn(&session).await;
-            if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
-                result = blocked_challenge();
+        match block {
+            Some(class) if class.burns_identity() => {
+                let streak = self.sessions.burn_class(&session, class).await;
+                if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                    result = blocked_challenge();
+                }
             }
-        } else if result.0 == StatusCode::OK {
-            self.sessions.note_success();
-            self.stats.count(Event::BrowserHit);
+            Some(class) => self.sessions.backoff(&session, class).await,
+            None => {
+                if result.0 == StatusCode::OK {
+                    self.sessions.note_success_in(&session);
+                    self.stats.count(Event::BrowserHit);
+                }
+            }
         }
         self.stamp(&mut result.1, &session, challenge_detected);
         self.log_render(

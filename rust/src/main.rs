@@ -10,6 +10,7 @@ mod l2_cfsolve;
 mod mcp;
 mod platform;
 mod recorder;
+mod resilience;
 mod service;
 mod session;
 mod stats;

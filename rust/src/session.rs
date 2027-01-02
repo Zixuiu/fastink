@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::browser::{BrowserStats, Engine};
+use crate::resilience::{now_ms, BlockClass, SessionBudget, Survival};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -522,6 +523,10 @@ impl Session {
         self.renders.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    pub fn renders(&self) -> u64 {
+        self.renders.load(Ordering::Relaxed)
+    }
+
     pub fn cookie_header(&self) -> Option<String> {
         let cookies = self.cookies.lock().unwrap();
         (!cookies.is_empty()).then(|| cookies.join("; "))
@@ -596,6 +601,7 @@ pub struct SessionManager {
     serial: AtomicU64,
     rebuilds: AtomicU64,
     consecutive_burns: AtomicU64,
+    survival: Survival,
 }
 
 impl SessionManager {
@@ -616,7 +622,18 @@ impl SessionManager {
             serial: AtomicU64::new(0),
             rebuilds: AtomicU64::new(0),
             consecutive_burns: AtomicU64::new(0),
+            survival: Survival::new(SessionBudget::default()),
         }
+    }
+
+    /// Replace the default render/age budget for proactive session rotation.
+    pub fn with_budget(mut self, budget: SessionBudget) -> Self {
+        self.survival = Survival::new(budget);
+        self
+    }
+
+    pub fn survival(&self) -> &Survival {
+        &self.survival
     }
 
     pub fn policy(&self) -> Policy {
@@ -643,7 +660,14 @@ impl SessionManager {
         } else {
             &self.proxies
         };
-        let proxy = (!pool.is_empty()).then(|| pool[(serial as usize) % pool.len()].clone());
+        let proxy = (!pool.is_empty()).then(|| {
+            let offset = serial as usize % pool.len();
+            let mut rotated: Vec<String> = pool[offset..].to_vec();
+            rotated.extend_from_slice(&pool[..offset]);
+            self.survival
+                .best_proxy(&rotated, now_ms())
+                .unwrap_or_else(|| pool[offset].clone())
+        });
         let identity = Identity::generate(seed, self.policy);
         let id = format!("s-{seed:016x}");
         let seed = SessionSeed {
@@ -677,7 +701,12 @@ impl SessionManager {
         let mut guard = self.current.lock().await;
         let now = Instant::now();
         if let Some(session) = guard.as_ref() {
-            if !session.needs_rebuild(now) {
+            let expired = session.needs_rebuild(now);
+            let budget_spent = self
+                .survival
+                .budget()
+                .exhausted(session.renders(), session.age_seconds());
+            if !expired && !budget_spent {
                 return Ok(Arc::clone(session));
             }
             if let Some(old) = guard.take() {
@@ -693,6 +722,16 @@ impl SessionManager {
     /// The backend stays exactly the same. Returns the number of consecutive
     /// burned renders since the last successful one.
     pub async fn burn(&self, session: &Arc<Session>) -> u64 {
+        self.burn_class(session, BlockClass::Forbidden).await
+    }
+
+    /// Burn with the origin's block class: the graded backoff escalates for
+    /// that tier, the exit IP is penalised and quarantined, and the whole
+    /// identity group (seed + proxy + cookie jar + TLS profile + canvas/audio
+    /// seeds) is retired together.
+    pub async fn burn_class(&self, session: &Arc<Session>, class: BlockClass) -> u64 {
+        self.survival
+            .on_block(session.proxy.as_deref(), class, now_ms());
         session.burn();
         let mut guard = self.current.lock().await;
         if guard
@@ -706,9 +745,24 @@ impl SessionManager {
         self.consecutive_burns.fetch_add(1, Ordering::SeqCst) + 1
     }
 
+    /// A rate-limited (429) render: graded backoff and an exit-IP penalty, but
+    /// the identity group survives and stays current.
+    pub async fn backoff(&self, session: &Arc<Session>, class: BlockClass) {
+        self.survival
+            .on_block(session.proxy.as_deref(), class, now_ms());
+    }
+
     /// A clean render resets the consecutive burn streak.
     pub fn note_success(&self) {
         self.consecutive_burns.store(0, Ordering::SeqCst);
+    }
+
+    /// A clean render on a live session: resets the burn streak and restores
+    /// the exit IP's reputation.
+    pub fn note_success_in(&self, session: &Session) {
+        self.consecutive_burns.store(0, Ordering::SeqCst);
+        self.survival
+            .on_success(session.proxy.as_deref(), now_ms());
     }
 
     pub fn consecutive_burns(&self) -> u64 {
@@ -748,6 +802,7 @@ impl SessionManager {
             "consecutive_burns": self.consecutive_burns(),
             "proxies": self.proxies.len(),
             "strong_proxies": self.strong_proxies.len(),
+            "resilience": self.survival.report(now_ms()),
             "current": current.as_ref().map(|session| session.report()),
         })
     }
@@ -975,5 +1030,67 @@ mod tests {
         let session = manager.acquire().await.unwrap();
         assert_eq!(session.proxy.as_deref(), Some("http://strong"));
         assert_eq!(session.backend, Backend::Fastink);
+    }
+
+    #[tokio::test]
+    async fn session_budget_rotates_the_group_before_it_burns() {
+        use crate::resilience::SessionBudget;
+        let manager = manager(Policy::Economy, Duration::from_secs(2400)).with_budget(
+            SessionBudget {
+                max_renders: 3,
+                max_age_seconds: 3600,
+            },
+        );
+        let first = manager.acquire().await.unwrap();
+        for _ in 0..3 {
+            first.count_render();
+        }
+        let second = manager.acquire().await.unwrap();
+        assert_ne!(second.id, first.id);
+        assert_ne!(second.identity_hash, first.identity_hash);
+        assert_ne!(second.identity.seed, first.identity.seed);
+        assert_eq!(second.proxy, first.proxy, "same exit keeps the reputation score");
+        assert!(!first.is_burned());
+        assert_eq!(manager.rebuilds(), 1);
+        // The fresh session starts with a zero render budget.
+        assert_eq!(second.renders(), 0);
+    }
+
+    #[tokio::test]
+    async fn rate_limited_backoff_keeps_the_session_and_penalises_the_exit() {
+        let manager = manager(Policy::Economy, Duration::from_secs(2400));
+        let first = manager.acquire().await.unwrap();
+        manager.backoff(&first, BlockClass::RateLimited).await;
+        assert!(!first.is_burned());
+        assert_eq!(manager.rebuilds(), 0);
+        let again = manager.acquire().await.unwrap();
+        assert_eq!(again.id, first.id, "429 does not retire the identity group");
+        let report = manager.report().await;
+        assert_eq!(report["resilience"]["block_counts"]["rate_limited"], 1);
+        let exit = report["resilience"]["reputation"]["http://127.0.0.1:8080"].clone();
+        assert_eq!(exit["blocks"], 1);
+        assert!(exit["score"].as_f64().unwrap() < 100.0);
+        assert!(exit["quarantined_for_ms"].as_u64().unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn quarantined_exit_is_avoided_by_the_next_session() {
+        let manager = SessionManager::new(
+            Policy::Economy,
+            Duration::from_secs(2400),
+            vec!["http://a".into(), "http://b".into()],
+            Vec::new(),
+            Box::new(|_| Ok(Arc::new(StubEngine) as Arc<dyn Engine>)),
+        );
+        let first = manager.acquire().await.unwrap();
+        assert_eq!(first.proxy.as_deref(), Some("http://a"));
+        manager.burn_class(&first, BlockClass::Forbidden).await;
+        let second = manager.acquire().await.unwrap();
+        assert_eq!(second.proxy.as_deref(), Some("http://b"));
+        assert_ne!(second.identity_hash, first.identity_hash);
+        let report = manager.report().await;
+        let exits = &report["resilience"]["reputation"];
+        assert_eq!(exits["http://a"]["blocks"], 1);
+        assert_eq!(exits["http://a"]["available"], false);
     }
 }
