@@ -16,6 +16,12 @@ pub trait JsEvaluator: Send + Sync {
     async fn evaluate(&self, expression: &str) -> Result<Value, DomError>;
 }
 
+impl<E: JsEvaluator> JsEvaluator for &E {
+    async fn evaluate(&self, expression: &str) -> Result<Value, DomError> {
+        (**self).evaluate(expression).await
+    }
+}
+
 /// `ElementLocator` for a rendered page.
 pub struct LiveDom<E> {
     evaluator: E,

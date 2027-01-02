@@ -1959,6 +1959,829 @@ def patch_dom_round6(root: Path):
     ], marker=MARKER6)
 
 
+# ------------------------------------------- round 7: flex baselines + grid % row-gap
+# Two independent fixes, each with its own marker so repeated runs stay idempotent:
+#   * taffy leaf/block baselines -> flex `align-items: baseline` positions text items
+#     by their first baseline instead of the bottom border edge.
+#   * grid auto-height percentage `row-gap`: resolve the percentage against the grid's
+#     gap-free content height and re-run layout for row placement while keeping the
+#     container's auto height (Chromium's two-pass behaviour).
+
+MARKER7_BASELINE = "__OBSCURA_LAYOUT_PARITY_R7_BASELINE__"
+MARKER7_GRID_GAP = "__OBSCURA_LAYOUT_PARITY_R7_GRID_GAP__"
+
+TR7_TRAIT_OLD = """    /// Measure content within its inherited block formatting context.
+    #[cfg(feature = "block_layout")]
+    fn measure_with_block_context(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        node_id: NodeId,
+        node_context: Option<&mut NodeContext>,
+        style: &Style,
+        _parent_size: Size<Option<f32>>,
+        _block_context: Option<&mut BlockContext<'_>>,
+    ) -> Size<f32> {
+        self.measure(known_dimensions, available_space, node_id, node_context, style)
+    }
+}"""
+
+TR7_TRAIT_NEW = """    /// Measure content within its inherited block formatting context.
+    #[cfg(feature = "block_layout")]
+    fn measure_with_block_context(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        node_id: NodeId,
+        node_context: Option<&mut NodeContext>,
+        style: &Style,
+        _parent_size: Size<Option<f32>>,
+        _block_context: Option<&mut BlockContext<'_>>,
+    ) -> Size<f32> {
+        self.measure(known_dimensions, available_space, node_id, node_context, style)
+    }
+
+    /// __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ Measure content plus the first
+    /// baseline (relative to the content-box top, as leaf layout adds the
+    /// border-box inset). Leaf text exposes its first line baseline so flex
+    /// `align-items: baseline` aligns real text instead of the bottom edge.
+    fn measure_with_baseline(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        node_id: NodeId,
+        node_context: Option<&mut NodeContext>,
+        style: &Style,
+    ) -> (Size<f32>, Option<f32>) {
+        (self.measure(known_dimensions, available_space, node_id, node_context, style), None)
+    }
+
+    /// Block-context variant of `measure_with_baseline`.
+    #[cfg(feature = "block_layout")]
+    fn measure_with_block_context_and_baseline(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        node_id: NodeId,
+        node_context: Option<&mut NodeContext>,
+        style: &Style,
+        _parent_size: Size<Option<f32>>,
+        _block_context: Option<&mut BlockContext<'_>>,
+    ) -> (Size<f32>, Option<f32>) {
+        (self.measure_with_block_context(known_dimensions, available_space, node_id, node_context, style, _parent_size, _block_context), None)
+    }
+}"""
+
+TR7_DISPATCH_OLD = """                    #[cfg(feature = "block_layout")]
+                    let measure_function = |known_dimensions, available_space| {
+                        tree.measure_function.measure_with_block_context(
+                            known_dimensions, available_space, node_id, node_context, style,
+                            inputs.parent_size, block_ctx,
+                        )
+                    };
+                    #[cfg(not(feature = "block_layout"))]
+                    let measure_function = |known_dimensions, available_space| {
+                        tree.measure_function.measure(known_dimensions, available_space, node_id, node_context, style)
+                    };
+                    compute_leaf_layout(inputs, style, |_, _| 0.0, measure_function)"""
+
+TR7_DISPATCH_NEW = """                    #[cfg(feature = "block_layout")]
+                    let measure_function = |known_dimensions, available_space| {
+                        tree.measure_function.measure_with_block_context_and_baseline(
+                            known_dimensions, available_space, node_id, node_context, style,
+                            inputs.parent_size, block_ctx,
+                        )
+                    };
+                    #[cfg(not(feature = "block_layout"))]
+                    let measure_function = |known_dimensions, available_space| {
+                        tree.measure_function.measure_with_baseline(known_dimensions, available_space, node_id, node_context, style)
+                    };
+                    compute_leaf_layout(inputs, style, |_, _| 0.0, measure_function)"""
+
+LF7_SIG_OLD = """where
+    MeasureFunction: FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> Size<f32>,
+{"""
+
+LF7_SIG_NEW = """where
+    MeasureFunction: FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> (Size<f32>, Option<f32>),
+{"""
+
+LF7_MEASURE_OLD = """    let measured_size = measure_function(
+        match run_mode {
+            RunMode::ComputeSize => known_dimensions,
+            RunMode::PerformLayout => Size::NONE,
+            RunMode::PerformHiddenLayout => unreachable!(),
+        },
+        available_space,
+    );"""
+
+LF7_MEASURE_NEW = """    // __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ leaf baseline
+    let (measured_size, first_baseline) = measure_function(
+        match run_mode {
+            RunMode::ComputeSize => known_dimensions,
+            RunMode::PerformLayout => Size::NONE,
+            RunMode::PerformHiddenLayout => unreachable!(),
+        },
+        available_space,
+    );"""
+
+LF7_OUT_OLD = """        first_baselines: Point::NONE,
+        top_margin: CollapsibleMarginSet::ZERO,
+        bottom_margin: CollapsibleMarginSet::ZERO,
+        margins_can_collapse_through: !has_styles_preventing_being_collapsed_through"""
+
+LF7_OUT_NEW = """        first_baselines: Point { x: None, y: first_baseline.map(|baseline| baseline + padding_border.top) },
+        top_margin: CollapsibleMarginSet::ZERO,
+        bottom_margin: CollapsibleMarginSet::ZERO,
+        margins_can_collapse_through: !has_styles_preventing_being_collapsed_through"""
+
+BL7_FIELD_OLD = """    /// Pending layout for in-flow non-floated items. Held back from `set_unrounded_layout` so the
+    /// post-loop `align-content` pass in `compute_inner` can shift `location.y` before commit.
+    final_layout: Option<Layout>,
+}"""
+
+BL7_FIELD_NEW = """    /// First baseline of this item's in-flow content, relative to its border box.
+    first_baseline: Option<f32>,
+
+    /// Pending layout for in-flow non-floated items. Held back from `set_unrounded_layout` so the
+    /// post-loop `align-content` pass in `compute_inner` can shift `location.y` before commit.
+    final_layout: Option<Layout>,
+}"""
+
+BL7_INIT_OLD = """                can_be_collapsed_through: false,
+                final_layout: None,"""
+
+BL7_INIT_NEW = """                can_be_collapsed_through: false,
+                first_baseline: None,
+                final_layout: None,"""
+
+BL7_ASSIGN_OLD = """            // Defer `set_unrounded_layout` to the post-loop pass in `compute_inner` so that
+            // `align-content` can shift `location.y` before the layout is committed to the tree.
+            item.final_layout = Some(Layout {"""
+
+BL7_ASSIGN_NEW = """            // __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ carry the first baseline of
+            // in-flow block children (text leaves now report one).
+            item.first_baseline = item_layout.first_baselines.y;
+            // Defer `set_unrounded_layout` to the post-loop pass in `compute_inner` so that
+            // `align-content` can shift `location.y` before the layout is committed to the tree.
+            item.final_layout = Some(Layout {"""
+
+BL7_BASELINE_OLD = """    // Margin-collapsing metadata is part of a block's intrinsic contribution,"""
+
+BL7_BASELINE_NEW = """    // __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ a block container's first baseline
+    // comes from its first in-flow child that has one (text line boxes).
+    let first_baseline = items.iter().find_map(|item| {
+        let layout = item.final_layout.as_ref()?;
+        Some(layout.location.y + item.first_baseline?)
+    });
+
+    // Margin-collapsing metadata is part of a block's intrinsic contribution,"""
+
+BL7_SHORT_OLD = """    if run_mode == RunMode::ComputeSize {
+        let mut output = LayoutOutput::from_outer_size(final_outer_size);
+        output.top_margin = top_margin;
+        output.bottom_margin = bottom_margin;
+        output.margins_can_collapse_through = can_be_collapsed_through;
+        return output;
+    }"""
+
+BL7_SHORT_NEW = """    if run_mode == RunMode::ComputeSize {
+        let mut output = LayoutOutput::from_outer_size(final_outer_size);
+        output.first_baselines = Point { x: None, y: first_baseline };
+        output.top_margin = top_margin;
+        output.bottom_margin = bottom_margin;
+        output.margins_can_collapse_through = can_be_collapsed_through;
+        return output;
+    }"""
+
+BL7_RETURN_OLD = """        content_size,
+        first_baselines: Point::NONE,
+        top_margin,
+        bottom_margin,
+        margins_can_collapse_through: can_be_collapsed_through,
+    }
+}"""
+
+BL7_RETURN_NEW = """        content_size,
+        first_baselines: Point { x: None, y: first_baseline },
+        top_margin,
+        bottom_margin,
+        margins_can_collapse_through: can_be_collapsed_through,
+    }
+}"""
+
+IN7_IMPL_OLD = """impl taffy::tree::LeafMeasure<usize> for &mut TextMeasure<'_> {
+    const USES_FLOAT_CONTEXT: bool = true;
+
+    fn measure(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _: taffy::NodeId,
+        context: Option<&mut usize>, _: &taffy::Style) -> taffy::Size<f32>
+    {
+        context.map_or(taffy::Size::ZERO, |idx| self.0.measure_taffy(*idx, known, available))
+    }
+
+    fn measure_with_block_context(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _node: taffy::NodeId,
+        context: Option<&mut usize>, style: &taffy::Style,
+        parent_size: taffy::Size<Option<f32>>, block: Option<&mut taffy::BlockContext<'_>>)
+        -> taffy::Size<f32>
+    {
+        use taffy::util::ResolveOrZero;
+        let Some(idx) = context.map(|idx| *idx) else { return taffy::Size::ZERO; };
+        if idx & REPLACED_CONTEXT_BIT == 0 {
+            let item = &mut self.0.items[idx];
+            let mut bands = Vec::new();
+            if let Some(block) = block.filter(|block| block.has_active_floats(0.0)) {
+                let padding = style.padding.resolve_or_zero(parent_size.width, |_, _| 0.0);
+                let border = style.border.resolve_or_zero(parent_size.width, |_, _| 0.0);
+                let left = padding.left + border.left;
+                let top = padding.top + border.top;
+                let mut y = top;
+                while block.has_active_floats(y) {
+                    let slot = block.find_content_slot(y, taffy::style::Clear::None, None);
+                    if !slot.height.is_finite() || slot.height <= 0.0 { break; }
+                    bands.push(Rect { x: slot.x - left, y: slot.y - top,
+                        width: slot.width, height: slot.height });
+                    y = slot.y + slot.height;
+                }
+            }
+            if item.float_bands != bands {
+                if !bands.is_empty() && item.source_buffer.is_none() {
+                    item.source_buffer = Some(item.buffer.clone());
+                }
+                item.float_bands = bands;
+                item.measured.clear();
+                if item.float_bands.is_empty() && item.boundary_events.is_empty()
+                    && matches!(item.text_indent, Dimension::Px(value) if value == 0.0)
+                {
+                    if let Some(source) = item.source_buffer.take() { item.buffer = source; }
+                }
+            }
+        }
+        self.0.measure_taffy(idx, known, available)
+    }
+}"""
+
+IN7_IMPL_NEW = """impl taffy::tree::LeafMeasure<usize> for &mut TextMeasure<'_> {
+    const USES_FLOAT_CONTEXT: bool = true;
+
+    fn measure(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _: taffy::NodeId,
+        context: Option<&mut usize>, _: &taffy::Style) -> taffy::Size<f32>
+    {
+        context.map_or(taffy::Size::ZERO, |idx| self.0.measure_taffy(*idx, known, available))
+    }
+
+    fn measure_with_baseline(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _: taffy::NodeId,
+        context: Option<&mut usize>, _: &taffy::Style) -> (taffy::Size<f32>, Option<f32>)
+    {
+        context.map_or((taffy::Size::ZERO, None), |idx| {
+            let idx = *idx;
+            let size = self.0.measure_taffy(idx, known, available);
+            let baseline = self.0.first_line_baseline_taffy(idx, known, available);
+            (size, baseline)
+        })
+    }
+
+    fn measure_with_block_context(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, node: taffy::NodeId,
+        context: Option<&mut usize>, style: &taffy::Style,
+        parent_size: taffy::Size<Option<f32>>, block: Option<&mut taffy::BlockContext<'_>>)
+        -> taffy::Size<f32>
+    {
+        self.measure_with_block_context_and_baseline(known, available, node, context, style, parent_size, block).0
+    }
+
+    fn measure_with_block_context_and_baseline(&mut self, known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>, _node: taffy::NodeId,
+        context: Option<&mut usize>, style: &taffy::Style,
+        parent_size: taffy::Size<Option<f32>>, block: Option<&mut taffy::BlockContext<'_>>)
+        -> (taffy::Size<f32>, Option<f32>)
+    {
+        use taffy::util::ResolveOrZero;
+        let Some(idx) = context.map(|idx| *idx) else { return (taffy::Size::ZERO, None); };
+        if idx & REPLACED_CONTEXT_BIT == 0 {
+            let item = &mut self.0.items[idx];
+            let mut bands = Vec::new();
+            if let Some(block) = block.filter(|block| block.has_active_floats(0.0)) {
+                let padding = style.padding.resolve_or_zero(parent_size.width, |_, _| 0.0);
+                let border = style.border.resolve_or_zero(parent_size.width, |_, _| 0.0);
+                let left = padding.left + border.left;
+                let top = padding.top + border.top;
+                let mut y = top;
+                while block.has_active_floats(y) {
+                    let slot = block.find_content_slot(y, taffy::style::Clear::None, None);
+                    if !slot.height.is_finite() || slot.height <= 0.0 { break; }
+                    bands.push(Rect { x: slot.x - left, y: slot.y - top,
+                        width: slot.width, height: slot.height });
+                    y = slot.y + slot.height;
+                }
+            }
+            if item.float_bands != bands {
+                if !bands.is_empty() && item.source_buffer.is_none() {
+                    item.source_buffer = Some(item.buffer.clone());
+                }
+                item.float_bands = bands;
+                item.measured.clear();
+                if item.float_bands.is_empty() && item.boundary_events.is_empty()
+                    && matches!(item.text_indent, Dimension::Px(value) if value == 0.0)
+                {
+                    if let Some(source) = item.source_buffer.take() { item.buffer = source; }
+                }
+            }
+        }
+        let size = self.0.measure_taffy(idx, known, available);
+        let baseline = self.0.first_line_baseline_taffy(idx, known, available);
+        (size, baseline)
+    }
+}"""
+
+IN7_FN_OLD = """        let (width, height) = self.measure_text_with_wrap(idx, width, wrap);
+        taffy::Size { width, height }
+    }
+
+    /// After layout, pin each context to its final content-box origin and"""
+
+IN7_FN_NEW = """        let (width, height) = self.measure_text_with_wrap(idx, width, wrap);
+        taffy::Size { width, height }
+    }
+
+    /// __OBSCURA_LAYOUT_PARITY_R7_BASELINE__ first-line baseline of a shaped
+    /// text leaf relative to its content-box top (cosmic-text's run.line_y is
+    /// the alphabetic baseline, matching paint's `baseline_y`). Replaced
+    /// boxes keep their bottom-edge fallback and return None.
+    pub fn first_line_baseline_taffy(
+        &mut self,
+        idx: usize,
+        known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>,
+    ) -> Option<f32> {
+        if idx & REPLACED_CONTEXT_BIT != 0 {
+            return None;
+        }
+        let min_content_query =
+            known.width.is_none() && matches!(available.width, taffy::AvailableSpace::MinContent);
+        let width = known.width.or(match available.width {
+            taffy::AvailableSpace::Definite(width) => Some(width),
+            taffy::AvailableSpace::MinContent => Some(0.0),
+            taffy::AvailableSpace::MaxContent => None,
+        });
+        let wrap = if min_content_query {
+            self.items[idx].min_content_wrap
+        } else {
+            self.items[idx].layout_wrap
+        };
+        self.measure_text_with_wrap(idx, width, wrap);
+        let item = &self.items[idx];
+        item.buffer.layout_runs().next().map(|run| run.line_y)
+    }
+
+    /// After layout, pin each context to its final content-box origin and"""
+
+DM7_CALL1_OLD = """                if apply_table_cell_block_alignment(tree, &mut taffy_tree, &id_map, &styles) {
+                    let _ =
+                        taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                // A fully-auto positioned axis uses the box's static position"""
+
+DM7_CALL1_NEW = """                if apply_table_cell_block_alignment(tree, &mut taffy_tree, &id_map, &styles) {
+                    let _ =
+                        taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                if apply_grid_percentage_row_gaps(&mut taffy_tree, &id_map, &styles, root_fs, vw, vh) {
+                    let _ =
+                        taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                // A fully-auto positioned axis uses the box's static position"""
+
+DM7_CALL2_OLD = """                if apply_table_cell_block_alignment(tree, &mut taffy_tree, &id_map, &styles) {
+                    let _ = taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                // Keep the no-paint geometry path in the same final-position"""
+
+DM7_CALL2_NEW = """                if apply_table_cell_block_alignment(tree, &mut taffy_tree, &id_map, &styles) {
+                    let _ = taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                if apply_grid_percentage_row_gaps(&mut taffy_tree, &id_map, &styles, root_fs, vw, vh) {
+                    let _ = taffy_tree.compute_layout_with_measure_context(taffy_root, available, &mut measure);
+                }
+                // Keep the no-paint geometry path in the same final-position"""
+
+DM7_FN_OLD = """fn apply_multicol_balance(taffy_tree: &mut TaffyTree<usize>, multicol: &[MulticolBuild]) -> bool {"""
+
+DM7_FN_NEW = """// __OBSCURA_LAYOUT_PARITY_R7_GRID_GAP__ A grid's percentage row-gap with an
+// auto block size resolves against the gap-free content height (Chromium:
+// grid-auto-rows:50px with 3 rows and row-gap:10% gives a 15px gap while the
+// container keeps its 150px auto height). Re-run the grid with the resolved
+// gap while pinning that first-pass height, so row placement matches.
+fn apply_grid_percentage_row_gaps(
+    taffy_tree: &mut TaffyTree<usize>,
+    id_map: &HashMap<taffy::NodeId, NodeId>,
+    styles: &HashMap<NodeId, crate::LayoutStyle>,
+    root_fs: f32,
+    vw: f32,
+    vh: f32,
+) -> bool {
+    let mut changed = false;
+    for (&tnode, &dom) in id_map.iter() {
+        let Some(style) = styles.get(&dom) else { continue };
+        if style.display != crate::Display::Grid || style.is_table_box {
+            continue;
+        }
+        let Some(expression) = style.row_gap_expression.as_deref() else { continue };
+        if !expression.contains('%') || !matches!(style.height, crate::Dimension::Auto) {
+            continue;
+        }
+        let has_fr = style.grid_auto_rows.iter().any(|track| track.min.is_fr() || track.max.is_fr())
+            || style.grid_template_rows.iter().any(|component| match component {
+                taffy::GridTemplateComponent::Single(track) => track.min.is_fr() || track.max.is_fr(),
+                taffy::GridTemplateComponent::Repeat(_) => true,
+            });
+        if has_fr {
+            continue;
+        }
+        let Ok(layout) = taffy_tree.layout(tnode) else { continue };
+        let content_height = (layout.size.height
+            - layout.padding.top
+            - layout.padding.bottom
+            - layout.border.top
+            - layout.border.bottom)
+            .max(0.0);
+        let Some(gap) = crate::style::resolve_contextual_length(
+            expression,
+            style.font_size.unwrap_or(root_fs),
+            root_fs,
+            vw,
+            vh,
+            content_height,
+        ) else {
+            continue;
+        };
+        let declared_height = if style.box_sizing == crate::BoxSizing::ContentBox {
+            content_height
+        } else {
+            layout.size.height
+        };
+        let Ok(current) = taffy_tree.style(tnode) else { continue };
+        if current.gap.height == taffy::style::LengthPercentage::length(gap)
+            && current.size.height == taffy::Dimension::length(declared_height)
+        {
+            continue;
+        }
+        let mut next = current.clone();
+        next.gap.height = taffy::style::LengthPercentage::length(gap);
+        next.size.height = taffy::Dimension::length(declared_height);
+        if taffy_tree.set_style(tnode, next).is_ok() {
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn apply_multicol_balance(taffy_tree: &mut TaffyTree<usize>, multicol: &[MulticolBuild]) -> bool {"""
+
+
+def patch_taffy_round7_baseline(root: Path):
+    p = root / "vendor/taffy/src/tree/taffy_tree.rs"
+    rc = patch(p, [
+        ("leaf baseline trait", TR7_TRAIT_OLD, TR7_TRAIT_NEW),
+        ("leaf baseline dispatch", TR7_DISPATCH_OLD, TR7_DISPATCH_NEW),
+    ], marker=MARKER7_BASELINE)
+    if rc:
+        return rc
+    p = root / "vendor/taffy/src/compute/leaf.rs"
+    rc = patch(p, [
+        ("leaf measure tuple signature", LF7_SIG_OLD, LF7_SIG_NEW),
+        ("leaf measure tuple destructure", LF7_MEASURE_OLD, LF7_MEASURE_NEW),
+        ("leaf first baseline output", LF7_OUT_OLD, LF7_OUT_NEW),
+    ], marker=MARKER7_BASELINE)
+    if rc:
+        return rc
+    p = root / "vendor/taffy/src/compute/block.rs"
+    rc = patch(p, [
+        ("block item baseline field", BL7_FIELD_OLD, BL7_FIELD_NEW),
+        ("block item baseline init", BL7_INIT_OLD, BL7_INIT_NEW),
+        ("block item baseline capture", BL7_ASSIGN_OLD, BL7_ASSIGN_NEW),
+        ("block first baseline", BL7_BASELINE_OLD, BL7_BASELINE_NEW),
+        ("block compute-size baseline", BL7_SHORT_OLD, BL7_SHORT_NEW),
+        ("block final baseline", BL7_RETURN_OLD, BL7_RETURN_NEW),
+    ], marker=MARKER7_BASELINE)
+    if rc:
+        return rc
+    p = root / "crates/obscura-render/src/inline.rs"
+    return patch(p, [
+        ("text measure combined impl", IN7_IMPL_OLD, IN7_IMPL_NEW),
+        ("text first baseline helper", IN7_FN_OLD, IN7_FN_NEW),
+    ], marker=MARKER7_BASELINE)
+
+
+def patch_dom_round7_grid_gap(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("grid row gap pass paint", DM7_CALL1_OLD, DM7_CALL1_NEW),
+        ("grid row gap pass no-paint", DM7_CALL2_OLD, DM7_CALL2_NEW),
+        ("grid row gap pass helper", DM7_FN_OLD, DM7_FN_NEW),
+    ], marker=MARKER7_GRID_GAP)
+# ---------------------------------------------- round 8: percent tables, max-width cb
+
+MARKER8 = "__OBSCURA_LAYOUT_PARITY_R8__"
+
+D6_TABLE_PERCENT_OLD = """                        // A percentage-width table resolves against its container, so
+                        // leave taffy's percentage handling in place.
+                        let width_style = table_style.width;
+                        if matches!(width_style, crate::Dimension::Percent(_)) {
+                            continue;
+                        }"""
+
+D6_TABLE_PERCENT_NEW = """                        // __OBSCURA_LAYOUT_PARITY_R8__ A percentage-width table still
+                        // sizes its columns with the CSS auto-table distribution:
+                        // resolve the percentage against the containing block and run
+                        // the auto pass, instead of leaving the tracks to the grid's
+                        // equal-share split (which over-widens narrow label columns).
+                        let mut width_style = table_style.width;
+                        if let crate::Dimension::Percent(fraction) = width_style {
+                            let basis = available_widths.get(&tnode).copied().or_else(|| {
+                                reliable_table_available_width(
+                                    tree, dom, &styles, initial_cb_width,
+                                )
+                            });
+                            match basis {
+                                Some(basis) => {
+                                    width_style =
+                                        crate::Dimension::Px((basis * fraction).max(0.0));
+                                }
+                                None => continue,
+                            }
+                        }"""
+
+D6_REUSED_CB_OLD = """                    let cb_w = inh.cb_width;
+                    let used_w = match style.width {
+                        crate::Dimension::Px(width) => width,
+                        crate::Dimension::Percent(percent) => percent * cb_w,
+                        _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                    };
+                    let definite_content_box = matches!(
+                        style.width,
+                        crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                    ) && style.box_sizing
+                        == crate::BoxSizing::ContentBox;
+                    child_cb_width = if definite_content_box {
+                        used_w.max(0.0)
+                    } else {
+                        (used_w
+                            - style.padding.left
+                            - style.padding.right
+                            - style.border.left
+                            - style.border.right)
+                            .max(0.0)
+                    };"""
+
+D6_REUSED_CB_NEW = """                    let cb_w = inh.cb_width;
+                    let used_w = match style.width {
+                        crate::Dimension::Px(width) => width,
+                        crate::Dimension::Percent(percent) => percent * cb_w,
+                        _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                    };
+                    let definite_content_box = matches!(
+                        style.width,
+                        crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                    ) && style.box_sizing
+                        == crate::BoxSizing::ContentBox;
+                    // __OBSCURA_LAYOUT_PARITY_R8__ descendants resolve percentages
+                    // against the element's USED content width, which the min/max
+                    // width clamps narrow or widen.
+                    let box_edges = style.padding.left
+                        + style.padding.right
+                        + style.border.left
+                        + style.border.right;
+                    let mut border_w = if definite_content_box {
+                        used_w.max(0.0) + box_edges
+                    } else {
+                        used_w.max(0.0)
+                    };
+                    let content_box_limit = |dimension: crate::Dimension| -> Option<f32> {
+                        let extra = if style.box_sizing == crate::BoxSizing::ContentBox {
+                            box_edges
+                        } else {
+                            0.0
+                        };
+                        match dimension {
+                            crate::Dimension::Px(value) => Some(value.max(0.0) + extra),
+                            crate::Dimension::Percent(percent) => {
+                                Some((percent * cb_w).max(0.0) + extra)
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(limit) = content_box_limit(style.max_width) {
+                        border_w = border_w.min(limit);
+                    }
+                    if let Some(limit) = content_box_limit(style.min_width) {
+                        border_w = border_w.max(limit);
+                    }
+                    child_cb_width = (border_w - box_edges).max(0.0);"""
+
+D6_FRESH_CB_OLD = """                let used_w = match style.width {
+                    crate::Dimension::Px(w) => w,
+                    crate::Dimension::Percent(p) => p * cb_w,
+                    _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                };
+                let definite_content_box = matches!(
+                    style.width,
+                    crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                ) && style.box_sizing == crate::BoxSizing::ContentBox;
+                child_cb_width = if definite_content_box {
+                    used_w.max(0.0)
+                } else {
+                    (used_w
+                        - style.padding.left
+                        - style.padding.right
+                        - style.border.left
+                        - style.border.right)
+                        .max(0.0)
+                };"""
+
+D6_FRESH_CB_NEW = """                let used_w = match style.width {
+                    crate::Dimension::Px(w) => w,
+                    crate::Dimension::Percent(p) => p * cb_w,
+                    _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                };
+                let definite_content_box = matches!(
+                    style.width,
+                    crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                ) && style.box_sizing == crate::BoxSizing::ContentBox;
+                // __OBSCURA_LAYOUT_PARITY_R8__ descendants resolve percentages
+                // against the element's USED content width, clamped by max/min.
+                let box_edges = style.padding.left
+                    + style.padding.right
+                    + style.border.left
+                    + style.border.right;
+                let mut border_w = if definite_content_box {
+                    used_w.max(0.0) + box_edges
+                } else {
+                    used_w.max(0.0)
+                };
+                let content_box_limit = |dimension: crate::Dimension| -> Option<f32> {
+                    let extra = if style.box_sizing == crate::BoxSizing::ContentBox {
+                        box_edges
+                    } else {
+                        0.0
+                    };
+                    match dimension {
+                        crate::Dimension::Px(value) => Some(value.max(0.0) + extra),
+                        crate::Dimension::Percent(percent) => {
+                            Some((percent * cb_w).max(0.0) + extra)
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(limit) = content_box_limit(style.max_width) {
+                    border_w = border_w.min(limit);
+                }
+                if let Some(limit) = content_box_limit(style.min_width) {
+                    border_w = border_w.max(limit);
+                }
+                child_cb_width = (border_w - box_edges).max(0.0);"""
+
+
+D6_SNAPSHOT_NEEDS_OLD = """                            (style.width == crate::Dimension::Auto
+                                && (depth > 0
+                                    || reliable_table_available_width(
+                                        tree,
+                                        *dom,
+                                        &styles,
+                                        initial_cb_width,
+                                    )
+                                    .is_none()))
+                                || (style.table_layout_fixed
+                                    && matches!(style.width, crate::Dimension::Percent(_)))"""
+
+D6_SNAPSHOT_NEEDS_NEW = """                            (style.width == crate::Dimension::Auto
+                                && (depth > 0
+                                    || reliable_table_available_width(
+                                        tree,
+                                        *dom,
+                                        &styles,
+                                        initial_cb_width,
+                                    )
+                                    .is_none()))
+                                || matches!(style.width, crate::Dimension::Percent(_))"""
+
+D6_SNAPSHOT_STORE_OLD = """                                    style.width == crate::Dimension::Auto
+                                        || (style.table_layout_fixed
+                                            && matches!(style.width, crate::Dimension::Percent(_)))"""
+
+D6_SNAPSHOT_STORE_NEW = """                                    style.width == crate::Dimension::Auto
+                                        || matches!(style.width, crate::Dimension::Percent(_))"""
+
+
+def patch_dom_round8(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("percent table auto columns", D6_TABLE_PERCENT_OLD, D6_TABLE_PERCENT_NEW),
+        ("reused cb width clamp", D6_REUSED_CB_OLD, D6_REUSED_CB_NEW),
+        ("fresh cb width clamp", D6_FRESH_CB_OLD, D6_FRESH_CB_NEW),
+        ("percent table snapshot need", D6_SNAPSHOT_NEEDS_OLD, D6_SNAPSHOT_NEEDS_NEW),
+        ("percent table snapshot store", D6_SNAPSHOT_STORE_OLD, D6_SNAPSHOT_STORE_NEW),
+    ], marker=MARKER8)
+
+
+# ------------------------------- round 9: root gutter width, cell-height rows
+
+MARKER9 = "__OBSCURA_LAYOUT_PARITY_R9__"
+
+D7_ROOT_WIDTH_OLD = """            if let Some(root_style) = styles.get(&root_id) {
+                if root_style.width == crate::Dimension::Auto
+                    && matches!(
+                        root_style.display,
+                        crate::Display::Flex | crate::Display::Grid
+                    )
+                {"""
+
+D7_ROOT_WIDTH_NEW = """            if let Some(root_style) = styles.get(&root_id) {
+                if root_style.width == crate::Dimension::Auto
+                    && (matches!(
+                        root_style.display,
+                        crate::Display::Flex | crate::Display::Grid
+                    ) || root_gutter > 0)
+                {"""
+
+D7_EMPTY_ROW_OLD = """        if let Some(rect) = section {
+            rects.insert(id, rect);
+        }
+    }
+}"""
+
+D7_EMPTY_ROW_NEW = """        if let Some(rect) = section {
+            rects.insert(id, rect);
+        }
+    }
+    // __OBSCURA_LAYOUT_PARITY_R9__ A row with no cells (for example a bare
+    // `<tr style=\"height:10px\">`) still occupies its grid track; Chromium
+    // reports the row box with the table's inline extent.
+    for id in rendered_descendants(tree, tree.document()) {
+        if table_row_display(tree, id, styles) != Some(crate::TableRowDisplay::Row) {
+            continue;
+        }
+        if rects.contains_key(&id) {
+            continue;
+        }
+        let Some(style) = styles.get(&id) else { continue };
+        let height = match style.height {
+            crate::Dimension::Px(value) if value > 0.0 => value,
+            _ => continue,
+        };
+        let Some(parent) = rendered_parent(tree, id) else { continue };
+        let siblings = rendered_children(tree, parent);
+        let position = siblings.iter().position(|&sib| sib == id).unwrap_or(0);
+        let mut y = None;
+        for &sib in siblings[position + 1..].iter() {
+            if let Some(rect) = rects.get(&sib) {
+                y = Some(rect.y - height);
+                break;
+            }
+        }
+        if y.is_none() {
+            for &sib in siblings[..position].iter().rev() {
+                if let Some(rect) = rects.get(&sib) {
+                    y = Some(rect.y + rect.height);
+                    break;
+                }
+            }
+        }
+        let Some(y) = y else { continue };
+        let mut ancestor = rendered_parent(tree, id);
+        let mut table_rect = None;
+        while let Some(atable) = ancestor {
+            if styles.get(&atable).is_some_and(|s| s.is_table_box) {
+                table_rect = rects.get(&atable).copied();
+                break;
+            }
+            ancestor = rendered_parent(tree, atable);
+        }
+        let Some(table_rect) = table_rect else { continue };
+        rects.insert(
+            id,
+            Rect {
+                x: table_rect.x,
+                y,
+                width: table_rect.width,
+                height,
+            },
+        );
+    }
+}"""
+
+
+def patch_dom_round9(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("root gutter width", D7_ROOT_WIDTH_OLD, D7_ROOT_WIDTH_NEW),
+        ("cell-less row rect", D7_EMPTY_ROW_OLD, D7_EMPTY_ROW_NEW),
+    ], marker=MARKER9)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: layout_patch.py <obscura-source-root>")
@@ -1970,7 +2793,11 @@ def main():
                  patch_dom_round2_space, patch_bootstrap_round3, patch_style_round3,
                  patch_dom_round4,
                  patch_dom_round5,
-                 patch_dom_round6):
+                 patch_dom_round6,
+                 patch_dom_round8,
+                 patch_dom_round9,
+                 patch_taffy_round7_baseline,
+                 patch_dom_round7_grid_gap):
         rc = step(root)
         if rc:
             return rc

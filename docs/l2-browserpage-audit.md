@@ -1,10 +1,14 @@
 # L2 BrowserPage 阶段 0：源码审计（八项能力 / 调用链 / 生命周期 / 入口现状）
 
+> **历史标注**：本文是 2027-01-02 阶段 0 的只读审计，审计基线为 `main` @ `0b1bc88`。文中「没有 BrowserPage / Session / Action 控制面」「MCP 只有两个工具」「CLI 没有页面控制子命令」等入口缺口描述的是当时状态，后续 PR 已补齐 HTTP `/page/*`、MCP `page_*` 与 CLI `page` 入口；**现状请以 [rust/docs/browser-page-control.md](../rust/docs/browser-page-control.md) 为准**。下文保留原始审计记录，不删改。
+
 - 审计对象：`github.com/Zixuiu/fastink` · `main` @ `0b1bc88`（2027-01-02，Merge PR #124）
 - 方法：只读源码（未编译、未改代码、未启动新进程）。行号均指本次审计时的 `main`。
 - 关联记录：CAPY-419 / CAPY-420（交互能力只读审计）、CAPY-431（文档口径核实）、CAPY-432（`rust/src` 深度审阅）、CAPY-438 / 439 / 440（DOM 定位 / PageState / 动作引擎，均已合入）。
 
 ## 结论先行
+
+> 本节为 `0b1bc88` 时的结论；其中「没有 BrowserPage / Session / Action 控制面」等入口缺口已在后续 PR 补齐，现状见 [rust/docs/browser-page-control.md](../rust/docs/browser-page-control.md)。
 
 1. **八项能力的 Rust 原语在仓库里基本都已实现**（`rust/src/worker/`、`rust/src/control/`、`rust/src/agent/`），但**只有 `navigate`（一次性）和 `snapshot` 能从 HTTP / MCP / CLI 调到**；`click / fill / type_text / press_key / scroll` 只存在于「运营方预配置的 `targets.json` actions」和「worker stdio 内部协议」里，**没有任何按请求可传动作的外部入口**；`screenshot` 只有 `control` 模块里的原语，且 `control` 模块**没有被任何入口调用**，当前是死代码（仅单测和集成测试用到）。
 2. 页面没有「持久页/页句柄」概念：每次 `/render` 或 `/dom/query` 都是**新建 browserContext → 新建 page → 用完关闭**；/render 的 target 路径每个请求关闭 context 和 page。

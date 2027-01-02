@@ -245,6 +245,7 @@ impl Service {
         status: StatusCode,
         challenge_detected: bool,
     ) {
+        let resource = sanitize_resource(resource);
         println!(
             "render kind={kind} resource={resource} policy={} backend_used={} session_id={} identity_hash={} challenge_detected={} status={}",
             self.policy().as_str(),
@@ -725,6 +726,29 @@ fn fetch_error(error: FetchError) -> Reply {
     }
 }
 
+/// Keep only scheme, host, port and path in a render log line: userinfo is
+/// dropped and any query string is masked so tokens never reach stdout.
+fn sanitize_resource(raw: &str) -> String {
+    match reqwest::Url::parse(raw) {
+        Ok(url) => {
+            let mut safe = format!("{}://", url.scheme());
+            if let Some(host) = url.host_str() {
+                safe.push_str(host);
+            }
+            if let Some(port) = url.port() {
+                safe.push(':');
+                safe.push_str(&port.to_string());
+            }
+            safe.push_str(url.path());
+            if url.query().is_some() {
+                safe.push_str("?<redacted>");
+            }
+            safe
+        }
+        Err(_) => raw.split(['?', '#']).next().unwrap_or_default().to_string(),
+    }
+}
+
 fn query_param(query: &str, name: &str) -> Option<String> {
     query.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
@@ -770,6 +794,14 @@ async fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> 
                 StatusCode::BAD_REQUEST,
                 [(header::CACHE_CONTROL, "no-store")],
                 Json(json!({"error": "url must be http or https"})),
+            )
+                .into_response();
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return (
+                StatusCode::BAD_REQUEST,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(json!({"error": "url must not include userinfo"})),
             )
                 .into_response();
         }
@@ -2494,5 +2526,34 @@ mod tests {
             "metadata address must be refused before reaching the worker"
         );
         assert!(engine.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn render_route_rejects_userinfo_and_sanitizes_logged_resources() {
+        let engine = MockEngine::new(None, None);
+        let service = shared_service(
+            "http://127.0.0.1:1",
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
+        let response = render_request(
+            &service,
+            "url=https%3A%2F%2Fuser%3Apass%40example.com%2Fpage%3Faccess_token%3DSECRET",
+            &HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(engine.calls().len(), 0);
+        assert_eq!(
+            sanitize_resource("https://user:pass@example.com/path?access_token=SECRET#frag"),
+            "https://example.com/path?<redacted>"
+        );
+        assert_eq!(
+            sanitize_resource("https://example.com/clean"),
+            "https://example.com/clean"
+        );
+        assert_eq!(sanitize_resource("fixture-name"), "fixture-name");
     }
 }
