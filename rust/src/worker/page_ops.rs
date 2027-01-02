@@ -10,8 +10,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::page::Page;
+use super::redirects::{self, RedirectHop, RedirectProbe};
+use crate::control::errors::{classify_reason, ActionFailure};
 use crate::control::{
-    ActionResult, ElementRef, Locator, LocatorKind, PageSnapshot, Rect, StateChange, StateDigest,
+    ActionResult, ElementRef, FailureClass, Locator, LocatorKind, PageSnapshot, Rect, StateChange,
+    StateDigest,
 };
 
 /// Ref ids from `refs()` are stamped on the element as `data-fastink-ref` by
@@ -342,10 +345,29 @@ fn failed(
     reason: impl Into<String>,
     before: Option<StateDigest>,
 ) -> ActionResult {
+    let reason = reason.into();
+    let change = StateChange::between(before.clone(), before);
+    let failure = classify_reason(&reason);
+    ActionResult::failure(action, reason)
+        .with_session(session)
+        .with_state(change)
+        .with_failure(failure)
+}
+
+fn failed_with(
+    action: &str,
+    session: &str,
+    reason: impl Into<String>,
+    before: Option<StateDigest>,
+    failure: ActionFailure,
+    data: serde_json::Value,
+) -> ActionResult {
     let change = StateChange::between(before.clone(), before);
     ActionResult::failure(action, reason)
         .with_session(session)
         .with_state(change)
+        .with_failure(failure)
+        .with_data(data)
 }
 
 pub async fn navigate(
@@ -353,6 +375,7 @@ pub async fn navigate(
     session: &str,
     url: &str,
     timeout: Duration,
+    max_redirects: Option<usize>,
     seed: &Seed,
 ) -> ActionResult {
     let action = "navigate";
@@ -366,12 +389,60 @@ pub async fn navigate(
                 .with_session(session)
         }
     };
+    let budget = max_redirects
+        .unwrap_or(redirects::DEFAULT_MAX_REDIRECTS)
+        .min(100);
     let before = digest(page).await;
+    let mut redirects: Vec<RedirectHop> = Vec::new();
+    if matches!(parsed.scheme(), "http" | "https") {
+        let probe_budget = timeout.min(Duration::from_secs(4));
+        match redirects::probe(&parsed, budget, probe_budget).await {
+            RedirectProbe::TooMany(hops) => {
+                let last = hops
+                    .last()
+                    .map(|hop| hop.location.clone())
+                    .unwrap_or_else(|| parsed.to_string());
+                let reason =
+                    format!("TooManyRedirects: more than {budget} redirects (stopped at {last})");
+                return failed_with(
+                    action,
+                    session,
+                    reason,
+                    before,
+                    ActionFailure::new(FailureClass::TooManyRedirects),
+                    json!({"redirects": hops, "max_redirects": budget}),
+                );
+            }
+            RedirectProbe::Chain(hops) => redirects = hops,
+            RedirectProbe::Unavailable => {}
+        }
+    }
     let response = match page.goto(parsed.as_str(), timeout).await {
         Ok(response) => response,
+        Err(crate::worker::error::WorkerError::Navigation {
+            kind,
+            status,
+            detail,
+        }) => {
+            let reason = format!("navigation failed: {}: {detail}", kind.as_str());
+            let data = if redirects.is_empty() {
+                json!({})
+            } else {
+                json!({"redirects": redirects, "max_redirects": budget})
+            };
+            return failed_with(
+                action,
+                session,
+                reason,
+                before,
+                ActionFailure::with_status(kind, status),
+                data,
+            );
+        }
         Err(error) => {
             let reason = format!("navigation failed: {error:?}");
-            return failed(action, session, reason, before);
+            let failure = classify_reason(&reason);
+            return failed_with(action, session, reason, before, failure, json!({}));
         }
     };
     tokio::time::sleep(Duration::from_millis(60)).await;
@@ -383,6 +454,8 @@ pub async fn navigate(
         .with_data(json!({
             "status": response.status,
             "url": response.url,
+            "redirects": redirects,
+            "redirect_count": redirects.len(),
             "body_bytes": response.body.as_ref().map(|body| body.len()).unwrap_or(0),
             "seed": seed.next(),
         }))

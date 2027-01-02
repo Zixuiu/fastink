@@ -13,7 +13,8 @@ use tokio::time::timeout;
 
 use crate::browser::Reply;
 use crate::control::{
-    decode_reply, ActionResult, BrowserPage, CookieRequest, Locator, PageRequest, StateAction,
+    decode_reply, ActionResult, BrowserPage, CookieRequest, DialogRequest, Locator,
+    NavigateOptions, PageRequest, StateAction,
 };
 use crate::dispatch::{
     after_fetch, is_blocked_challenge, is_challenge_detected, HttpStep, BLOCKED_CHALLENGE,
@@ -986,7 +987,7 @@ impl BrowserPage for Service {
         self.run_page_request(None, PageRequest::Open).await
     }
 
-    async fn navigate(&self, session: &str, url: &str) -> ActionResult {
+    async fn navigate(&self, session: &str, url: &str, options: &NavigateOptions) -> ActionResult {
         if url.trim().is_empty() {
             return ActionResult::failure("navigate", "navigate needs a non-empty url")
                 .with_session(session);
@@ -994,8 +995,18 @@ impl BrowserPage for Service {
         if let Ok(parsed) = url::Url::parse(url) {
             if matches!(parsed.scheme(), "http" | "https") {
                 if let Err(blocked) = crate::ssrf::check_url_async(&parsed).await {
+                    let failure =
+                        match crate::control::errors::classify_network(&blocked.to_string()).kind {
+                            crate::control::FailureClass::Other => {
+                                crate::control::ActionFailure::new(
+                                    crate::control::FailureClass::BlockedBySSRF,
+                                )
+                            }
+                            kind => crate::control::ActionFailure::new(kind),
+                        };
                     return ActionResult::failure("navigate", format!("BlockedBySSRF: {blocked}"))
-                        .with_session(session);
+                        .with_session(session)
+                        .with_failure(failure);
                 }
             }
         }
@@ -1003,6 +1014,8 @@ impl BrowserPage for Service {
             Some(session.to_string()),
             PageRequest::Navigate {
                 url: url.to_string(),
+                max_redirects: options.max_redirects,
+                timeout_ms: options.timeout_ms,
             },
         )
         .await
@@ -1093,6 +1106,16 @@ impl BrowserPage for Service {
         .await
     }
 
+    async fn dialog(&self, session: &str, request: &DialogRequest) -> ActionResult {
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Dialog {
+                request: request.clone(),
+            },
+        )
+        .await
+    }
+
     async fn close(&self, session: &str) -> ActionResult {
         self.run_page_request(Some(session.to_string()), PageRequest::Close)
             .await
@@ -1138,9 +1161,12 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
     let missing_session = |action: &str| ActionResult::failure(action, "session_id is required");
     let result = match op.as_str() {
         "open" => service.open().await,
-        "navigate" => match action_text("navigate", &session, &payload, "url") {
-            Ok(url) => service.navigate(&session, &url).await,
-            Err(failure) => failure,
+        "navigate" => match (
+            action_text("navigate", &session, &payload, "url"),
+            parse_navigate_options(&payload),
+        ) {
+            (Ok(url), Ok(options)) => service.navigate(&session, &url, &options).await,
+            (Err(failure), _) | (_, Err(failure)) => failure,
         },
         "snapshot" => {
             if session.is_empty() {
@@ -1213,6 +1239,18 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                 }
             }
         }
+        "dialog" => {
+            if session.is_empty() {
+                missing_session("dialog")
+            } else {
+                match serde_json::from_value::<DialogRequest>(payload.clone()) {
+                    Ok(request) => service.dialog(&session, &request).await,
+                    Err(error) => {
+                        ActionResult::failure("dialog", format!("invalid dialog request: {error}"))
+                    }
+                }
+            }
+        }
         "close" => {
             if session.is_empty() {
                 missing_session("close")
@@ -1230,6 +1268,33 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
         }
     };
     page_reply(result)
+}
+
+fn parse_navigate_options(payload: &Value) -> Result<NavigateOptions, ActionResult> {
+    let mut options = NavigateOptions::default();
+    if let Some(value) = payload.get("max_redirects") {
+        match value.as_u64() {
+            Some(count) if count <= 100 => options.max_redirects = Some(count as usize),
+            _ => {
+                return Err(ActionResult::failure(
+                    "navigate",
+                    "max_redirects must be an integer between 0 and 100",
+                ))
+            }
+        }
+    }
+    if let Some(value) = payload.get("timeout_ms") {
+        match value.as_u64() {
+            Some(ms) if ms > 0 => options.timeout_ms = Some(ms),
+            _ => {
+                return Err(ActionResult::failure(
+                    "navigate",
+                    "timeout_ms must be a positive integer",
+                ))
+            }
+        }
+    }
+    Ok(options)
 }
 
 fn page_reply(result: ActionResult) -> Response {
@@ -2625,7 +2690,11 @@ mod tests {
             None,
         );
         let result = service
-            .navigate("p-1", "http://169.254.169.254/latest/meta-data/")
+            .navigate(
+                "p-1",
+                "http://169.254.169.254/latest/meta-data/",
+                &NavigateOptions::default(),
+            )
             .await;
         assert!(!result.ok);
         assert!(

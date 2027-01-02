@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::errors::{classify_reason, ActionFailure, FailureClass};
+
 /// Three locator channels: a CSS selector, an aria ref from `refs()` (e1..eN)
 /// or an explicit viewport coordinate.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -186,6 +188,8 @@ pub struct ActionResult {
     pub state_change: Option<StateChange>,
     #[serde(default)]
     pub data: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ActionFailure>,
 }
 
 impl ActionResult {
@@ -197,6 +201,7 @@ impl ActionResult {
             session_id: None,
             state_change: None,
             data: Value::Null,
+            error: None,
         }
     }
 
@@ -213,7 +218,13 @@ impl ActionResult {
             session_id: None,
             state_change: None,
             data: Value::Null,
+            error: None,
         }
+    }
+
+    pub fn with_failure(mut self, failure: ActionFailure) -> Self {
+        self.error = Some(failure);
+        self
     }
 
     pub fn with_session(mut self, session_id: &str) -> Self {
@@ -363,6 +374,36 @@ pub enum StateAction {
     Clear { name: String },
 }
 
+/// Options for one navigation: redirect budget and per-navigation timeout.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NavigateOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_redirects: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+/// Verdict or read-only listing for recorded JavaScript dialogs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DialogAction {
+    Accept,
+    Dismiss,
+    List,
+}
+
+/// `dialog` request: apply a verdict to the latest dialog, switch the
+/// automatic policy, or list what was recorded without changing anything.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DialogRequest {
+    #[serde(default)]
+    pub action: Option<DialogAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_accept: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_text: Option<String>,
+}
+
 /// Wire request for one browser page operation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -370,6 +411,10 @@ pub enum PageRequest {
     Open,
     Navigate {
         url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_redirects: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u64>,
     },
     Snapshot,
     Click {
@@ -401,6 +446,10 @@ pub enum PageRequest {
         #[serde(flatten)]
         action: StateAction,
     },
+    Dialog {
+        #[serde(flatten)]
+        request: DialogRequest,
+    },
     Close,
 }
 
@@ -418,6 +467,7 @@ impl PageRequest {
             PageRequest::Screenshot { .. } => "screenshot",
             PageRequest::Cookies { .. } => "cookies",
             PageRequest::State { .. } => "state",
+            PageRequest::Dialog { .. } => "dialog",
             PageRequest::Close => "close",
         }
     }
@@ -429,7 +479,7 @@ impl PageRequest {
 #[allow(async_fn_in_trait)]
 pub trait BrowserPage: Send + Sync {
     async fn open(&self) -> ActionResult;
-    async fn navigate(&self, session: &str, url: &str) -> ActionResult;
+    async fn navigate(&self, session: &str, url: &str, options: &NavigateOptions) -> ActionResult;
     async fn snapshot(&self, session: &str) -> ActionResult;
     async fn click(&self, session: &str, locator: &Locator) -> ActionResult;
     async fn fill(&self, session: &str, locator: &Locator, text: &str) -> ActionResult;
@@ -449,6 +499,10 @@ pub trait BrowserPage: Send + Sync {
             "session state persistence unsupported by this engine",
         )
     }
+    async fn dialog(&self, session: &str, request: &DialogRequest) -> ActionResult {
+        let _ = (session, request);
+        ActionResult::failure("dialog", "dialog handling unsupported by this engine")
+    }
 }
 
 /// Decode a worker/service reply into an ActionResult; a non-200 reply or a
@@ -461,7 +515,8 @@ pub fn decode_reply(action: &str, status: u16, body: Value) -> ActionResult {
             .or_else(|| body.get("error").and_then(Value::as_str))
             .map(str::to_string)
             .unwrap_or_else(|| format!("worker returned HTTP {status}"));
-        return ActionResult::failure(action, reason);
+        return ActionResult::failure(action, reason.clone())
+            .with_failure(classify_reason(&reason));
     }
     match serde_json::from_value::<ActionResult>(body) {
         Ok(result) => result,
@@ -735,5 +790,74 @@ mod tests {
             serde_json::to_value(ActionResult::success("click")).unwrap(),
         );
         assert!(ok.ok);
+    }
+
+    #[test]
+    fn decode_reply_classifies_worker_failures() {
+        let redirect = decode_reply(
+            "navigate",
+            422,
+            json!({"error": "TooManyRedirects: more than 10 redirects"}),
+        );
+        assert_eq!(redirect.error.unwrap().kind, FailureClass::TooManyRedirects);
+        let refused = decode_reply("navigate", 502, json!({"error": "ConnectionRefused"}));
+        assert_eq!(refused.error.unwrap().kind, FailureClass::ConnectionRefused);
+    }
+
+    #[test]
+    fn navigate_options_and_dialog_requests_round_trip() {
+        let navigate: PageRequest = serde_json::from_value(json!({
+            "op": "navigate",
+            "url": "http://example.test/",
+            "max_redirects": 3,
+            "timeout_ms": 500
+        }))
+        .unwrap();
+        assert_eq!(navigate.action_name(), "navigate");
+        match navigate {
+            PageRequest::Navigate {
+                url,
+                max_redirects,
+                timeout_ms,
+            } => {
+                assert_eq!(url, "http://example.test/");
+                assert_eq!(max_redirects, Some(3));
+                assert_eq!(timeout_ms, Some(500));
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+        let legacy: PageRequest =
+            serde_json::from_value(json!({"op": "navigate", "url": "http://example.test/"}))
+                .unwrap();
+        match legacy {
+            PageRequest::Navigate {
+                max_redirects,
+                timeout_ms,
+                ..
+            } => {
+                assert_eq!(max_redirects, None);
+                assert_eq!(timeout_ms, None);
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+
+        let dialog: PageRequest = serde_json::from_value(json!({
+            "op": "dialog",
+            "action": "dismiss",
+            "auto_accept": false,
+            "prompt_text": "hello"
+        }))
+        .unwrap();
+        assert_eq!(dialog.action_name(), "dialog");
+        match dialog {
+            PageRequest::Dialog { request } => {
+                assert_eq!(request.action, Some(DialogAction::Dismiss));
+                assert_eq!(request.auto_accept, Some(false));
+                assert_eq!(request.prompt_text.as_deref(), Some("hello"));
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+        let listing: DialogRequest = serde_json::from_value(json!({"session_id": "p-1"})).unwrap();
+        assert_eq!(listing.action, None);
     }
 }

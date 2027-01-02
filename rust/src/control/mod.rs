@@ -4,6 +4,7 @@
 //! existing CDP connection (`worker::page::Page`), no external runtime.
 
 pub mod action;
+pub mod errors;
 pub mod nav;
 pub mod screenshot;
 pub mod scroll;
@@ -18,6 +19,8 @@ mod acceptance;
 mod real_engine;
 
 pub use action::{
-    decode_reply, ActionResult, BrowserPage, CookieRequest, CookieSpec, ElementRef, Locator,
-    LocatorKind, PageRequest, PageSnapshot, Rect, StateAction, StateChange, StateDigest,
+    decode_reply, ActionResult, BrowserPage, CookieRequest, CookieSpec, DialogAction,
+    DialogRequest, ElementRef, Locator, LocatorKind, NavigateOptions, PageRequest, PageSnapshot,
+    Rect, StateAction, StateChange, StateDigest,
 };
+pub use errors::{ActionFailure, FailureClass};

@@ -10,7 +10,9 @@ pub mod guard;
 pub mod js;
 pub mod page;
 pub mod page_cookies;
+pub mod page_dialogs;
 pub mod page_ops;
+pub mod redirects;
 pub mod runtime;
 pub mod snapshot;
 pub mod turnstile;
@@ -233,6 +235,13 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
         }
         Err(WorkerError::Timeout) => {
             json!({"id": id, "status": 504, "body": {"error": "Render timed out"}})
+        }
+        Err(WorkerError::Navigation {
+            kind,
+            status,
+            detail,
+        }) => {
+            json!({"id": id, "status": 502, "body": {"error": kind.as_str(), "detail": detail, "status": status}})
         }
         Err(WorkerError::Failure(name)) => {
             json!({"id": id, "status": 502, "body": {"error": name}})

@@ -774,6 +774,7 @@ async fn l2_stability_and_performance_acceptance() {
         l2_session,
         &format!("{base}/control"),
         Duration::from_secs(10),
+        None,
         &seed,
     )
     .await;

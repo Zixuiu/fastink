@@ -13,6 +13,7 @@ use super::cdp::Cdp;
 use super::error::WorkerError;
 use super::js;
 use super::snapshot;
+use crate::control::errors::classify_network;
 
 const MAX_TRACE_REQUESTS: usize = 2048;
 
@@ -289,6 +290,8 @@ impl PageContext {
                 .call(method, json!({}), Some(&page.session))
                 .await?;
         }
+        let _ = page.add_init_script(super::page_dialogs::DIALOG_SHIM).await;
+        let _ = page.evaluate(super::page_dialogs::DIALOG_SHIM).await;
         page.install_target_attachments().await;
         page.spawn_target_listener();
         Ok(page)
@@ -624,18 +627,24 @@ impl Page {
             )
             .await
             .map_err(|error| {
-                if error.contains("timed out") {
-                    WorkerError::Failure("TimeoutError".into())
-                } else {
-                    WorkerError::Failure("Error".into())
+                let failure = classify_network(&error);
+                WorkerError::Navigation {
+                    kind: failure.kind,
+                    status: failure.status,
+                    detail: error,
                 }
             })?;
-        if navigation
+        if let Some(text) = navigation
             .get("errorText")
             .and_then(Value::as_str)
-            .is_some_and(|text| !text.is_empty())
+            .filter(|text| !text.is_empty())
         {
-            return Err(WorkerError::Failure("Error".into()));
+            let failure = classify_network(text);
+            return Err(WorkerError::Navigation {
+                kind: failure.kind,
+                status: failure.status,
+                detail: text.to_string(),
+            });
         }
         let frame_id = navigation.get("frameId").cloned();
         let mut main_request: Option<String> = None;
@@ -649,7 +658,11 @@ impl Page {
         loop {
             let now = Instant::now();
             if now >= deadline {
-                return Err(WorkerError::Failure("TimeoutError".into()));
+                return Err(WorkerError::Navigation {
+                    kind: crate::control::FailureClass::TimeoutError,
+                    status: None,
+                    detail: format!("navigation timed out after {}ms", timeout.as_millis()),
+                });
             }
             if !dom_ready && now.duration_since(last_ready_poll) >= Duration::from_millis(50) {
                 last_ready_poll = now;
@@ -760,7 +773,11 @@ impl Page {
                 .ok()
                 .and_then(|value| value.as_str().map(|text| text.as_bytes().to_vec()));
         }
-        let status = status.ok_or_else(|| WorkerError::Failure("Error".into()))?;
+        let status = status.ok_or_else(|| WorkerError::Navigation {
+            kind: crate::control::FailureClass::Other,
+            status: None,
+            detail: "navigation finished without a document response".into(),
+        })?;
         self.record_navigation(&final_url).await;
         Ok(NavResponse {
             status,

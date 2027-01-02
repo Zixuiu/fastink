@@ -382,6 +382,26 @@ fn page_tools() -> Vec<Value> {
             }),
         ),
         page_tool(
+            "page_dialog",
+            "Handle JavaScript dialogs",
+            "Inspect or answer JS alert/confirm/prompt dialogs recorded on the page. action=accept or dismiss answers the most recent dialog and sets the verdict for the next ones; action=list (default) is read-only and returns the latest dialog, history and policy. auto_accept toggles automatic accepting of future dialogs (default on); prompt_text is the value an accepted prompt() returns.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "action": {
+                        "type": "string",
+                        "enum": ["accept", "dismiss", "list"],
+                        "description": "accept/dismiss answers the latest dialog; list only reads it."
+                    },
+                    "auto_accept": {"type": "boolean", "description": "Automatically accept future dialogs (default true)."},
+                    "prompt_text": {"type": "string", "description": "Text returned by accepted prompt() dialogs."}
+                },
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
             "page_close",
             "Close a page session",
             "Close the page session and release its browser slot.",
@@ -600,11 +620,12 @@ mod tests {
             "page_screenshot",
             "page_cookies",
             "page_state",
+            "page_dialog",
             "page_close",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
-        assert_eq!(names.len(), 14);
+        assert_eq!(names.len(), 15);
     }
 
     #[test]
@@ -645,6 +666,19 @@ mod tests {
         assert_eq!(
             state["inputSchema"]["properties"]["action"]["enum"],
             json!(["save", "load", "clear"])
+        );
+        let dialog = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_dialog")
+            .unwrap();
+        assert_eq!(dialog["inputSchema"]["required"][0], "session_id");
+        assert_eq!(
+            dialog["inputSchema"]["properties"]["action"]["enum"],
+            json!(["accept", "dismiss", "list"])
+        );
+        assert_eq!(
+            dialog["inputSchema"]["properties"]["auto_accept"]["type"],
+            "boolean"
         );
     }
 }

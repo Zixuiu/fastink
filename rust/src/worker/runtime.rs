@@ -16,6 +16,7 @@ use super::error::WorkerError;
 use super::guard::{self, Counters, Guard, Origin};
 use super::js;
 use super::page::{header, NavResponse, Page, PageContext};
+use super::page_dialogs::{self, DialogTracker};
 use super::page_ops;
 use crate::control::{ActionResult, PageRequest};
 
@@ -148,6 +149,7 @@ struct PageSession {
     context: PageContext,
     page: Page,
     seed: page_ops::Seed,
+    dialogs: Mutex<DialogTracker>,
     lock: Mutex<()>,
 }
 
@@ -709,14 +711,18 @@ impl Runtime {
                     self.release(session.slot).await;
                     return Ok(json!(ActionResult::success(action).with_session(&id)));
                 }
-                let outcome = tokio::time::timeout(
+                let mut outcome = tokio::time::timeout(
                     Duration::from_secs(45),
                     run_page_request(&session, &id, other),
                 )
                 .await
                 .unwrap_or_else(|_| {
-                    ActionResult::failure(action, "action timed out after 45s").with_session(&id)
+                    let reason = "action timed out after 45s";
+                    ActionResult::failure(action, reason)
+                        .with_session(&id)
+                        .with_failure(crate::control::errors::classify_reason(reason))
                 });
+                page_dialogs::after_action(&session.page, &session.dialogs, &mut outcome).await;
                 Ok(json!(outcome))
             }
         }
@@ -760,8 +766,10 @@ impl Runtime {
             context,
             page,
             seed,
+            dialogs: Mutex::new(DialogTracker::default()),
             lock: Mutex::new(()),
         });
+        page_dialogs::apply_policy(&session.page, &session.dialogs).await;
         self.pages.lock().await.insert(id.clone(), session);
         let data = json!({
             "url": probe.as_ref().map(|digest| digest.url.clone()).unwrap_or_default(),
@@ -779,8 +787,16 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
     let page = &session.page;
     let seed = &session.seed;
     match request {
-        PageRequest::Navigate { url } => {
-            page_ops::navigate(page, id, &url, Duration::from_secs(30), seed).await
+        PageRequest::Navigate {
+            url,
+            max_redirects,
+            timeout_ms,
+        } => {
+            let timeout = timeout_ms
+                .filter(|ms| *ms > 0)
+                .map(Duration::from_millis)
+                .unwrap_or(Duration::from_secs(30));
+            page_ops::navigate(page, id, &url, timeout, max_redirects, seed).await
         }
         PageRequest::Snapshot => page_ops::snapshot(page, id).await,
         PageRequest::Click { locator } => page_ops::click(page, id, &locator, seed).await,
@@ -793,6 +809,9 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
         PageRequest::Screenshot { full_page } => page_ops::screenshot(page, id, full_page).await,
         PageRequest::Cookies { request } => super::page_cookies::cookies(page, id, &request).await,
         PageRequest::State { action } => super::page_cookies::state(page, id, &action).await,
+        PageRequest::Dialog { request } => {
+            page_dialogs::dialog(page, id, &session.dialogs, &request).await
+        }
         PageRequest::Open | PageRequest::Close => {
             ActionResult::failure("page", "unexpected operation").with_session(id)
         }

@@ -81,7 +81,7 @@ enum Action {
 
 #[derive(clap::Args)]
 struct PageArgs {
-    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, close.
+    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, dialog, close.
     op: String,
     /// Session id returned by `page open`.
     #[arg(long)]
@@ -140,6 +140,18 @@ struct PageArgs {
     /// Cookie sameSite (Lax, Strict, None) for `cookies --action set`.
     #[arg(long)]
     same_site: Option<String>,
+    /// Maximum redirects followed by `navigate` (default 10).
+    #[arg(long)]
+    max_redirects: Option<usize>,
+    /// Navigation timeout in milliseconds for `navigate` (default 30000).
+    #[arg(long)]
+    timeout_ms: Option<u64>,
+    /// Toggle automatic acceptance of JS dialogs for `dialog`.
+    #[arg(long)]
+    auto_accept: Option<bool>,
+    /// Text returned by accepted `prompt()` dialogs for `dialog`.
+    #[arg(long)]
+    prompt_text: Option<String>,
     /// fastink-engine address (default $FASTINK_ENDPOINT or http://127.0.0.1:8793).
     #[arg(short = 'e', long)]
     endpoint: Option<String>,
@@ -212,6 +224,18 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     }
     if let Some(same_site) = &args.same_site {
         payload["sameSite"] = serde_json::json!(same_site);
+    }
+    if let Some(max_redirects) = args.max_redirects {
+        payload["max_redirects"] = serde_json::json!(max_redirects);
+    }
+    if let Some(timeout_ms) = args.timeout_ms {
+        payload["timeout_ms"] = serde_json::json!(timeout_ms);
+    }
+    if let Some(auto_accept) = args.auto_accept {
+        payload["auto_accept"] = serde_json::json!(auto_accept);
+    }
+    if let Some(prompt_text) = &args.prompt_text {
+        payload["prompt_text"] = serde_json::json!(prompt_text);
     }
     payload
 }
