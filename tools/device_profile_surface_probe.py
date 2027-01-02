@@ -102,6 +102,27 @@ PROBE_JS = r"""
 """
 
 
+def validate_profile(profile):
+    problems = []
+    screen = profile.get("screen") or {}
+    height = screen.get("height")
+    avail_height = screen.get("availHeight")
+    if isinstance(height, (int, float)) and isinstance(avail_height, (int, float)):
+        if avail_height >= height:
+            problems.append(
+                f"screen.availHeight ({avail_height}) must be < screen.height ({height}); "
+                "equal values make CreepJS flag noTaskbar"
+            )
+    renderer = str(profile.get("webglRenderer") or "")
+    if "SwiftShader" in renderer:
+        problems.append(
+            "webglRenderer contains SwiftShader, which makes CreepJS flag hasSwiftShader; "
+            "use a real GPU string such as llvmpipe"
+        )
+    if problems:
+        raise SystemExit("invalid device profile:\n  - " + "\n  - ".join(problems))
+
+
 def run_probe(binary, profile, stealth):
     js = PROBE_JS.strip().rstrip(";")
     html = (
@@ -259,6 +280,7 @@ def main():
     ap.add_argument("--json-out")
     args = ap.parse_args()
     profile = json.loads(Path(args.profile).read_text())
+    validate_profile(profile)
     measured = run_probe(args.binary, profile, args.stealth)
     if os.environ.get("PROBE_DEBUG"): print("MEASURED", json.dumps(measured)[:2000])
     compare(profile, measured)
