@@ -1075,23 +1075,46 @@ impl Service {
 }
 
 fn service_locator(action: &str, session: &str, payload: &Value) -> Result<Locator, ActionResult> {
-    let locator = if let Some(value) = payload.get("locator") {
-        serde_json::from_value::<Locator>(value.clone())
-            .map_err(|error| ActionResult::failure(action, format!("invalid locator: {error}")))
-    } else if ["selector", "ref", "x", "y"]
-        .iter()
-        .any(|key| payload.get(*key).is_some())
-    {
-        serde_json::from_value::<Locator>(payload.clone())
-            .map_err(|error| ActionResult::failure(action, format!("invalid locator: {error}")))
+    let value = if let Some(value) = payload.get("locator") {
+        value.clone()
+    } else if Locator::has_flat_fields(payload, action != "fill") {
+        let include_text = action != "fill";
+        let mut map = serde_json::Map::new();
+        for key in [
+            "selector",
+            "css",
+            "ref",
+            "element_ref",
+            "role",
+            "name",
+            "exact",
+            "tag",
+            "xpath",
+            "x",
+            "y",
+            "ambiguity",
+            "timeout_ms",
+        ] {
+            if let Some(value) = payload.get(key) {
+                map.insert(key.to_string(), value.clone());
+            }
+        }
+        if include_text {
+            if let Some(value) = payload.get("text") {
+                map.insert("text".into(), value.clone());
+            }
+        }
+        Value::Object(map)
     } else {
-        Err(ActionResult::failure(
+        return Err(ActionResult::failure(
             action,
-            "action needs a `locator` object with selector, ref or x/y",
-        ))
-    }?;
+            "action needs a `locator` object with selector, ref, role, text, xpath or x/y",
+        ));
+    };
+    let locator = serde_json::from_value::<Locator>(value)
+        .map_err(|error| ActionResult::failure(action, format!("invalid locator: {error}")))?;
     locator
-        .kind()
+        .validate()
         .map_err(|reason| ActionResult::failure(action, reason))?;
     if session.is_empty() {
         return Err(ActionResult::failure(action, "session_id is required"));
@@ -1148,7 +1171,7 @@ impl BrowserPage for Service {
     }
 
     async fn click(&self, session: &str, locator: &Locator) -> ActionResult {
-        if let Err(reason) = locator.kind() {
+        if let Err(reason) = locator.validate() {
             return ActionResult::failure("click", reason).with_session(session);
         }
         self.run_page_request(
@@ -1161,7 +1184,7 @@ impl BrowserPage for Service {
     }
 
     async fn fill(&self, session: &str, locator: &Locator, text: &str) -> ActionResult {
-        if let Err(reason) = locator.kind() {
+        if let Err(reason) = locator.validate() {
             return ActionResult::failure("fill", reason).with_session(session);
         }
         self.run_page_request(

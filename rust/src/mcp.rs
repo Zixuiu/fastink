@@ -21,8 +21,8 @@ work open a session with `page_open`, drive it with `page_navigate`, \
 `page_scroll` and `page_screenshot`, then close it with `page_close`; run \
 a natural-language task with `page_task`; every \
 step returns an ActionResult with ok, reason and the state change. Use \
-`dom_query` to locate elements on a page by CSS selector, id, text, viewport \
-point or layout box.";
+`dom_query` to locate elements on a page by CSS selector, id, text, XPath, ARIA \
+role, snapshot ref, viewport point or layout box.";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -161,7 +161,7 @@ fn dom_query_tool() -> Value {
     json!({
         "name": "dom_query",
         "title": "Locate DOM elements",
-        "description": "Locate elements on a page through the local FastInk engine. Query kinds: {\"kind\":\"css\",\"selector\":\"h1\",\"all\":false}, {\"kind\":\"id\",\"id\":\"go\"}, {\"kind\":\"text\",\"text\":\"Sign in\",\"exact\":false,\"tag\":\"button\"}, {\"kind\":\"point\",\"x\":10,\"y\":20} (elementFromPoint hit-test) and {\"kind\":\"box\",\"selector\":\"h1\"} (layout box). Returns the matching elements with tag, id, classes, text and, on live pages, their rect.",
+        "description": "Locate elements on a page through the local FastInk engine. Query kinds: {\"kind\":\"css\",\"selector\":\"h1\",\"all\":false}, {\"kind\":\"id\",\"id\":\"go\"}, {\"kind\":\"text\",\"text\":\"Sign in\",\"exact\":false,\"tag\":\"button\"}, {\"kind\":\"xpath\",\"expression\":\"//li[@data-kind=\'b\']\",\"all\":false}, {\"kind\":\"role\",\"role\":\"button\",\"name\":\"Submit order\",\"exact\":false}, {\"kind\":\"ref\",\"ref_id\":\"e1\"}, {\"kind\":\"point\",\"x\":10,\"y\":20} (elementFromPoint hit-test) and {\"kind\":\"box\",\"selector\":\"h1\"} (layout box). Returns the matching elements with tag, id, classes, text and, on live pages, their rect.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -208,18 +208,44 @@ fn session_property() -> Value {
     json!({"type": "string", "description": "Session id returned by page_open."})
 }
 
+fn locator_fields() -> Value {
+    json!({
+        "selector": {"type": "string", "description": "CSS selector (alias: css)."},
+        "css": {"type": "string", "description": "CSS selector alias for selector."},
+        "ref": {"type": "string", "description": "Snapshot ref id (e1..eN) from page_snapshot (alias: element_ref)."},
+        "element_ref": {"type": "string", "description": "Snapshot ref alias for ref."},
+        "role": {"type": "string", "description": "ARIA role, e.g. button or link."},
+        "name": {"type": "string", "description": "Accessible name to narrow the role match."},
+        "text": {"type": "string", "description": "Visible text to match."},
+        "exact": {"type": "boolean", "description": "Require exact role name / text match."},
+        "tag": {"type": "string", "description": "Restrict the text channel to this tag name."},
+        "xpath": {"type": "string", "description": "XPath expression."},
+        "x": {"type": "number", "description": "Viewport x coordinate."},
+        "y": {"type": "number", "description": "Viewport y coordinate."},
+        "ambiguity": {"type": "string", "enum": ["error", "first"], "description": "Multi-match policy; default error."},
+        "timeout_ms": {"type": "integer", "description": "Poll until an element appears, at most this many milliseconds."}
+    })
+}
+
 fn locator_property() -> Value {
     json!({
         "type": "object",
-        "description": "Element locator: exactly one of selector (CSS), ref (e1..eN from page_snapshot) or x/y viewport coordinates.",
-        "properties": {
-            "selector": {"type": "string"},
-            "ref": {"type": "string"},
-            "x": {"type": "number"},
-            "y": {"type": "number"}
-        },
+        "description": "Multi-channel locator tried in priority order: ref > selector/css > role > text > xpath > x/y. Existing single-channel locators keep working; mixed channels are allowed.",
+        "properties": locator_fields(),
         "additionalProperties": false
     })
+}
+
+fn with_flat_locator_properties(mut schema: Value) -> Value {
+    if let (Some(properties), Some(fields)) = (
+        schema.get_mut("properties").and_then(Value::as_object_mut),
+        locator_fields().as_object().cloned(),
+    ) {
+        for (key, value) in fields {
+            properties.entry(key).or_insert(value);
+        }
+    }
+    schema
 }
 
 fn page_tools() -> Vec<Value> {
@@ -258,31 +284,31 @@ fn page_tools() -> Vec<Value> {
         page_tool(
             "page_click",
             "Click an element",
-            "Humanized click on the element resolved by selector, aria ref or viewport coordinates.",
-            json!({
+            "Humanized click on the element resolved by the locator priority chain (ref > selector/css > role > text > xpath > x/y). Accepts a nested locator object or flat locator fields.",
+            with_flat_locator_properties(json!({
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
                     "locator": locator_property()
                 },
-                "required": ["session_id", "locator"],
+                "required": ["session_id"],
                 "additionalProperties": false
-            }),
+            })),
         ),
         page_tool(
             "page_fill",
             "Fill a form field",
             "Click the field, replace its content with the given text via real key events and verify the read-back value.",
-            json!({
+            with_flat_locator_properties(json!({
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
                     "locator": locator_property(),
                     "text": {"type": "string"}
                 },
-                "required": ["session_id", "locator", "text"],
+                "required": ["session_id", "text"],
                 "additionalProperties": false
-            }),
+            })),
         ),
         page_tool(
             "page_type_text",
@@ -474,8 +500,12 @@ async fn call_page_tool(
         .and_then(Value::as_str)
         .or_else(|| body.get("error").and_then(Value::as_str))
         .unwrap_or("action failed");
+    let detail = match body.get("kind").and_then(Value::as_str) {
+        Some(kind) => format!("{kind}: {reason}"),
+        None => reason.to_string(),
+    };
     Ok(tool_error(format!(
-        "{name} failed ({status}): {reason}\n{text}"
+        "{name} failed ({status}): {detail}\n{text}"
     )))
 }
 
@@ -640,11 +670,21 @@ mod tests {
             .find(|tool| tool["name"] == "page_click")
             .unwrap();
         assert_eq!(click["inputSchema"]["required"][0], "session_id");
-        assert_eq!(click["inputSchema"]["required"][1], "locator");
+        assert!(click["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|value| value != "locator"));
         assert_eq!(
             click["inputSchema"]["properties"]["locator"]["properties"]["ref"]["type"],
             "string"
         );
+        for key in ["selector", "ref", "role", "text", "xpath", "x", "y"] {
+            assert!(
+                click["inputSchema"]["properties"].get(key).is_some(),
+                "flat locator property {key} missing"
+            );
+        }
         let navigate = listed
             .iter()
             .find(|tool| tool["name"] == "page_navigate")

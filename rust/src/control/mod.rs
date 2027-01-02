@@ -20,5 +20,5 @@ mod real_engine;
 
 pub use action::{
     decode_reply, ActionResult, BrowserPage, CookieRequest, CookieSpec, ElementRef, Locator,
-    LocatorKind, PageRequest, PageSnapshot, Rect, StateAction, StateChange, StateDigest,
+    PageRequest, PageSnapshot, Rect, StateAction, StateChange, StateDigest,
 };

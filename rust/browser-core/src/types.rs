@@ -67,6 +67,7 @@ pub enum LocatorQuery {
     /// XPath expression. On a live page it runs through `document.evaluate`;
     /// on a static DOM a pure-Rust subset is evaluated (see
     /// [`crate::dom::xpath`]).
+    #[serde(rename = "xpath")]
     XPath {
         expression: String,
         #[serde(default)]
