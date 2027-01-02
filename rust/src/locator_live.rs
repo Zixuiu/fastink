@@ -123,6 +123,10 @@ async fn locator_chain_and_element_ref_lifecycle_against_real_engine() {
         eprintln!("skipping real-engine locator test: no obscura binary found");
         return;
     };
+    // The engine's SSRF policy default-denies loopback; allow the fixture.
+    if std::env::var_os("OBSCURA_SSRF_ALLOWLIST").is_none() {
+        std::env::set_var("OBSCURA_SSRF_ALLOWLIST", "127.0.0.1");
+    }
     let (base, server) = serve_fixture().await;
     let launched = Launched::launch_obscura(&binary, 1, false)
         .await
