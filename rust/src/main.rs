@@ -101,6 +101,30 @@ struct PageArgs {
     /// Viewport y coordinate locator for `click` / `fill`.
     #[arg(long)]
     y: Option<f64>,
+    /// ARIA role locator channel for `click` / `fill`.
+    #[arg(long)]
+    role: Option<String>,
+    /// Accessible name narrowing --role.
+    #[arg(long)]
+    name: Option<String>,
+    /// Text locator channel (not the fill value; use --text for that).
+    #[arg(long = "match-text")]
+    match_text: Option<String>,
+    /// Require an exact role-name or text match.
+    #[arg(long)]
+    exact: bool,
+    /// Restrict the text locator channel to this tag name.
+    #[arg(long)]
+    tag: Option<String>,
+    /// XPath locator channel for `click` / `fill`.
+    #[arg(long)]
+    xpath: Option<String>,
+    /// Multi-match policy: error (default) or first.
+    #[arg(long)]
+    ambiguity: Option<String>,
+    /// Poll for the element up to this many milliseconds.
+    #[arg(long)]
+    timeout_ms: Option<u64>,
     /// Text for `fill` / `type_text`.
     #[arg(long)]
     text: Option<String>,
@@ -129,8 +153,13 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     if let Some(url) = &args.url {
         payload["url"] = serde_json::json!(url);
     }
-    let locator_given =
-        args.selector.is_some() || args.ref_id.is_some() || args.x.is_some() || args.y.is_some();
+    let locator_given = args.selector.is_some()
+        || args.ref_id.is_some()
+        || args.x.is_some()
+        || args.y.is_some()
+        || args.role.is_some()
+        || args.match_text.is_some()
+        || args.xpath.is_some();
     if locator_given {
         let mut locator = serde_json::json!({});
         if let Some(selector) = &args.selector {
@@ -144,6 +173,30 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
         }
         if let Some(y) = args.y {
             locator["y"] = serde_json::json!(y);
+        }
+        if let Some(role) = &args.role {
+            locator["role"] = serde_json::json!(role);
+        }
+        if let Some(name) = &args.name {
+            locator["name"] = serde_json::json!(name);
+        }
+        if let Some(text) = &args.match_text {
+            locator["text"] = serde_json::json!(text);
+        }
+        if args.exact {
+            locator["exact"] = serde_json::json!(true);
+        }
+        if let Some(tag) = &args.tag {
+            locator["tag"] = serde_json::json!(tag);
+        }
+        if let Some(xpath) = &args.xpath {
+            locator["xpath"] = serde_json::json!(xpath);
+        }
+        if let Some(ambiguity) = &args.ambiguity {
+            locator["ambiguity"] = serde_json::json!(ambiguity);
+        }
+        if let Some(timeout_ms) = args.timeout_ms {
+            locator["timeout_ms"] = serde_json::json!(timeout_ms);
         }
         payload["locator"] = locator;
     }
@@ -187,6 +240,18 @@ struct DomArgs {
     /// Restrict --text to this tag name.
     #[arg(long)]
     tag: Option<String>,
+    /// XPath expression to evaluate (live backend uses document.evaluate; static backend a Rust subset).
+    #[arg(long)]
+    xpath: Option<String>,
+    /// ARIA role to match; combine with --name and --exact.
+    #[arg(long)]
+    role: Option<String>,
+    /// Accessible name narrowing --role.
+    #[arg(long)]
+    name: Option<String>,
+    /// Snapshot ref id ("e1".."eN") stored on the element as data-fastink-ref.
+    #[arg(long = "ref")]
+    ref_id: Option<String>,
     /// Viewport point "x,y" for elementFromPoint hit-testing (live backend).
     #[arg(long)]
     point: Option<String>,
@@ -230,6 +295,19 @@ fn dom_args_query(args: &DomArgs) -> Result<serde_json::Value, String> {
         }
         chosen.push(query);
     }
+    if let Some(xpath) = &args.xpath {
+        chosen.push(serde_json::json!({"kind": "xpath", "expression": xpath}));
+    }
+    if let Some(role) = &args.role {
+        let mut query = serde_json::json!({"kind": "role", "role": role, "exact": args.exact});
+        if let Some(name) = &args.name {
+            query["name"] = serde_json::json!(name);
+        }
+        chosen.push(query);
+    }
+    if let Some(ref_id) = &args.ref_id {
+        chosen.push(serde_json::json!({"kind": "ref", "ref_id": ref_id}));
+    }
     if let Some(point) = &args.point {
         let (x, y) = parse_point(point)?;
         chosen.push(serde_json::json!({"kind": "point", "x": x, "y": y}));
@@ -239,7 +317,8 @@ fn dom_args_query(args: &DomArgs) -> Result<serde_json::Value, String> {
     }
     if chosen.len() != 1 {
         return Err(
-            "give exactly one of --selector, --selector-all, --id, --text, --point, --box".into(),
+            "give exactly one of --selector, --selector-all, --id, --text, --xpath, --role, --ref, --point, --box"
+                .into(),
         );
     }
     Ok(chosen.remove(0))
@@ -583,7 +662,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .and_then(serde_json::Value::as_str)
                 .or_else(|| body.get("error").and_then(serde_json::Value::as_str))
                 .unwrap_or("page action failed");
-            return Err(format!("page {} failed ({status}): {reason}", page_args.op).into());
+            let detail = match body.get("kind").and_then(serde_json::Value::as_str) {
+                Some(kind) => format!("{kind}: {reason}"),
+                None => reason.to_string(),
+            };
+            return Err(format!("page {} failed ({status}): {detail}", page_args.op).into());
         }
         return Ok(());
     }
@@ -923,6 +1006,10 @@ mod tests {
             text: None,
             exact: false,
             tag: None,
+            xpath: None,
+            role: None,
+            name: None,
+            ref_id: None,
             point: None,
             bounding_box: None,
             backend: None,
@@ -961,6 +1048,29 @@ mod tests {
         assert_eq!(
             dom_args_query(&args).unwrap(),
             serde_json::json!({"kind": "box", "selector": "main"})
+        );
+
+        let mut args = dom_args();
+        args.xpath = Some("//li[@data-kind='b']".into());
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "xpath", "expression": "//li[@data-kind='b']"})
+        );
+
+        let mut args = dom_args();
+        args.role = Some("button".into());
+        args.name = Some("Submit order".into());
+        args.exact = true;
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "role", "role": "button", "name": "Submit order", "exact": true})
+        );
+
+        let mut args = dom_args();
+        args.ref_id = Some("e1".into());
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "ref", "ref_id": "e1"})
         );
     }
 

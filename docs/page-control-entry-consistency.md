@@ -1,7 +1,7 @@
 # 页面控制三入口一致性核对（HTTP / MCP / CLI）
 
-核对基线：`main` b7ebb997；2027-01-02 在 `main` d50ab22 复检：PR #135 的版本化 `ElementRef` 与多通道定位链只在
-`browser-core` 库内提供（见 [locator-element-ref.md](../rust/docs/locator-element-ref.md)），未接入三个入口，本文结论不变。
+核对基线：`main` b7ebb997；2027-01-02 已把 #135 的版本化 `ElementRef` 与多通道定位链接入三个入口
+（见 [locator-element-ref.md](../rust/docs/locator-element-ref.md)「接入方式（已接线）」），第 1、4 节随之上修。
 核对范围：`POST /page/*`、MCP `page_*` 工具、CLI `fastink-engine page <op>`。
 结论：三个入口共用同一条执行链路（CLI 与 MCP 都调 `mcp::post_page` 打到服务的 `/page/<op>`，
 服务端 `Service` 实现 `BrowserPage`，最终由 worker 的 `Runtime::page_op` 在 CDP 上执行），
@@ -28,9 +28,11 @@
 - 动作集合没有缺项：HTTP 的 10 个分支在 `rust/src/service.rs:1085-1144`，MCP 的 10 个工具在
   `rust/src/mcp.rs:224-354`，CLI 的动作名是自由字符串（`rust/src/main.rs:82-83`），由服务端校验。
 - HTTP 额外接受 `POST /page` + body 里的 `op`（`service.rs:1068-1078`）；MCP 与 CLI 只用 `/page/<op>`。
-- locator 形态：HTTP 既接受 `{"locator":{...}}` 也接受扁平的 `selector`/`ref`/`x`/`y`（`service.rs:909-924`）；
-  MCP 只声明嵌套 `locator`（`mcp.rs:210-222`），CLI 只构造嵌套 `locator`（`main.rs:130-147`）。
-  三处最终都走同一个 `Locator::kind()`，混用/缺通道/非法 ref 的拒绝规则一致（`control/action.rs:33-69`）。
+- locator 形态：HTTP 与 MCP 都同时接受 `{"locator":{...}}` 嵌套和扁平的
+  `selector`/`css`/`ref`/`element_ref`/`role`/`name`/`text`/`tag`/`xpath`/`x`/`y`/`ambiguity`/`timeout_ms`
+  字段；CLI `page` 用对应参数构造同一个嵌套 `locator`（文本定位通道用 `--match-text`，`--text` 仍是 fill 的值）。
+  多通道按 ref → selector → role → text → xpath → 坐标 的优先级链解析（`control/action.rs` 的
+  `Locator::target_query()` + `worker/page_ops.rs` 的 `locate_target`）。
 - HTTP `POST /page/scroll` 的 `delta_px` 必须是整数，否则 422（`service.rs:1117-1126`）；
   MCP schema 声明 integer（`mcp.rs:322`）；CLI `--delta-px` 可选，缺省由服务端拒绝。三处行为一致。
 
@@ -75,19 +77,19 @@
 
 ## 4. ElementRef 过期
 
-当前代码里**没有 ElementRef 过期概念**：`ElementRef` 只有 `kind`/`target`/`rect` 三个字段
-（`control/action.rs:82-87`），没有 `state_id` 或签发时间；`PageSnapshot.state_id`（`control/action.rs:123`）
-也没有被任何动作校验。ref 在每次动作时按 `a[href], button` 的当前下标重新解析
-（`worker/page_ops.rs:219-253`），因此：
+每个 `/page` session 在 `worker/runtime.rs` 里持有一份 `LiveRefDom` + `RefRegistry`（scope 为当前
+session id，`document_id` 在 navigate 后递增，`dom_version` 在每次快照递增，活页 MutationObserver 统计大改）：
 
-- ref 格式非法：三入口都返回 422，`reason="invalid ref `x`: expected e1..eN"`（`control/action.rs:59`）。
-- ref 下标越界：三入口都返回 422，`reason="ref `eN` does not exist on the page"`（`page_ops.rs:249`）。
-- **DOM 变化后旧 ref 指向新元素的错点**：不会报错，会静默作用到当前同一下标的元素上——这是行为缺陷，
-  不是三入口不一致（三处同样如此）。错误码层面没有专门的「ref 过期」码。
+- `/page/snapshot` 返回 `e1..eN` 的版本化 ref（含 `token`/`document_id`/`dom_version`/`session_id`/`page_id`）；
+- 导航、新快照、大 DOM 变更（≥ max(32, 30% 节点)）或元素移除后，旧 ref 返回 HTTP 422，
+  `ActionResult.kind = "stale_element_ref"`，`reason` 直接来自 `RefError`（导航 / DOM changed significantly /
+  元素脱离文档 / 跨 session-page / 未知 ref）；MCP 与 CLI 错误文本带同一个 `stale_element_ref` 码；
+- ref 过期不会回退到同一 locator 里的 CSS/其它通道。格式非法的 ref 仍返回 422
+  `invalid ref `x`: expected e1..eN`。
 
 ## 5. 结论
 
 - 动作集合、字段名、必填参数、成功返回结构：三入口一致。
 - navigate 30s、动作 45s：三入口一致（统一在 worker 施加）；`open` 无 45s 上限、服务端 70s 兜底返回非 ActionResult。
-- ElementRef 过期：无过期机制，越界/格式错误的 422 原因一致，但旧 ref 静默错点。
+- ElementRef 过期：三入口共用 `RefRegistry`/`LiveRefDom`，旧 ref 报 `stale_element_ref`（422 / isError / 非零退出）。
 - 未知端点 404、非法 JSON 422：HTTP 层一致；MCP 把 `page_*` 的未知工具/缺参降级为 `isError` 文本而不是 JSON-RPC `-32602`。

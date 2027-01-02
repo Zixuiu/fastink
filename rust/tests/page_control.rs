@@ -50,6 +50,35 @@ const SUBMITTED: &str = r#"<!doctype html>
 <html><head><title>Submitted</title></head>
 <body><h1>Submitted form</h1></body></html>"#;
 
+const LOCATORS_HTML: &str = r#"<!doctype html><html><head><title>Locator fixture</title></head><body>
+<button id="first" onclick="document.getElementById('out').textContent='first'">First</button>
+<button id="second" onclick="document.getElementById('out').textContent='second'">Second</button>
+<button id="xp" data-kind="b" onclick="document.getElementById('out').textContent='xpath'">XPath target</button>
+<button id="role-btn" aria-label="Submit order" onclick="document.getElementById('out').textContent='role'">Go</button>
+<ul><li data-kind="a">Alpha</li><li data-kind="b">Beta</li></ul>
+<div id="out">initial</div>
+</body></html>"#;
+
+fn churn_html() -> String {
+    let mut spans = String::new();
+    for index in 0..80 {
+        spans.push_str(&format!("<span class=\"tick\">tick {index}</span>"));
+    }
+    format!(
+        r#"<!doctype html><html><head><title>Churn fixture</title></head><body>
+<button id="churn" onclick="document.querySelectorAll('.tick').forEach((el) => el.remove())">Churn</button>
+<div id="ticks">{spans}</div>
+<div id="out">before</div>
+</body></html>"#
+    )
+}
+
+const DOM_HTML: &str = r#"<!doctype html><html><head><title>DOM fixture</title></head><body>
+<button id="go" aria-label="Submit order">Submit order</button>
+<button data-fastink-ref="e1">Snapshotted</button>
+<ul><li data-kind="a">Alpha</li><li data-kind="b">Beta</li></ul>
+</body></html>"#;
+
 struct Harness {
     child: Child,
     base: String,
@@ -103,6 +132,9 @@ async fn harness() -> Option<Arc<Harness>> {
         .route("/", get(|| async { Html(ROOT) }))
         .route("/page2", get(|| async { Html(PAGE_TWO) }))
         .route("/submitted", get(|| async { Html(SUBMITTED) }))
+        .route("/locators", get(|| async { Html(LOCATORS_HTML) }))
+        .route("/churn", get(|| async { Html(churn_html()) }))
+        .route("/dom", get(|| async { Html(DOM_HTML) }))
         .route(
             "/hang",
             get(|| async {
@@ -863,4 +895,265 @@ async fn e16_cli_and_mcp_drive_the_same_page_core() {
     assert_eq!(call_body["ok"], true, "{call_body}");
     assert_eq!(call_body["data"]["title"], "Control fixture");
     close(&harness, &session).await;
+}
+
+fn ref_for_element(snap: &Value, element_id: &str) -> String {
+    snap["data"]["refs"]
+        .as_object()
+        .unwrap_or_else(|| panic!("snapshot refs missing: {snap}"))
+        .iter()
+        .find_map(|(key, value)| {
+            (value.get("element_id").and_then(Value::as_str) == Some(element_id))
+                .then(|| key.clone())
+        })
+        .unwrap_or_else(|| panic!("no ref for #{element_id} in {snap}"))
+}
+
+fn mcp_page_call(harness: &Harness, name: &str, arguments: Value) -> Value {
+    let binary = env!("CARGO_BIN_EXE_fastink-engine");
+    let mut child = Command::new(binary)
+        .args(["mcp", "-e", &harness.base])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn mcp");
+    {
+        let stdin = child.stdin.as_mut().expect("mcp stdin");
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}})
+        )
+        .unwrap();
+    }
+    drop(child.stdin.take());
+    let output = child.wait_with_output().expect("mcp output");
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|line| line["id"] == 1)
+        .unwrap_or_else(|| panic!("no mcp reply for {name}: {text}"))
+}
+
+async fn prepare_churn_session(harness: &Harness) -> (String, String) {
+    let session = open(harness).await;
+    navigate(harness, &session, "/churn").await;
+    let snap = snapshot(harness, &session).await;
+    let ref_id = ref_for_element(&snap, "churn");
+    let (status, clicked) = post_page(
+        harness,
+        "click",
+        json!({"session_id": session, "locator": {"ref": ref_id}}),
+    )
+    .await;
+    assert_eq!(status, 200, "first ref click failed: {clicked}");
+    assert_eq!(clicked["ok"], true, "{clicked}");
+    (session, ref_id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn e17_priority_chain_xpath_role_and_ref_wins_over_css() {
+    let harness = require_harness!();
+    let session = open(&harness).await;
+    navigate(&harness, &session, "/locators").await;
+    let snap = snapshot(&harness, &session).await;
+    let ref_id = ref_for_element(&snap, "first");
+
+    // Ref is listed before CSS in the priority chain: even though the CSS
+    // selector points at #second, the ref channel must win.
+    let (status, by_ref) = post_page(
+        &harness,
+        "click",
+        json!({
+            "session_id": session,
+            "locator": {"ref": ref_id, "selector": "#second"}
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{by_ref}");
+    assert_eq!(by_ref["ok"], true, "{by_ref}");
+    assert_eq!(by_ref["data"]["element"]["kind"], "ref");
+    assert_eq!(by_ref["data"]["channel"], "element_ref");
+    let snap = snapshot(&harness, &session).await;
+    let aria = snap["data"]["aria"].as_str().unwrap_or_default();
+    assert!(
+        aria.contains("first"),
+        "ref should have won over CSS: {aria}"
+    );
+    assert!(
+        !aria.contains("second"),
+        "CSS fallback should not have run: {aria}"
+    );
+
+    let (status, by_xpath) = post_page(
+        &harness,
+        "click",
+        json!({
+            "session_id": session,
+            "locator": {"xpath": "//button[@data-kind='b']"}
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{by_xpath}");
+    assert_eq!(by_xpath["ok"], true, "{by_xpath}");
+    assert_eq!(by_xpath["data"]["element"]["kind"], "xpath");
+    assert_eq!(by_xpath["data"]["channel"], "xpath");
+
+    let (status, by_role) = post_page(
+        &harness,
+        "click",
+        json!({
+            "session_id": session,
+            "locator": {"role": "button", "name": "Submit order"}
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{by_role}");
+    assert_eq!(by_role["ok"], true, "{by_role}");
+    assert_eq!(by_role["data"]["element"]["kind"], "role");
+    assert_eq!(by_role["data"]["channel"], "role");
+
+    // Flat fields are accepted just like the nested locator.
+    let (status, flat) = post_page(
+        &harness,
+        "click",
+        json!({"session_id": session, "selector": "#second"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{flat}");
+    assert_eq!(flat["ok"], true, "{flat}");
+    assert_eq!(flat["data"]["element"]["kind"], "selector");
+    let (status, flat_role) = post_page(
+        &harness,
+        "click",
+        json!({"session_id": session, "role": "button", "name": "Submit order"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{flat_role}");
+    assert_eq!(flat_role["data"]["channel"], "role");
+    close(&harness, &session).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn e18_stale_ref_after_dom_change_reports_the_same_code_across_entries() {
+    let harness = require_harness!();
+    let binary = env!("CARGO_BIN_EXE_fastink-engine");
+
+    // HTTP entry.
+    let (session, ref_id) = prepare_churn_session(&harness).await;
+    let (status, stale) = post_page(
+        &harness,
+        "click",
+        json!({"session_id": session, "locator": {"ref": ref_id}}),
+    )
+    .await;
+    assert_eq!(status, 422, "{stale}");
+    assert_eq!(stale["ok"], false);
+    assert_eq!(stale["kind"], "stale_element_ref", "{stale}");
+    assert!(
+        stale["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("DOM changed significantly"),
+        "{stale}"
+    );
+    close(&harness, &session).await;
+
+    // MCP entry.
+    let (session, ref_id) = prepare_churn_session(&harness).await;
+    let mcp_reply = mcp_page_call(
+        &harness,
+        "page_click",
+        json!({"session_id": session, "locator": {"ref": ref_id}}),
+    );
+    assert_eq!(mcp_reply["result"]["isError"], true, "{mcp_reply}");
+    let mcp_text = mcp_reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(mcp_text.contains("stale_element_ref"), "{mcp_text}");
+    assert!(mcp_text.contains("DOM changed significantly"), "{mcp_text}");
+    close(&harness, &session).await;
+
+    // CLI entry.
+    let (session, ref_id) = prepare_churn_session(&harness).await;
+    let cli = Command::new(binary)
+        .args([
+            "page",
+            "click",
+            "-e",
+            &harness.base,
+            "--session",
+            &session,
+            "--ref",
+            &ref_id,
+            "--json",
+        ])
+        .output()
+        .expect("run cli page click");
+    assert!(!cli.status.success(), "stale CLI click must fail");
+    let stderr = String::from_utf8_lossy(&cli.stderr);
+    assert!(stderr.contains("stale_element_ref"), "{stderr}");
+    assert!(stderr.contains("DOM changed significantly"), "{stderr}");
+    let body: Value = serde_json::from_slice(&cli.stdout).expect("cli json error body");
+    assert_eq!(body["kind"], "stale_element_ref", "{body}");
+    close(&harness, &session).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn e19_cli_dom_and_mcp_dom_query_support_xpath_role_and_ref() {
+    let harness = require_harness!();
+    let binary = env!("CARGO_BIN_EXE_fastink-engine");
+    let dom_url = format!("{}/dom", harness.fixture);
+
+    let cli_query = |args: &[&str]| -> Vec<Value> {
+        let mut command = Command::new(binary);
+        command
+            .args(["dom", &dom_url, "-e", &harness.base, "--json"])
+            .args(args);
+        let output = command.output().expect("run cli dom");
+        assert!(
+            output.status.success(),
+            "cli dom failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let body: Value = serde_json::from_slice(&output.stdout).expect("cli dom json");
+        body["elements"].as_array().cloned().unwrap_or_default()
+    };
+    let xpath = cli_query(&["--xpath", "//li[@data-kind='b']"]);
+    assert_eq!(xpath.len(), 1);
+    assert_eq!(xpath[0]["text"], "Beta");
+    let role = cli_query(&["--role", "button", "--name", "Submit order"]);
+    assert_eq!(role.len(), 1);
+    assert_eq!(role[0]["id"], "go");
+    let reference = cli_query(&["--ref", "e1"]);
+    assert_eq!(reference.len(), 1);
+    assert_eq!(reference[0]["text"], "Snapshotted");
+
+    for (query, expected_id) in [
+        (
+            json!({"kind": "xpath", "expression": "//li[@data-kind='b']"}),
+            None,
+        ),
+        (
+            json!({"kind": "role", "role": "button", "name": "Submit order"}),
+            Some("go"),
+        ),
+        (json!({"kind": "ref", "ref_id": "e1"}), None),
+    ] {
+        let reply = mcp_page_call(
+            &harness,
+            "dom_query",
+            json!({"url": dom_url, "query": query}),
+        );
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default();
+        let body: Value = serde_json::from_str(text).expect("dom_query json");
+        assert_eq!(body["count"], 1, "{body}");
+        if let Some(expected_id) = expected_id {
+            assert_eq!(body["elements"][0]["id"], expected_id, "{body}");
+        }
+    }
 }

@@ -14,6 +14,6 @@ pub mod wait;
 mod real_engine;
 
 pub use action::{
-    decode_reply, ActionResult, BrowserPage, ElementRef, Locator, LocatorKind, PageRequest,
-    PageSnapshot, Rect, StateChange, StateDigest,
+    decode_reply, ActionResult, BrowserPage, ElementRef, Locator, PageRequest, PageSnapshot, Rect,
+    StateChange, StateDigest,
 };

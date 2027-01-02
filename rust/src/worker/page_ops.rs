@@ -11,12 +11,35 @@ use sha2::{Digest, Sha256};
 
 use super::page::Page;
 use crate::control::{
-    ActionResult, ElementRef, Locator, LocatorKind, PageSnapshot, Rect, StateChange, StateDigest,
+    ActionResult, ElementRef, Locator, PageSnapshot, Rect, StateChange, StateDigest,
+};
+use browser_core::{
+    locate_target, ChannelKind, DomError, JsEvaluator, LiveRefDom, LocatorQuery, TargetQuery,
 };
 
-/// Element list behind `refs()` (e1..eN); kept identical to the snapshot
-/// refs so a ref from `snapshot` resolves to the same node in `click`/`fill`.
-const REFS_SELECTOR: &str = "a[href], button";
+/// Adapts `Page::evaluate` to `browser_core::JsEvaluator` for the shared live
+/// locator and versioned ref session.
+#[derive(Clone)]
+pub struct PageEvaluator {
+    page: Page,
+}
+
+impl PageEvaluator {
+    pub fn new(page: &Page) -> Self {
+        Self { page: page.clone() }
+    }
+}
+
+impl JsEvaluator for PageEvaluator {
+    async fn evaluate(&self, expression: &str) -> Result<Value, DomError> {
+        self.page
+            .evaluate(expression)
+            .await
+            .map_err(DomError::Backend)
+    }
+}
+
+pub type PageRefs = LiveRefDom<PageEvaluator>;
 
 const PROBE: &str = r#"(() => ({
     url: location.href,
@@ -125,7 +148,7 @@ pub async fn digest(page: &Page) -> Option<StateDigest> {
     }
 }
 
-pub async fn state(page: &Page) -> Result<PageSnapshot, String> {
+pub async fn state(page: &Page, refs: Value) -> Result<PageSnapshot, String> {
     let probe = page
         .evaluate(PROBE)
         .await
@@ -138,10 +161,6 @@ pub async fn state(page: &Page) -> Result<PageSnapshot, String> {
         .aria_snapshot()
         .await
         .map_err(|_| "accessibility snapshot failed".to_string())?;
-    let refs = page
-        .refs()
-        .await
-        .map_err(|_| "refs extraction failed".to_string())?;
     let visible_text_len = probe.get("text_len").and_then(Value::as_u64).unwrap_or(0) as usize;
     let state_id = {
         let mut hasher = Sha256::new();
@@ -164,33 +183,64 @@ pub async fn state(page: &Page) -> Result<PageSnapshot, String> {
     })
 }
 
-async fn selector_rect(page: &Page, selector: &str) -> Result<Rect, String> {
-    let document = page
-        .cdp
-        .call("DOM.getDocument", json!({"depth": 0}), Some(&page.session))
-        .await
-        .map_err(|error| format!("DOM.getDocument failed: {error}"))?;
-    let root = document
-        .get("root")
-        .and_then(|root| root.get("nodeId"))
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "DOM.getDocument returned no root".to_string())?;
-    let matched = page
-        .cdp
-        .call(
-            "DOM.querySelector",
-            json!({"nodeId": root, "selector": selector}),
-            Some(&page.session),
-        )
-        .await
-        .map_err(|error| format!("DOM.querySelector failed: {error}"))?;
-    let node_id = matched.get("nodeId").and_then(Value::as_u64).unwrap_or(0);
-    if node_id == 0 {
-        return Err(format!("selector `{selector}` matched no element"));
+pub struct Resolved {
+    pub element: ElementRef,
+    pub located: browser_core::Located,
+    pub query: LocatorQuery,
+}
+
+fn control_rect(rect: Option<browser_core::Rect>) -> Option<Rect> {
+    rect.filter(|rect| rect.width > 0.0 && rect.height > 0.0)
+        .map(|rect| Rect {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        })
+}
+
+fn channel_kind(channel: ChannelKind) -> &'static str {
+    match channel {
+        ChannelKind::ElementRef => "ref",
+        ChannelKind::Css => "selector",
+        ChannelKind::Role => "role",
+        ChannelKind::Text => "text",
+        ChannelKind::XPath => "xpath",
+        ChannelKind::Point => "coordinates",
     }
+}
+
+fn channel_target(target: &TargetQuery, channel: ChannelKind) -> String {
+    match channel {
+        ChannelKind::ElementRef => target.element_ref.clone().unwrap_or_default(),
+        ChannelKind::Css => target.css.clone().unwrap_or_default(),
+        ChannelKind::Role => target
+            .role
+            .as_ref()
+            .map(|role| match &role.name {
+                Some(name) => format!("role={} name={name}", role.role),
+                None => format!("role={}", role.role),
+            })
+            .unwrap_or_default(),
+        ChannelKind::Text => target
+            .text
+            .as_ref()
+            .map(|text| text.text.clone())
+            .unwrap_or_default(),
+        ChannelKind::XPath => target.xpath.clone().unwrap_or_default(),
+        ChannelKind::Point => target
+            .point
+            .as_ref()
+            .map(|point| format!("{},{}", point.x, point.y))
+            .unwrap_or_default(),
+    }
+}
+
+async fn scroll_and_measure(page: &Page, query: &LocatorQuery) -> Option<Rect> {
+    let handle = browser_core::dom::script::element_script(query).ok()?;
     let script = format!(
         r#"(() => {{
-            const el = document.querySelector({selector});
+            const el = {handle};
             if (!el) return null;
             el.scrollIntoView({{block: 'center', inline: 'center'}});
             let r = el.getBoundingClientRect();
@@ -201,104 +251,105 @@ async fn selector_rect(page: &Page, selector: &str) -> Result<Rect, String> {
                 if (fallback.width > 0 && fallback.height > 0) r = fallback;
             }}
             return {{x: r.left, y: r.top, width: r.width, height: r.height}};
-        }})()"#,
-        selector = Value::String(selector.to_string())
+        }})()"#
     );
-    let value = page
-        .evaluate(&script)
-        .await
-        .map_err(|error| format!("element rect failed: {error}"))?;
-    let rect = rect_from_value(&value)
-        .ok_or_else(|| format!("selector `{selector}` has no layout box"))?;
-    if rect.width <= 0.0 || rect.height <= 0.0 {
-        return Err(format!("selector `{selector}` has a zero-size box"));
-    }
-    Ok(rect)
+    let value = page.evaluate(&script).await.ok()?;
+    rect_from_value(&value)
 }
 
-async fn ref_rect(page: &Page, ref_id: &str) -> Result<Rect, String> {
-    let index: usize = ref_id
-        .strip_prefix('e')
-        .and_then(|rest| rest.parse().ok())
-        .ok_or_else(|| format!("invalid ref `{ref_id}`: expected e1..eN"))?;
-    if index == 0 {
-        return Err(format!("invalid ref `{ref_id}`: refs start at e1"));
+fn resolve_error(target: &TargetQuery, error: DomError) -> DomError {
+    match error {
+        DomError::ElementNotFound => {
+            DomError::InvalidQuery(format!("{} matched no element", target.describe()))
+        }
+        other => other,
     }
-    let script = format!(
-        r#"(() => {{
-            const el = Array.from(document.querySelectorAll({selector}))[{index}];
-            if (!el) return null;
-            el.scrollIntoView({{block: 'center', inline: 'center'}});
-            let r = el.getBoundingClientRect();
-            if (r.width <= 0 || r.height <= 0) {{
-                const range = document.createRange();
-                range.selectNodeContents(el);
-                const fallback = range.getBoundingClientRect();
-                if (fallback.width > 0 && fallback.height > 0) r = fallback;
-            }}
-            return {{x: r.left, y: r.top, width: r.width, height: r.height}};
-        }})()"#,
-        selector = Value::String(REFS_SELECTOR.to_string()),
-        index = index - 1
+}
+
+pub async fn resolve(
+    page: &Page,
+    locator: &Locator,
+    dom: &mut PageRefs,
+) -> Result<Resolved, DomError> {
+    let target = locator.target_query().map_err(DomError::InvalidQuery)?;
+    // Clients that use a ref without taking a snapshot first keep the legacy
+    // behaviour: issue refs for the current DOM once, then resolve inside the
+    // registry so later DOM changes still expire them.
+    if target.element_ref.is_some() && dom.registry().is_empty() {
+        dom.snapshot(None).await?;
+    }
+    let located = locate_target(&*dom, &target, Some(dom.registry()))
+        .await
+        .map_err(|error| resolve_error(&target, error))?;
+    let mut query = target
+        .channels()
+        .into_iter()
+        .find(|(kind, _)| *kind == located.channel)
+        .map(|(_, query)| query)
+        .unwrap_or_else(|| LocatorQuery::css("body"));
+    if located.channel == ChannelKind::ElementRef {
+        let ref_id = target.element_ref.clone().unwrap_or_default();
+        let token = dom
+            .registry()
+            .resolve(&ref_id, None)
+            .map(|reference| reference.token.clone())
+            .unwrap_or(ref_id);
+        query = LocatorQuery::Ref { ref_id: token };
+    }
+    let rect = if located.channel == ChannelKind::Point {
+        target.point.as_ref().map(|point| Rect {
+            x: point.x,
+            y: point.y,
+            width: 0.0,
+            height: 0.0,
+        })
+    } else {
+        match scroll_and_measure(page, &query)
+            .await
+            .filter(|rect| rect.width > 0.0 && rect.height > 0.0)
+        {
+            Some(rect) => Some(rect),
+            None => control_rect(located.element.rect),
+        }
+    };
+    let element = ElementRef::located(
+        channel_kind(located.channel),
+        &channel_target(&target, located.channel),
+        rect,
     );
-    let value = page
-        .evaluate(&script)
-        .await
-        .map_err(|error| format!("ref rect failed: {error}"))?;
-    let rect = rect_from_value(&value)
-        .ok_or_else(|| format!("ref `{ref_id}` does not exist on the page"))?;
-    if rect.width <= 0.0 || rect.height <= 0.0 {
-        return Err(format!("ref `{ref_id}` has a zero-size box"));
-    }
-    Ok(rect)
+    Ok(Resolved {
+        element,
+        located,
+        query,
+    })
 }
 
-pub async fn resolve(page: &Page, locator: &Locator) -> Result<ElementRef, String> {
-    match locator.kind()? {
-        LocatorKind::Coordinates { x, y } => Ok(ElementRef::coordinates(x, y)),
-        LocatorKind::Selector(selector) => {
-            let rect = selector_rect(page, &selector).await?;
-            Ok(ElementRef::selector(&selector, rect))
+fn dom_failure(
+    action: &str,
+    session: &str,
+    error: &DomError,
+    before: Option<StateDigest>,
+) -> ActionResult {
+    let (kind, reason, data) = match error {
+        DomError::StaleElementRef { ref_id, reason } => (
+            "stale_element_ref",
+            reason.clone(),
+            json!({"error_kind": "stale_element_ref", "ref_id": ref_id, "reason": reason}),
+        ),
+        other => {
+            let kind = other.kind();
+            let reason = other.to_string();
+            (
+                kind,
+                reason.clone(),
+                json!({"error_kind": kind, "reason": reason}),
+            )
         }
-        LocatorKind::Ref(ref_id) => {
-            let rect = ref_rect(page, &ref_id).await?;
-            Ok(ElementRef::reference(&ref_id, rect))
-        }
-    }
-}
-
-fn element_center(element: &ElementRef) -> Result<(f64, f64, f64, f64), String> {
-    let rect = element
-        .rect
-        .clone()
-        .ok_or_else(|| "located element has no box".to_string())?;
-    if element.kind == "coordinates" {
-        return Ok((rect.x, rect.y, 0.0, 0.0));
-    }
-    Ok((
-        rect.x + rect.width / 2.0,
-        rect.y + rect.height / 2.0,
-        rect.width,
-        rect.height,
-    ))
-}
-
-fn locate_script(element: &ElementRef) -> Option<String> {
-    match element.kind.as_str() {
-        "selector" => Some(format!(
-            "document.querySelector({})",
-            Value::String(element.target.clone())
-        )),
-        "ref" => {
-            let index: usize = element.target.strip_prefix('e')?.parse().ok()?;
-            Some(format!(
-                "Array.from(document.querySelectorAll({}))[{}]",
-                Value::String(REFS_SELECTOR.to_string()),
-                index.checked_sub(1)?
-            ))
-        }
-        _ => None,
-    }
+    };
+    failed(action, session, reason, before).and_then_data(|result| {
+        result.kind = Some(kind.to_string());
+        result.data = data;
+    })
 }
 
 fn failed(
@@ -353,10 +404,22 @@ pub async fn navigate(
         }))
 }
 
-pub async fn snapshot(page: &Page, session: &str) -> ActionResult {
+pub async fn snapshot(page: &Page, session: &str, dom: &mut PageRefs) -> ActionResult {
     let action = "snapshot";
     let before = digest(page).await;
-    match state(page).await {
+    let refs = match dom.snapshot(None).await {
+        Ok(refs) => refs,
+        Err(error) => return dom_failure(action, session, &error, before),
+    };
+    let mut refs_map = serde_json::Map::new();
+    for reference in &refs {
+        refs_map.insert(
+            reference.ref_id.clone(),
+            serde_json::to_value(reference).unwrap_or(Value::Null),
+        );
+    }
+    let refs_value = Value::Object(refs_map);
+    match state(page, refs_value).await {
         Ok(state) => {
             let after = Some(StateDigest {
                 url: state.url.clone(),
@@ -380,13 +443,20 @@ pub async fn snapshot(page: &Page, session: &str) -> ActionResult {
     }
 }
 
-pub async fn click(page: &Page, session: &str, locator: &Locator, seed: &Seed) -> ActionResult {
+pub async fn click(
+    page: &Page,
+    session: &str,
+    locator: &Locator,
+    seed: &Seed,
+    dom: &mut PageRefs,
+) -> ActionResult {
     let action = "click";
     let before = digest(page).await;
-    let element = match resolve(page, locator).await {
-        Ok(element) => element,
-        Err(reason) => return failed(action, session, reason, before),
+    let resolved = match resolve(page, locator, dom).await {
+        Ok(resolved) => resolved,
+        Err(error) => return dom_failure(action, session, &error, before),
     };
+    let element = resolved.element.clone();
     let (x, y, width, height) = match element_center(&element) {
         Ok(center) => center,
         Err(reason) => return failed(action, session, reason, before),
@@ -401,7 +471,13 @@ pub async fn click(page: &Page, session: &str, locator: &Locator, seed: &Seed) -
     ActionResult::success(action)
         .with_session(session)
         .with_state(change)
-        .with_data(json!({"element": element}))
+        .with_data(json!({
+            "element": element,
+            "channel": resolved.located.channel.as_str(),
+            "matched": resolved.located.matched,
+            "ambiguous": resolved.located.ambiguous,
+            "note": resolved.located.note,
+        }))
 }
 
 pub async fn fill(
@@ -410,24 +486,30 @@ pub async fn fill(
     locator: &Locator,
     text: &str,
     seed: &Seed,
+    dom: &mut PageRefs,
 ) -> ActionResult {
     let action = "fill";
     let before = digest(page).await;
-    let element = match resolve(page, locator).await {
-        Ok(element) => element,
-        Err(reason) => return failed(action, session, reason, before),
+    let resolved = match resolve(page, locator, dom).await {
+        Ok(resolved) => resolved,
+        Err(error) => return dom_failure(action, session, &error, before),
     };
+    let element = resolved.element.clone();
     let (x, y, width, height) = match element_center(&element) {
         Ok(center) => center,
         Err(reason) => return failed(action, session, reason, before),
     };
-    let Some(target) = locate_script(&element) else {
+    if resolved.located.channel == ChannelKind::Point {
         return failed(
             action,
             session,
-            "fill needs a selector or ref locator",
+            "fill needs an element locator, not coordinates",
             before,
         );
+    }
+    let target = match browser_core::dom::script::element_script(&resolved.query) {
+        Ok(script) => script,
+        Err(error) => return dom_failure(action, session, &error, before),
     };
     let focus = format!(
         r#"(() => {{
@@ -513,7 +595,15 @@ pub async fn fill(
     ActionResult::success(action)
         .with_session(session)
         .with_state(change)
-        .with_data(json!({"element": element, "text": text, "value": actual}))
+        .with_data(json!({
+            "element": element,
+            "text": text,
+            "value": actual,
+            "channel": resolved.located.channel.as_str(),
+            "matched": resolved.located.matched,
+            "ambiguous": resolved.located.ambiguous,
+            "note": resolved.located.note,
+        }))
 }
 
 pub async fn type_text(page: &Page, session: &str, text: &str, seed: &Seed) -> ActionResult {
@@ -840,37 +930,6 @@ mod tests {
         assert_eq!(digest.title, "Test");
         assert_eq!(digest.dom_hash.len(), 64);
         assert_ne!(digest.dom_hash, sha256_hex(b"other"));
-    }
-
-    #[test]
-    fn locate_script_maps_each_channel() {
-        let css = ElementRef::selector(
-            "#a",
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 1.0,
-                height: 1.0,
-            },
-        );
-        assert_eq!(
-            locate_script(&css).unwrap(),
-            "document.querySelector(\"#a\")"
-        );
-        let reference = ElementRef::reference(
-            "e2",
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 1.0,
-                height: 1.0,
-            },
-        );
-        assert!(locate_script(&reference)
-            .unwrap()
-            .contains("Array.from(document.querySelectorAll(\"a[href], button\"))[1]"));
-        let point = ElementRef::coordinates(1.0, 2.0);
-        assert!(locate_script(&point).is_none());
     }
 
     #[test]
