@@ -1,5 +1,6 @@
 mod browser;
 mod challenge;
+mod control;
 mod dispatch;
 mod dom_query;
 mod extract;
