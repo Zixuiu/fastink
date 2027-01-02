@@ -5839,6 +5839,35 @@ def apply_v8_behavior(src_root):
     return 0
 
 
+def apply_clean_getimagedata(src_root):
+    """Keep getImageData output clean for CreepJS pixel-tamper detection while
+    keeping the seeded alpha noise on toDataURL reads."""
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    old_fn = """  _finalizePixels() {
+    if (!_skiaActive || !this._w || !this._h) return;
+    const node = _canvasSurfaceNode(this.canvas)._nid;
+    const noise = globalThis.__obscura_stealth && typeof _obNoiseSeed === 'function' ? 1 : 0;"""
+    new_fn = """  _finalizePixels(withNoise = true) {
+    if (!_skiaActive || !this._w || !this._h) return;
+    const node = _canvasSurfaceNode(this.canvas)._nid;
+    const noise = withNoise && globalThis.__obscura_stealth && typeof _obNoiseSeed === 'function' ? 1 : 0;"""
+    old_call = """    const result = new _canvasImageData(w, h);
+    const data = _getCanvasImageData(result).data;
+    if (_skiaActive) this._finalizePixels();"""
+    new_call = """    const result = new _canvasImageData(w, h);
+    const data = _getCanvasImageData(result).data;
+    if (_skiaActive) this._finalizePixels(false);"""
+    if old_fn in src:
+        src = src.replace(old_fn, new_fn, 1)
+    if old_call in src:
+        src = src.replace(old_call, new_call, 1)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    return 0
+
+
 def main():
     if len(sys.argv) > 1 and Path(sys.argv[1]).is_dir():
         root = Path(sys.argv[1]).resolve()
@@ -5886,6 +5915,9 @@ def main():
         if rc:
             return rc
         rc = apply_skia_canvas(str(root))
+        if rc:
+            return rc
+        rc = apply_clean_getimagedata(str(root))
         if rc:
             return rc
         rc = apply_v8_behavior(str(root))
@@ -5939,6 +5971,9 @@ def main():
         if rc:
             return rc
         rc = apply_skia_canvas(str(root))
+        if rc:
+            return rc
+        rc = apply_clean_getimagedata(str(root))
         if rc:
             return rc
         rc = apply_v8_behavior(str(root))
