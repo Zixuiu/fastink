@@ -182,8 +182,16 @@ const __fd_visible = (el) => {
 };
 const __fd_ref = (id) => {
   const state = (typeof window !== 'undefined' && window.__fastinkRefs) || null;
-  if (!state || !state.refs || !state.refs[id]) return null;
-  try { return document.querySelector('[data-fastink-ref="' + id + '"]'); } catch (error) { return null; }
+  if (state && state.refs && state.refs[id]) {
+    try { return document['querySelector']('[data-fastink-ref="' + id + '"]'); } catch (error) { return null; }
+  }
+  if (!state) {
+    const index = parseInt(String(id).slice(1), 10) - 1;
+    if (index >= 0) {
+      try { return Array.from(document.querySelectorAll('a[href], button'))[index] || null; } catch (error) { return null; }
+    }
+  }
+  return null;
 };
 const __fd_describe = (el) => {
   if (!el) return { found: false };

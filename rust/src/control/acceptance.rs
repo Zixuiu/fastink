@@ -125,13 +125,14 @@ window.addEventListener('keydown', () => {
 });
 </script></body></html>"#;
 
-const CONC_HTML: &str = r#"<!doctype html><html><head><title>Conc Page</title>
+const CONC_HTML: &str = r#"<!doctype html><html><head><title>{{TITLE}}</title>
 <style>body{margin:0;font:16px sans-serif}input{display:block;width:240px;height:32px}
 button{display:block;width:180px;height:40px}</style></head><body>
 <h1>{{TITLE}}</h1>
 <input id="val" placeholder="value">
 <button id="set">Set</button>
 <div id="log"></div>
+<div id="tall" style="height:2600px"></div>
 <script>
 window.__log = [];
 document.getElementById('set').addEventListener('click', () => {
@@ -202,6 +203,10 @@ fn engine_engine(page: &Page) -> ActionEngine {
     ActionEngine::new(Arc::new(TargetPage::cdp(page.clone())))
 }
 
+fn parse_action(value: Value) -> Action {
+    serde_json::from_value(value).expect("valid action")
+}
+
 async fn evaluate_json(page: &Page, expression: &str) -> Value {
     page.evaluate(expression).await.expect("evaluate")
 }
@@ -262,8 +267,8 @@ async fn l2_stability_and_performance_acceptance() {
 
     let started = Instant::now();
     engine
-        .execute(&Action::Fill(
-            serde_json::from_value(json!({"locator": "#name", "value": "alice"})).unwrap(),
+        .execute(&parse_action(
+            json!({"action": "fill", "locator": "#name", "value": "alice"}),
         ))
         .await
         .expect("fill #name");
@@ -273,8 +278,8 @@ async fn l2_stability_and_performance_acceptance() {
 
     let started = Instant::now();
     engine
-        .execute(&Action::Type(
-            serde_json::from_value(json!({"locator": "#name", "text": "!"})).unwrap(),
+        .execute(&parse_action(
+            json!({"action": "type", "locator": "#name", "text": "!"}),
         ))
         .await
         .expect("type text");
@@ -284,9 +289,7 @@ async fn l2_stability_and_performance_acceptance() {
 
     let started = Instant::now();
     engine
-        .execute(&Action::Press(
-            serde_json::from_value(json!({"key": "Enter"})).unwrap(),
-        ))
+        .execute(&parse_action(json!({"action": "press", "key": "Enter"})))
         .await
         .expect("press key");
     let keys = evaluate_json(&page, "document.getElementById('keys').textContent").await;
@@ -301,9 +304,7 @@ async fn l2_stability_and_performance_acceptance() {
 
     let started = Instant::now();
     engine
-        .execute(&Action::Scroll(
-            serde_json::from_value(json!({"delta_y": 500})).unwrap(),
-        ))
+        .execute(&parse_action(json!({"action": "scroll", "delta_y": 500})))
         .await
         .expect("scroll");
     let scroll_y = evaluate_json(&page, "window.scrollY")
@@ -359,7 +360,10 @@ async fn l2_stability_and_performance_acceptance() {
         .await;
     let slow_elapsed = started.elapsed().as_millis() as u64;
     assert!(slow.is_err(), "slow navigation should time out");
-    let slow_text = format!("{:?}", slow.unwrap_err());
+    let slow_text = match &slow {
+        Err(error) => format!("{error}"),
+        Ok(_) => panic!("slow navigation should time out"),
+    };
     assert!(
         slow_text.contains("Timeout"),
         "expected a timeout error, got {slow_text}"
@@ -583,9 +587,17 @@ async fn l2_stability_and_performance_acceptance() {
         );
     }
     let recycle_after = tree_pss_mib(engine_pid);
+    let recycle_delta = recycle_after - before_recycle_pss;
+    assert!(
+        recycle_delta <= 15.0,
+        "closed page resources were not released: {recycle_delta:.1} MiB"
+    );
+    assert!(
+        recycle_after <= STEADY_GATE_MIB,
+        "PSS after closing pages is {recycle_after:.1} MiB, above {STEADY_GATE_MIB}"
+    );
     eprintln!(
-        "MEASURED page_close before_pss_mib={before_recycle_pss:.1} after_pss_mib={recycle_after:.1} delta_mib={:.1}",
-        recycle_after - before_recycle_pss
+        "MEASURED page_close before_pss_mib={before_recycle_pss:.1} after_pss_mib={recycle_after:.1} delta_mib={recycle_delta:.1}"
     );
 
     // ---------------------------------- repeated operations and memory
@@ -620,30 +632,21 @@ async fn l2_stability_and_performance_acceptance() {
                 .await
                 .is_ok(),
             engine
-                .execute(&Action::Fill(
-                    serde_json::from_value(
-                        json!({"locator": "#name", "value": format!("round-{round}")}),
-                    )
-                    .unwrap(),
+                .execute(&parse_action(
+                    json!({"action": "fill", "locator": "#name", "value": format!("round-{round}")}),
                 ))
                 .await
                 .is_ok(),
             engine
-                .execute(&Action::Type(
-                    serde_json::from_value(json!({"locator": "#name", "text": "x"})).unwrap(),
-                ))
+                .execute(&parse_action(json!({"action": "type", "locator": "#name", "text": "x"})))
                 .await
                 .is_ok(),
             engine
-                .execute(&Action::Press(
-                    serde_json::from_value(json!({"key": "Enter"})).unwrap(),
-                ))
+                .execute(&parse_action(json!({"action": "press", "key": "Enter"})))
                 .await
                 .is_ok(),
             engine
-                .execute(&Action::Scroll(
-                    serde_json::from_value(json!({"delta_y": 400})).unwrap(),
-                ))
+                .execute(&parse_action(json!({"action": "scroll", "delta_y": 400})))
                 .await
                 .is_ok(),
             page.screenshot_viewport().await.is_ok(),
@@ -703,43 +706,28 @@ async fn l2_stability_and_performance_acceptance() {
         .expect("navigate B conc");
     let engine_a = Arc::new(engine_engine(&page_a));
     let engine_b = Arc::new(engine_engine(&page_b));
-    let mut tasks = Vec::new();
-    for round in 0..8 {
-        let engine_a = Arc::clone(&engine_a);
-        let value = format!("A-{round}");
-        tasks.push(tokio::spawn(async move {
-            engine_a
-                .execute(&Action::Fill(
-                    serde_json::from_value(json!({"locator": "#val", "value": value})).unwrap(),
-                ))
-                .await
-                .expect("fill A");
-            engine_a
-                .execute(&Action::Click(
-                    serde_json::from_value(json!({"locator": "#set"})).unwrap(),
-                ))
-                .await
-                .expect("click A");
-        }));
-        let engine_b = Arc::clone(&engine_b);
-        let value = format!("B-{round}");
-        tasks.push(tokio::spawn(async move {
-            engine_b
-                .execute(&Action::Fill(
-                    serde_json::from_value(json!({"locator": "#val", "value": value})).unwrap(),
-                ))
-                .await
-                .expect("fill B");
-            engine_b
-                .execute(&Action::Click(
-                    serde_json::from_value(json!({"locator": "#set"})).unwrap(),
-                ))
-                .await
-                .expect("click B");
+    let mut pages_task = Vec::new();
+    for (engine, prefix) in [(Arc::clone(&engine_a), "A"), (Arc::clone(&engine_b), "B")] {
+        pages_task.push(tokio::spawn(async move {
+            for round in 0..8 {
+                let value = format!("{prefix}-{round}");
+                engine
+                    .execute(&parse_action(
+                        json!({"action": "fill", "locator": "#val", "value": value}),
+                    ))
+                    .await
+                    .expect("fill");
+                engine
+                    .execute(&Action::Click(
+                        serde_json::from_value(json!({"locator": "#set"})).unwrap(),
+                    ))
+                    .await
+                    .expect("click");
+            }
         }));
     }
-    for task in tasks {
-        task.await.expect("concurrent task");
+    for task in pages_task {
+        task.await.expect("concurrent page task");
     }
     let log_a = evaluate_json(&page_a, "window.__log").await;
     let log_b = evaluate_json(&page_b, "window.__log").await;
@@ -767,7 +755,149 @@ async fn l2_stability_and_performance_acceptance() {
         values_b.iter().all(|value| value.starts_with("B-")),
         "B crossed: {values_b:?}"
     );
-    eprintln!("MEASURED concurrent_pages tasks=16 page_a_log={values_a:?} page_b_log={values_b:?}");
+    let expected_a: Vec<String> = (0..8).map(|round| format!("A-{round}")).collect();
+    let expected_b: Vec<String> = (0..8).map(|round| format!("B-{round}")).collect();
+    assert_eq!(values_a, expected_a, "page A order/content drifted");
+    assert_eq!(values_b, expected_b, "page B order/content drifted");
+    eprintln!("MEASURED concurrent_pages tasks=2 rounds_per_page=8 page_a_log={values_a:?} page_b_log={values_b:?}");
+
+    // ------------------------------- L2 BrowserPage ops (page_ops entry)
+    let l2_page = context.new_page().await.expect("l2 page");
+    let l2_session = "l2-acceptance";
+    let seed = crate::worker::page_ops::Seed::new(7);
+    let l2_started = Instant::now();
+    let mut l2_timings = Vec::new();
+
+    let step = Instant::now();
+    let nav = crate::worker::page_ops::navigate(
+        &l2_page,
+        l2_session,
+        &format!("{base}/control"),
+        Duration::from_secs(10),
+        &seed,
+    )
+    .await;
+    assert!(nav.ok, "l2 navigate failed: {:?}", nav.reason);
+    l2_timings.push(("navigate", step.elapsed().as_millis() as u64));
+
+    let step = Instant::now();
+    let snap = crate::worker::page_ops::snapshot(&l2_page, l2_session).await;
+    assert!(snap.ok, "l2 snapshot failed: {:?}", snap.reason);
+    let refs = snap.data.get("refs").cloned().unwrap_or(Value::Null);
+    let find_ref = |name: &str| -> String {
+        refs.as_object()
+            .and_then(|map| {
+                map.iter().find_map(|(id, entry)| {
+                    (entry.get("name").and_then(Value::as_str) == Some(name)).then(|| id.clone())
+                })
+            })
+            .unwrap_or_else(|| panic!("no ref named {name}: {refs}"))
+    };
+    let go_ref = find_ref("Go");
+    let remove_page_ref = find_ref("Remove Me");
+    l2_timings.push(("snapshot", step.elapsed().as_millis() as u64));
+
+    let locator = |selector: Option<&str>, ref_id: Option<&str>| crate::control::Locator {
+        selector: selector.map(String::from),
+        ref_id: ref_id.map(String::from),
+        x: None,
+        y: None,
+    };
+
+    let step = Instant::now();
+    let click =
+        crate::worker::page_ops::click(&l2_page, l2_session, &locator(None, Some(&go_ref)), &seed)
+            .await;
+    assert!(click.ok, "l2 click failed: {:?}", click.reason);
+    let out = evaluate_json(&l2_page, "document.getElementById('out').textContent").await;
+    assert_eq!(out, json!("1"));
+    l2_timings.push(("click", step.elapsed().as_millis() as u64));
+
+    let step = Instant::now();
+    let fill = crate::worker::page_ops::fill(
+        &l2_page,
+        l2_session,
+        &locator(Some("#name"), None),
+        "bob",
+        &seed,
+    )
+    .await;
+    assert!(fill.ok, "l2 fill failed: {:?}", fill.reason);
+    let filled = evaluate_json(&l2_page, "document.getElementById('name').value").await;
+    assert_eq!(filled, json!("bob"));
+    l2_timings.push(("fill", step.elapsed().as_millis() as u64));
+
+    evaluate_json(
+        &l2_page,
+        "(() => { const el = document.getElementById('name'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); return true; })()",
+    )
+    .await;
+    let step = Instant::now();
+    let typed = crate::worker::page_ops::type_text(&l2_page, l2_session, "!", &seed).await;
+    assert!(typed.ok, "l2 type_text failed: {:?}", typed.reason);
+    let typed_value = evaluate_json(&l2_page, "document.getElementById('name').value").await;
+    assert_eq!(typed_value, json!("bob!"));
+    l2_timings.push(("type_text", step.elapsed().as_millis() as u64));
+
+    let step = Instant::now();
+    let pressed = crate::worker::page_ops::press_key(&l2_page, l2_session, "Enter", &seed).await;
+    assert!(pressed.ok, "l2 press_key failed: {:?}", pressed.reason);
+    l2_timings.push(("press_key", step.elapsed().as_millis() as u64));
+
+    let step = Instant::now();
+    let scrolled = crate::worker::page_ops::scroll(&l2_page, l2_session, 600, &seed).await;
+    assert!(scrolled.ok, "l2 scroll failed: {:?}", scrolled.reason);
+    let scrolled_y = scrolled
+        .data
+        .get("scroll_y_after")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    assert!(scrolled_y > 0.0, "l2 scroll did not move: {scrolled_y}");
+    l2_timings.push(("scroll", step.elapsed().as_millis() as u64));
+
+    let step = Instant::now();
+    let shot = crate::worker::page_ops::screenshot(&l2_page, l2_session, false).await;
+    assert!(shot.ok, "l2 screenshot failed: {:?}", shot.reason);
+    let bytes = shot.data.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+    assert!(bytes > 1000, "l2 screenshot too small: {bytes}");
+    l2_timings.push(("screenshot", step.elapsed().as_millis() as u64));
+
+    // The page_ops ref stays bound to its element; removing it makes the next
+    // click fail as stale instead of hitting another button.
+    let out_before = evaluate_json(&l2_page, "document.getElementById('out').textContent").await;
+    evaluate_json(
+        &l2_page,
+        "Boolean(document.getElementById('remove').remove() || true)",
+    )
+    .await;
+    let stale_l2 = crate::worker::page_ops::click(
+        &l2_page,
+        l2_session,
+        &locator(None, Some(&remove_page_ref)),
+        &seed,
+    )
+    .await;
+    assert!(!stale_l2.ok, "stale l2 ref must fail");
+    let stale_reason = stale_l2.reason.clone().unwrap_or_default();
+    assert!(
+        stale_reason.contains("stale"),
+        "expected stale reason, got {stale_reason}"
+    );
+    let out_after = evaluate_json(&l2_page, "document.getElementById('out').textContent").await;
+    assert_eq!(
+        out_before, out_after,
+        "stale l2 ref clicked another element"
+    );
+    let l2_total_ms = l2_started.elapsed().as_millis() as u64;
+    let l2_timing_text = l2_timings
+        .iter()
+        .map(|(name, ms)| format!("{name}={ms}ms"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    eprintln!(
+        "MEASURED l2_page_ops total_ms={l2_total_ms} {l2_timing_text} stale_reason={stale_reason}"
+    );
+    l2_page.close().await;
 
     // ------------------------------------------------------------- teardown
     page_a.close().await;

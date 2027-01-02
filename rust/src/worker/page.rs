@@ -623,7 +623,13 @@ impl Page {
                 timeout,
             )
             .await
-            .map_err(|_| WorkerError::Failure("Error".into()))?;
+            .map_err(|error| {
+                if error.contains("timed out") {
+                    WorkerError::Failure("TimeoutError".into())
+                } else {
+                    WorkerError::Failure("Error".into())
+                }
+            })?;
         if navigation
             .get("errorText")
             .and_then(Value::as_str)

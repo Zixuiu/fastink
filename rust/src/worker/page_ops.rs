@@ -14,9 +14,12 @@ use crate::control::{
     ActionResult, ElementRef, Locator, LocatorKind, PageSnapshot, Rect, StateChange, StateDigest,
 };
 
-/// Element list behind `refs()` (e1..eN); kept identical to the snapshot
-/// refs so a ref from `snapshot` resolves to the same node in `click`/`fill`.
-const REFS_SELECTOR: &str = "a[href], button";
+/// Ref ids from `refs()` are stamped on the element as `data-fastink-ref` by
+/// the snapshot script, so a ref resolves to the exact element it was issued
+/// for and fails as stale after that element is removed.
+const REF_ATTR: &str = "data-fastink-ref";
+/// Pre-snapshot refs (no stamped token yet) keep the old index lookup.
+const LEGACY_REFS_SELECTOR: &str = "a[href], button";
 
 const PROBE: &str = r#"(() => ({
     url: location.href,
@@ -210,29 +213,59 @@ async fn selector_rect(page: &Page, selector: &str) -> Result<Rect, String> {
     Ok(rect)
 }
 
-async fn ref_rect(page: &Page, ref_id: &str) -> Result<Rect, String> {
-    let index: usize = ref_id
-        .strip_prefix('e')
-        .and_then(|rest| rest.parse().ok())
-        .ok_or_else(|| format!("invalid ref `{ref_id}`: expected e1..eN"))?;
-    if index == 0 {
+fn ref_selector(ref_id: &str) -> Result<String, String> {
+    let digits = ref_id.strip_prefix('e').unwrap_or("");
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!("invalid ref `{ref_id}`: expected e1..eN"));
+    }
+    if digits
+        .parse::<usize>()
+        .ok()
+        .filter(|index| *index >= 1)
+        .is_none()
+    {
         return Err(format!("invalid ref `{ref_id}`: refs start at e1"));
     }
+    Ok(format!(
+        "[{}={}]",
+        REF_ATTR,
+        Value::String(ref_id.to_string())
+    ))
+}
+
+async fn ref_rect(page: &Page, ref_id: &str) -> Result<Rect, String> {
+    let selector = ref_selector(ref_id)?;
     let script = format!(
         r#"(() => {{
-            const el = Array.from(document.querySelectorAll({selector}))[{index}];
-            if (!el) return null;
+            const id = {id};
+            const state = (typeof window !== 'undefined' && window.__fastinkRefs) || null;
+            const issued = !!(state && state.refs && state.refs[id]);
+            let el = document.querySelector({selector});
+            if (!el && !state) {{
+                const index = parseInt(id.slice(1), 10) - 1;
+                el = Array.from(document.querySelectorAll({legacy}))[index] || null;
+            }}
+            if (!el) return {{ missing: true, stale: issued }};
             el.scrollIntoView({{block: 'center', inline: 'center'}});
             const r = el.getBoundingClientRect();
             return {{x: r.left, y: r.top, width: r.width, height: r.height}};
         }})()"#,
-        selector = Value::String(REFS_SELECTOR.to_string()),
-        index = index - 1
+        id = Value::String(ref_id.to_string()),
+        selector = Value::String(selector),
+        legacy = Value::String(LEGACY_REFS_SELECTOR.to_string()),
     );
     let value = page
         .evaluate(&script)
         .await
         .map_err(|error| format!("ref rect failed: {error}"))?;
+    if value.get("missing").and_then(Value::as_bool) == Some(true) {
+        if value.get("stale").and_then(Value::as_bool) == Some(true) {
+            return Err(format!(
+                "ref `{ref_id}` is stale: element was removed; take a new snapshot"
+            ));
+        }
+        return Err(format!("ref `{ref_id}` does not exist on the page"));
+    }
     let rect = rect_from_value(&value)
         .ok_or_else(|| format!("ref `{ref_id}` does not exist on the page"))?;
     if rect.width <= 0.0 || rect.height <= 0.0 {
@@ -278,11 +311,13 @@ fn locate_script(element: &ElementRef) -> Option<String> {
             Value::String(element.target.clone())
         )),
         "ref" => {
+            let selector = ref_selector(&element.target).ok()?;
             let index: usize = element.target.strip_prefix('e')?.parse().ok()?;
             Some(format!(
-                "Array.from(document.querySelectorAll({}))[{}]",
-                Value::String(REFS_SELECTOR.to_string()),
-                index.checked_sub(1)?
+                "(() => {{ const el = document.querySelector({selector}); if (el) return el; if (window.__fastinkRefs && window.__fastinkRefs.refs) return null; return Array.from(document.querySelectorAll({legacy}))[{index}] || null; }})()",
+                selector = Value::String(selector),
+                legacy = Value::String(LEGACY_REFS_SELECTOR.to_string()),
+                index = index.checked_sub(1)?,
             ))
         }
         _ => None,
@@ -848,9 +883,9 @@ mod tests {
                 height: 1.0,
             },
         );
-        assert!(locate_script(&reference)
-            .unwrap()
-            .contains("Array.from(document.querySelectorAll(\"a[href], button\"))[1]"));
+        let located = locate_script(&reference).unwrap();
+        assert!(located.contains("document.querySelector(\"[data-fastink-ref=\\\"e2\\\"]\")"));
+        assert!(located.contains("a[href], button"));
         let point = ElementRef::coordinates(1.0, 2.0);
         assert!(locate_script(&point).is_none());
     }
