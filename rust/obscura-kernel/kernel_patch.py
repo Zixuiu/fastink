@@ -9449,7 +9449,11 @@ const _canvasModes = new Set([""",
         src = src.replace(anchor, repl, 1)
         print(f"patched forged-{name} in {path}")
     if "OBSCURA_CANVAS_NATIVE_MASK" not in src:
-        src += CANVAS_NATIVE_MASK_JS
+        close = src.rfind("\n})();")
+        if close > 0:
+            src = src[:close] + "\n" + CANVAS_NATIVE_MASK_JS + src[close:]
+        else:
+            src += CANVAS_NATIVE_MASK_JS
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
     return 0
