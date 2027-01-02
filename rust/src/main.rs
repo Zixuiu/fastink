@@ -84,7 +84,7 @@ enum Action {
 
 #[derive(clap::Args)]
 struct PageArgs {
-    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, wait, screenshot, cookies, state, task, close.
+    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, wait, screenshot, cookies, state, task, recover, close.
     op: String,
     /// Session id returned by `page open`.
     #[arg(long)]
@@ -182,6 +182,12 @@ struct PageArgs {
     /// Cookie sameSite (Lax, Strict, None) for `cookies --action set`.
     #[arg(long)]
     same_site: Option<String>,
+    /// On `recover`, rebuild the page without reopening the last URL.
+    #[arg(long)]
+    no_reopen: bool,
+    /// Max automatic retries for retryable failures (timeout / crashed); default 1.
+    #[arg(long)]
+    max_retries: Option<u32>,
     /// fastink-engine address (default $FASTINK_ENDPOINT or http://127.0.0.1:8793).
     #[arg(short = 'e', long)]
     endpoint: Option<String>,
@@ -272,6 +278,15 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     }
     if args.full_page {
         payload["full_page"] = serde_json::json!(true);
+    }
+    if args.no_reopen {
+        payload["reopen"] = serde_json::json!(false);
+    }
+    if let Some(max_retries) = args.max_retries {
+        payload["max_retries"] = serde_json::json!(max_retries);
+    }
+    if let Some(timeout_ms) = args.timeout_ms {
+        payload["timeout_ms"] = serde_json::json!(timeout_ms);
     }
     if let Some(task) = &args.task {
         payload["task"] = serde_json::json!(task);
