@@ -262,3 +262,85 @@ python3 tools/layout_diff.py --obscura-bin /root/obscura/target/release-dist/obs
 所以 delta 有噪声；但两轮口径、站点、视口完全一致。通过率低的主因不是 computed style，
 而是真站上引擎的布局本身（典型是引擎给元素算出 0 尺寸 / 整块高度差上万 px，HN 的嵌套表格、
 Wikipedia 的长页面），computed style 侧的缺口（属性枚举、简写、伪元素、祖先链、未知标签）这轮已经补齐。
+
+## 2027-01-02 第四、五轮：滚动条槽、行内盒子几何、closed details（临时机 e09483，CAPY-405）
+
+round-3 之后接力（分支 `feat/capy394-layout-r4`）在 `layout_patch.py` 里加了两个 round（marker
+`__OBSCURA_LAYOUT_PARITY_R4__` / `_R5__`，各带独立 marker，可增量重复跑），本轮在全新临时机编译后跑同一批 34 站。
+
+### 引擎侧改了什么
+
+| 轮次 | 缺口 | 修法 |
+| --- | --- | --- |
+| R4 | 引擎不预留经典滚动条槽 → 所有 `overflow-y` 溢出的页面整页宽 15px、所有块偏移 7.5px | `dom.rs` 两遍布局：第一遍正常算，`viewport_reserves_classic_scrollbar()` 判断文档纵向溢出且根/body 不裁剪时，第二遍给初始包含块留 1 个 15px 根槽（`root_gutter`） |
+| R4 | 纯行内盒子（`<a>`/`<span>`/`<b>` 里只有文本）在 taffy 没有自己的盒，`getBoundingClientRect` 全 0 | `synthesize_flat_inline_rects()`：用后代 `text_runs` 与已落地盒子的并集反推每个行内盒的边框盒 |
+| R5 | 行内盒里含 replaced 原子（`<img>`/`<svg>`/控件）时上面那只函数的 pieces 漏掉原子 → 仍 0 尺寸 | flat inline 的 pieces 里把非行内/replaced 后代也算进去 |
+| R5 | closed `<details>` 的折叠内容被 `rendered_children` 整个剔掉 → Chromium 里这些子元素其实还占盒（`content-visibility: hidden`） | `rendered_children` / 后代遍历不再按 closed details 过滤；`mark_closed_details_content_hidden()` 只在 paint 层把它们标成 `effectively_invisible` |
+
+### 34 站 golden 写前 / 写后
+
+同一台临时机（e09483，4 vCPU，Chromium **161** + DejaVu 字体），口径与 round-3 完全一致
+（同 UA、Chromium 不隐藏滚动条、1280x800、`--wait-ms 800`、`--timeout-ms 40000`）：
+
+| 指标 | round-3（基线，f6b864） | round-4/5（本轮，e09483） |
+| --- | ---: | ---: |
+| 页面分类（34） | PASS 1 / FAIL 26 / STRUCT 6 / ERROR 1 | PASS 1 / FAIL 25 / STRUCT 8 / ERROR 0 |
+| 计分页元素-元素对 | 13847 | 12584 |
+| 2px 内元素 | 2445 | **5570** |
+| **元素通过率（只算非 STRUCT / 非 ERROR 页）** | **17.7%** | **44.3%** |
+| 2px 内元素 / 全部计分+STRUCT 页（参考） | 25.8%（5522/21426） | 37.5%（7144/19076） |
+
+同一台机、同一个新二进制、**还没装 DejaVu 字体**（只有 Liberation）时跑的是 **38.1%**（4966/13038，27 计分页）：
+字体环境（Chromium 的 `sans-serif` 落到 DejaVu 还是 Liberation）一项就值 6 个百分点，
+所以基线 17.7%（f6b864，当时只装了 Liberation）与 44.3% 之间，至少 6 个点的差是环境而不是补丁。
+本轮结果落在 `bench/layout-results/golden-2027-01-02-r5.{json,md}`（基线仍是 `golden-2027-01-02.{json,md}`）。
+
+页面分类漂移（STRUCT 6→8、djangoproject 超时→可跑）来自站点内容和出口网络，两轮对比有噪声。
+
+### 逐页（本轮 2px 内 / 总元素；超阈值数）
+
+| 页面 | 2px 内 | 总 | 超阈值 |
+| --- | ---: | ---: | ---: |
+| blog.rust-lang.org | 175 | 1765 | 1590 |
+| news.ycombinator.com | 1 | 773 | 772 |
+| lobste.rs | 50 | 805 | 755 |
+| books.toscrape.com | 127 | 522 | 395 |
+| geeksforgeeks.org | 8 | 399 | 391 |
+| developer.mozilla.org | 314 | 655 | 341 |
+| lwn.net | 24 | 343 | 319 |
+| apache.org | 295 | 560 | 265 |
+| danluu.com | 368 | 632 | 264 |
+| postgresql.org | 105 | 351 | 246 |
+| djangoproject.com | 43 | 264 | 221 |
+| docs.python.org | 231 | 450 | 219 |
+| kernel.org | 131 | 301 | 170 |
+| nginx.org | 16 | 168 | 152 |
+| go.dev | 441 | 591 | 150 |
+| quotes.toscrape.com | 3 | 135 | 132 |
+| pypi.org | 132 | 252 | 120 |
+| sqlite.org | 86 | 202 | 116 |
+| freebsd.org | 483 | 581 | 98 |
+| debian.org | 156 | 245 | 89 |
+| iana.org | 89 | 175 | 86 |
+| paulgraham.com | 22 | 73 | 51 |
+| openbsd.org | 64 | 94 | 30 |
+| www.rust-lang.org | 168 | 197 | 29 |
+| jvns.ca | 2034 | 2047 | 13 |
+| httpbin.org/html | 4 | 4 | 0（PASS） |
+
+### 还没对齐的差距（按贡献排序，本轮实测）
+
+1. **表格自动列宽**（blog.rust-lang.org 1590 里约 684 个元素的根因）：`table.post-list` 两列，
+   引擎给第 0 列 188px、Chromium 157.56px，余量错给到另一列，连带整张表所有行的 x/宽度。
+   HN 的嵌套表格更重：内层 `<tr>`/`<td>`/`<br>` 37 个元素整个是 0 尺寸（`synthesize_row_rects` 拿不到内层 cell 的 rect）。
+2. **百分比 margin 的基准宽度**（blog.rust-lang.org footer 3 列）：skeleton 的 `.four.columns`（宽 30.67% + `margin-left: 4%`）
+   引擎把 4% 算在 1241 上（父层的 cb 宽），Chromium 算在 1128 上（行盒自身宽），第三列被挤换行、footer 高 604 vs 394。
+3. **SVG 子元素几何**（MDN 121、rfc-editor 57、freebsd 48、nodejs）：引擎只给根 `<svg>` 一个盒，
+   `<path>/<g>/<text>/<tspan>` 全是 0 尺寸；Chromium 按形状 bbox × viewBox 变换出矩形。
+4. **行内盒零尺寸**：`<br>` 在「整段 run 折成一个 shaped leaf」的快路径上不会生成自己的 rect（danluu 260 里大量 y 差的老源头）；
+   lobste.rs 的 `a.domain` 这类行内盒仍有个别没合成出来。
+5. **文字流累计高度**（books 395 / quotes 132 / apache 265 / postgres 246 / lwn 319 / danluu 264 / djangoproject 221）：
+   整页高度差 15–300px，来自行高/字距/边距折叠的细小差（浮动块、`h1` 的 UA 外边距、`<small>` 等），
+   大多数元素只是被父级 y 位移带偏（`rect.y` 仍是最大失败属性 5773 次）。
+6. **floats/clear 与 flex 交互**（lobste.rs 755：`.voters` float 宽度与 `.details` 高度；quotes.toscrape 的 bootstrap 栅格）：浮动盒旁边文本行宽和高度还没对上。
+7. **`details`/`summary` 内部盒宽**（lobste.rs）：closed details 的宽度引擎给 249、Chromium 50.7（`content-visibility: hidden` 的尺寸约束还没模拟）。
