@@ -587,3 +587,68 @@ flex/grid 的尺寸算法在这批站点上已经和 Chromium 基本对齐，探
 结论：和 round-6 一样，这 34 个站点没有页面使用 `align-items: baseline` 或自动高度百分比 `row-gap`，
 真站数字不动；隔离探针证明两个缺陷已经修掉。结果文件：
 `bench/layout-results/golden-2027-01-02-fg-r7-base.{json,md}` / `golden-2027-01-02-fg-r7.{json,md}`。
+
+## 2027-01-02 第 8 轮：SVG 子元素几何 + 折行行内片段（临时机 e8b8efc63863，CAPY-481）
+
+只改引擎侧 `rust/obscura-kernel/layout_patch.py`（round-8 两个独立 marker，幂等：
+`__OBSCURA_LAYOUT_PARITY_R10_SVG__` / `__OBSCURA_LAYOUT_PARITY_R10_OPS__` /
+`__OBSCURA_LAYOUT_PARITY_R10_JS__` / `__OBSCURA_LAYOUT_PARITY_R10_INLINE__`；R8/R9 已被别的线占用，这轮用 R10 前缀）。
+
+### 引擎侧改法
+
+| 缺口 | 修法 |
+| --- | --- |
+| SVG 子元素几何全为 0×0（`<svg>` 里的 `<rect>/<circle>/<g>/<line>/<polygon>/<path>` 查不到盒） | `paint.rs` 新增 `PreparedRender::svg_element_rect()`：把最近的 `<svg>` 子树按「CSS 使用尺寸」序列化（根节点 width/height 换成布局后的内容盒 px，目标节点挂合成 id），交给 usvg 解析后用 `abs_bounding_box()` 拿到含 viewBox / preserveAspectRatio / transform 的用户坐标盒，加回 svg 内容盒原点和 svg 根自身的 CSS transform；`ops.rs` 的 `op_layout_geometry` 在节点没有 CSS 盒时回落到它（`clientWidth/clientHeight` 记 0，`getClientRects()` 返回这一个盒子） |
+| SVG 的 CSSOM 指标和 Chromium 不一致 | `bootstrap.js`：`offsetWidth/offsetHeight` 对 `SVGElement` 返回 `undefined`（Chromium 的 SVG 没有 HTMLElement 的这两个属性）；非根 SVG 元素的 `clientWidth/clientHeight/scrollWidth/scrollHeight` 返回 0 |
+| 折行的行内元素多出一个跨两行的零宽片段（`<a>/<span>` 的 rect 高度变成两行，把每个折行段落的行内标签都撑大） | `inline.rs` 的 `inline_owner_line_fragments()`：非空行内 owner 只有在当前视觉行确实包含它范围内的 glyph 时才生成片段，避免 wrap 正好落在 owner 边界时相邻行各多一条 0 宽片段 |
+
+### 隔离探针（Chromium 156 + DejaVu，逐元素 2px 内 / 总元素）
+
+新增 `tools/layout-diff/flexgrid-probes/07-svg-child-size.html`（rect/circle/g/line/polygon/path，
+含 viewBox、translate、inline svg 与 flex 里的 svg）和 `08-inline-atomic-wrap.html`
+（折行行内链接、`inline-flex` 页脚、`inline-block` 卡片、居中行）：
+
+| 探针页 | 写前（main #141 二进制） | 写后（round-8 二进制） |
+| --- | ---: | ---: |
+| `01-gap-percent.html` | 61 / 61 | 61 / 61 |
+| `02-flex-grid-edges.html` | 39 / 39 | 39 / 39 |
+| `03-inline-flex-wrap.html` | 21 / 22 | 21 / 22 |
+| `04-mixed-cases.html` | 46 / 46 | 46 / 46 |
+| `05-grid-rowgap-percent.html` | 39 / 39 | 39 / 39 |
+| `06-flex-baseline.html` | 23 / 25 | 23 / 25 |
+| `07-svg-child-size.html`（新增） | 4 / 18 | **18 / 18** |
+| `08-inline-atomic-wrap.html`（新增） | 21 / 29 | **27 / 29** |
+
+07 写前 SVG 子元素全为 0×0（`offsetWidth` 在 svg 根上还和 Chromium 不一致），写后 18/18 PASS；
+08 修掉折行行内元素的跨行零宽片段后，从 21/29 到 27/29，剩下 2 项是 `inline-flex` 文本宽度被
+`ceil` 到整像素后 5 个链接累加的 2.8px 误差（不是折行错误）。旧探针 01–06 数字完全不变，无退化。
+
+### 34 站 golden 写前 / 写后（同机、Chromium 156 + DejaVu，同 CAPY-461 口径）
+
+同一台临时机 e8b8efc63863，`--wait-ms 800 --timeout-ms 40000`，34 个 URL 取自 CAPY-461 基线 JSON 的
+`config.urls`。因为部分站点本身按请求返回不同内容，写前/写后各用同一旧/新二进制重新跑了一遍：
+
+| 指标（全 34 站） | 写前（main #141 二进制） | 写后（round-8 二进制） |
+| --- | ---: | ---: |
+| 页面分类（34） | PASS 1 / FAIL 26 / STRUCT 7 / ERROR 0 | PASS 1 / FAIL 27 / STRUCT 6 / ERROR 0 |
+| 计分页元素-元素对 | 6670 / 13500 = 49.4% | 6209 / 13594 = 45.7% |
+
+全量数字受 3 个动态站点（news.ycombinator、nodejs.org、geeksforgeeks）页面分类在两次加载间抖动影响
+（HN STRUCT→FAIL、nodejs FAIL→STRUCT、geeksforgeeks STRUCT→FAIL）。只看两次都在计分的 **26 个共同页**
+（元素对数两边都是 12413，口径完全一致）：
+
+| 指标（26 个共同计分页） | 写前 | 写后 |
+| --- | ---: | ---: |
+| 元素-元素对 | 6115 / 12413 = 49.3% | **6200 / 12413 = 49.9%** |
+| `svg` 桶 | 179 / 425 = 42.1% | **249 / 425 = 58.6%** |
+| `flex` 桶 | 2878 / 5765 = 49.9% | 2892 / 5765 = 50.2% |
+| `grid` 桶 | 1998 / 2255 = 88.6% | 1998 / 2255 = 88.6% |
+| `table` 桶 | 282 / 2133 = 13.2% | 282 / 2133 = 13.2% |
+| `text-flow` 桶 | 600 / 975 = 61.5% | 601 / 975 = 61.6% |
+| `float` 桶 | 178 / 860 = 20.7% | 178 / 860 = 20.7% |
+
+8 个页面通过元素变多、0 个页面变少：example.com 0→5、MDN 314→318、iana.org 89→90、go.dev 441→449、
+djangoproject 43→47、postgresql 105→110、apache 295→303、freebsd 483→533（nodejs 在新一轮为
+STRUCT，但元素通过数 555→626）。结果文件：
+`bench/layout-results/golden-2027-01-02-fg-r8-base.{json,md}`（写前）与
+`bench/layout-results/golden-2027-01-02-fg-r8.{json,md}`（写后）。
