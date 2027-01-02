@@ -1208,6 +1208,283 @@ def patch_dom_round2_space(root: Path):
     ], marker=MARKER2_SPACE)
 
 
+# ------------------------------------------- round 3: full computed style
+
+MARKER3 = "__OBSCURA_LAYOUT_PARITY_R3__"
+
+B3_CS3_BLOCK = r"""// __OBSCURA_LAYOUT_PARITY_R3__ Chromium's computed style enumerates every
+// longhand of the CSS property list; the renderer reports only the ones it
+// resolves. Carry Chromium's full name list plus initial values so `length`,
+// `item()` and every longhand read answer like Chromium, and assemble the
+// shorthands (border / font / background / flex / inset / list-style /
+// margin / padding / grid-template ...) from the longhands.
+
+const _CS3_NAMES = ["accent-color","align-content","align-items","align-self","alignment-baseline","anchor-name","anchor-scope","animation-composition","animation-delay","animation-direction","animation-duration","animation-fill-mode","animation-iteration-count","animation-name","animation-play-state","animation-range-end","animation-range-start","animation-timeline","animation-timing-function","animation-trigger","app-region","appearance","aspect-ratio","backdrop-filter","backface-visibility","background-attachment","background-blend-mode","background-clip","background-color","background-image","background-origin","background-position","background-repeat","background-size","baseline-shift","baseline-source","block-size","border-block-end-color","border-block-end-style","border-block-end-width","border-block-start-color","border-block-start-style","border-block-start-width","border-bottom-color","border-bottom-left-radius","border-bottom-right-radius","border-bottom-style","border-bottom-width","border-collapse","border-end-end-radius","border-end-start-radius","border-image-outset","border-image-repeat","border-image-slice","border-image-source","border-image-width","border-inline-end-color","border-inline-end-style","border-inline-end-width","border-inline-start-color","border-inline-start-style","border-inline-start-width","border-left-color","border-left-style","border-left-width","border-right-color","border-right-style","border-right-width","border-shape","border-start-end-radius","border-start-start-radius","border-top-color","border-top-left-radius","border-top-right-radius","border-top-style","border-top-width","bottom","box-decoration-break","box-shadow","box-sizing","break-after","break-before","break-inside","buffered-rendering","caption-side","caret-animation","caret-color","caret-shape","clear","clip","clip-path","clip-rule","color","color-interpolation","color-interpolation-filters","color-rendering","color-scheme","column-count","column-fill","column-gap","column-height","column-rule-break","column-rule-color","column-rule-inset-cap-end","column-rule-inset-cap-start","column-rule-inset-junction-end","column-rule-inset-junction-start","column-rule-style","column-rule-visibility-items","column-rule-width","column-span","column-width","column-wrap","contain","contain-intrinsic-block-size","contain-intrinsic-height","contain-intrinsic-inline-size","contain-intrinsic-size","contain-intrinsic-width","container-name","container-type","content","content-visibility","corner-bottom-left-shape","corner-bottom-right-shape","corner-end-end-shape","corner-end-start-shape","corner-start-end-shape","corner-start-start-shape","corner-top-left-shape","corner-top-right-shape","counter-increment","counter-reset","counter-set","cursor","cx","cy","d","direction","display","dominant-baseline","dynamic-range-limit","empty-cells","field-sizing","fill","fill-opacity","fill-rule","filter","flex-basis","flex-direction","flex-grow","flex-line-count","flex-shrink","flex-wrap","float","flood-color","flood-opacity","font-family","font-feature-settings","font-kerning","font-language-override","font-optical-sizing","font-palette","font-size","font-size-adjust","font-stretch","font-style","font-synthesis-small-caps","font-synthesis-style","font-synthesis-weight","font-variant","font-variant-alternates","font-variant-caps","font-variant-east-asian","font-variant-emoji","font-variant-ligatures","font-variant-numeric","font-variant-position","font-variation-settings","font-weight","forced-color-adjust","frame-sizing","grid-auto-columns","grid-auto-flow","grid-auto-rows","grid-column-end","grid-column-start","grid-row-end","grid-row-start","grid-template-areas","grid-template-columns","grid-template-rows","height","hyphenate-character","hyphenate-limit-chars","hyphens","image-orientation","image-rendering","initial-letter","inline-size","inset-block-end","inset-block-start","inset-inline-end","inset-inline-start","interactivity","interest-delay-end","interest-delay-start","interpolate-size","isolation","justify-content","justify-items","justify-self","left","letter-spacing","lighting-color","line-break","line-height","list-style-image","list-style-position","list-style-type","margin-block-end","margin-block-start","margin-bottom","margin-inline-end","margin-inline-start","margin-left","margin-right","margin-top","margin-trim","marker-end","marker-mid","marker-start","mask-clip","mask-composite","mask-image","mask-mode","mask-origin","mask-position","mask-repeat","mask-size","mask-type","math-depth","math-shift","math-style","max-block-size","max-height","max-inline-size","max-width","min-block-size","min-height","min-inline-size","min-width","mix-blend-mode","object-fit","object-position","object-view-box","offset-anchor","offset-distance","offset-path","offset-position","offset-rotate","opacity","order","orphans","outline-color","outline-offset","outline-style","outline-width","overflow-anchor","overflow-block","overflow-clip-margin","overflow-inline","overflow-wrap","overflow-x","overflow-y","overlay","overscroll-behavior-block","overscroll-behavior-inline","overscroll-behavior-x","overscroll-behavior-y","padding-block-end","padding-block-start","padding-bottom","padding-inline-end","padding-inline-start","padding-left","padding-right","padding-top","paint-order","perspective","perspective-origin","pointer-events","position","position-anchor","position-area","position-try-fallbacks","position-try-order","position-visibility","print-color-adjust","quotes","r","reading-flow","reading-order","resize","right","rotate","row-gap","row-rule-break","row-rule-color","row-rule-inset-cap-end","row-rule-inset-cap-start","row-rule-inset-junction-end","row-rule-inset-junction-start","row-rule-style","row-rule-visibility-items","row-rule-width","ruby-align","ruby-overhang","ruby-position","rule-overlap","rx","ry","scale","scroll-axis-lock","scroll-behavior","scroll-initial-target","scroll-margin-block-end","scroll-margin-block-start","scroll-margin-bottom","scroll-margin-inline-end","scroll-margin-inline-start","scroll-margin-left","scroll-margin-right","scroll-margin-top","scroll-marker-group","scroll-padding-block-end","scroll-padding-block-start","scroll-padding-bottom","scroll-padding-inline-end","scroll-padding-inline-start","scroll-padding-left","scroll-padding-right","scroll-padding-top","scroll-snap-align","scroll-snap-stop","scroll-snap-type","scroll-target-group","scroll-timeline-axis","scroll-timeline-name","scrollbar-color","scrollbar-gutter","scrollbar-width","shape-image-threshold","shape-margin","shape-outside","shape-rendering","speak","stop-color","stop-opacity","stroke","stroke-dasharray","stroke-dashoffset","stroke-linecap","stroke-linejoin","stroke-miterlimit","stroke-opacity","stroke-width","tab-size","table-layout","text-align","text-align-last","text-anchor","text-autospace","text-box-edge","text-box-trim","text-combine-upright","text-decoration","text-decoration-color","text-decoration-line","text-decoration-skip-ink","text-decoration-style","text-decoration-thickness","text-emphasis-color","text-emphasis-position","text-emphasis-style","text-fit","text-indent","text-justify","text-orientation","text-overflow","text-rendering","text-shadow","text-size-adjust","text-spacing-trim","text-transform","text-underline-offset","text-underline-position","text-wrap-mode","text-wrap-style","timeline-scope","timeline-trigger-activation-range-end","timeline-trigger-activation-range-start","timeline-trigger-active-range-end","timeline-trigger-active-range-start","timeline-trigger-name","timeline-trigger-source","top","touch-action","transform","transform-box","transform-origin","transform-style","transition-behavior","transition-delay","transition-duration","transition-property","transition-timing-function","translate","trigger-scope","unicode-bidi","user-select","vector-effect","vertical-align","view-timeline-axis","view-timeline-inset","view-timeline-name","view-transition-class","view-transition-group","view-transition-name","view-transition-scope","visibility","white-space-collapse","widows","width","will-change","window-drag","word-break","word-spacing","writing-mode","x","y","z-index","zoom","-webkit-border-horizontal-spacing","-webkit-border-image","-webkit-border-vertical-spacing","-webkit-box-align","-webkit-box-decoration-break","-webkit-box-direction","-webkit-box-flex","-webkit-box-ordinal-group","-webkit-box-orient","-webkit-box-pack","-webkit-box-reflect","-webkit-font-smoothing","-webkit-line-break","-webkit-line-clamp","-webkit-locale","-webkit-mask-box-image","-webkit-mask-box-image-outset","-webkit-mask-box-image-repeat","-webkit-mask-box-image-slice","-webkit-mask-box-image-source","-webkit-mask-box-image-width","-webkit-mask-position-x","-webkit-mask-position-y","-webkit-rtl-ordering","-webkit-ruby-position","-webkit-tap-highlight-color","-webkit-text-combine","-webkit-text-decorations-in-effect","-webkit-text-fill-color","-webkit-text-orientation","-webkit-text-security","-webkit-text-stroke-color","-webkit-text-stroke-width","-webkit-user-drag","-webkit-user-modify","-webkit-writing-mode"];
+const _CS3_INITIAL = {"accent-color":"auto","align-content":"normal","align-items":"normal","align-self":"auto","alignment-baseline":"auto","anchor-name":"none","anchor-scope":"none","animation-composition":"replace","animation-delay":"0s","animation-direction":"normal","animation-duration":"0s","animation-fill-mode":"none","animation-iteration-count":"1","animation-name":"none","animation-play-state":"running","animation-range-end":"normal","animation-range-start":"normal","animation-timeline":"auto","animation-timing-function":"ease","animation-trigger":"none","app-region":"none","appearance":"none","aspect-ratio":"auto","backdrop-filter":"none","backface-visibility":"visible","background-attachment":"scroll","background-blend-mode":"normal","background-clip":"border-box","background-color":"rgba(0, 0, 0, 0)","background-image":"none","background-origin":"padding-box","background-position":"0% 0%","background-repeat":"repeat","background-size":"auto","baseline-shift":"0px","baseline-source":"auto","block-size":"0px","border-block-end-color":"rgb(0, 0, 0)","border-block-end-style":"none","border-block-end-width":"0px","border-block-start-color":"rgb(0, 0, 0)","border-block-start-style":"none","border-block-start-width":"0px","border-bottom-color":"rgb(0, 0, 0)","border-bottom-left-radius":"0px","border-bottom-right-radius":"0px","border-bottom-style":"none","border-bottom-width":"0px","border-collapse":"separate","border-end-end-radius":"0px","border-end-start-radius":"0px","border-image-outset":"0","border-image-repeat":"stretch","border-image-slice":"100%","border-image-source":"none","border-image-width":"1","border-inline-end-color":"rgb(0, 0, 0)","border-inline-end-style":"none","border-inline-end-width":"0px","border-inline-start-color":"rgb(0, 0, 0)","border-inline-start-style":"none","border-inline-start-width":"0px","border-left-color":"rgb(0, 0, 0)","border-left-style":"none","border-left-width":"0px","border-right-color":"rgb(0, 0, 0)","border-right-style":"none","border-right-width":"0px","border-shape":"none","border-start-end-radius":"0px","border-start-start-radius":"0px","border-top-color":"rgb(0, 0, 0)","border-top-left-radius":"0px","border-top-right-radius":"0px","border-top-style":"none","border-top-width":"0px","bottom":"auto","box-decoration-break":"slice","box-shadow":"none","box-sizing":"content-box","break-after":"auto","break-before":"auto","break-inside":"auto","buffered-rendering":"auto","caption-side":"top","caret-animation":"auto","caret-color":"rgb(0, 0, 0)","caret-shape":"auto","clear":"none","clip":"auto","clip-path":"none","clip-rule":"nonzero","color":"rgb(0, 0, 0)","color-interpolation":"srgb","color-interpolation-filters":"linearrgb","color-rendering":"auto","color-scheme":"normal","column-count":"auto","column-fill":"balance","column-gap":"normal","column-height":"auto","column-rule-break":"normal","column-rule-color":"rgb(0, 0, 0)","column-rule-inset-cap-end":"0px","column-rule-inset-cap-start":"0px","column-rule-inset-junction-end":"0px","column-rule-inset-junction-start":"0px","column-rule-style":"none","column-rule-visibility-items":"normal","column-rule-width":"3px","column-span":"none","column-width":"auto","column-wrap":"auto","contain":"none","contain-intrinsic-block-size":"none","contain-intrinsic-height":"none","contain-intrinsic-inline-size":"none","contain-intrinsic-size":"none","contain-intrinsic-width":"none","container-name":"none","container-type":"normal","content":"normal","content-visibility":"visible","corner-bottom-left-shape":"superellipse(1)","corner-bottom-right-shape":"superellipse(1)","corner-end-end-shape":"superellipse(1)","corner-end-start-shape":"superellipse(1)","corner-start-end-shape":"superellipse(1)","corner-start-start-shape":"superellipse(1)","corner-top-left-shape":"superellipse(1)","corner-top-right-shape":"superellipse(1)","counter-increment":"none","counter-reset":"none","counter-set":"none","cursor":"auto","cx":"0px","cy":"0px","d":"none","direction":"ltr","display":"block","dominant-baseline":"auto","dynamic-range-limit":"no-limit","empty-cells":"show","field-sizing":"fixed","fill":"rgb(0, 0, 0)","fill-opacity":"1","fill-rule":"nonzero","filter":"none","flex-basis":"auto","flex-direction":"row","flex-grow":"0","flex-line-count":"1","flex-shrink":"1","flex-wrap":"nowrap","float":"none","flood-color":"rgb(0, 0, 0)","flood-opacity":"1","font-family":"\"Times New Roman\"","font-feature-settings":"normal","font-kerning":"auto","font-language-override":"normal","font-optical-sizing":"auto","font-palette":"normal","font-size":"16px","font-size-adjust":"none","font-stretch":"100%","font-style":"normal","font-synthesis-small-caps":"auto","font-synthesis-style":"auto","font-synthesis-weight":"auto","font-variant":"normal","font-variant-alternates":"normal","font-variant-caps":"normal","font-variant-east-asian":"normal","font-variant-emoji":"normal","font-variant-ligatures":"normal","font-variant-numeric":"normal","font-variant-position":"normal","font-variation-settings":"normal","font-weight":"400","forced-color-adjust":"auto","frame-sizing":"auto","grid-auto-columns":"auto","grid-auto-flow":"row","grid-auto-rows":"auto","grid-column-end":"auto","grid-column-start":"auto","grid-row-end":"auto","grid-row-start":"auto","grid-template-areas":"none","grid-template-columns":"none","grid-template-rows":"none","height":"auto","hyphenate-character":"auto","hyphenate-limit-chars":"auto","hyphens":"manual","image-orientation":"from-image","image-rendering":"auto","initial-letter":"normal","inline-size":"1264px","inset-block-end":"auto","inset-block-start":"auto","inset-inline-end":"auto","inset-inline-start":"auto","interactivity":"auto","interest-delay-end":"normal","interest-delay-start":"normal","interpolate-size":"numeric-only","isolation":"auto","justify-content":"normal","justify-items":"normal","justify-self":"auto","left":"auto","letter-spacing":"normal","lighting-color":"rgb(255, 255, 255)","line-break":"auto","line-height":"normal","list-style-image":"none","list-style-position":"outside","list-style-type":"disc","margin-block-end":"0px","margin-block-start":"0px","margin-bottom":"0px","margin-inline-end":"0px","margin-inline-start":"0px","margin-left":"0px","margin-right":"0px","margin-top":"0px","margin-trim":"none","marker-end":"none","marker-mid":"none","marker-start":"none","mask-clip":"border-box","mask-composite":"add","mask-image":"none","mask-mode":"match-source","mask-origin":"border-box","mask-position":"0% 0%","mask-repeat":"repeat","mask-size":"auto","mask-type":"luminance","math-depth":"0","math-shift":"normal","math-style":"normal","max-block-size":"none","max-height":"none","max-inline-size":"none","max-width":"none","min-block-size":"0px","min-height":"0px","min-inline-size":"0px","min-width":"0px","mix-blend-mode":"normal","object-fit":"fill","object-position":"50% 50%","object-view-box":"none","offset-anchor":"auto","offset-distance":"0px","offset-path":"none","offset-position":"normal","offset-rotate":"auto 0deg","opacity":"1","order":"0","orphans":"2","outline-color":"rgb(0, 0, 0)","outline-offset":"0px","outline-style":"none","outline-width":"3px","overflow-anchor":"auto","overflow-block":"visible","overflow-clip-margin":"0px","overflow-inline":"visible","overflow-wrap":"normal","overflow-x":"visible","overflow-y":"visible","overlay":"none","overscroll-behavior-block":"auto","overscroll-behavior-inline":"auto","overscroll-behavior-x":"auto","overscroll-behavior-y":"auto","padding-block-end":"0px","padding-block-start":"0px","padding-bottom":"0px","padding-inline-end":"0px","padding-inline-start":"0px","padding-left":"0px","padding-right":"0px","padding-top":"0px","paint-order":"normal","perspective":"none","perspective-origin":"632px 0px","pointer-events":"auto","position":"static","position-anchor":"normal","position-area":"none","position-try-fallbacks":"none","position-try-order":"normal","position-visibility":"anchors-visible","print-color-adjust":"economy","quotes":"auto","r":"0px","reading-flow":"normal","reading-order":"0","resize":"none","right":"auto","rotate":"none","row-gap":"normal","row-rule-break":"normal","row-rule-color":"rgb(0, 0, 0)","row-rule-inset-cap-end":"0px","row-rule-inset-cap-start":"0px","row-rule-inset-junction-end":"0px","row-rule-inset-junction-start":"0px","row-rule-style":"none","row-rule-visibility-items":"normal","row-rule-width":"3px","ruby-align":"space-around","ruby-overhang":"auto","ruby-position":"over","rule-overlap":"row-over-column","rx":"auto","ry":"auto","scale":"none","scroll-axis-lock":"auto","scroll-behavior":"auto","scroll-initial-target":"none","scroll-margin-block-end":"0px","scroll-margin-block-start":"0px","scroll-margin-bottom":"0px","scroll-margin-inline-end":"0px","scroll-margin-inline-start":"0px","scroll-margin-left":"0px","scroll-margin-right":"0px","scroll-margin-top":"0px","scroll-marker-group":"none","scroll-padding-block-end":"auto","scroll-padding-block-start":"auto","scroll-padding-bottom":"auto","scroll-padding-inline-end":"auto","scroll-padding-inline-start":"auto","scroll-padding-left":"auto","scroll-padding-right":"auto","scroll-padding-top":"auto","scroll-snap-align":"none","scroll-snap-stop":"normal","scroll-snap-type":"none","scroll-target-group":"none","scroll-timeline-axis":"block","scroll-timeline-name":"none","scrollbar-color":"auto","scrollbar-gutter":"auto","scrollbar-width":"auto","shape-image-threshold":"0","shape-margin":"0px","shape-outside":"none","shape-rendering":"auto","speak":"normal","stop-color":"rgb(0, 0, 0)","stop-opacity":"1","stroke":"none","stroke-dasharray":"none","stroke-dashoffset":"0px","stroke-linecap":"butt","stroke-linejoin":"miter","stroke-miterlimit":"4","stroke-opacity":"1","stroke-width":"1px","tab-size":"8","table-layout":"auto","text-align":"start","text-align-last":"auto","text-anchor":"start","text-autospace":"no-autospace","text-box-edge":"auto","text-box-trim":"none","text-combine-upright":"none","text-decoration":"none","text-decoration-color":"rgb(0, 0, 0)","text-decoration-line":"none","text-decoration-skip-ink":"auto","text-decoration-style":"solid","text-decoration-thickness":"auto","text-emphasis-color":"rgb(0, 0, 0)","text-emphasis-position":"over","text-emphasis-style":"none","text-fit":"none","text-indent":"0px","text-justify":"auto","text-orientation":"mixed","text-overflow":"clip","text-rendering":"auto","text-shadow":"none","text-size-adjust":"auto","text-spacing-trim":"normal","text-transform":"none","text-underline-offset":"auto","text-underline-position":"auto","text-wrap-mode":"wrap","text-wrap-style":"auto","timeline-scope":"none","timeline-trigger-activation-range-end":"normal","timeline-trigger-activation-range-start":"normal","timeline-trigger-active-range-end":"auto","timeline-trigger-active-range-start":"auto","timeline-trigger-name":"none","timeline-trigger-source":"auto","top":"auto","touch-action":"auto","transform":"none","transform-box":"view-box","transform-origin":"632px 0px","transform-style":"flat","transition-behavior":"normal","transition-delay":"0s","transition-duration":"0s","transition-property":"all","transition-timing-function":"ease","translate":"none","trigger-scope":"none","unicode-bidi":"isolate","user-select":"auto","vector-effect":"none","vertical-align":"baseline","view-timeline-axis":"block","view-timeline-inset":"auto","view-timeline-name":"none","view-transition-class":"none","view-transition-group":"normal","view-transition-name":"none","view-transition-scope":"none","visibility":"visible","white-space-collapse":"collapse","widows":"2","width":"auto","will-change":"auto","window-drag":"none","word-break":"normal","word-spacing":"0px","writing-mode":"horizontal-tb","x":"0px","y":"0px","z-index":"auto","zoom":"1","-webkit-border-horizontal-spacing":"0px","-webkit-border-image":"none","-webkit-border-vertical-spacing":"0px","-webkit-box-align":"stretch","-webkit-box-decoration-break":"slice","-webkit-box-direction":"normal","-webkit-box-flex":"0","-webkit-box-ordinal-group":"1","-webkit-box-orient":"horizontal","-webkit-box-pack":"start","-webkit-box-reflect":"none","-webkit-font-smoothing":"auto","-webkit-line-break":"auto","-webkit-line-clamp":"none","-webkit-locale":"auto","-webkit-mask-box-image":"none","-webkit-mask-box-image-outset":"0","-webkit-mask-box-image-repeat":"stretch","-webkit-mask-box-image-slice":"0 fill","-webkit-mask-box-image-source":"none","-webkit-mask-box-image-width":"auto","-webkit-mask-position-x":"0%","-webkit-mask-position-y":"0%","-webkit-rtl-ordering":"logical","-webkit-ruby-position":"before","-webkit-tap-highlight-color":"rgba(0, 0, 0, 0.18)","-webkit-text-combine":"none","-webkit-text-decorations-in-effect":"none","-webkit-text-fill-color":"rgb(0, 0, 0)","-webkit-text-orientation":"vertical-right","-webkit-text-security":"none","-webkit-text-stroke-color":"rgb(0, 0, 0)","-webkit-text-stroke-width":"0px","-webkit-user-drag":"auto","-webkit-user-modify":"read-only","-webkit-writing-mode":"horizontal-tb"};
+const _CS3_NAME_SET = new Set(_CS3_NAMES);
+const _CS3_NON_ENUMERATED = new Set(['gap', 'white-space', 'word-wrap']);
+const _CS3_PSEUDO_DEFAULTS = { width: 'auto', height: 'auto', display: 'inline', content: 'none' };
+const _CS3_INHERITED = new Set([
+  'border-collapse', 'border-spacing', 'caption-side', 'color', 'cursor', 'direction',
+  'empty-cells', 'font-family', 'font-feature-settings', 'font-kerning', 'font-optical-sizing',
+  'font-size', 'font-stretch', 'font-style', 'font-variant', 'font-variant-alternates',
+  'font-variant-caps', 'font-variant-east-asian', 'font-variant-emoji', 'font-variant-ligatures',
+  'font-variant-numeric', 'font-variant-position', 'font-variation-settings', 'font-weight',
+  'hyphens', 'letter-spacing', 'line-height', 'list-style-image', 'list-style-position',
+  'list-style-type', 'orphans', 'overflow-wrap', 'pointer-events', 'quotes', 'tab-size',
+  'text-align', 'text-align-last', 'text-anchor', 'text-decoration-color', 'text-decoration-line',
+  'text-decoration-skip-ink', 'text-decoration-style', 'text-decoration-thickness', 'text-indent',
+  'text-justify', 'text-rendering', 'text-shadow', 'text-transform', 'text-underline-offset',
+  'text-underline-position', 'text-wrap-mode', 'text-wrap-style', 'visibility',
+  'white-space-collapse', 'widows', 'word-break', 'word-spacing', 'writing-mode',
+]);
+function _cs3Four(a, b, c, d) {
+  if (a === b && b === c && c === d) return a;
+  if (a === c && b === d) return a + ' ' + b;
+  if (b === d) return a + ' ' + b + ' ' + c;
+  return a + ' ' + b + ' ' + c + ' ' + d;
+}
+function _cs3Shorthand(name, get) {
+  const v = get;
+  const four = (a, b, c, d) => _cs3Four(v(a), v(b), v(c), v(d));
+  const two = (a, b) => { const x = v(a), y = v(b); return x === y ? x : x + ' ' + y; };
+  const side = (edge) => v('border-' + edge + '-width') + ' ' + v('border-' + edge + '-style')
+    + ' ' + v('border-' + edge + '-color');
+  switch (name) {
+    case 'margin': return four('margin-top', 'margin-right', 'margin-bottom', 'margin-left');
+    case 'padding': return four('padding-top', 'padding-right', 'padding-bottom', 'padding-left');
+    case 'inset': return four('top', 'right', 'bottom', 'left');
+    case 'border-width': return four('border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width');
+    case 'border-style': return four('border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style');
+    case 'border-color': return four('border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color');
+    case 'border-top': return side('top');
+    case 'border-right': return side('right');
+    case 'border-bottom': return side('bottom');
+    case 'border-left': return side('left');
+    case 'border': {
+      const top = side('top');
+      return side('right') === top && side('bottom') === top && side('left') === top ? top : '';
+    }
+    case 'border-radius':
+      return _cs3Four(v('border-top-left-radius'), v('border-top-right-radius'),
+        v('border-bottom-right-radius'), v('border-bottom-left-radius'));
+    case 'background':
+      return v('background-color') + ' ' + (v('background-image') || 'none') + ' '
+        + (v('background-repeat') || 'repeat') + ' ' + (v('background-attachment') || 'scroll') + ' '
+        + (v('background-position') || '0% 0%') + ' / ' + (v('background-size') || 'auto') + ' '
+        + (v('background-origin') || 'padding-box') + ' ' + (v('background-clip') || 'border-box');
+    case 'font': {
+      const parts = [];
+      const style = v('font-style');
+      if (style && style !== 'normal') parts.push(style);
+      const variant = v('font-variant-caps');
+      if (variant && variant !== 'normal') parts.push(variant);
+      const weight = v('font-weight');
+      if (weight && weight !== '400' && weight !== 'normal') parts.push(weight);
+      const stretch = v('font-stretch');
+      if (stretch && stretch !== '100%' && stretch !== 'normal') parts.push(stretch);
+      let out = parts.length ? parts.join(' ') + ' ' : '';
+      out += v('font-size') || '16px';
+      const lineHeight = v('line-height');
+      if (lineHeight && lineHeight !== 'normal') out += ' / ' + lineHeight;
+      return out + ' ' + (v('font-family') || '"Times New Roman"');
+    }
+    case 'flex':
+      return (v('flex-grow') || '0') + ' ' + (v('flex-shrink') || '1') + ' ' + (v('flex-basis') || 'auto');
+    case 'flex-flow': return (v('flex-direction') || 'row') + ' ' + (v('flex-wrap') || 'nowrap');
+    case 'list-style':
+      return (v('list-style-position') || 'outside') + ' ' + (v('list-style-image') || 'none') + ' '
+        + (v('list-style-type') || 'disc');
+    case 'grid-template': {
+      const rows = v('grid-template-rows') || 'none';
+      const cols = v('grid-template-columns') || 'none';
+      return rows === 'none' && cols === 'none' ? 'none' : rows + ' / ' + cols;
+    }
+    case 'grid': {
+      const rows = v('grid-template-rows') || 'none';
+      const cols = v('grid-template-columns') || 'none';
+      return rows + ' / ' + cols + ' / ' + (v('grid-template-areas') || 'none') + ' / '
+        + (v('grid-auto-flow') || 'row') + ' / ' + (v('grid-auto-rows') || 'auto') + ' / '
+        + (v('grid-auto-columns') || 'auto');
+    }
+    case 'outline':
+      return (v('outline-color') || 'rgb(0, 0, 0)') + ' ' + (v('outline-style') || 'none') + ' '
+        + (v('outline-width') || '3px');
+    case 'border-image': return 'none';
+    case 'gap': { const r = v('row-gap') || 'normal', c = v('column-gap') || 'normal'; return r === c ? r : r + ' ' + c; }
+    case 'place-items': { const a = v('align-items') || 'normal', b = v('justify-items') || 'normal'; return a === b ? a : a + ' ' + b; }
+    case 'place-content': { const a = v('align-content') || 'normal', b = v('justify-content') || 'normal'; return a === b ? a : a + ' ' + b; }
+    case 'place-self': { const a = v('align-self') || 'auto', b = v('justify-self') || 'auto'; return a === b ? a : a + ' ' + b; }
+    case 'margin-block': return two('margin-top', 'margin-bottom');
+    case 'margin-inline': return two('margin-left', 'margin-right');
+    case 'padding-block': return two('padding-top', 'padding-bottom');
+    case 'padding-inline': return two('padding-left', 'padding-right');
+    case 'inset-block': return two('top', 'bottom');
+    case 'inset-inline': return two('left', 'right');
+    case 'border-block': { const top = side('top'); return side('bottom') === top ? top : ''; }
+    case 'border-inline': { const left = side('left'); return side('right') === left ? left : ''; }
+    case 'border-block-start': return side('top');
+    case 'border-block-end': return side('bottom');
+    case 'border-inline-start': return side('left');
+    case 'border-inline-end': return side('right');
+    case 'border-start-start-radius': return v('border-top-left-radius');
+    case 'border-start-end-radius': return v('border-top-right-radius');
+    case 'border-end-start-radius': return v('border-bottom-left-radius');
+    case 'border-end-end-radius': return v('border-bottom-right-radius');
+    case 'block-size': return v('height') || 'auto';
+    case 'inline-size': return v('width') || 'auto';
+    case 'min-block-size': return v('min-height');
+    case 'min-inline-size': return v('min-width');
+    case 'max-block-size': return v('max-height');
+    case 'max-inline-size': return v('max-width');
+    case 'text-decoration': return v('text-decoration-line') || 'none';
+  }
+  return null;
+}
+"""
+
+B3_GETCOMPUTED_OLD = "globalThis.getComputedStyle = (el, pseudo = '') => {"
+
+B3_GETCOMPUTED_NEW = B3_CS3_BLOCK + "\n" + B3_GETCOMPUTED_OLD
+
+B3_NAMES_OLD = "    snapshot.names = snapshot.rendered ? Object.keys(snapshot.rendered) : [];"
+
+B3_NAMES_NEW = """    // __OBSCURA_LAYOUT_PARITY_R3__ enumerate Chromium's whole longhand list,
+    // not only the properties this renderer resolved.
+    snapshot.names = snapshot.rendered
+      ? _CS3_NAMES.concat(Object.keys(snapshot.rendered).filter(
+          key => !_CS3_NAME_SET.has(key) && !_CS3_NON_ENUMERATED.has(key)))
+      : [];"""
+
+B3_LOOKUP_OLD = """    const dim = dimensionFor(kebab);
+    if (dim != null) return dim;
+    if (defaultsKebab[rawProp]) return defaultsKebab[rawProp];
+    if (defaultsKebab[kebab]) return defaultsKebab[kebab];
+    return '';"""
+
+B3_LOOKUP_NEW = """    // __OBSCURA_LAYOUT_PARITY_R3__ build the shorthands from their longhands,
+    // keep pseudo-element reads off the host box, and fall back to Chromium's
+    // initial value for longhands the renderer never resolves.
+    if (!pseudo) {
+      const shorthand = _cs3Shorthand(kebab, lookup);
+      if (shorthand != null) return shorthand;
+    }
+    const dim = pseudo ? null : dimensionFor(kebab);
+    if (dim != null) return dim;
+    if (pseudo) {
+      const pseudoDefault = _CS3_PSEUDO_DEFAULTS[kebab];
+      if (pseudoDefault !== undefined) return pseudoDefault;
+      if (_CS3_INHERITED.has(kebab) && el && typeof getComputedStyle === 'function') {
+        try {
+          const inherited = getComputedStyle(el).getPropertyValue(kebab);
+          if (inherited) return inherited;
+        } catch (e) {}
+      }
+    }
+    if (defaultsKebab[rawProp]) return defaultsKebab[rawProp];
+    if (defaultsKebab[kebab]) return defaultsKebab[kebab];
+    if (Object.prototype.hasOwnProperty.call(_CS3_INITIAL, kebab)) return _CS3_INITIAL[kebab];
+    return '';"""
+
+B3_DOC_OLD = """  Document.prototype.elementsFromPoint = function(x, y) {
+    var el = this.elementFromPoint(x, y);
+    return el ? [el] : [];
+  };"""
+
+B3_DOC_NEW = """  Document.prototype.elementsFromPoint = function(x, y) {
+    // __OBSCURA_LAYOUT_PARITY_R3__ the stack under the pointer is the hit
+    // element plus its ancestor chain, crossing shadow boundaries through
+    // the host (pointer-events:none boxes are skipped like Chromium does).
+    var el = this.elementFromPoint(x, y);
+    if (!el) return [];
+    var list = [];
+    var cur = el;
+    while (cur && cur.nodeType === 1) {
+      var include = true;
+      if (cur !== el) {
+        try { include = getComputedStyle(cur).pointerEvents !== 'none'; } catch (e) {}
+      }
+      if (include) list.push(cur);
+      if (cur === this.documentElement) break;
+      var parent = cur.parentElement;
+      if (!parent && cur.getRootNode) {
+        var root = cur.getRootNode();
+        if (root && root.host) parent = root.host;
+      }
+      cur = parent;
+    }
+    return list;
+  };"""
+
+B3_SHADOW_OLD = """  ShadowRoot.prototype.elementsFromPoint = function(x, y) {
+    var el = this.elementFromPoint(x, y);
+    return el ? [el] : [];
+  };"""
+
+B3_SHADOW_NEW = """  ShadowRoot.prototype.elementsFromPoint = function(x, y) {
+    // __OBSCURA_LAYOUT_PARITY_R3__ same ancestor chain, scoped to the root.
+    var el = this.elementFromPoint(x, y);
+    if (!el) return [];
+    var list = [];
+    var cur = el;
+    while (cur && cur.nodeType === 1 && cur !== this.host) {
+      list.push(cur);
+      var parent = cur.parentElement;
+      if (!parent && cur.getRootNode) {
+        var root = cur.getRootNode();
+        if (root === this) break;
+        if (root && root.host) parent = root.host;
+      }
+      cur = parent;
+    }
+    return list;
+  };"""
+
+S3_DISPLAY_OLD = """        "tr" => Display::Flex,
+        _ => Display::Block,
+    };"""
+
+S3_DISPLAY_NEW = """        "tr" => Display::Flex,
+        // __OBSCURA_LAYOUT_PARITY_R3__ the HTML UA sheet has no rule for an
+        // unknown or custom element, so it boxes as inline like a <span>;
+        // only the known block-level HTML elements stay block.
+        _ => {
+            if matches!(
+                tag,
+                "html" | "body" | "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                    | "ul" | "ol" | "dl" | "dt" | "dd" | "blockquote" | "pre" | "hr"
+                    | "form" | "fieldset" | "legend" | "details" | "summary" | "main"
+                    | "section" | "article" | "aside" | "header" | "footer" | "nav"
+                    | "figure" | "figcaption" | "address" | "dialog" | "center" | "dir"
+                    | "menu" | "hgroup" | "search" | "li" | "table" | "thead" | "tbody"
+                    | "tfoot" | "caption" | "col" | "colgroup" | "td" | "th"
+            ) {
+                Display::Block
+            } else {
+                Display::Inline
+            }
+        }
+    };"""
+
+
+def patch_bootstrap_round3(root: Path):
+    path = root / "crates/obscura-js/js/bootstrap.js"
+    return patch(path, [
+        ("computed style property tables", B3_GETCOMPUTED_OLD, B3_GETCOMPUTED_NEW),
+        ("computed style enumeration", B3_NAMES_OLD, B3_NAMES_NEW),
+        ("computed style shorthands", B3_LOOKUP_OLD, B3_LOOKUP_NEW),
+        ("document elementsFromPoint chain", B3_DOC_OLD, B3_DOC_NEW),
+        ("shadow elementsFromPoint chain", B3_SHADOW_OLD, B3_SHADOW_NEW),
+    ], marker=MARKER3)
+
+
+def patch_style_round3(root: Path):
+    path = root / "crates/obscura-render/src/style.rs"
+    return patch(path, [
+        ("unknown element display", S3_DISPLAY_OLD, S3_DISPLAY_NEW),
+    ], marker=MARKER3)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: layout_patch.py <obscura-source-root>")
@@ -1216,7 +1493,7 @@ def main():
     for step in (patch_bootstrap, patch_lib, patch_style, patch_paint, patch_inline, patch_dom,
                  patch_dom_round2, patch_inline_round2, patch_taffy_round2,
                  patch_dom_round2_baselines, patch_dom_round2_baselines_fn,
-                 patch_dom_round2_space):
+                 patch_dom_round2_space, patch_bootstrap_round3, patch_style_round3):
         rc = step(root)
         if rc:
             return rc

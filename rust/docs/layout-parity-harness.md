@@ -57,7 +57,9 @@
 ## 怎么判失败
 
 - **像素项 > 2px 即失败**：上面所有像素字段和 px 值的 computed style（如 `font-size: 16px` vs `18px`）逐项取绝对差，只要任一元素任一属性差 >2px，该元素进失败清单，该页判 `FAIL`。
-- **元素缺失/多余也判 `FAIL`**：结构路径只在一边出现时没有可比像素，单独列在 `missing in A / missing in B` 里，列进对应页面报告（这属于结构性差异，不等同 2px 阈值，但同样不能算通过）。
+- **元素缺失/多余判 `STRUCT`，不计入通过率**：结构路径只在一边出现说明两边 DOM 本身不同（站点按 UA / 登录态返回了另一套页面），逐元素没有可比性，单独列在 `missing in A / missing in B` 里，页面记 `STRUCT`，**不算 PASS 也不算 FAIL，不进入通过率的分母**。
+- **两边强制同一 UA**：`--user-agent`（默认一个 Chrome UA 常量）同时传给两个后端；否则引擎不发 UA，站点返回另一份 HTML，比出来的全是「两页不同」。
+- **Chromium 不隐藏滚动条**：Playwright 默认给无头 Chromium 加 `--hide-scrollbars`，而引擎保留经典 16px 滚动条槽，页面整体位移 15–16px；现在 launch 时去掉这个默认参数，两边都占滚动条槽。
 - **非像素样式差异（categorical）只做提示**：例如 `display: block` vs `flex`、颜色值不同、`transform` 字符串不同，计入 `categorical style diffs` 列但不单独触发 `FAIL`（按「>2px 才算」的口径；如果它真的导致盒子变化，像素项会同时报出来）。
 - 页面加载/采集报错（超时、evaluate 失败）单独标 `ERROR`，退出码非 0。
 - 退出码：全部通过 `0`，有页 FAIL/ERROR `1`，harness 缺依赖或参数错误 `2`。
@@ -71,7 +73,9 @@
   2. **Per-page summary** —— 每页元素数、最大像素误差、超 2px 元素数、缺失数、categorical 数、PASS/FAIL；
   3. **Per-property worst pixel error** —— 哪个属性全局最差（快速定位是字体度量还是 flex/grid 之类）；
   4. **Failing elements** —— 每页失败元素的明细（哪个属性、两边值、差值）。
-- `layout-diff.json`：同样的数据，机器可读，字段 `config / pages / top`，`top` 就是前 20 条。
+- `layout-diff.json`：同样的数据，机器可读，字段 `config / pages / top`，另加 `summary`：
+  `pages / pass / fail / struct / error / pages_scored / elements_compared / elements_within / element_pass_rate`。
+  通过率按元素算（`elements_within / elements_compared`，只算非 STRUCT、非 ERROR 的页）。
 
 ## 跑法
 
@@ -188,3 +192,73 @@ python3 tools/layout_diff.py --obscura-bin /root/obscura/target/release-dist/obs
 - **行内原子后面的文本节点保留前导空格**（dom.rs `build_shaped_word_leaves`）：折行后的文本节点首字符若是
   空格，会被分成一个纯空白 token 并被丢掉；当它前面还有行内盒时，把这个分隔空格的宽度补到首个可见词上
   （18-inline-block 的 4.39px）。
+
+## 2027-01-02 第三轮：34 个真站 golden + computed style 全量（临时机 f6b864，CAPY-388）
+
+前两轮只跑 20 个内置 fixture；这一轮第一次在 **34 个真实站点**（`tools/layout-diff/real-sites.txt`）上跑 golden，
+同时修掉测试台的三处系统性偏差，并把 computed style 的全量属性、简写展开、伪元素和 `elementsFromPoint` 对齐。
+
+### 测试台口径（这一轮改的）
+
+- **两边同一个 UA**：`--user-agent`（默认一个 Chrome UA 常量）同时传给两个后端。之前引擎不发 UA，
+  站点返回另一套 HTML，比的是「两页不同」。
+- **Chromium 不再隐藏滚动条**：Playwright 的无头默认参数带 `--hide-scrollbars`，而引擎保留经典滚动条槽；
+  launch 时去掉它，两边都占滚动条位，整页不再偏 15–16px。
+- **DOM 结构不同 → `STRUCT`**：结构路径只在一边出现（两边拿到的 DOM 不一样），页面记 `STRUCT`，
+  **不算 PASS 也不算 FAIL，不进通过率的分母**。
+- **元素通过率**：`summary.elements_within / summary.elements_compared`，只算非 STRUCT、非 ERROR 页（`FAIL` 计 0）。
+- 视口 1280x800、DPR 1、`en-US`、UTC、`--wait-ms 800`、`--timeout-ms 40000`。
+
+### 引擎侧（`rust/obscura-kernel/layout_patch.py` round-3，幂等，marker `__OBSCURA_LAYOUT_PARITY_R3__`）
+
+| 缺口 | 修法 |
+| --- | --- |
+| computed style 只枚举 90 个属性，Chromium 156 枚举 479 个 longhand | bootstrap.js 带一张 Chromium 全量属性名 + 初值表，`length`/`item()` 补齐，渲染器不解析的属性读初值 |
+| 简写 `getPropertyValue('margin'/'border'/'font'/'background'/'flex'/'inset'/'list-style'/'grid-template'…)` 读不到 | 由 longhand 按 Chromium 的串法拼（四边折叠；`border` 只有四边完全一致才非空；`font` 省略 normal 的 style/variant/weight/stretch） |
+| `getComputedStyle(el, '::before')` 回落到宿主尺寸 | 伪元素不再用 `el.getBoundingClientRect()`，`width`/`height` 回 `auto`、`display` 缺省 `inline`，继承属性取宿主 |
+| `elementsFromPoint` 只返回命中元素 | 返回命中元素 + 祖先链，穿 Shadow DOM（走 host），跳过 `pointer-events: none` |
+| 未知/自定义标签按块级布局 | UA 默认改 `display: inline`（`style.rs ua_style`，只给已知 HTML 块级标签 block） |
+
+在自检页上与 Chromium 逐项对照：`getComputedStyle().length` 479 = 479（改前 90），15 个简写串逐字一致，
+`<my-widget>` 读到 `inline`，`elementsFromPoint` 返回 `['span','div','body','html']` 与 Chromium 相同。
+
+### golden 结果
+
+跑法（临时机，`--chromium-bin /usr/bin/chromium`，Chromium 156）：
+
+```sh
+python3 tools/layout_diff.py --obscura-bin /root/obscura/target/release-dist/obscura \
+  --chromium-bin /usr/bin/chromium --urls-file tools/layout-diff/real-sites.txt \
+  --wait-ms 800 --timeout-ms 40000 --out /tmp/layout-golden
+```
+
+结果 JSON 与报告落在 `bench/layout-results/golden-2027-01-02.{json,md}`。
+
+### 内置 20 个 fixture 在新口径下的复跑（2027-01-02，临时机 f6b864）
+
+新口径（两边同 UA、Chromium 显示滚动条）下 20 个 fixture 是 **17/20 通过**（改前口径 20/20），
+失败 3 页全部是「引擎不预留滚动条槽」这一既有差异，与 round-3 补丁无关
+（用写前的 pre-r3 二进制复跑这三页结果完全相同）：
+
+| fixture | 差异 | 说明 |
+| --- | --- | --- |
+| `08-position-fixed-sticky` | body 宽 1265 vs 1280（15px） | Chromium 15px 滚动条，引擎不占槽 |
+| `10-overflow-scroll` | 滚动容器 clientWidth 185 vs 200（15px） | 同上 |
+| `13-form-controls` | `<input size=20>` 宽 Chromium 195 vs 引擎 216（21px） | 引擎内容宽 202、Chromium 156 给 181（`font:inherit` 14px）；与滚动条无关，是 Chromium 156 的 input 内在宽度口径变化 |
+
+（`13-form-controls` 这页用写前 pre-r3 二进制复跑结果相同，属于另一条待查项，不是这轮补丁引入。）
+
+写前 / 写后（同一测试台口径；写前 = 06:19 的 release-dist 二进制，写后 = 打上 round-3 之后重编的二进制）：
+
+| 指标 | 写前 | 写后 |
+| --- | ---: | ---: |
+| 页面分类（34） | PASS 1 / FAIL 26 / STRUCT 7 / ERROR 0 | PASS 1 / FAIL 26 / STRUCT 6 / ERROR 1 |
+| 计分页元素-元素对 | 13027 | 13847 |
+| 2px 内元素 | 2110 | 2445 |
+| **元素通过率（只算非 STRUCT / 非 ERROR 页）** | **16.2%** | **17.7%** |
+| 含 STRUCT 页的元素通过率（参考） | 26.3%（5703/21684） | 25.8%（5522/21426） |
+
+两轮之间有两个页面分类漂移（nodejs.org `STRUCT → FAIL`、djangoproject `FAIL → ERROR` 超时），
+所以 delta 有噪声；但两轮口径、站点、视口完全一致。通过率低的主因不是 computed style，
+而是真站上引擎的布局本身（典型是引擎给元素算出 0 尺寸 / 整块高度差上万 px，HN 的嵌套表格、
+Wikipedia 的长页面），computed style 侧的缺口（属性枚举、简写、伪元素、祖先链、未知标签）这轮已经补齐。

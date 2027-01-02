@@ -1,0 +1,37 @@
+# 34 public pages used for the layout golden run. Mostly static, content-heavy
+# pages so the diff measures rendering rather than bot walls. Both backends
+# send the same user agent, so each side receives the same markup.
+https://example.com/
+https://news.ycombinator.com/
+https://lobste.rs/
+https://www.sqlite.org/index.html
+https://blog.rust-lang.org/
+https://www.rust-lang.org/
+https://docs.python.org/3/
+https://www.python.org/
+https://developer.mozilla.org/en-US/
+https://web.dev/
+https://jvns.ca/
+https://en.wikipedia.org/wiki/Rust_(programming_language)
+https://quotes.toscrape.com/
+https://httpbin.org/html
+https://books.toscrape.com/
+https://www.paulgraham.com/index.html
+https://danluu.com/
+https://www.debian.org/
+https://kernel.org/
+https://www.iana.org/
+https://www.rfc-editor.org/
+https://go.dev/
+https://nodejs.org/en
+https://www.djangoproject.com/
+https://pypi.org/
+https://www.postgresql.org/
+https://nginx.org/
+https://www.apache.org/
+https://lwn.net/
+https://www.freebsd.org/
+https://www.openbsd.org/
+https://www.mozilla.org/en-US/
+https://www.w3schools.com/html/
+https://www.geeksforgeeks.org/

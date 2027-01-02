@@ -5972,6 +5972,9 @@ def main():
         rc = apply_creepjs_navigator_lies(str(root))
         if rc:
             return rc
+        rc = apply_device_profile_consumers(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -6032,6 +6035,9 @@ def main():
         if rc:
             return rc
         rc = apply_creepjs_navigator_lies(str(root))
+        if rc:
+            return rc
+        rc = apply_device_profile_consumers(str(root))
         if rc:
             return rc
     else:
@@ -9548,6 +9554,30 @@ use std::sync::OnceLock;
 use deno_core::v8;
 
 #[derive(Debug, Clone, Default)]
+pub struct MimeData {
+    pub mime_type: String,
+    pub suffixes: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PluginData {
+    pub name: String,
+    pub filename: String,
+    pub description: String,
+    pub mime_types: Vec<MimeData>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VoiceData {
+    pub name: String,
+    pub lang: String,
+    pub local_service: bool,
+    pub default_voice: bool,
+    pub voice_uri: String,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct DeviceProfile {
     pub user_agent: String,
     pub app_version: String,
@@ -9585,6 +9615,37 @@ pub struct DeviceProfile {
     pub fonts: Vec<String>,
     pub audio_noise_seed: f64,
     pub canvas_noise_seed: f64,
+    pub connection_effective_type: String,
+    pub connection_downlink: f64,
+    pub connection_rtt: f64,
+    pub connection_save_data: bool,
+    pub permission_geolocation: String,
+    pub permission_notifications: String,
+    pub permission_camera: String,
+    pub permission_microphone: String,
+    pub permission_clipboard_read: String,
+    pub media_audio_input: u32,
+    pub media_audio_output: u32,
+    pub media_video_input: u32,
+    pub media_labels_hidden: bool,
+    pub storage_quota_mb: f64,
+    pub storage_usage: f64,
+    pub storage_persisted: bool,
+    pub intl_locale: String,
+    pub intl_calendar: String,
+    pub intl_numbering_system: String,
+    pub intl_hour_cycle: String,
+    pub intl_collation: String,
+    pub intl_time_zone: String,
+    pub plugins: Vec<PluginData>,
+    pub mime_types: Vec<MimeData>,
+    pub battery_charging: bool,
+    pub battery_charging_time: f64,
+    pub battery_discharging_time: Option<f64>,
+    pub battery_level: f64,
+    pub speech_voices: Vec<VoiceData>,
+    pub webgl_vendor: String,
+    pub webgl_renderer: String,
 }
 
 static PROFILE: OnceLock<Option<DeviceProfile>> = OnceLock::new();
@@ -9603,6 +9664,62 @@ fn json_f64(value: &serde_json::Value, key: &str) -> f64 {
 
 fn json_bool(value: &serde_json::Value, key: &str) -> bool {
     value.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false)
+}
+
+fn parse_mime_list(rows: Option<&serde_json::Value>) -> Vec<MimeData> {
+    rows.and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|row| MimeData {
+                    mime_type: json_str(row, "type"),
+                    suffixes: json_str(row, "suffixes"),
+                    description: json_str(row, "description"),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_plugin_list(rows: Option<&serde_json::Value>) -> Vec<PluginData> {
+    rows.and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|row| PluginData {
+                    name: json_str(row, "name"),
+                    filename: json_str(row, "filename"),
+                    description: json_str(row, "description"),
+                    mime_types: parse_mime_list(
+                        row.get("mime_types").or_else(|| row.get("mimeTypes")),
+                    ),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_voice_list(rows: Option<&serde_json::Value>) -> Vec<VoiceData> {
+    rows.and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|row| VoiceData {
+                    name: json_str(row, "name"),
+                    lang: json_str(row, "lang"),
+                    local_service: row
+                        .get("local_service")
+                        .or_else(|| row.get("localService"))
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                    default_voice: json_bool(row, "default"),
+                    voice_uri: row
+                        .get("voice_uri")
+                        .or_else(|| row.get("voiceURI"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_profile() -> Option<DeviceProfile> {
@@ -9637,6 +9754,231 @@ fn parse_profile() -> Option<DeviceProfile> {
             .find_map(|key| value.get(*key).and_then(serde_json::Value::as_f64))
             .unwrap_or(0.0)
     };
+    let seed_value = json_f64(&value, "fingerprintSeed");
+    let ua_platform_name = json_str(&value, "uaPlatform");
+    let os_hint = match ua_platform_name.to_ascii_lowercase().as_str() {
+        "macos" => Some("macos"),
+        "linux" => Some("linux"),
+        "windows" => Some("windows"),
+        _ => None,
+    };
+    // Fallback: the same seed through the device-profile crate, so a field
+    // missing from an older FASTINK_DEVICE_PROFILE still resolves to the
+    // distribution value that belongs to this machine.
+    let fallback = if seed_value > 0.0 {
+        ::device_profile::DeviceProfile::from_seed(seed_value as u64, os_hint).ok()
+    } else {
+        None
+    };
+    let fb = fallback.as_ref();
+
+    let connection = value.get("connection");
+    let connection_effective_type = connection
+        .and_then(|c| c.get("effective_type"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .or_else(|| fb.map(|p| p.connection.effective_type.clone()))
+        .unwrap_or_else(|| "4g".to_string());
+    let connection_downlink = connection
+        .and_then(|c| c.get("downlink"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.connection.downlink))
+        .unwrap_or(10.0);
+    let connection_rtt = connection
+        .and_then(|c| c.get("rtt"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.connection.rtt as f64))
+        .unwrap_or(50.0);
+    let connection_save_data = connection
+        .and_then(|c| c.get("save_data"))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| fb.map(|p| p.connection.save_data))
+        .unwrap_or(false);
+
+    let permissions = value.get("permissions");
+    let permission_field = |key: &str| -> String {
+        permissions
+            .and_then(|p| p.get(key))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("prompt")
+            .to_string()
+    };
+    let permission_geolocation = permission_field("geolocation");
+    let permission_notifications = permission_field("notifications");
+    let permission_camera = permission_field("camera");
+    let permission_microphone = permission_field("microphone");
+    let permission_clipboard_read = permission_field("clipboard_read");
+
+    let media = value
+        .get("media_devices")
+        .or_else(|| value.get("mediaDevices"));
+    let media_count = |key: &str, fallback_value: u32| -> u32 {
+        media
+            .and_then(|m| m.get(key))
+            .and_then(serde_json::Value::as_u64)
+            .map(|v| v as u32)
+            .unwrap_or(fallback_value)
+    };
+    let media_audio_input = media_count(
+        "audioinput",
+        fb.map(|p| p.media_devices.audioinput).unwrap_or(2),
+    );
+    let media_audio_output = media_count(
+        "audiooutput",
+        fb.map(|p| p.media_devices.audiooutput).unwrap_or(1),
+    );
+    let media_video_input = media_count(
+        "videoinput",
+        fb.map(|p| p.media_devices.videoinput).unwrap_or(1),
+    );
+    let media_labels_hidden = media
+        .and_then(|m| m.get("labels_hidden"))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| fb.map(|p| p.media_devices.labels_hidden))
+        .unwrap_or(true);
+
+    let storage = value.get("storage");
+    let storage_quota_mb = storage
+        .and_then(|s| s.get("quota_mb"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.storage.quota_mb as f64))
+        .unwrap_or(10240.0);
+    let storage_usage = storage
+        .and_then(|s| s.get("usage"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.storage.usage as f64))
+        .unwrap_or(0.0);
+    let storage_persisted = storage
+        .and_then(|s| s.get("persisted"))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| fb.map(|p| p.storage.persisted))
+        .unwrap_or(false);
+
+    let intl = value.get("intl");
+    let intl_field = |key: &str| -> Option<String> {
+        intl.and_then(|i| i.get(key))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    let locale_value = json_str(&value, "locale");
+    let timezone_value = json_str(&value, "timezone");
+    let intl_locale = intl_field("locale")
+        .filter(|v| !v.is_empty())
+        .or_else(|| (!locale_value.is_empty()).then(|| locale_value.clone()))
+        .unwrap_or_else(|| "en-US".to_string());
+    let intl_calendar = intl_field("calendar")
+        .or_else(|| fb.map(|p| p.intl.calendar.clone()))
+        .unwrap_or_else(|| "gregory".to_string());
+    let intl_numbering_system = intl_field("numbering_system")
+        .or_else(|| fb.map(|p| p.intl.numbering_system.clone()))
+        .unwrap_or_else(|| "latn".to_string());
+    let intl_hour_cycle = intl_field("hour_cycle")
+        .or_else(|| fb.map(|p| p.intl.hour_cycle.clone()))
+        .unwrap_or_else(|| "h23".to_string());
+    let intl_collation = intl_field("collation")
+        .or_else(|| fb.map(|p| p.intl.collation.clone()))
+        .unwrap_or_else(|| "default".to_string());
+    let intl_time_zone = intl_field("time_zone")
+        .filter(|v| !v.is_empty())
+        .or_else(|| fb.map(|p| p.intl.time_zone.clone()).filter(|v| !v.is_empty()))
+        .or_else(|| (!timezone_value.is_empty()).then(|| timezone_value.clone()))
+        .unwrap_or_else(|| "UTC".to_string());
+
+    let mut plugins = parse_plugin_list(value.get("plugins"));
+    if plugins.is_empty() {
+        plugins = fb
+            .map(|p| {
+                p.plugins
+                    .iter()
+                    .map(|pl| PluginData {
+                        name: pl.name.clone(),
+                        filename: pl.filename.clone(),
+                        description: pl.description.clone(),
+                        mime_types: pl
+                            .mime_types
+                            .iter()
+                            .map(|m| MimeData {
+                                mime_type: m.mime_type.clone(),
+                                suffixes: m.suffixes.clone(),
+                                description: m.description.clone(),
+                            })
+                            .collect(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+    }
+    let mut mime_types = parse_mime_list(value.get("mimeTypes").or_else(|| value.get("mime_types")));
+    if mime_types.is_empty() {
+        mime_types = fb
+            .map(|p| {
+                p.mime_types
+                    .iter()
+                    .map(|m| MimeData {
+                        mime_type: m.mime_type.clone(),
+                        suffixes: m.suffixes.clone(),
+                        description: m.description.clone(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+    }
+
+    let battery = value.get("battery");
+    let battery_charging = battery
+        .and_then(|b| b.get("charging"))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| fb.map(|p| p.battery.charging))
+        .unwrap_or(true);
+    let battery_charging_time = battery
+        .and_then(|b| b.get("charging_time"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.battery.charging_time))
+        .unwrap_or(0.0);
+    let battery_discharging_time = match battery.and_then(|b| b.get("discharging_time")) {
+        Some(serde_json::Value::Number(number)) => number.as_f64(),
+        _ => fb.and_then(|p| p.battery.discharging_time),
+    };
+    let battery_level = battery
+        .and_then(|b| b.get("level"))
+        .and_then(serde_json::Value::as_f64)
+        .or_else(|| fb.map(|p| p.battery.level))
+        .unwrap_or(1.0);
+
+    let mut speech_voices = parse_voice_list(
+        value
+            .get("speechVoices")
+            .or_else(|| value.get("speech_voices")),
+    );
+    if speech_voices.is_empty() {
+        speech_voices = fb
+            .map(|p| {
+                p.speech_voices
+                    .iter()
+                    .map(|v| VoiceData {
+                        name: v.name.clone(),
+                        lang: v.lang.clone(),
+                        local_service: v.local_service,
+                        default_voice: v.default,
+                        voice_uri: v.voice_uri.clone(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+    }
+
+    let device_memory_value = json_f64(&value, "deviceMemory");
+    let device_memory = if device_memory_value > 0.0 {
+        device_memory_value
+    } else {
+        fb.map(|p| p.device_memory as f64).unwrap_or(8.0)
+    };
+    let hardware_concurrency_value = json_f64(&value, "hardwareConcurrency");
+    let hardware_concurrency = if hardware_concurrency_value > 0.0 {
+        hardware_concurrency_value
+    } else {
+        fb.map(|p| p.hw_concurrency as f64).unwrap_or(4.0)
+    };
     Some(DeviceProfile {
         user_agent: json_str(&value, "userAgent"),
         app_version: json_str(&value, "appVersion"),
@@ -9649,18 +9991,18 @@ fn parse_profile() -> Option<DeviceProfile> {
         vendor_sub: json_str(&value, "vendorSub"),
         language: json_str(&value, "language"),
         languages,
-        hardware_concurrency: json_f64(&value, "hardwareConcurrency"),
-        device_memory: json_f64(&value, "deviceMemory"),
+        hardware_concurrency,
+        device_memory,
         max_touch_points: json_f64(&value, "maxTouchPoints"),
         webdriver: json_bool(&value, "webdriver"),
         cookie_enabled: json_bool(&value, "cookieEnabled"),
         on_line: json_bool(&value, "onLine"),
         pdf_viewer_enabled: json_bool(&value, "pdfViewerEnabled"),
         do_not_track,
-        ua_platform: json_str(&value, "uaPlatform"),
+        ua_platform: ua_platform_name,
         ua_platform_version: json_str(&value, "uaPlatformVersion"),
-        locale: json_str(&value, "locale"),
-        timezone: json_str(&value, "timezone"),
+        locale: locale_value,
+        timezone: timezone_value,
         screen_width: json_f64(&screen, "width"),
         screen_height: json_f64(&screen, "height"),
         screen_avail_width: json_f64(&screen, "availWidth"),
@@ -9670,10 +10012,41 @@ fn parse_profile() -> Option<DeviceProfile> {
         screen_color_depth: json_f64(&screen, "colorDepth"),
         screen_pixel_depth: json_f64(&screen, "pixelDepth"),
         dpr: json_f64(&screen, "dpr"),
-        seed: json_f64(&value, "fingerprintSeed"),
+        seed: seed_value,
         fonts,
         audio_noise_seed: seed_number(&["audio_noise_seed", "audio_seed", "audioNoiseSeed"]),
         canvas_noise_seed: seed_number(&["canvas_noise_seed", "canvas_seed", "canvasNoiseSeed"]),
+        connection_effective_type,
+        connection_downlink,
+        connection_rtt,
+        connection_save_data,
+        permission_geolocation,
+        permission_notifications,
+        permission_camera,
+        permission_microphone,
+        permission_clipboard_read,
+        media_audio_input,
+        media_audio_output,
+        media_video_input,
+        media_labels_hidden,
+        storage_quota_mb,
+        storage_usage,
+        storage_persisted,
+        intl_locale,
+        intl_calendar,
+        intl_numbering_system,
+        intl_hour_cycle,
+        intl_collation,
+        intl_time_zone,
+        plugins,
+        mime_types,
+        battery_charging,
+        battery_charging_time,
+        battery_discharging_time,
+        battery_level,
+        speech_voices,
+        webgl_vendor: json_str(&value, "webglVendor"),
+        webgl_renderer: json_str(&value, "webglRenderer"),
     })
 }
 
@@ -9964,11 +10337,21 @@ fn define_native_function(
 // and calling a getter on a forged receiver throws Illegal invocation.
 
 fn connection_downlink() -> f64 {
+    if let Some(profile) = profile() {
+        if profile.connection_downlink > 0.0 {
+            return profile.connection_downlink;
+        }
+    }
     const POOL: [f64; 6] = [1.5, 2.3, 3.4, 5.0, 7.5, 10.0];
     POOL[(fingerprint_seed() as usize) % POOL.len()]
 }
 
 fn connection_rtt() -> f64 {
+    if let Some(profile) = profile() {
+        if profile.connection_rtt > 0.0 {
+            return profile.connection_rtt;
+        }
+    }
     const POOL: [f64; 4] = [25.0, 50.0, 75.0, 100.0];
     POOL[((fingerprint_seed() as usize) / 7) % POOL.len()]
 }
@@ -10020,7 +10403,19 @@ macro_rules! ni_bool_getter {
 ni_number_getter!(ni_downlink, connection_downlink());
 ni_number_getter!(ni_downlink_max, f64::INFINITY);
 ni_number_getter!(ni_rtt, connection_rtt());
-ni_bool_getter!(ni_save_data, false);
+
+fn ni_save_data<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "NetworkInformation") {
+        throw_illegal(scope);
+        return;
+    }
+    let value = profile().map_or(false, |p| p.connection_save_data);
+    rv.set(v8::Boolean::new(scope, value).into());
+}
 
 fn ni_effective_type<'s>(
     scope: &mut v8::PinScope<'s, '_>,
@@ -10031,7 +10426,11 @@ fn ni_effective_type<'s>(
         throw_illegal(scope);
         return;
     }
-    if let Some(text) = v8::String::new(scope, "4g") {
+    let value = profile()
+        .map(|p| p.connection_effective_type.clone())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| "4g".to_string());
+    if let Some(text) = v8::String::new(scope, &value) {
         rv.set(text.into());
     }
 }
@@ -10598,8 +10997,32 @@ screen_getter!(screen_width, "width", screen_width);
 screen_getter!(screen_height, "height", screen_height);
 screen_getter!(screen_avail_width, "availWidth", screen_avail_width);
 screen_getter!(screen_avail_height, "availHeight", screen_avail_height);
-screen_getter!(screen_avail_left, "availLeft", screen_avail_left);
-screen_getter!(screen_avail_top, "availTop", screen_avail_top);
+
+fn screen_avail_left<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Screen") {
+        throw_illegal(scope);
+        return;
+    }
+    let value = profile().map_or(0.0, |p| p.screen_avail_left);
+    rv.set(v8::Number::new(scope, value).into());
+}
+
+fn screen_avail_top<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Screen") {
+        throw_illegal(scope);
+        return;
+    }
+    let value = profile().map_or(0.0, |p| p.screen_avail_top);
+    rv.set(v8::Number::new(scope, value).into());
+}
 screen_getter!(screen_color_depth, "colorDepth", screen_color_depth);
 screen_getter!(screen_pixel_depth, "pixelDepth", screen_pixel_depth);
 
@@ -10796,6 +11219,14 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
         return;
     }
     let global = scope.get_current_context().global(scope);
+    if let Some(marker) = global_value(scope, "__obscura_profile_bound") {
+        if marker.is_true() {
+            return;
+        }
+    }
+    if let Some(key) = v8::String::new(scope, "__obscura_profile_bound") {
+        global.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    }
     if let Some(profile) = profile() {
         // The rest of the bootstrap (fonts, canvas, feature gates) reads the
         // same __obscura_* globals the getters used to read, so pin them to
@@ -10806,6 +11237,7 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
             ("__obscura_ua_platform", profile.ua_platform.as_str()),
             ("__obscura_ua_platform_version", profile.ua_platform_version.as_str()),
             ("__obscura_language", profile.language.as_str()),
+            ("__obscura_identity_timezone", profile.intl_time_zone.as_str()),
         ] {
             if let (Some(key), Some(text)) = (v8::String::new(scope, name), v8::String::new(scope, value)) {
                 global.set(scope, key.into(), text.into());
@@ -10816,9 +11248,24 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
             ("__obscura_mem", profile.device_memory),
             ("__obscura_audio_noise_seed", audio_noise_seed() as f64),
             ("__obscura_canvas_noise_seed", canvas_noise_seed() as f64),
+            ("__obscura_profile_width", profile.screen_width),
+            ("__obscura_profile_height", profile.screen_height),
+            ("__obscura_profile_avail_width", profile.screen_avail_width),
+            ("__obscura_profile_avail_height", profile.screen_avail_height),
+            ("__obscura_profile_dpr", profile.dpr),
         ] {
             if let Some(key) = v8::String::new(scope, name) {
                 global.set(scope, key.into(), v8::Number::new(scope, value).into());
+            }
+        }
+        for (name, value) in [
+            ("__obscura_webgl_vendor", profile.webgl_vendor.as_str()),
+            ("__obscura_webgl_renderer", profile.webgl_renderer.as_str()),
+        ] {
+            if !value.is_empty() {
+                if let (Some(key), Some(text)) = (v8::String::new(scope, name), v8::String::new(scope, value)) {
+                    global.set(scope, key.into(), text.into());
+                }
             }
         }
         if !profile.fonts.is_empty() {
@@ -10839,6 +11286,105 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
     let Some(define_key) = v8::String::new(scope, "defineProperty") else { return };
     let Some(define_property) = object_ctor.get(scope, define_key.into()) else { return };
     let Ok(define_property) = v8::Local::<v8::Function>::try_from(define_property) else { return };
+
+    if let Some(profile) = profile() {
+        let profile_json_value = serde_json::json!({
+            "connection": {
+                "effectiveType": &profile.connection_effective_type,
+                "downlink": profile.connection_downlink,
+                "rtt": profile.connection_rtt,
+                "saveData": profile.connection_save_data,
+            },
+            "permissions": {
+                "geolocation": &profile.permission_geolocation,
+                "notifications": &profile.permission_notifications,
+                "camera": &profile.permission_camera,
+                "microphone": &profile.permission_microphone,
+                "clipboard_read": &profile.permission_clipboard_read,
+                "clipboard-read": &profile.permission_clipboard_read,
+            },
+            "mediaDevices": {
+                "audioinput": profile.media_audio_input,
+                "audiooutput": profile.media_audio_output,
+                "videoinput": profile.media_video_input,
+                "labelsHidden": profile.media_labels_hidden,
+            },
+            "storage": {
+                "quota": profile.storage_quota_mb * 1024.0 * 1024.0,
+                "usage": profile.storage_usage,
+                "persisted": profile.storage_persisted,
+            },
+            "intl": {
+                "locale": &profile.intl_locale,
+                "calendar": &profile.intl_calendar,
+                "numberingSystem": &profile.intl_numbering_system,
+                "hourCycle": &profile.intl_hour_cycle,
+                "collation": &profile.intl_collation,
+                "timeZone": &profile.intl_time_zone,
+            },
+            "plugins": profile.plugins.iter().map(|pl| serde_json::json!({
+                "name": pl.name.as_str(),
+                "filename": pl.filename.as_str(),
+                "description": pl.description.as_str(),
+                "mimeTypes": pl.mime_types.iter().map(|m| serde_json::json!({
+                    "type": m.mime_type.as_str(),
+                    "suffixes": m.suffixes.as_str(),
+                    "description": m.description.as_str(),
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "mimeTypes": profile.mime_types.iter().map(|m| serde_json::json!({
+                "type": m.mime_type.as_str(),
+                "suffixes": m.suffixes.as_str(),
+                "description": m.description.as_str(),
+            })).collect::<Vec<_>>(),
+            "battery": {
+                "charging": profile.battery_charging,
+                "chargingTime": profile.battery_charging_time,
+                "dischargingTime": profile.battery_discharging_time,
+                "level": profile.battery_level,
+            },
+            "speechVoices": profile.speech_voices.iter().map(|v| serde_json::json!({
+                "name": v.name.as_str(),
+                "lang": v.lang.as_str(),
+                "localService": v.local_service,
+                "default": v.default_voice,
+                "voiceURI": v.voice_uri.as_str(),
+            })).collect::<Vec<_>>(),
+            "deviceMemory": profile.device_memory,
+        });
+        let profile_json = profile_json_value.to_string();
+        let parsed = global_value(scope, "JSON")
+            .and_then(|value| v8::Local::<v8::Object>::try_from(value).ok())
+            .and_then(|json| {
+                let key = v8::String::new(scope, "parse")?;
+                let parse = json.get(scope, key.into())?;
+                let parse = v8::Local::<v8::Function>::try_from(parse).ok()?;
+                let source = v8::String::new(scope, &profile_json)?;
+                parse.call(scope, json.into(), &[source.into()])
+            });
+        if let (Some(parsed), Some(key)) = (parsed, v8::String::new(scope, "__obscura_device_profile")) {
+            let descriptor = v8::Object::new(scope);
+            if let Some(k) = v8::String::new(scope, "value") {
+                descriptor.set(scope, k.into(), parsed);
+            }
+            if let Some(k) = v8::String::new(scope, "writable") {
+                descriptor.set(scope, k.into(), v8::Boolean::new(scope, true).into());
+            }
+            if let Some(k) = v8::String::new(scope, "enumerable") {
+                descriptor.set(scope, k.into(), v8::Boolean::new(scope, false).into());
+            }
+            if let Some(k) = v8::String::new(scope, "configurable") {
+                descriptor.set(scope, k.into(), v8::Boolean::new(scope, true).into());
+            }
+            let arguments = [global.into(), key.into(), descriptor.into()];
+            define_property.call(scope, global.into(), &arguments);
+        }
+        if let Some(consumer) = global_value(scope, "__obscura_consume_device_profile") {
+            if let Ok(consumer) = v8::Local::<v8::Function>::try_from(consumer) {
+                let _ = consumer.call(scope, global.into(), &[]);
+            }
+        }
+    }
 
     fn prototype_of<'s>(
         scope: &mut v8::PinScope<'s, '_>,
@@ -11085,8 +11631,14 @@ DEVICE_PROFILE_OPS = (
 
 def _install_device_profile_module(src_root):
     path = os.path.join(src_root, "crates/obscura-js/src/device_profile.rs")
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(DEVICE_PROFILE_RS)
+    previous = None
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as fh:
+            previous = fh.read()
+    changed = previous != DEVICE_PROFILE_RS
+    if changed:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(DEVICE_PROFILE_RS)
     lib = os.path.join(src_root, "crates/obscura-js/src/lib.rs")
     with open(lib, "r", encoding="utf-8") as fh:
         text = fh.read()
@@ -11094,7 +11646,9 @@ def _install_device_profile_module(src_root):
         text = text.replace("pub mod cdp_watchdog;", "pub mod cdp_watchdog;\npub mod device_profile;", 1)
         with open(lib, "w", encoding="utf-8") as fh:
             fh.write(text)
-    print("installed device_profile module")
+        changed = True
+    if changed:
+        print("installed device_profile module")
 
 
 def _patch_once(path, name, anchor, replacement, marker=None):
@@ -11129,13 +11683,25 @@ def install_device_profile_crate(src_root):
         print(f"device-profile crate not found at {src}; skipping install")
         return 0
     dst = Path(src_root) / "crates" / "device-profile"
+    copied = 0
+
+    def copy_file(source: Path, target: Path) -> None:
+        nonlocal copied
+        new_bytes = source.read_bytes()
+        old_bytes = target.read_bytes() if target.is_file() else None
+        if old_bytes != new_bytes:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(new_bytes)
+            copied += 1
+
     for rel in ("Cargo.toml", "README.md", "src", "data", "tools", "tests"):
         source = src / rel
         if source.is_dir():
-            shutil.copytree(source, dst / rel, dirs_exist_ok=True)
+            for path in source.rglob("*"):
+                if path.is_file():
+                    copy_file(path, dst / rel / path.relative_to(source))
         elif source.is_file():
-            dst.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, dst / rel)
+            copy_file(source, dst / rel)
     workspace = Path(src_root) / "Cargo.toml"
     with open(workspace, "r", encoding="utf-8") as fh:
         text = fh.read()
@@ -11168,7 +11734,8 @@ def install_device_profile_crate(src_root):
             print("patched obscura-js device-profile dependency in Cargo.toml")
         else:
             print("warning: obscura-js Cargo.toml anchor missing; device-profile not added")
-    print("installed device-profile crate")
+    if copied:
+        print("installed device-profile crate")
     return 0
 
 
@@ -11195,7 +11762,9 @@ def device_profile_applied(src_root):
 def apply_device_profile(src_root):
     if device_profile_applied(src_root):
         print(f"already patched: device profile in {src_root}")
-        return 0
+        _install_device_profile_module(src_root)
+        install_device_profile_crate(src_root)
+        return apply_device_profile_js(src_root)
     _install_device_profile_module(src_root)
     install_device_profile_crate(src_root)
     # ops.rs: the binding-entry op
@@ -11331,15 +11900,9 @@ def apply_profile_identity(src_root):
         (
             profile_rs,
             "profile screen/GPU fields",
-            '''    pub seed: f64,
-    pub fonts: Vec<String>,
-    pub audio_noise_seed: f64,
-    pub canvas_noise_seed: f64,
+            '''    pub speech_voices: Vec<VoiceData>,
 }''',
-            '''    pub seed: f64,
-    pub fonts: Vec<String>,
-    pub audio_noise_seed: f64,
-    pub canvas_noise_seed: f64,
+            '''    pub speech_voices: Vec<VoiceData>,
     pub webgl_vendor: String,
     pub webgl_renderer: String,
 }''',
@@ -11348,15 +11911,11 @@ def apply_profile_identity(src_root):
         (
             profile_rs,
             "profile screen/GPU parse",
-            '''        seed: json_f64(&value, "fingerprintSeed"),
-        fonts,
-        audio_noise_seed: seed_number(&["audio_noise_seed", "audio_seed", "audioNoiseSeed"]),
-        canvas_noise_seed: seed_number(&["canvas_noise_seed", "canvas_seed", "canvasNoiseSeed"]),
+            '''        battery_level,
+        speech_voices,
     })''',
-            '''        seed: json_f64(&value, "fingerprintSeed"),
-        fonts,
-        audio_noise_seed: seed_number(&["audio_noise_seed", "audio_seed", "audioNoiseSeed"]),
-        canvas_noise_seed: seed_number(&["canvas_noise_seed", "canvas_seed", "canvasNoiseSeed"]),
+            '''        battery_level,
+        speech_voices,
         webgl_vendor: json_str(&value, "webglVendor"),
         webgl_renderer: json_str(&value, "webglRenderer"),
     })''',
@@ -13210,9 +13769,285 @@ Object.defineProperties(MimeType.prototype, {
 }""",
         ),
     ]
+    with open(path, "r", encoding="utf-8") as fh:
+        existing_text = fh.read()
     for name, anchor, replacement in steps:
+        if name in ("plugin array named properties", "mimetype array named properties") and \
+                "function __obscura_consume_device_profile" in existing_text:
+            continue
         if not _patch_once(path, name, anchor, replacement):
             return 1
+    return 0
+
+
+def apply_device_profile_consumers(src_root):
+    """Make every page-level getter consume the fields CAPY-382 added to
+    FASTINK_DEVICE_PROFILE (permissions / mediaDevices / storage / plugins /
+    battery / speech voices) while keeping the existing native-looking shape."""
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    if not os.path.isfile(path):
+        return 0
+    steps = [
+        (
+            "profile speech voices",
+            """function _obscuraVoices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var src = plat === 'macOS' ? _obscuraVoicesMac : plat === 'Linux' ? _obscuraVoicesLinux : _obscuraVoicesWin;
+  return src.map(function (v) { return { name: v.name, lang: v.lang, default: v.default, localService: v.localService, voiceURI: v.voiceURI }; });
+}""",
+            """function _obscuraVoices() {
+  var p = globalThis.__obscura_device_profile;
+  if (p && p.speechVoices && p.speechVoices.length) {
+    return p.speechVoices.map(function (v) { return { name: v.name, lang: v.lang, default: !!v.default, localService: !!v.localService, voiceURI: v.voiceURI }; });
+  }
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  var src = plat === 'macOS' ? _obscuraVoicesMac : plat === 'Linux' ? _obscuraVoicesLinux : _obscuraVoicesWin;
+  return src.map(function (v) { return { name: v.name, lang: v.lang, default: v.default, localService: v.localService, voiceURI: v.voiceURI }; });
+}""",
+        ),
+        (
+            "profile media devices",
+            """function _obscuraDevices() {
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  if (_obscuraIsFirefox()) return [{ deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' }];
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;
+  return src.map(function (d) { return { deviceId: d.deviceId, kind: d.kind, label: d.label, groupId: d.groupId }; });
+}""",
+            """function _obscuraDevices() {
+  var p = globalThis.__obscura_device_profile;
+  if (p && p.mediaDevices) {
+    var md = p.mediaDevices, out = [];
+    var audioIn = md.audioinput || 0, audioOut = md.audiooutput || 0, videoIn = md.videoinput || 0;
+    for (var i = 0; i < audioIn; i++) out.push({ deviceId: i === 0 ? 'default' : 'communications', kind: 'audioinput', label: md.labelsHidden ? '' : 'Microphone ' + (i + 1), groupId: i === 0 ? 'default' : 'communications' });
+    for (var i = 0; i < audioOut; i++) out.push({ deviceId: i === 0 ? 'default' : 'communications', kind: 'audiooutput', label: md.labelsHidden ? '' : 'Speaker ' + (i + 1), groupId: i === 0 ? 'default' : 'communications' });
+    for (var i = 0; i < videoIn; i++) out.push({ deviceId: i === 0 ? '' : 'video-' + i, kind: 'videoinput', label: md.labelsHidden ? '' : 'Camera ' + (i + 1), groupId: '' });
+    return out;
+  }
+  var plat = globalThis.__obscura_ua_platform || 'Windows';
+  if (_obscuraIsFirefox()) return [{ deviceId: 'default', kind: 'audioinput', label: '', groupId: 'default' }];
+  var src = plat === 'macOS' ? _obscuraDevicesMac : plat === 'Linux' ? [] : _obscuraDevicesWin;
+  return src.map(function (d) { return { deviceId: d.deviceId, kind: d.kind, label: d.label, groupId: d.groupId }; });
+}""",
+        ),
+        (
+            "profile permissions",
+            """  function _permissionStateFor(name) {
+    if (name === 'notifications') {
+      var permission = g.Notification && g.Notification.permission;
+      return permission === 'granted' || permission === 'denied' ? permission : 'prompt';
+    }
+    return 'prompt';
+  }""",
+            """  function _permissionStateFor(name) {
+    var profile = g.__obscura_device_profile;
+    if (profile && profile.permissions) {
+      var key = name === 'clipboard-read' ? 'clipboard_read' : name;
+      if (Object.prototype.hasOwnProperty.call(profile.permissions, key)) return profile.permissions[key];
+      if (Object.prototype.hasOwnProperty.call(profile.permissions, name)) return profile.permissions[name];
+      return 'prompt';
+    }
+    if (name === 'notifications') {
+      var permission = g.Notification && g.Notification.permission;
+      return permission === 'granted' || permission === 'denied' ? permission : 'prompt';
+    }
+    return 'prompt';
+  }""",
+        ),
+        (
+            "profile battery",
+            """  function _makeBattery() {
+    var charging = _fp('batteryCharging');
+    var battery = Object.create(BatteryManager.prototype);
+    _batterySlots.set(battery, {
+      charging: charging,
+      chargingTime: charging ? 0 : Infinity,
+      dischargingTime: charging ? Infinity : Math.floor(3600 + _fpRand(250) * 7200),
+      level: _fp('batteryLevel'),
+      onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, onlevelchange: null
+    });
+    return battery;
+  }""",
+            """  function _makeBattery() {
+    var profile = g.__obscura_device_profile;
+    var pb = profile && profile.battery;
+    var charging = pb ? !!pb.charging : _fp('batteryCharging');
+    var battery = Object.create(BatteryManager.prototype);
+    _batterySlots.set(battery, {
+      charging: charging,
+      chargingTime: pb ? pb.chargingTime : (charging ? 0 : Infinity),
+      dischargingTime: pb ? (pb.dischargingTime == null ? Infinity : pb.dischargingTime) : (charging ? Infinity : Math.floor(3600 + _fpRand(250) * 7200)),
+      level: pb ? pb.level : _fp('batteryLevel'),
+      onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, onlevelchange: null
+    });
+    return battery;
+  }""",
+        ),
+        (
+            "profile storage surface",
+            """  _wMethod(StorageManager.prototype, 'estimate', function estimate() {
+    return Promise.resolve({ quota: 5000000000, usage: Math.floor(_fpRand(640) * 100000000) });
+  });
+  _wMethod(StorageManager.prototype, 'persist', function persist() { return Promise.resolve(false); });
+  _wMethod(StorageManager.prototype, 'persisted', function persisted() { return Promise.resolve(false); });""",
+            """  function _profileStorage() {
+    var p = g.__obscura_device_profile;
+    return p && p.storage ? p.storage : null;
+  }
+  _wMethod(StorageManager.prototype, 'estimate', function estimate() {
+    var s = _profileStorage();
+    if (s) return Promise.resolve({ quota: s.quota, usage: s.usage, usageDetails: {} });
+    return Promise.resolve({ quota: 5000000000, usage: Math.floor(_fpRand(640) * 100000000) });
+  });
+  _wMethod(StorageManager.prototype, 'persist', function persist() {
+    var s = _profileStorage();
+    return Promise.resolve(s ? !!s.persisted : false);
+  });
+  _wMethod(StorageManager.prototype, 'persisted', function persisted() {
+    var s = _profileStorage();
+    return Promise.resolve(s ? !!s.persisted : false);
+  });""",
+        ),
+        (
+            "profile storage subsystem",
+            """  function _storageEstimate() {
+    var u = _storageUsageJson();
+    var cacheBytes = _auxCall('usage', 'cache\\u001f', '');
+    var swBytes = _auxCall('usage', 'sw\\u001f', '');
+    var indexed = u.indexedDB || 0;
+    var local = u.localStorage || 0;
+    var details = { caches: cacheBytes, indexedDB: indexed, serviceWorker: swBytes };
+    var total = indexed + cacheBytes + swBytes + local;
+    var quota = 6442450944;
+    return { quota: quota, usage: total, usageDetails: details };
+  }""",
+            """  function _storageEstimate() {
+    var profile = globalThis.__obscura_device_profile;
+    if (profile && profile.storage) {
+      return { quota: profile.storage.quota, usage: profile.storage.usage, usageDetails: {} };
+    }
+    var u = _storageUsageJson();
+    var cacheBytes = _auxCall('usage', 'cache\\u001f', '');
+    var swBytes = _auxCall('usage', 'sw\\u001f', '');
+    var indexed = u.indexedDB || 0;
+    var local = u.localStorage || 0;
+    var details = { caches: cacheBytes, indexedDB: indexed, serviceWorker: swBytes };
+    var total = indexed + cacheBytes + swBytes + local;
+    var quota = 6442450944;
+    return { quota: quota, usage: total, usageDetails: details };
+  }""",
+        ),
+        (
+            "profile storage persist",
+            """    persist() {
+      if (!_hasStorage()) return Promise.resolve(false);
+      _auxSet('meta\\u001fpersisted', '1');
+      return Promise.resolve(true);
+    }
+    persisted() {
+      if (!_hasStorage()) return Promise.resolve(false);
+      return Promise.resolve(_auxGet('meta\\u001fpersisted') === '1');
+    }""",
+            """    persist() {
+      var profile = globalThis.__obscura_device_profile;
+      if (profile && profile.storage) return Promise.resolve(!!profile.storage.persisted);
+      if (!_hasStorage()) return Promise.resolve(false);
+      _auxSet('meta\\u001fpersisted', '1');
+      return Promise.resolve(true);
+    }
+    persisted() {
+      var profile = globalThis.__obscura_device_profile;
+      if (profile && profile.storage) return Promise.resolve(!!profile.storage.persisted);
+      if (!_hasStorage()) return Promise.resolve(false);
+      return Promise.resolve(_auxGet('meta\\u001fpersisted') === '1');
+    }""",
+        ),
+        (
+            "profile speech synthesis surface",
+            """    var list = g.__obscura_stealth && typeof _obscuraVoices === 'function'
+      ? _obscuraVoices()
+      : [{ name: 'Google US English', lang: 'en-US', default: true, localService: true, voiceURI: 'Google US English' }];""",
+            """    var list = (g.__obscura_stealth || g.__obscura_device_profile) && typeof _obscuraVoices === 'function'
+      ? _obscuraVoices()
+      : [{ name: 'Google US English', lang: 'en-US', default: true, localService: true, voiceURI: 'Google US English' }];""",
+        ),
+        (
+            "profile plugin array",
+            """function PluginArray(items) {
+  for (var _pi = 0; _pi < items.length; _pi++) {
+    this[_pi] = items[_pi];
+    Object.defineProperty(this, String(items[_pi].name), { value: items[_pi], configurable: true, enumerable: false });
+  }
+  this.length = items.length;
+}""",
+            """function PluginArray(items) {
+  for (var _pi = 0; _pi < items.length; _pi++) {
+    (function (plugin) {
+      var indexGetter = function () {
+        return new Plugin(plugin._name, plugin._filename, plugin._description, plugin._mimeTypes);
+      };
+      var nameGetter = function () {
+        return new Plugin(plugin._name, plugin._filename, plugin._description, plugin._mimeTypes);
+      };
+      try { _markNativeGetter(indexGetter, String(_pi)); } catch (e) {}
+      try { _markNativeGetter(nameGetter, String(plugin.name)); } catch (e) {}
+      Object.defineProperty(this, _pi, { configurable: true, enumerable: true, get: indexGetter });
+      Object.defineProperty(this, String(plugin.name), { configurable: true, enumerable: false, get: nameGetter });
+    }).call(this, items[_pi]);
+  }
+  Object.defineProperty(this, 'length', { configurable: true, enumerable: false, value: items.length });
+}""",
+        ),
+        (
+            "profile mimetype array",
+            """function MimeTypeArray(items) {
+  for (var _i = 0; _i < items.length; _i++) {
+    this[_i] = items[_i];
+    Object.defineProperty(this, String(items[_i].type), { value: items[_i], configurable: true, enumerable: false });
+  }
+  this.length = items.length;
+}""",
+            """function MimeTypeArray(items) {
+  for (var _i = 0; _i < items.length; _i++) {
+    (function (mime) {
+      var indexGetter = function () {
+        return new MimeType(mime._type, mime._description, mime._suffixes, mime._enabledPlugin);
+      };
+      var nameGetter = function () {
+        return new MimeType(mime._type, mime._description, mime._suffixes, mime._enabledPlugin);
+      };
+      try { _markNativeGetter(indexGetter, String(_i)); } catch (e) {}
+      try { _markNativeGetter(nameGetter, String(mime.type)); } catch (e) {}
+      Object.defineProperty(this, _i, { configurable: true, enumerable: true, get: indexGetter });
+      Object.defineProperty(this, String(mime.type), { configurable: true, enumerable: false, get: nameGetter });
+    }).call(this, items[_i]);
+  }
+  Object.defineProperty(this, 'length', { configurable: true, enumerable: false, value: items.length });
+}""",
+        ),
+        (
+            "profile plugin consumer",
+            """globalThis.Navigator = Navigator;
+globalThis.PluginArray = PluginArray;""",
+            """function __obscura_consume_device_profile() {
+  var p = globalThis.__obscura_device_profile;
+  if (!p || typeof PluginArray !== 'function') return;
+  function mkMime(m, plugin) { return new MimeType(m.type, m.description, m.suffixes, plugin || null); }
+  function mkPlugin(pl) {
+    var mimes = (pl.mimeTypes || []).map(function (m) { return mkMime(m, null); });
+    return new Plugin(pl.name, pl.filename, pl.description, mimes);
+  }
+  var plugins = new PluginArray((p.plugins || []).map(mkPlugin));
+  var topMimes = (p.mimeTypes || []).map(function (m) { return mkMime(m, plugins[0] || null); });
+  globalThis.__obscura_plugins = plugins;
+  globalThis.__obscura_mime_types = new MimeTypeArray(topMimes);
+}
+globalThis.Navigator = Navigator;
+globalThis.PluginArray = PluginArray;""",
+        ),
+    ]
+    for name, anchor, replacement in steps:
+        if not _patch_once(path, name, anchor, replacement):
+            print(f"warning: consumer patch skipped: {name}")
     return 0
 
 
