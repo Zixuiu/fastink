@@ -575,6 +575,75 @@ impl Runtime {
             Err(_) => Err(WorkerError::Timeout),
         }
     }
+
+    /// Navigate a fresh page to `url` and resolve a DOM query on it through
+    /// the page's own JavaScript runtime (selectors, text, `elementFromPoint`
+    /// hit-testing and `getBoundingClientRect` boxes).
+    pub async fn dom_query(
+        self: &Arc<Self>,
+        url: &str,
+        query: &browser_core::LocatorQuery,
+    ) -> Result<Value, WorkerError> {
+        use browser_core::ElementLocator;
+        let origin =
+            Origin::parse(url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
+        let (index, instance) = self.acquire().await?;
+        let cdp = instance.cdp();
+        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+            let context = PageContext::new(&cdp).await?;
+            let outcome = async {
+                let page = context.new_page().await?;
+                let guard = guard::install(
+                    &page,
+                    &origin,
+                    true,
+                    false,
+                    Arc::clone(&self.counters),
+                )
+                .await
+                .ok();
+                let result = async {
+                    page.goto(url, Duration::from_secs(15)).await?;
+                    let dom = browser_core::LiveDom::new(PageEvaluator { page: &page });
+                    dom.locate(query)
+                        .await
+                        .map_err(|_| WorkerError::Failure("ValueError".into()))
+                }
+                .await;
+                if let Some(guard) = guard {
+                    guard.stop(&page).await;
+                }
+                page.close().await;
+                result
+            }
+            .await;
+            context.close().await;
+            outcome
+        })
+        .await;
+        self.note_closed_context(index).await;
+        self.release(index).await;
+        match outcome {
+            Ok(Ok(elements)) => Ok(json!({"count": elements.len(), "elements": elements})),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(WorkerError::Timeout),
+        }
+    }
+}
+
+/// Adapts `Page::evaluate` to `browser_core::JsEvaluator` so the shared
+/// `LiveDom` locator can resolve queries inside a rendered page.
+struct PageEvaluator<'a> {
+    page: &'a Page,
+}
+
+impl browser_core::JsEvaluator for PageEvaluator<'_> {
+    async fn evaluate(&self, expression: &str) -> Result<Value, browser_core::DomError> {
+        self.page
+            .evaluate(expression)
+            .await
+            .map_err(browser_core::DomError::Backend)
+    }
 }
 
 pub struct TargetRequest {
