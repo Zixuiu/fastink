@@ -10,7 +10,7 @@ and how the optional Rust worker (`--worker rust`) maps onto it.
 ## Process model
 
 ```
-camoufox-replay (HTTP service, Rust)
+fastink-engine (HTTP service, Rust)
   └── worker subprocess (one per tier, restarted on crash)
         ├── Obscura (CDP)            | Chromium (CDP)      | Camoufox (Juggler)
         └── browser contexts / pages
@@ -35,7 +35,7 @@ camoufox-replay (HTTP service, Rust)
 | `--rss-mib <m>` | Recycle the browser once its process-tree RSS reaches this many MiB. |
 | `--restart-contexts <n>` | Recycle the browser after `n` closed contexts (0 disables). |
 | `--restart-seconds <s>` | Recycle the browser after `s` seconds of uptime (0 disables). |
-| `--obscura-executable <path>` | Engine: Obscura (`obscura serve`, CDP). |
+| `--engine-executable <path>` (旧名 `--obscura-executable` 仍作为别名接受) | Engine: Obscura (`obscura serve`, CDP). |
 | `--chromium-executable <path>` | Rust worker only: Chromium binary (CDP). |
 | `--camoufox-executable <path>` | Engine: Camoufox. The Python worker drives it over Juggler; the Rust worker drives it over WebDriver BiDi. |
 | `--reference` | Python worker only: render fixtures through Playwright's record path. |
@@ -189,7 +189,7 @@ with its own counters (`append_history`).
 
 ## Rust worker
 
-`camoufox-replay worker ...` (spawned automatically by `--worker rust`) is a
+`fastink-engine worker ...` (spawned automatically by `--worker rust`) is a
 protocol-compatible reimplementation in `rust/src/worker/`.
 
 | Module | Role |
@@ -244,9 +244,9 @@ camoufox build only answers BiDi commands and emits no BiDi events:
 
 ```sh
 # policy=economy → fixed Obscura (default)
-./camoufox-replay --port 8795 --policy economy --obscura-executable /path/to/obscura
+./fastink-engine --port 8795 --policy economy --engine-executable /path/to/obscura
 # policy=stealth (a profile tier of the same engine, historically the Camoufox arm)
-./camoufox-replay --port 8798 --policy stealth --camoufox-executable /path/to/camoucat
+./fastink-engine --port 8798 --policy stealth --camoufox-executable /path/to/camoucat
 ```
 
 The policy is fixed for the whole process: there is no automatic switch between

@@ -76,7 +76,7 @@ scripts/deploy-engine.sh --release-tag v0.1.0 --asset obscura-linux-x64-c2d4454c
 ```sh
 sha256sum /opt/obscura/obscura              # 应等于 Release 资产 sha256（即资产名里那 8 位前缀开头的完整哈希）
 curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -40
-ps -eo pid,args | grep 'camoufox-replay worker' | grep -- '--obscura-executable'
+ps -eo pid,args | grep 'fastink-engine worker' | grep -- '--obscura-executable'
 ```
 
 看 `/stats` 这几处：
@@ -108,7 +108,7 @@ ls -l /opt/obscura/obscura.bak-*
 install -m 0755 /opt/obscura/obscura.bak-<日期> /opt/obscura/obscura.rollback
 mv -f /opt/obscura/obscura.rollback /opt/obscura/obscura
 sha256sum /opt/obscura/obscura
-pkill -TERM -f 'camoufox-replay --port 8793' || true
+pkill -TERM -f 'fastink-engine --port 8793' || true
 GITHUB_USER= GITHUB_PASS= GITHUB_CODE= bash /root/oc/restart-fastink.sh
 curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://127.0.0.1:8793/stats
 ```

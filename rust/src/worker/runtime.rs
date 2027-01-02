@@ -25,10 +25,10 @@ pub struct Settings {
     pub rss_mib: u64,
     pub restart_contexts: usize,
     pub restart_seconds: u64,
-    pub obscura_executable: Option<PathBuf>,
+    pub engine_executable: Option<PathBuf>,
     /// Benchmark/recording reference only.
     pub chromium_executable: Option<PathBuf>,
-    pub obscura_stealth: bool,
+    pub engine_stealth: bool,
     pub spoof: Option<String>,
 }
 
@@ -124,7 +124,7 @@ pub struct Runtime {
 
 impl Runtime {
     pub fn new(settings: Settings) -> Result<Arc<Runtime>, String> {
-        let (kind, executable) = if let Some(executable) = &settings.obscura_executable {
+        let (kind, executable) = if let Some(executable) = &settings.engine_executable {
             (Kind::Obscura, executable.clone())
         } else if let Some(executable) = &settings.chromium_executable {
             // Benchmark/recording reference only.
@@ -172,7 +172,7 @@ impl Runtime {
             WorkerError::Failure("RuntimeError".into())
         };
         let launched = match self.kind {
-            Kind::Obscura => Launched::launch_obscura(&self.executable, 1, self.settings.obscura_stealth)
+            Kind::Obscura => Launched::launch_obscura(&self.executable, 1, self.settings.engine_stealth)
                 .await,
             // Benchmark/recording reference only.
             Kind::Chromium => Launched::launch_chromium(&self.executable).await,

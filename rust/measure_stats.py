@@ -141,7 +141,7 @@ for line in sys.stdin:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    default_name = "camoufox-replay.exe" if sys.platform == "win32" else "camoufox-replay"
+    default_name = "fastink-engine.exe" if sys.platform == "win32" else "fastink-engine"
     parser.add_argument("binary", nargs="?", default=str(PROJECT / "target/release" / default_name))
     args = parser.parse_args()
     binary = Path(args.binary).resolve()

@@ -27,7 +27,7 @@ workflow：`.github/workflows/anti-regression.yml`（`name: anti-regression`）�
 作业：
 
 - **`source-guard`**（ubuntu-latest，约 10 秒）：checkout 后直接跑检查 3 和检查 4，不编译。
-- **`binary-guard`**（ubuntu-latest，约 5–10 分钟）：`cargo build --release --locked`（在 `rust/` 下，带 rust-cache），然后用 `scripts/anti-regression.sh find-binary` 找到刚编出来的二进制（优先 `rust/target/release/fastink-engine`，包名还没改完时回退到 `camoufox-replay`），再在 runner 上跑检查 2（`ldd`）和检查 1（`ps`）。
+- **`binary-guard`**（ubuntu-latest，约 5–10 分钟）：`cargo build --release --locked`（在 `rust/` 下，带 rust-cache），然后用 `scripts/anti-regression.sh find-binary` 找到刚编出来的二进制（优先 `rust/target/release/fastink-engine`），再在 runner 上跑检查 2（`ldd`）和检查 1（`ps`）。
 
 任意一条红 = 这个 PR 不许合。合进 `main` 的提交也跑同一套检查。
 
@@ -61,10 +61,10 @@ grep -rn 'Command::new("camoufox\|execve\|playwright' rust/src rust/device-profi
 
 ## 包名现状（CAPY-324）
 
-CAPY-324 负责把 Cargo 包名从 `camoufox-replay` 改成 `fastink-engine`。
+CAPY-324 把 Cargo 包名与 bin 名从 `camoufox-replay` 改成 `fastink-engine`（提交 `08aac67`，合入 main `7c61146`）。
 
-- 截至本文件落地时，`rust/Cargo.toml` 的 `[package] name` 仍是 `camoufox-replay`，CAPY-324 还没合进 `main`。
-- 所以检查 4（`package-name`）现在是**预期红灯**，等 CAPY-324 合入后自动转绿；这里不抢改 `Cargo.toml`，避免和 CAPY-324 冲突。
+- 2027-01-02 起 `rust/Cargo.toml` 的 `[package] name` 是 `fastink-engine`，`rust/Cargo.lock` 已同步。
+- 检查 4（`package-name`）已转绿：commit `7c61146` 的 CI run `53225168174` 里 `source-guard` 与 `binary-guard` 两个 job 都是 success（Captain artifacts `reports/CAPY-347.md`）。
 - 另一个仓库内的包名：`browser-shell/Cargo.toml` 是 `fastink-browser`，`rust/device-profile/Cargo.toml` 是 `device-profile`，都不含 camoufox。
 - `rust/device-profile/Cargo.toml` 的 `description` 里出现 Camoufox 字样是允许的：它只说明数据来源（BrowserForge/Camoufox 指纹网络），检查 4 只看 `name`。
 

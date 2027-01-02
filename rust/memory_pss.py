@@ -10,7 +10,7 @@ peak during each render, and the 95th percentile of the ten instances.
 
 Example:
   python3 rust/memory_pss.py --binary rust/target/release/fastink-engine \
-    --obscura-executable /opt/obscura/obscura \
+    --engine-executable /opt/obscura/obscura \
     --pages https://example.com/,https://example.org/ --profiles 10
 """
 from __future__ import annotations
@@ -114,15 +114,15 @@ def one_run(args, name: str, targets_path: Path | None, fixture_port: int | None
         args.binary,
         "--port", str(port),
         "--policy", args.policy,
-        "--obscura-workers", str(args.workers),
+        "--workers", str(args.workers),
         "--no-prewarm",
     ]
     if targets_path is not None:
         command += ["--targets", str(targets_path)]
     if args.obscura_executable:
-        command += ["--obscura-executable", args.obscura_executable]
+        command += ["--engine-executable", args.obscura_executable]
     if args.engine_stealth:
-        command += ["--obscura-stealth"]
+        command += ["--engine-stealth"]
     log = open(args.log_file, "a") if args.log_file else subprocess.DEVNULL
     process = subprocess.Popen(command, stdout=log, stderr=log)
     sampler = Sampler(process.pid)

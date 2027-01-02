@@ -41,7 +41,7 @@ RSS_KEYS = ["avg_rss_mb", "peak_rss_mb", "peak_rss_with_l4_mb", "l4_peak_rss_mb"
 
 
 def default_binary():
-    name = "camoufox-replay.exe" if sys.platform == "win32" else "camoufox-replay"
+    name = "fastink-engine.exe" if sys.platform == "win32" else "fastink-engine"
     return PROJECT / "target" / "release" / name
 
 
