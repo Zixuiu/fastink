@@ -2782,6 +2782,350 @@ def patch_dom_round9(root: Path):
     ], marker=MARKER9)
 
 
+
+# ------------------------------- round 8: SVG child geometry + wrapped inline fragments
+# Two independent fixes, each with its own marker so repeated runs stay idempotent:
+#   * SVG child elements (rect/path/g/...) had no layout box, so every geometry
+#     query returned 0x0. Serialize the nearest <svg> with the CSS used size,
+#     resolve the target node's bounding box with usvg (geometry + transforms +
+#     viewBox) and report it; SVG elements also must not expose HTMLElement's
+#     offsetWidth/offsetHeight, and shape client/scroll metrics stay zero.
+#   * A wrapped inline element got a phantom zero-width fragment on the adjacent
+#     line (its source range merely touched the line bound), inflating its union
+#     rect across both lines. Require an actual glyph on the line for a non-empty
+#     owner to own a fragment there.
+
+MARKER10_SVG = "__OBSCURA_LAYOUT_PARITY_R10_SVG__"
+MARKER10_OPS = "__OBSCURA_LAYOUT_PARITY_R10_OPS__"
+MARKER10_JS = "__OBSCURA_LAYOUT_PARITY_R10_JS__"
+MARKER10_INLINE = "__OBSCURA_LAYOUT_PARITY_R10_INLINE__"
+
+TR10_PAINT_OLD = """        let bounds = parsed.node_by_id("shape")?.bounding_box();
+        Some(crate::Rect {
+            x: bounds.x(), y: bounds.y(), width: bounds.width(), height: bounds.height(),
+        })
+    }
+
+    fn word_rects("""
+
+TR10_PAINT_NEW = """        let bounds = parsed.node_by_id("shape")?.bounding_box();
+        Some(crate::Rect {
+            x: bounds.x(), y: bounds.y(), width: bounds.width(), height: bounds.height(),
+        })
+    }
+
+    /// __OBSCURA_LAYOUT_PARITY_R10_SVG__ Bounding box of an SVG graphics
+    /// element in viewport-relative document coordinates. Chromium derives
+    /// SVG layout boxes from the element geometry, its ancestors' transforms
+    /// and the nearest <svg> viewBox; usvg resolves the same user-space box so
+    /// getBoundingClientRect() on <rect>/<path>/<g> is no longer zero.
+    pub fn svg_element_rect(&self, tree: &DomTree, id: NodeId) -> Option<crate::Rect> {
+        const SVG_BBOX_TARGET_ID: &str = "__obscura_bbox_target";
+        fn emit_bbox_markup(
+            tree: &DomTree,
+            nid: NodeId,
+            target: NodeId,
+            is_root: bool,
+            width: f32,
+            height: f32,
+            out: &mut String,
+        ) {
+            let Some(node) = tree.get_node(nid) else { return };
+            if let Some(text) = node.text_content_of_text_node() {
+                svg_escape_text(text, out);
+                return;
+            }
+            let Some(elem) = node.as_element() else {
+                for child in tree.children(nid) {
+                    emit_bbox_markup(tree, child, target, false, width, height, out);
+                }
+                return;
+            };
+            let tag = elem.local.as_ref();
+            out.push('<');
+            out.push_str(tag);
+            if is_root {
+                out.push_str(&format!(
+                    " width=\\"{width}\\" height=\\"{height}\\" xmlns=\\"http://www.w3.org/2000/svg\\""
+                ));
+            }
+            if nid == target {
+                out.push_str(" id=\\"");
+                out.push_str(SVG_BBOX_TARGET_ID);
+                out.push('"');
+            }
+            if let Some(attrs) = node.attrs() {
+                for attr in attrs {
+                    let aname = attr.name.local.as_ref();
+                    if aname.contains(':') || aname == "xmlns" {
+                        continue;
+                    }
+                    if is_root && (aname == "width" || aname == "height") {
+                        continue;
+                    }
+                    if aname == "id" && nid == target {
+                        continue;
+                    }
+                    out.push(' ');
+                    out.push_str(aname);
+                    out.push_str("=\\"");
+                    svg_escape_attr(attr.value.as_ref(), out);
+                    out.push('"');
+                }
+            }
+            out.push('>');
+            for child in tree.children(nid) {
+                emit_bbox_markup(tree, child, target, false, width, height, out);
+            }
+            out.push_str("</");
+            out.push_str(tag);
+            out.push('>');
+        }
+        let svg = tree.ancestors(id).into_iter().find(|&ancestor| {
+            ancestor != id
+                && tree
+                    .with_node(ancestor, |n| {
+                        n.as_element().is_some_and(|q| q.local.as_ref() == "svg")
+                    })
+                    .unwrap_or(false)
+                && self.layout.rects.contains_key(&ancestor)
+        })?;
+        let svg_rect = *self.layout.rects.get(&svg)?;
+        let style = self.layout.styles.get(&svg)?;
+        let border = self.layout.collapsed.cells.get(&svg).unwrap_or(&style.border);
+        let content_w = (svg_rect.width
+            - border.left
+            - border.right
+            - style.padding.left
+            - style.padding.right)
+            .max(0.0);
+        let content_h = (svg_rect.height
+            - border.top
+            - border.bottom
+            - style.padding.top
+            - style.padding.bottom)
+            .max(0.0);
+        if content_w <= 0.0 || content_h <= 0.0 {
+            return None;
+        }
+        let mut markup = String::new();
+        emit_bbox_markup(tree, svg, id, true, content_w, content_h, &mut markup);
+        let mut options = usvg::Options::default();
+        options.image_href_resolver = usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        };
+        let parsed = usvg::Tree::from_str(&markup, &options).ok()?;
+        let bounds = parsed.node_by_id(SVG_BBOX_TARGET_ID)?.abs_bounding_box();
+        let mut rect = crate::Rect {
+            x: svg_rect.x + border.left + style.padding.left + bounds.x(),
+            y: svg_rect.y + border.top + style.padding.top + bounds.y(),
+            width: bounds.width(),
+            height: bounds.height(),
+        };
+        if let Some(transform) = self.layout.transforms.get(&svg).copied() {
+            rect = transform.map_rect(rect);
+        }
+        Some(rect)
+    }
+
+    /// `svg_element_rect` in viewport coordinates after the shared root scroll.
+    pub fn viewport_svg_element_rect_with_scroll(
+        &self,
+        tree: &DomTree,
+        id: NodeId,
+        scroll: &ResolvedScrollState,
+    ) -> Option<crate::Rect> {
+        let mut rect = self.svg_element_rect(tree, id)?;
+        let movement = scroll.movement_for(id);
+        rect.x += movement.0;
+        rect.y += movement.1;
+        Some(rect)
+    }
+
+    fn word_rects("""
+
+
+def patch_paint_round10(root: Path):
+    path = root / "crates/obscura-render/src/paint.rs"
+    return patch(path, [("svg child geometry", TR10_PAINT_OLD, TR10_PAINT_NEW)], marker=MARKER10_SVG)
+
+
+TR10_OPS_OLD = """        let Some(rect) = prepared.viewport_rect_with_scroll(nid, scroll) else {
+            return String::new();
+        };
+        let Some((client_width, client_height)) = prepared.client_size(nid) else {
+            return String::new();
+        };
+        let Some(client_rects) = prepared.viewport_client_rects_with_scroll(nid, scroll) else {
+            return String::new();
+        };"""
+
+TR10_OPS_NEW = """        // __OBSCURA_LAYOUT_PARITY_R10_OPS__ SVG graphics elements have no CSS
+        // box; derive their viewport rect from the enclosing <svg> geometry.
+        let mut svg_child = false;
+        let rect = match prepared.viewport_rect_with_scroll(nid, scroll) {
+            Some(rect) => rect,
+            None => {
+                let Some(dom) = gs.dom.as_ref() else {
+                    return String::new();
+                };
+                let Some(rect) = prepared.viewport_svg_element_rect_with_scroll(
+                    dom, nid, scroll,
+                ) else {
+                    return String::new();
+                };
+                svg_child = true;
+                rect
+            }
+        };
+        let (client_width, client_height) = if svg_child {
+            (0.0, 0.0)
+        } else {
+            let Some(size) = prepared.client_size(nid) else {
+                return String::new();
+            };
+            size
+        };
+        let client_rects = if svg_child {
+            vec![rect]
+        } else {
+            let Some(rects) = prepared.viewport_client_rects_with_scroll(nid, scroll) else {
+                return String::new();
+            };
+            rects
+        };"""
+
+
+def patch_ops_round10(root: Path):
+    path = root / "crates/obscura-js/src/ops.rs"
+    return patch(path, [("svg child geometry op", TR10_OPS_OLD, TR10_OPS_NEW)], marker=MARKER10_OPS)
+
+
+TR10_JS_OFFSET_OLD = """  get offsetWidth() {
+    if (this._isViewportSizeRoot()) return globalThis.innerWidth || 1280;
+    const metrics = this._renderBoxMetrics();
+    return metrics ? metrics.offsetWidth : this.getBoundingClientRect().width;
+  }
+  get offsetHeight() {
+    if (this._isViewportSizeRoot()) return globalThis.innerHeight || 720;
+    const metrics = this._renderBoxMetrics();
+    return metrics ? metrics.offsetHeight : this.getBoundingClientRect().height;
+  }"""
+
+TR10_JS_OFFSET_NEW = """  get offsetWidth() {
+    // __OBSCURA_LAYOUT_PARITY_R10_JS__ SVG elements do not implement
+    // HTMLElement's offset metrics in Chromium.
+    if (this instanceof SVGElement) return undefined;
+    if (this._isViewportSizeRoot()) return globalThis.innerWidth || 1280;
+    const metrics = this._renderBoxMetrics();
+    return metrics ? metrics.offsetWidth : this.getBoundingClientRect().width;
+  }
+  get offsetHeight() {
+    if (this instanceof SVGElement) return undefined;
+    if (this._isViewportSizeRoot()) return globalThis.innerHeight || 720;
+    const metrics = this._renderBoxMetrics();
+    return metrics ? metrics.offsetHeight : this.getBoundingClientRect().height;
+  }"""
+
+TR10_JS_CLIENT_OLD = """  get clientWidth() {
+    // In standards mode only the root element exposes the viewport. Body is
+    // an ordinary box; treating it as another viewport breaks libraries that
+    // measure the page's body or a full-viewport sizing sentinel.
+    if (this.tagName === 'HTML') return globalThis.innerWidth || 1280;
+    const metrics = this._renderClientMetrics();
+    return metrics ? metrics.width : 100;
+  }
+  get clientHeight() {
+    if (this.tagName === 'HTML') return globalThis.innerHeight || 720;
+    const metrics = this._renderClientMetrics();
+    return metrics ? metrics.height : 20;
+  }"""
+
+TR10_JS_CLIENT_NEW = """  get clientWidth() {
+    // In standards mode only the root element exposes the viewport. Body is
+    // an ordinary box; treating it as another viewport breaks libraries that
+    // measure the page's body or a full-viewport sizing sentinel.
+    if (this instanceof SVGElement && this.tagName.toLowerCase() !== 'svg') return 0;
+    if (this.tagName === 'HTML') return globalThis.innerWidth || 1280;
+    const metrics = this._renderClientMetrics();
+    return metrics ? metrics.width : 100;
+  }
+  get clientHeight() {
+    if (this instanceof SVGElement && this.tagName.toLowerCase() !== 'svg') return 0;
+    if (this.tagName === 'HTML') return globalThis.innerHeight || 720;
+    const metrics = this._renderClientMetrics();
+    return metrics ? metrics.height : 20;
+  }"""
+
+TR10_JS_SCROLL_OLD = """  get scrollWidth() {
+    if (this._isViewportSizeRoot()) {"""
+TR10_JS_SCROLL_NEW = """  get scrollWidth() {
+    if (this instanceof SVGElement && this.tagName.toLowerCase() !== 'svg') return 0;
+    if (this._isViewportSizeRoot()) {"""
+
+TR10_JS_SCROLL_H_OLD = """  get scrollHeight() {
+    if (this._isViewportSizeRoot()) {"""
+TR10_JS_SCROLL_H_NEW = """  get scrollHeight() {
+    if (this instanceof SVGElement && this.tagName.toLowerCase() !== 'svg') return 0;
+    if (this._isViewportSizeRoot()) {"""
+
+
+def patch_bootstrap_round10(root: Path):
+    path = root / "crates/obscura-js/js/bootstrap.js"
+    return patch(path, [
+        ("svg offset metrics", TR10_JS_OFFSET_OLD, TR10_JS_OFFSET_NEW),
+        ("svg client metrics", TR10_JS_CLIENT_OLD, TR10_JS_CLIENT_NEW),
+        ("svg scroll width", TR10_JS_SCROLL_OLD, TR10_JS_SCROLL_NEW),
+        ("svg scroll height", TR10_JS_SCROLL_H_OLD, TR10_JS_SCROLL_H_NEW),
+    ], marker=MARKER10_JS)
+
+
+TR10_INLINE_OLD = """                for owner in &item.owner_boxes {
+                    let empty = owner.start == owner.end;
+                    let intersects = if empty {
+                        // A zero-width owner (a `<br>` marker) sits exactly at
+                        // the end of the line it terminates.
+                        (owner.start >= line_start && owner.start <= line_end)
+                    } else {
+                        owner.start < line_end && owner.end > line_start
+                    };
+                    if !intersects {
+                        continue;
+                    }"""
+
+TR10_INLINE_NEW = """                for owner in &item.owner_boxes {
+                    let empty = owner.start == owner.end;
+                    // __OBSCURA_LAYOUT_PARITY_R10_INLINE__ A non-empty inline
+                    // owner belongs to a visual line only when one of that
+                    // line's glyphs lies inside its source range. Comparing
+                    // source bounds alone produced a phantom zero-width
+                    // fragment on the adjacent line whenever a soft wrap fell
+                    // exactly at the owner boundary, inflating the element's
+                    // union rect across both lines.
+                    let intersects = if empty {
+                        // A zero-width owner (a `<br>` marker) sits exactly at
+                        // the end of the line it terminates.
+                        (owner.start >= line_start && owner.start <= line_end)
+                    } else {
+                        owner.start < line_end
+                            && owner.end > line_start
+                            && run.glyphs.iter().any(|glyph| {
+                                let glyph_start = paragraph_start + glyph.start;
+                                let glyph_end = paragraph_start + glyph.end;
+                                owner.start < glyph_end && owner.end > glyph_start
+                            })
+                    };
+                    if !intersects {
+                        continue;
+                    }"""
+
+
+def patch_inline_round10(root: Path):
+    path = root / "crates/obscura-render/src/inline.rs"
+    return patch(path, [("inline owner wrap fragment", TR10_INLINE_OLD, TR10_INLINE_NEW)], marker=MARKER10_INLINE)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: layout_patch.py <obscura-source-root>")
@@ -2797,7 +3141,11 @@ def main():
                  patch_dom_round8,
                  patch_dom_round9,
                  patch_taffy_round7_baseline,
-                 patch_dom_round7_grid_gap):
+                 patch_dom_round7_grid_gap,
+                 patch_paint_round10,
+                 patch_ops_round10,
+                 patch_bootstrap_round10,
+                 patch_inline_round10):
         rc = step(root)
         if rc:
             return rc

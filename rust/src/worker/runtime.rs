@@ -47,6 +47,9 @@ pub struct Settings {
     /// Profile difficulty tier; the lightweight Turnstile self-solve runs
     /// only on the stealth tier.
     pub policy: crate::session::Policy,
+    /// Persistent per-session engine storage directory. `None` keeps the
+    /// private per-launch temporary store.
+    pub storage_dir: Option<PathBuf>,
 }
 
 pub struct Instance {
@@ -195,7 +198,13 @@ impl Runtime {
         };
         let launched = match self.kind {
             Kind::Obscura => {
-                Launched::launch_obscura(&self.executable, 1, self.settings.engine_stealth).await
+                Launched::launch_obscura_in(
+                    &self.executable,
+                    1,
+                    self.settings.engine_stealth,
+                    self.settings.storage_dir.as_deref(),
+                )
+                .await
             }
             // Benchmark/recording reference only.
             Kind::Chromium => Launched::launch_chromium(&self.executable).await,
@@ -785,6 +794,8 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
         PageRequest::PressKey { key } => page_ops::press_key(page, id, &key, seed).await,
         PageRequest::Scroll { delta_px } => page_ops::scroll(page, id, delta_px, seed).await,
         PageRequest::Screenshot { full_page } => page_ops::screenshot(page, id, full_page).await,
+        PageRequest::Cookies { request } => super::page_cookies::cookies(page, id, &request).await,
+        PageRequest::State { action } => super::page_cookies::state(page, id, &action).await,
         PageRequest::Open | PageRequest::Close => {
             ActionResult::failure("page", "unexpected operation").with_session(id)
         }

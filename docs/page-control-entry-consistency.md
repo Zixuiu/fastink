@@ -1,12 +1,13 @@
 # 页面控制三入口一致性核对（HTTP / MCP / CLI）
 
 核对基线：`main` b7ebb997；2027-01-02 已把 #135 的版本化 `ElementRef` 与多通道定位链接入三个入口
-（见 [locator-element-ref.md](../rust/docs/locator-element-ref.md)「接入方式（已接线）」），第 1、4 节随之上修。
+（见 [locator-element-ref.md](../rust/docs/locator-element-ref.md)「接入方式（已接线）」），并吸收 PR #142 的
+`data-fastink-ref` 快照标记（现由 `LiveRefDom` 写入带版本 token）；第 1、4 节随之上修。
 核对范围：`POST /page/*`、MCP `page_*` 工具、CLI `fastink-engine page <op>`。
 结论：三个入口共用同一条执行链路（CLI 与 MCP 都调 `mcp::post_page` 打到服务的 `/page/<op>`，
 服务端 `Service` 实现 `BrowserPage`，最终由 worker 的 `Runtime::page_op` 在 CDP 上执行），
 动作集合与字段名一致；差异集中在 **入口层的错误封装、参数校验位置、超时上限**，以及
-**没有 ElementRef 过期机制**。详见 [browser-page-control.md](../rust/docs/browser-page-control.md)。
+**没有带版本的 ElementRef 过期协议**（只有快照标记的 stale 检测）。详见 [browser-page-control.md](../rust/docs/browser-page-control.md)。
 
 ## 1. 动作集合与字段名
 
@@ -21,11 +22,13 @@
 | press_key | `press_key` | `page_press_key` | `press_key` | `session_id`, `key` |
 | scroll | `scroll` | `page_scroll` | `scroll` | `session_id`, `delta_px` |
 | screenshot | `screenshot` | `page_screenshot` | `screenshot` | `session_id`（`full_page` 可选，默认 `false`） |
+| cookies | `cookies` | `page_cookies` | `cookies` | `session_id`, `action`（`get`/`set`/`clear`） |
+| state | `state` | `page_state` | `state` | `session_id`, `action`（`save`/`load`/`clear`）, `name` |
 | close | `close` | `page_close` | `close` | `session_id` |
 
 - 字段名三入口统一：`session_id`、`url`、`locator`、`text`、`key`、`delta_px`、`full_page`。
   CLI 的 `--session`、`--delta-px`、`--full-page` 分别映射为这三个字段（`rust/src/main.rs:122-161`）。
-- 动作集合没有缺项：HTTP 的 10 个分支在 `rust/src/service.rs:1085-1144`，MCP 的 10 个工具在
+- 动作集合没有缺项：HTTP 的 10 个核心分支（另有 cookies/state 两个扩展动作）在 `rust/src/service.rs:1085-1144`，MCP 的 10 个核心工具（另加 `page_cookies`、`page_state`）在
   `rust/src/mcp.rs:224-354`，CLI 的动作名是自由字符串（`rust/src/main.rs:82-83`），由服务端校验。
 - HTTP 额外接受 `POST /page` + body 里的 `op`（`service.rs:1068-1078`）；MCP 与 CLI 只用 `/page/<op>`。
 - locator 形态：HTTP 与 MCP 都同时接受 `{"locator":{...}}` 嵌套和扁平的

@@ -280,6 +280,8 @@ mod tests {
                 cache_max_bytes: 1024 * 1024,
                 baseline: BTreeMap::new(),
                 thin_bytes: 10,
+                worker_slots: 2,
+                queue_capacity: 16,
             },
         )
     }

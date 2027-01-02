@@ -346,21 +346,13 @@ fn dom_failure(
     error: &DomError,
     before: Option<StateDigest>,
 ) -> ActionResult {
-    let (kind, reason, data) = match error {
-        DomError::StaleElementRef { ref_id, reason } => (
-            "stale_element_ref",
-            reason.clone(),
-            json!({"error_kind": "stale_element_ref", "ref_id": ref_id, "reason": reason}),
-        ),
-        other => {
-            let kind = other.kind();
-            let reason = other.to_string();
-            (
-                kind,
-                reason.clone(),
-                json!({"error_kind": kind, "reason": reason}),
-            )
+    let kind = error.kind();
+    let reason = error.to_string();
+    let data = match error {
+        DomError::StaleElementRef { ref_id, reason } => {
+            json!({"error_kind": kind, "ref_id": ref_id, "reason": reason})
         }
+        _ => json!({"error_kind": kind, "reason": reason}),
     };
     failed(action, session, reason, before).and_then_data(|result| {
         result.kind = Some(kind.to_string());

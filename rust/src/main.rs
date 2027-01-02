@@ -13,9 +13,12 @@ mod l2_cfsolve;
 #[cfg(test)]
 mod locator_live;
 mod mcp;
+mod metrics;
 mod platform;
+mod pool;
 mod recorder;
 mod resilience;
+mod scheduler;
 mod service;
 mod session;
 mod ssrf;
@@ -81,7 +84,7 @@ enum Action {
 
 #[derive(clap::Args)]
 struct PageArgs {
-    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, close.
+    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, task, close.
     op: String,
     /// Session id returned by `page open`.
     #[arg(long)]
@@ -104,9 +107,6 @@ struct PageArgs {
     /// ARIA role locator channel for `click` / `fill`.
     #[arg(long)]
     role: Option<String>,
-    /// Accessible name narrowing --role.
-    #[arg(long)]
-    name: Option<String>,
     /// Text locator channel (not the fill value; use --text for that).
     #[arg(long = "match-text")]
     match_text: Option<String>,
@@ -122,9 +122,6 @@ struct PageArgs {
     /// Multi-match policy: error (default) or first.
     #[arg(long)]
     ambiguity: Option<String>,
-    /// Poll for the element up to this many milliseconds.
-    #[arg(long)]
-    timeout_ms: Option<u64>,
     /// Text for `fill` / `type_text`.
     #[arg(long)]
     text: Option<String>,
@@ -137,6 +134,42 @@ struct PageArgs {
     /// Capture the whole scrollable document for `screenshot`.
     #[arg(long)]
     full_page: bool,
+    /// Natural-language task for `task` (e.g. 点击登录按钮，在搜索框输入 Rust，然后截图).
+    #[arg(long)]
+    task: Option<String>,
+    /// Maximum steps for `task` (default 12, max 50).
+    #[arg(long)]
+    max_steps: Option<usize>,
+    /// Time limit in milliseconds: task total limit (default 30000) or locator poll timeout.
+    #[arg(long)]
+    timeout_ms: Option<u64>,
+    /// Sub-action for `cookies` (get/set/clear) and `state` (save/load/clear).
+    #[arg(long)]
+    action: Option<String>,
+    /// Cookie/state name, or the accessible name narrowing a role locator.
+    #[arg(long)]
+    name: Option<String>,
+    /// Cookie value for `cookies --action set`.
+    #[arg(long)]
+    value: Option<String>,
+    /// Cookie domain for `cookies --action set`.
+    #[arg(long)]
+    domain: Option<String>,
+    /// Cookie path for `cookies --action set`.
+    #[arg(long)]
+    path: Option<String>,
+    /// Cookie expiry in unix seconds for `cookies --action set`.
+    #[arg(long)]
+    expires: Option<f64>,
+    /// Mark the cookie httpOnly for `cookies --action set`.
+    #[arg(long)]
+    http_only: bool,
+    /// Mark the cookie secure for `cookies --action set`.
+    #[arg(long)]
+    secure: bool,
+    /// Cookie sameSite (Lax, Strict, None) for `cookies --action set`.
+    #[arg(long)]
+    same_site: Option<String>,
     /// fastink-engine address (default $FASTINK_ENDPOINT or http://127.0.0.1:8793).
     #[arg(short = 'e', long)]
     endpoint: Option<String>,
@@ -211,6 +244,46 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     }
     if args.full_page {
         payload["full_page"] = serde_json::json!(true);
+    }
+    if let Some(task) = &args.task {
+        payload["task"] = serde_json::json!(task);
+    }
+    if args.max_steps.is_some() || args.timeout_ms.is_some() {
+        let mut limits = serde_json::json!({});
+        if let Some(max_steps) = args.max_steps {
+            limits["max_steps"] = serde_json::json!(max_steps);
+        }
+        if let Some(timeout_ms) = args.timeout_ms {
+            limits["timeout_ms"] = serde_json::json!(timeout_ms);
+        }
+        payload["limits"] = limits;
+    }
+    if let Some(action) = &args.action {
+        payload["action"] = serde_json::json!(action);
+    }
+    if let Some(name) = &args.name {
+        payload["name"] = serde_json::json!(name);
+    }
+    if let Some(value) = &args.value {
+        payload["value"] = serde_json::json!(value);
+    }
+    if let Some(domain) = &args.domain {
+        payload["domain"] = serde_json::json!(domain);
+    }
+    if let Some(path) = &args.path {
+        payload["path"] = serde_json::json!(path);
+    }
+    if let Some(expires) = args.expires {
+        payload["expires"] = serde_json::json!(expires);
+    }
+    if args.http_only {
+        payload["httpOnly"] = serde_json::json!(true);
+    }
+    if args.secure {
+        payload["secure"] = serde_json::json!(true);
+    }
+    if let Some(same_site) = &args.same_site {
+        payload["sameSite"] = serde_json::json!(same_site);
     }
     payload
 }
@@ -496,6 +569,8 @@ struct WorkerArgs {
     chromium_executable: Option<PathBuf>,
     #[arg(long, default_value_t = 0)]
     worker_idle_seconds: u64,
+    #[arg(long)]
+    storage_dir: Option<PathBuf>,
 }
 
 #[derive(Parser)]
@@ -551,6 +626,20 @@ struct Args {
     /// context) is rebuilt when it expires.
     #[arg(long, default_value_t = 2400, global = true)]
     session_ttl_seconds: u64,
+    /// Root directory for per-session engine storage (`--storage-dir`); each
+    /// named session gets its own subdirectory. Unset keeps private temp dirs.
+    #[arg(long)]
+    session_storage_root: Option<PathBuf>,
+    /// Maximum live named sessions; the least recently used one is retired.
+    #[arg(long, default_value_t = 16)]
+    max_sessions: usize,
+    /// Named session idle window in seconds before it is retired.
+    #[arg(long, default_value_t = 600)]
+    session_idle_seconds: u64,
+    /// Requests allowed to wait for a worker slot before new ones are rejected
+    /// with 503 (backpressure).
+    #[arg(long, default_value_t = 64)]
+    queue_capacity: usize,
     /// Proxy URL for the session. May be repeated; new sessions rotate
     /// through the list.
     #[arg(long, global = true)]
@@ -698,6 +787,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             engine_stealth: args.engine_stealth,
             spoof: (args.spoof == Spoof::Identity).then(|| "identity".to_string()),
             policy: args.policy,
+            storage_dir: worker_args.storage_dir.clone(),
         })
         .await;
     }
@@ -807,9 +897,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .transpose()?,
         identity: None,
         proxy: None,
+        storage_dir: None,
     };
     let launches = base_config.clone();
-    let sessions = SessionManager::new(
+    let mut sessions = SessionManager::new(
         args.policy,
         Duration::from_secs(args.session_ttl_seconds),
         args.proxy_url.clone(),
@@ -818,11 +909,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let config = Config {
                 identity: Some(seed.identity.clone()),
                 proxy: seed.proxy.clone(),
+                storage_dir: seed.storage_dir.clone(),
                 ..launches.clone()
             };
             Ok(Arc::new(Browser::new(config)) as Arc<dyn Engine>)
         }),
+    )
+    .with_session_limits(
+        args.max_sessions,
+        Duration::from_secs(args.session_idle_seconds),
     );
+    if let Some(root) = &args.session_storage_root {
+        std::fs::create_dir_all(root)?;
+        sessions = sessions.with_storage_root(root.clone());
+    }
     let l2: Option<Arc<dyn l2_cfsolve::Solver>> = match (args.cfsolve_bin, args.cfsolve_profiles) {
         (Some(binary), Some(profiles)) => {
             if !executable(&binary) {
@@ -855,6 +955,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .unwrap_or(usize::MAX),
             baseline,
             thin_bytes: args.thin_bytes,
+            worker_slots: slots,
+            queue_capacity: args.queue_capacity,
         },
     ));
     let fixture_router = Router::new().fallback(fixtures::serve).with_state(fixtures);
@@ -967,7 +1069,7 @@ async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Erro
             let mut cadence = tokio::time::interval(Duration::from_millis(250));
             loop {
                 cadence.tick().await;
-                service.sample_memory();
+                service.tick().await;
             }
         })
     };
@@ -1084,6 +1186,67 @@ mod tests {
         let mut args = dom_args();
         args.point = Some("nope".into());
         assert!(dom_args_query(&args).is_err());
+    }
+
+    #[test]
+    fn page_cookie_and_state_args_map_to_the_http_payload() {
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "cookies",
+            "--session",
+            "p-1",
+            "--action",
+            "set",
+            "--name",
+            "session",
+            "--value",
+            "abc",
+            "--domain",
+            "127.0.0.1",
+            "--path",
+            "/",
+            "--expires",
+            "1900000000",
+            "--http-only",
+            "--secure",
+            "--same-site",
+            "Lax",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        assert_eq!(args.op, "cookies");
+        let payload = page_payload(&args);
+        assert_eq!(payload["session_id"], "p-1");
+        assert_eq!(payload["action"], "set");
+        assert_eq!(payload["name"], "session");
+        assert_eq!(payload["value"], "abc");
+        assert_eq!(payload["domain"], "127.0.0.1");
+        assert_eq!(payload["path"], "/");
+        assert_eq!(payload["expires"], 1900000000.0);
+        assert_eq!(payload["httpOnly"], true);
+        assert_eq!(payload["secure"], true);
+        assert_eq!(payload["sameSite"], "Lax");
+
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "state",
+            "--session",
+            "p-1",
+            "--action",
+            "save",
+            "--name",
+            "alice",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        let payload = page_payload(&args);
+        assert_eq!(payload["action"], "save");
+        assert_eq!(payload["name"], "alice");
+        assert_eq!(payload["session_id"], "p-1");
     }
 
     #[test]
