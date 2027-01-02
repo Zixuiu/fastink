@@ -8,7 +8,7 @@ FastInk 是一个 **单二进制、单引擎** 的反检测渲染服务。下面
    Camoufox / Camoucat 的伪装思路、prefs 与补丁算法、OS / GPU / 分辨率 / locale / 字体分布表，可以学、可以对齐、可以把数据搬过来；但仓库里不放 Camoufox / Camoucat 的可执行文件，也不在运行时把它拉起来。
 2. **任何 PR 里出现 `Command::new("camoufox")` 一律直接拒。**
    等价的写法同样拒：`Command::new("camoucat")`、拉起被改过的 Firefox 二进制、`exec` 一个外部浏览器来"兜底"。这不是风格问题，是项目定位问题。
-3. **单二进制单引擎。** 交付物只有一个可执行文件 `fastink-engine`，只有一个引擎。不许加"引擎没搞定就换别的浏览器顶上"的路径。
+3. **单引擎（服务端单二进制）。** 交付物是服务端一个可执行文件 `fastink-engine` 加它按需拉起的同源引擎 `obscura`，只有一套引擎（Obscura 内核）。不许加"引擎没搞定就换别的浏览器顶上"的路径。
 4. **`policy` 不是引擎开关。** `economy` / `stealth` 是同一引擎的两档 profile 难度（见 README），不是两套后端；不要在文档或代码里把它写成"换引擎"。
 5. **第三方数据与补丁必须署名。** 搬运或对齐第三方数据、参数表、补丁时，同一提交里同步更新 [NOTICE.md](NOTICE.md)（来源项目、许可证、用到的部分、是否分发二进制）。
 
@@ -20,7 +20,7 @@ FastInk 是一个 **单二进制、单引擎** 的反检测渲染服务。下面
 
 ## 验收线（改动的硬门槛，详见 README「验收线」）
 
-- 单二进制：`ldd` 里不依赖 `libmozjs`、`libxul` 或任何 Camoufox 的 `.so`；`ps` 里看不到 `camoufox` / `firefox` 进程。
+- 单引擎：服务端 `fastink-engine` 是单二进制（HTTP / CLI / MCP / worker 同一份）；引擎只有一个 `obscura` 进程由它拉起；两者的 `ldd` 都不依赖 `libmozjs`、`libxul` 或任何 Camoufox 的 `.so`，`ps` 里看不到 `camoufox` / `firefox` 进程。
 - 内存：10 页打底，PSS 95 分位落在 **60–110 MB**。
   - 不追 30 MB：那只能靠没有真实 JS / DOM / 布局的"假浏览器"换来，检测站一眼看穿，不是我们要的东西。
   - 也不退 200 MB 以上：那是 Firefox 量级，就不是这个项目了。

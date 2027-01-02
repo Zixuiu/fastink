@@ -6,7 +6,7 @@
 
 | 路径 | 实现 | 说明 |
 | --- | --- | --- |
-| Obscura 路径 | `browser_runtime.launch("fast", executable=…)`，身份来自 `fingerprint.py` | FastInk Obscura：`policy=economy` 的后端，Obscura `--stealth` 内核伪装 + 每 context 的 `fingerprint` 身份（与 `camoufox-replay --policy economy --obscura-stealth --spoof camoufox` 的 Obscura worker 同一条路径） |
+| Obscura 路径 | `browser_runtime.launch("fast", executable=…)`，身份来自 `fingerprint.py` | FastInk Obscura：`policy=economy` 的后端，Obscura `--stealth` 内核伪装 + 每 context 的 `fingerprint` 身份（对应当前 `fastink-engine --policy economy --engine-executable …/obscura --engine-stealth` 的 Obscura worker 路径） |
 | Camoufox 路径 | `browser_runtime.launch("stealth", executable=…)` | 历史口径：当时 `policy=stealth` 挂在 Camoufox（camoucat 二进制）上；现在 `policy=stealth` 是同一引擎的 profile 难度档。当时配置为+ `AsyncNewBrowser(headless=True, geoip=False, exclude_addons=[UBO])`，身份由 `device_profile.py` 注入 |
 | Camoufox 单独 | `camoufox.async_api.AsyncNewBrowser(driver, headless=True, geoip=True)` + `browser.new_context()` | Camoufox 单独跑（默认配置） |
 

@@ -29,7 +29,7 @@ sequenceDiagram
 ## Session 生命周期
 
 - 创建：第一次需要渲染时由 `SessionManager::acquire()` 创建。种子来自时钟 + 序号，`Identity::generate(seed)` 用确定性 PRNG 派生 OS、Chrome 版本、UA、平台、locale/时区/语言、WebGL vendor/renderer、canvas/audio 噪声种子、屏幕、CPU 核数、内存；`identity_hash` 是这些参数加 backend 的 SHA-256。
-- 传递：`Browser` 启动 worker 时带上 `--mode fast|stealth`、环境变量 `FASTINK_IDENTITY`（身份 JSON，worker 的 spoof 脚本原样写入页面）、`FASTINK_IDENTITY_SEED`、`OBSCURA_FINGERPRINT_SEED`，以及代理的 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`；每个请求还带 `"mode"` 字段，worker 校验必须与启动模式一致。
+- 传递：`Browser` 启动 `fastink-engine worker` 时带上 `--policy economy|stealth`，并通过环境变量下发身份与代理：`FASTINK_IDENTITY`、`FASTINK_IDENTITY_SEED`、`OBSCURA_FINGERPRINT_SEED`、`FASTINK_DEVICE_PROFILE`、`TZ`、`FASTINK_PROXY` / `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`。身份由引擎的原生 V8 getter 安装（不再有页面侧 spoof 脚本）；请求本身只带目标与动作字段，不带档位字段。
 - 到期：`--session-ttl-seconds` 默认 2400 秒（40 分钟，处于 30–45 分钟区间）。到期后整体重建，旧 worker 关闭。
 - 烧毁：`dispatch::burns_session(status, body)` 为真即烧毁；重建后仍是同一个后端，`backend_used` 不变。
 - 会话状态在 `/stats` 的 `session` 字段里可见：`id`、`backend`、`identity_hash`、`proxy`、`cookies`、`age_seconds`、`expires_in_seconds`、`renders`、`burned`，以及 `policy`、`ttl_seconds`、`rebuilds`、`consecutive_burns`。
