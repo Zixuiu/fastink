@@ -47,6 +47,9 @@ pub struct Settings {
     /// Profile difficulty tier; the lightweight Turnstile self-solve runs
     /// only on the stealth tier.
     pub policy: crate::session::Policy,
+    /// Persistent per-session engine storage directory. `None` keeps the
+    /// private per-launch temporary store.
+    pub storage_dir: Option<PathBuf>,
 }
 
 pub struct Instance {
@@ -195,7 +198,13 @@ impl Runtime {
         };
         let launched = match self.kind {
             Kind::Obscura => {
-                Launched::launch_obscura(&self.executable, 1, self.settings.engine_stealth).await
+                Launched::launch_obscura_in(
+                    &self.executable,
+                    1,
+                    self.settings.engine_stealth,
+                    self.settings.storage_dir.as_deref(),
+                )
+                .await
             }
             // Benchmark/recording reference only.
             Kind::Chromium => Launched::launch_chromium(&self.executable).await,

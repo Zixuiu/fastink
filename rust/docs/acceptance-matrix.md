@@ -223,7 +223,7 @@
 - **e03 内联链接 0×0**：`rust/tests/page_control.rs` 16 项中 **15 通过 / 1 失败**；`e03_locate_input_by_selector_and_ref` 对页内 `<a href="/page2">`（内联链接）报 `zero-size box`，`Range.getBoundingClientRect()` 兜底在当前内联布局下也未拿到非零矩形；且 `e03` 未先 snapshot，测的是旧式下标回退路径，不覆盖 `data-fastink-ref` 标记路径。影响：内联 `<a>`/`<span>` 按矩形点击/填写在引擎修好内联布局前可能 422。来源 `reports/CAPY-458.md`、`reports/CAPY-491.md`（2027-01-02 实测）。
 - **MCP E2E 只覆盖 snapshot**：见上表，MCP 其余 9 个工具仅有底层 `/page/<op>` 共享实现覆盖，入口层无自动化（CAPY-491，2027-01-02 清点）。
 - **CLI E2E 只覆盖 3 个动作**（open / navigate / snapshot）：其余 7 个动作与失败路径无自动化（CAPY-491，2027-01-02 清点）。
-- **未合入/未实现能力**：cookies、多标签（tab）、上传（upload）、下载（download）、崩溃恢复（recover 入口层）、自然语言任务（`/page/task`）在 `main` 上没有路由、实现或测试；`recover` 只有内部 `agent::recovery` 单测，`task` 只有设计稿 `rust/docs/agent-task.md`（CAPY-491，2027-01-02 清点）。
+- **未合入/未实现能力**：多标签（tab）、上传（upload）、下载（download）、崩溃恢复（recover 入口层）在 `main` 上没有路由、实现或测试；`recover` 只有内部 `agent::recovery` 单测。`cookies`/`state`（`/page/cookies`、`/page/state`）与自然语言任务（`/page/task`，PR #150）现已合入 `main`，`task` 的集成测试见 `rust/tests/page_task.rs`（9 例），语义与规划器文档见 `rust/docs/agent-task.md`（CAPY-491，2027-01-02 清点；CAPY-500，2027-01-02 复检更新）。
 - **同页并发点击**：CAPY-458 调试时见过同页 8 个 click 并发只落 3/8，未纳入验收门线（`reports/CAPY-458.md`，2027-01-02）。
 - **CAPY-472 新单测未本机实测**：引擎侧与 `obscura-ssrf` 的新增单测未在临时机跑完（编译锁被占），待补跑留档（`reports/CAPY-472.md`，2027-01-02）。
 

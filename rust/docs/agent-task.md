@@ -1,12 +1,11 @@
 # Agent 任务执行接口 + 元素语义识别（Rust）
 
-> **状态（2027-01-02 按 `main` @ `5878b48` 核对）：接口设计稿，尚未实现。**
-> 当前 `main` 没有 `POST /page/task`、MCP `page_task`、CLI `page task`
-> （`rust/src/service.rs` 的 `/page/*` 只分发 open / navigate / snapshot / click / fill / type_text /
-> press_key / scroll / screenshot / close 十个动作，`rust/src/mcp.rs` 与 `rust/src/main.rs` 也只声明这十个），
-> 也没有 `rust/tests/page_task.rs`。`POST /page/snapshot` 的 `data.refs` 目前仍是 `e1..eN` →
-> `{role, name}` 的简单对象（`rust/src/worker/page.rs` 的 `refs()`），不含第 1 节描述的语义字段。
-> 本文是给实现者的接口契约，落地前不要当作现状文档引用。
+> **状态（2027-01-02 按 `main` 复检）：已实现并合入 main（PR #150，merge `945d0d2`）。**
+> `POST /page/task`、MCP `page_task`、CLI `fastink-engine page task` 与 `rust/tests/page_task.rs`
+> 都已在 `main`；`POST /page/snapshot` 的 `data.refs` 每个条目已带第 1 节的语义字段（`rust/src/worker/js.rs`
+> 的 `REFS` 抽取，`rust/src/worker/page.rs` 的 `refs()` 透传）。
+> 与实现的两点记实：ref 条目里的 `id` 是 ref 编号本身（`e1`…`eN`），DOM 元素 id 在 `dom_id`（见下表）；
+> 定位失败重试的实际通道只有 selector ↔ ref 两条，没有视口中心坐标通道。
 
 把「自然语言网页任务」变成可执行动作序列的入口：`POST /page/task`、MCP `page_task`、
 CLI `fastink-engine page task`。规划器是可插拔的 `Planner` trait：默认内置确定性规划器
@@ -32,7 +31,8 @@ a[href], button, input:not([type=hidden]), textarea, select, [contenteditable=""
 | `text` | string | 元素可见文本（innerText 压缩空白，最多 120 字符） |
 | `tag` | string | 小写标签名 |
 | `type` | string\|null | `<input>` 的 type 属性（默认 `text`） |
-| `id` | string\|null | 元素 id |
+| `id` | string | ref 编号本身（`e1`…`eN`），与 `click`/`fill` 的 `{"ref":"eN"}` 一致 |
+| `dom_id` | string\|null | 元素的 DOM id（HTML `id` 属性） |
 | `placeholder` | string\|null | placeholder 属性 |
 | `href` | string\|null | `<a>` 的 href 原始属性 |
 | `selector` | string | 确定性 CSS 定位符：有 id → `#id`；否则 `tag[name="..."]` / `tag[aria-label="..."]`；否则 `tag:nth-of-type(n) > ...` 逐级路径 |
@@ -115,8 +115,10 @@ ref 的编号与 `click`/`fill` 的 `{"ref":"eN"}` 定位共用同一份元素�
 `click` / `fill` 的主定位失败（元素找不到 / 无布局盒 / 零尺寸）时，下一步自动补一条
 `attempt=2` 的步骤，用更宽的策略重试一次：
 
-1. 主定位符（`selector` 优先，其次 `ref`）失败 → 重新 `snapshot`，按语义（role + name/text/
-   placeholder 匹配，先精确后包含）重新找元素，换另一条定位通道（selector ↔ ref ↔ 视口中心坐标）。
+1. 主定位符（`selector` 优先，其次 `ref`）动作层失败（找不到 / 无布局盒 / 零尺寸等）→ 清空快照缓存重新
+   `snapshot`，按语义（role + name/text/placeholder 匹配，先精确后包含）重新找元素，换另一条定位通道
+   （仅 selector ↔ ref 两条；没有视口中心坐标通道）。若首次语义解析就找不到目标，重试会把匹配从精确放宽到包含，
+   但沿用已有快照缓存、不重新 `snapshot`。
 2. 重试仍失败 → 任务以该步失败原因结束，`ok=false`。
 3. 只有「定位失败」会重试；动作已定位但执行失败（例如 fill 读回不一致）不重试。
 
@@ -166,13 +168,14 @@ pub trait Planner: Send + Sync {
 | `OPENAI_API_KEY` | 配了就走 OpenAI 兼容 `POST {OPENAI_BASE_URL}/chat/completions` |
 | `OPENAI_BASE_URL` | 默认 `https://api.openai.com/v1` |
 | `OPENAI_MODEL` | 默认 `gpt-4o-mini` |
-| `OLLAMA_HOST` / `OLLAMA_BASE_URL` | 配了就走 Ollama `POST {host}/api/chat` |
+| `OLLAMA_HOST` / `OLLAMA_BASE_URL` | 配了就走 Ollama `POST {host}/api/chat`；只设 `OLLAMA_MODEL` 时也按 `http://127.0.0.1:11434` 启用 |
 | `OLLAMA_MODEL` | 默认 `llama3.2` |
-| `FASTINK_PLANNER` | `deterministic` 强制内置；`openai` / `ollama` 强制指定；不设则按上面变量自动判断 |
+| `FASTINK_PLANNER` | `deterministic`（或 `off`）强制内置；`openai` / `ollama` 强制指定；不设或其它值则按上面变量自动判断 |
 
 模型输出版本化为 `{"steps":[{"op":"click","target":{"role":"button","name":"登录"}}, …]}`
-（同 `TaskAction` 线格式）。模型调用超时（10s 且不超过任务剩余时间）、非 200、非 JSON、
-步骤无法反序列化、或计划为空时，一律回退内置确定性 Planner，`planner_error` 记录原因。
+（同 `TaskAction` 线格式）。模型调用固定 10s 超时、非 200、非 JSON、步骤无法反序列化、或计划为空时，
+一律回退内置确定性 Planner，`planner_error` 记录原因。注意：当前实现的模型 10s 超时独立于任务总时限
+（不从 `limits.timeout_ms` 里扣减），任务超时在规划完成后才继续约束后续步骤。
 
 ## 5. MCP 与 CLI
 

@@ -48,6 +48,7 @@ pub struct WorkerConfig {
     pub engine_stealth: bool,
     pub spoof: Option<String>,
     pub policy: crate::session::Policy,
+    pub storage_dir: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +106,7 @@ pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>>
         engine_stealth: config.engine_stealth,
         spoof: config.spoof,
         policy: config.policy,
+        storage_dir: config.storage_dir,
     })?;
     let (sender, mut receiver) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
