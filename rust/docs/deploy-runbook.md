@@ -190,7 +190,88 @@ ps -eo pid,args | grep 'fastink-engine worker' | grep -- '--obscura-executable'
 - `l3_browser.engine` 也应是 `obscura`，`l4_camoufox` 在没走 L4 时保持 0 增长。
 - 进程参数里 worker 带 `--obscura-executable /opt/obscura/obscura`，说明换的就是这个文件。
 
-## 从 Release 取二进制手工部署（obscura-20270102-57a5c3d，最新）
+## 从 Release 取二进制手工部署（obscura-20270102-0ea0945，最新）
+
+这一版基于 main `0ea0945`（含 `726d0db`），在 `57a5c3d` 之上修掉 CAPY-356 的两项 V8 行为差距：`Navigator.prototype` 补齐到 Chrome 的 81 项原生成员、`Date#toString` 判定按会话真实时区；V8 行为探针 48/50 → **50/50**。CreepJS 与 browserleaks fonts 与上一版一致（无退化）。**引擎和服务端两个二进制一起换。**
+
+- Release：<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-0ea0945>
+- 资产 1（引擎 → `/opt/obscura/obscura`）：`obscura-linux-x64-0f53e393`（87,780,432 字节，fastink main `0ea0945`），sha256 `0f53e3934d7e71658ae8109e05bdaae1ac6fd585a289f3b0fa2a143772639c47`
+- 资产 2（服务端 → `/root/.capy/work/fastink-bin/fastink-engine`）：`fastink-engine-linux-x64-61887b82`（19,518,296 字节），sha256 `61887b826fc7100cbc5bfb0e70176cfd14690973fa7d368e4c61658a9985db9d`
+- 说明文件：`obscura-20270102-0ea0945-notes.md`（同一 Release 里）
+- 验收数字（本版二进制）：V8 探针 50/50；CreepJS `chromium: false`、like headless 0%、headless 0%、stealth 0%；browserleaks fonts Font Metrics `4cc91b2b8115b8dca6518f140d92d65d`、Unicode Glyphs `273c4817`
+
+引擎那一个资产也可以走脚本：`scripts/deploy-engine.sh --release-tag obscura-20270102-0ea0945 --asset obscura-linux-x64-0f53e393 --dry-run`，通过后再去掉 `--dry-run`。服务端二进制按下面第 1–3 步手工换。永久机只下载、替换、重启，**不编译**。
+
+### 1. 下载到临时目录
+
+私有仓库的 Release 资产要带 token（从 `/root/.config/ck-git/github.com.token` 读，经 0600 的 curl 配置传，不进命令行、不打印）：
+
+```sh
+umask 077
+CFG=/tmp/gh-curl.cfg
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /root/.config/ck-git/github.com.token)" > "$CFG"
+TMP=$(mktemp -d /tmp/obscura-dl.XXXXXX)
+for f in obscura-linux-x64-0f53e393 fastink-engine-linux-x64-61887b82; do
+  curl -sSL -K "$CFG" -o "$TMP/$f" \
+    "https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-0ea0945/$f"
+done
+rm -f "$CFG"
+ls -l "$TMP"   # 87780432 / 19518296 字节
+```
+
+### 2. 校验 sha256
+
+```sh
+echo "0f53e3934d7e71658ae8109e05bdaae1ac6fd585a289f3b0fa2a143772639c47  $TMP/obscura-linux-x64-0f53e393" | sha256sum -c -
+echo "61887b826fc7100cbc5bfb0e70176cfd14690973fa7d368e4c61658a9985db9d  $TMP/fastink-engine-linux-x64-61887b82" | sha256sum -c -
+```
+
+两行都输出 `OK` 才继续；不匹配就删掉临时目录，别动 `/opt/obscura` 和 `/root/.capy/work/fastink-bin/`。
+
+### 3. 备份旧二进制并替换
+
+```sh
+cp -p /opt/obscura/obscura /opt/obscura/obscura.bak-$(date +%m%d-%H%M)
+cp -p /root/.capy/work/fastink-bin/fastink-engine /root/.capy/work/fastink-bin/fastink-engine.bak-$(date +%m%d-%H%M)
+sha256sum /opt/obscura/obscura.bak-* /root/.capy/work/fastink-bin/fastink-engine.bak-*   # 回滚时对照
+install -m 0755 "$TMP/obscura-linux-x64-0f53e393" /opt/obscura/obscura.new
+install -m 0755 "$TMP/fastink-engine-linux-x64-61887b82" /root/.capy/work/fastink-bin/fastink-engine.new
+sync
+mv -f /opt/obscura/obscura.new /opt/obscura/obscura
+mv -f /root/.capy/work/fastink-bin/fastink-engine.new /root/.capy/work/fastink-bin/fastink-engine
+sha256sum /opt/obscura/obscura /root/.capy/work/fastink-bin/fastink-engine   # 应等于上面的 0f53e393... / 61887b82...
+rm -rf "$TMP"
+```
+
+### 4. 重启 FastInk 8793
+
+先停掉 8793 的进程组（`restart-fastink.sh` 见到端口还在监听会直接退出，不停就一直跑老进程）：
+
+```sh
+PID=$(ss -ltnp | awk '$4 ~ /:8793$/ {print $0}' | grep -o 'pid=[0-9]*' | cut -d= -f2)
+PGID=$(ps -o pgid= -p "$PID" | tr -d ' ')
+kill -TERM -- "-$PGID"
+GITHUB_USER= GITHUB_PASS= GITHUB_CODE= bash /root/oc/restart-fastink.sh
+```
+
+环境变量传空串，是为了不让旧密码/验证码在无人值守时卡住重启。
+
+### 5. 部署后自检
+
+```sh
+sleep 3
+curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://127.0.0.1:8793/stats    # 期望 200
+curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -40
+ps -eo pid,args | grep -E 'fastink-engine --port 8793|fastink-engine worker' | grep -v grep
+```
+
+- `/stats` 返回 200，`browser.engine` 是 `obscura`；
+- `browser.launches`、`requests` 归零（确认是新进程）；
+- 服务端进程是刚换上的 `fastink-engine`，worker 用 `/opt/obscura/obscura`。
+
+10 秒内 `/stats` 不回 200，或 `browser.engine` 不对，把 `obscura.bak-<月日-时分>` 与 `fastink-engine.bak-<月日-时分>` 都换回去、再按第 4 步重启。
+
+## 从 Release 取二进制手工部署（obscura-20270102-57a5c3d，上一版）
 
 这一版基于 main `57a5c3d`（合并 `dac08a9`），在 `6e81ea6` 之上修掉 CAPY-358 身份一致性：页面里的 screen / availHeight / dpr / hardwareConcurrency / deviceMemory / WebGL GPU 都改读 `FASTINK_DEVICE_PROFILE`，和 `identity_hash` 对齐；CreepJS like headless 从 13% 降到 0%。
 
