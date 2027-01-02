@@ -187,6 +187,24 @@ mod tests {
         )
         .unwrap();
         assert!(load(&path).is_err());
+        fs::write(
+            &path,
+            r#"{"human":{"url":"https://example.com","actions":[{"click":"button","humanize":true,"humanize_seed":7},{"type_text":"hello"},{"scroll":600}]}}"#,
+        )
+        .unwrap();
+        let targets = load(&path).unwrap();
+        let actions = targets["human"].actions.as_ref().unwrap();
+        assert_eq!(actions.len(), 3);
+        assert_eq!(actions[0].humanize, Some(true));
+        assert_eq!(actions[0].humanize_seed, Some(7));
+        assert_eq!(actions[1].type_text.as_deref(), Some("hello"));
+        assert_eq!(actions[2].scroll, Some(600));
+        fs::write(
+            &path,
+            r#"{"bad":{"url":"https://example.com","actions":[{"scroll":0}]}}"#,
+        )
+        .unwrap();
+        assert!(load(&path).is_err());
         fs::remove_dir_all(&directory).ok();
     }
 }

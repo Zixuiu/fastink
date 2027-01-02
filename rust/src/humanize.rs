@@ -16,8 +16,6 @@
 //! `Input.*` with these plans, and the `humanize` CLI subcommand dumps raw
 //! plans for the bench in `bench/humanize/`.
 
-use serde::{Deserialize, Serialize};
-
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 const FRAME_MS: f64 = 16.7;
 
@@ -66,7 +64,7 @@ impl Rng {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct MouseSample {
     pub x: f64,
     pub y: f64,
@@ -74,7 +72,7 @@ pub struct MouseSample {
     pub gap_ms: f64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct KeyEvent {
     pub key: String,
     pub t_ms: f64,
@@ -82,7 +80,7 @@ pub struct KeyEvent {
     pub hold_ms: f64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct WheelEvent {
     pub delta_y: f64,
     pub t_ms: f64,
