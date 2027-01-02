@@ -173,9 +173,9 @@ Chrome Stable 已经走到 159.0.8154.112，用同一套抓包方法（`probe_tl
 | tls.peet.ws 复算 JA4 | 同上 | 同上（24 次本地抓包 + peet 全一致） | — |
 | peetprint | `1d4ffe9b0e34acac0bd883fa7f79d7b5`（145） | `493a80d6a4267c7820685d29d92aa946` | 变了 |
 | cipher（去 GREASE，15 个） | 4865…53 | 4865…53（逐项一致） | 没变 |
-| extension 集合（去 GREASE） | 0,5,10,11,13,16,18,23,27,35,43,45,51,17613,65037,65281 | 在上面基础上多 `12e0`(4832) 和 `ca34`(51764) | 多了 2 个 |
+| extension 集合（去 GREASE） | 0,5,10,11,13,16,18,23,27,35,43,45,51,17613,65037,65281（16 个） | 在上面基础上多 `12e0`(4832, server_padding) 和 `ca34`(51764, trust_anchors) | 多了 2 个（`12e0` 只在 field trial 开启时发，见下） |
 | supported_groups | 4588,29,23,24 | 4588,29,23,24 | 没变 |
-| sigalgs（去 GREASE） | 2308,2309,2310,1027,2052,1025,1283,2053,1281,2054,1537 | 同左（159 把 GREASE 排到了第 1 位） | 集合没变 |
+| sigalgs（去 GREASE） | 0403,0804,0401,0503,0805,0501,0806,0601（8 个） | 2308,2309,2310,1027,2052,1025,1283,2053,1281,2054,1537（11 个） | **变了**（新增 ML-DSA 的 0904/0905/0906，且 159 把 GREASE 排到了第 1 位） |
 | HTTP/2 SETTINGS / WINDOW_UPDATE / Akamai 指纹 | `1:65536;2:0;4:6291456;6:262144 \| 15663105 \| 0 \| m,a,s,p`（`52d84b11…`） | 同左 | 没变 |
 | 导航头顺序 | `sec-ch-ua, sec-ch-ua-mobile, …` | 同左 | 没变 |
 | Accept（document） | `…image/avif,image/webp,image/apng,*/*;q=0.8,…` | `…image/jxl,image/avif,image/webp,…` | 多了 `image/jxl` |
@@ -197,3 +197,95 @@ headless 实测到的头原样记在 `measured.real_sec_ch_ua_headers` 里备查
 - 等 wreq-util 升到带 159 ClientHello 的版本，再给 `chrome_emulation_profile` 加
   `159 => Profile::ChromeXXX` 并把 159 写进加权表；届时 `bench/detection/fixtures/chrome-stable.json`
   里已经存好 159 的 JA4 / peetprint / 扩展集，可直接当回归对照。
+
+## 159 字节级差距实测与「不能对齐」的边界（CAPY-375，2027-01-02）
+
+本轮在临时机 e043b9d7c006 用 `kernel_patch.py` 打过补丁的 Obscura 源码重新编了
+`clienthello_dump`（`cargo build --profile release-dist -p obscura-net --features stealth
+--example clienthello_dump -j4`），把当前指纹同时对着 145–147 的原始 `.bin` 和 159 的
+档案（`bench/detection/fixtures/chrome-stable.json`）量了一遍。命令：
+
+```sh
+python3 tools/tls_fixture_diff.py --all-fixtures \
+    --obscura-dump /root/obscura/target/release-dist/examples/clienthello_dump
+python3 tools/tls_profile_diff.py \
+    --profile bench/detection/fixtures/chrome-stable.json \
+    --obscura-dump /root/obscura/target/release-dist/examples/clienthello_dump \
+    --ua "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+python3 tools/tls_acceptance.py \
+    --obscura-dump /root/obscura/target/release-dist/examples/clienthello_dump \
+    --profiles 10 --versions 145,146,147
+```
+
+### 145–147：仍然逐字节相等
+
+- `tls_fixture_diff.py --all-fixtures`：**3/3 PASS**，145/146/147 三份 fixture 的
+  canonical wire image 完全相同（`1b1879b8…`），`field_diffs` 为 **0 项**，
+  JA4 都是 `t13d1516h2_8daaf6152771_d8a2da3f94cd`；extension order 每次都不同是预期
+  （双方都洗牌），canonical 比较已把顺序当作集合处理。
+- `tls_acceptance.py --profiles 10 --versions 145,146,147`：**30/30 PASS**
+  （JA4 相等 + 字节级相等 + UA/Sec-CH-UA* 自洽），阶段 3 的「字节级 30/30」门线保持达标。
+
+### 159：当前 ClientHello 与档案的逐项差异
+
+`tls_profile_diff.py` 的实测输出（当前 ClientHello 16 个非 GREASE 扩展、8 个 sigalgs）：
+
+| 项 | 159 档案（`chrome-stable.json`） | 当前 Obscura | 差异 |
+| --- | --- | --- | --- |
+| JA4 | `t13d1518h2_8daaf6152771_4980c97edce0` | `t13d1516h2_8daaf6152771_d8a2da3f94cd` | 不同（扩展数 18 vs 16，且 sigalgs 不同） |
+| cipher（去 GREASE，15 个） | 4865…53 | 4865…53 | 相同 |
+| supported_groups | 4588,29,23,24 | 4588,29,23,24 | 相同（GREASE 位置都是首位） |
+| ALPN | `h2`, `http/1.1` | `h2`, `http/1.1` | 相同 |
+| supported_versions | `GREASE,0304,0303` | `GREASE,0304,0303` | 相同（GREASE 值随机，比较时掩掉） |
+| sigalgs（去 GREASE） | 2308,2309,2310,1027,2052,1025,1283,2053,1281,2054,1537 | 1027,2052,1025,1283,2053,1281,2054,1537 | **缺 3 个 ML-DSA：0x0904/0x0905/0x0906**；159 还在 sigalgs 首位放 GREASE，当前没有 |
+| extension 集合 | 18 个（多 `12e0`、`ca34`） | 16 个（0,5,10,11,13,16,18,23,27,35,43,45,51,44cd,fe0d,ff01） | **缺 `0x12e0`(server_padding) 和 `0xca34`(trust_anchors)** |
+| extension 顺序 | 每次乱序，GREASE 首尾 | 每次乱序，GREASE 首尾 | 形式相同；集合不同所以无意义 |
+| JA3 | 每次握手都变（extension 乱序 + GREASE） | 每次握手都变 | 哈希都不可锁；159 的扩展集合比当前大 2 个，集合层面已不同 |
+| ClientHello 长度 | CFT 159.0.8154.112 实测（带 ECH GREASE 随机长度）约 1.9–2.0 KB | 1783 B（本机抓包） | 篇幅差主要是 `ca34`(186 B 载荷) + `12e0`(2 B) + 3 个 sigalg(6 B) |
+| HTTP/2 帧序 | SETTINGS `1:65536;2:0;4:6291456;6:262144`、WINDOW_UPDATE `15663105`、伪头 `m,a,s,p`、Akamai `52d84b11…` | 同左 | 相同（159 没改 HTTP/2 指纹） |
+| Client Hints | 低熵 `sec-ch-ua`/`-mobile`/`-platform` 与 145–147 同一套结构，只有 major 变成 159 | 当前只生成 143–147 档；按 159 生成时结构和 UA 自洽 | 结构相同，但本轮不把 159 加入 UA 档（见下） |
+
+> 补充：159 的实测本身有两个变体——`chrome-stable.json` 是 Chrome for Testing
+> headless（没加 `--disable-field-trial-config`）抓的 18 扩展变体 JA4
+> `t13d1518h2_…_4980c97edce0`；真实 Stable 159 在默认关闭 `AddTLSServerHandshakePadding`
+> field trial 时只发 17 个非 GREASE 扩展（少 `12e0`），JA4 是
+> `t13d1517h2_8daaf6152771_cb7bf5808d99`（用同一套 159 元数据去掉 `12e0` 可复算出来，
+> 与外部 ClearCote 对 159.0.8154.33 的实测一致）。所以「159 目标」不是一个单一指纹。
+
+### 为什么不能通过配置/补丁把 ClientHello 调到 159
+
+1. **wreq/btls 没有暴露注入扩展的能力。** wreq 6.0.0-rc.29 的 `TlsOptions` 只有
+   `extension_permutation`（只改顺序）、`curves_list`、`sigalgs_list`、`cipher_list`、
+   `alps_use_new_codepoint` 等字段，没有自定义扩展入口；btls 0.5.6 的 Rust API 也没有
+   `requested_trust_anchors` 绑定。`0x12e0` 在 btls-sys 0.5.6 自带的 BoringSSL
+   （`tls1.h` / `ssl/`）里甚至没有常量；`0xca34` 只在 C 层有
+   `SSL_CTX_set1_requested_trust_anchors`，Rust 侧调不到。
+2. **`0xca34` 的载荷是 Chrome Root Store 的构建数据。** 159 实测载荷 186 B，且随 Chrome
+   大版本/发布批次变化（公开实测 152 是 206 B、153 起 28 个 ID、159 是 186 B），不是
+   一个可以写死的常量；`0x12e0` 又受 field trial 控制。即使硬塞进 BoringSSL，也只能对上
+   某一台机器的某一次发布，不能作为稳定回归基线。
+3. **ML-DSA 签名算法**（`0x0904/0x0905/0x0906`）可以通过 `sigalgs_list` 加，但只加它、
+   不加 `ca34` 会把 JA4 变成一个新的、既不是 145–147 也不是 159 的字符串
+   （`t13d1516h2_8daaf6152771_<其他>`），反而造出更可疑的不一致。
+4. 所以本轮**不新增 159 档**：消费者侧 `CHROME_VERSIONS`（`profile_gen.py`、
+   `rust/device-profile/src/lib.rs`、`rust/src/session.rs`）保持 143–147，
+   `kernel_patch.py` 的 `chrome_emulation_profile` 保持 132–148 可用（159 的 UA 若被
+   传进来会按 `chrome_major_of` 回落 Chrome145 预设），`CHROME_WIRE_JA4` 继续是
+   145–147 的 `t13d1516h2_…_d8a2da3f94cd`。这也是「就近沿用旧档」：宁可 UA 说 147/145
+   且 TLS 与真 Chrome 145–147 逐字节一致，也不要 UA 说 159 而 TLS 露馅。
+5. 升级路径：等 wreq/btls 升到带 trust_anchors 发送能力 + ML-DSA sigalgs 的 BoringSSL，
+   先补一份真实 159 的 `fixtures/tls/chrome-159.bin`（注意同时录 17/18 扩展两态），
+   再给 `chrome_emulation_profile` 加 `159 => Profile::Chrome159` 并把 159 写进
+   `CHROME_VERSIONS`。`tools/tls_profile_diff.py` 已经可以先对元数据档案做结构核对，
+   抓到 `.bin` 后直接用 `tls_fixture_diff.py` 锁字节。
+
+### 本轮前后数字
+
+| 门线 | 改动前 | 改动后 |
+| --- | --- | --- |
+| `tls_fixture_diff.py --all-fixtures`（145/146/147） | 3/3 PASS，field_diffs 0，canonical 相等 | 3/3 PASS，field_diffs 0，canonical 相等（TLS 路径未改） |
+| `tls_acceptance.py --profiles 10 --versions 145,146,147` | 30/30 PASS | 30/30 PASS |
+| `tls_profile_diff.py` vs 159 档案 | 4 个结构差异（JA4 / sigalgs / extension_set / extension_count） | 同样 4 个差异（受上述限制，未强行改） |
+
+新增工具 `tools/tls_profile_diff.py`：把「只有元数据、没有 `.bin`」的 Stable 档案也纳入
+可复跑的对比，输出逐字段 diff；有 `.bin` 时仍以 `tls_fixture_diff.py` 的字节级门线为准。

@@ -1,6 +1,6 @@
-# V8 行为对照测试台（50 项）
+# V8 行为对照测试台（67 项）
 
-`tools/v8_behavior_probe.py` 在页面里跑 50 项行为检查，每项都拿**真 Chrome 151 的返回值**当期望值，逐项输出 `{id, what, expect, actual, pass}`。跑出来的红项就是引擎要修的清单（"红一项修一项"），测试台本身不改引擎、不做容差放水。
+`tools/v8_behavior_probe.py` 在页面里跑 67 项行为检查，每项都拿**真 Chrome 151 的返回值**当期望值，逐项输出 `{id, what, expect, actual, pass}`。跑出来的红项就是引擎要修的清单（"红一项修一项"），测试台本身不改引擎、不做容差放水。
 
 ## 怎么跑
 
@@ -14,7 +14,7 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:9222
 python3 tools/v8_behavior_probe.py --base-url http://127.0.0.1:8793 --policy economy
 
 # 其它开关
-python3 tools/v8_behavior_probe.py --list                  # 列出 50 项
+python3 tools/v8_behavior_probe.py --list                  # 列出 67 项
 python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:9222 --json result.json
 python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:9222 --only error-stack   # 只跑某组
 python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:9222 --json -             # JSON 打到 stdout
@@ -22,15 +22,15 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:9222 --json -         
 
 判定结果看两处：
 
-- 终端：按分组打 `PASS` / `FAIL`，失败项打印 `what / expect / actual`，最后一行 `V8 behaviour parity: N/50 pass, M fail` 加失败清单。
-- `--json`：`{"total": 50, "pass": N, "fail": M, "results": [...]}`，每项含 `id`、`group`、`what`、`expect`、`actual`、`pass`（页面抛异常时多一个 `error`，取到 `undefined` 时多一个 `missing`）。
+- 终端：按分组打 `PASS` / `FAIL`，失败项打印 `what / expect / actual`，最后一行 `V8 behaviour parity: N/67 pass, M fail` 加失败清单。
+- `--json`：`{"total": 67, "pass": N, "fail": M, "results": [...]}`，每项含 `id`、`group`、`what`、`expect`、`actual`、`pass`（页面抛异常时多一个 `error`，取到 `undefined` 时多一个 `missing`）。
 
 退出码：`0` 全绿，`1` 有失败项，`2` 测试台自身出错（端点连不上、页面里找不到结果）。
 
 ### 两种取数方式
 
 - `--cdp`：连 `/json/version` 拿到浏览器 WS，`Target.createTarget` 新建页面并 `Target.attachToTarget(flatten)`；连不上时退回到 `/json/list` 的第一个 page target，`Page.navigate` 过去再 `Runtime.evaluate`。测试台自带一个只监听 `127.0.0.1` 的小 HTTP 服务，探针页面从那里加载——**必须是 `127.0.0.1` 或 https**，`crypto.subtle` 只在安全上下文里存在，`about:blank` 会得到 `undefined`。
-- `--base-url`：同一个探针页面自己执行 50 项，把结果 `btoa` 成一行 `V8PROBE:<base64>` 写进 `<pre>`，测试台请求 `/render?url=<本地页面>&policy=...`，再把快照里的这段 base64 抠出来解码。所以引擎要能访问 `127.0.0.1` 上的这个临时端口（服务端自己起在 `127.0.0.1:0`）。
+- `--base-url`：同一个探针页面自己执行 67 项，把结果 `btoa` 成一行 `V8PROBE:<base64>` 写进 `<pre>`，测试台请求 `/render?url=<本地页面>&policy=...`，再把快照里的这段 base64 抠出来解码。所以引擎要能访问 `127.0.0.1` 上的这个临时端口（服务端自己起在 `127.0.0.1:0`）。
 
 探针页只做两件事：定义一个真·页面脚本函数 `__v8ProbeStackFrame()`（用来验证栈帧里的源链接），以及逐项 `eval` 表达式。每个表达式用 try/catch 包住，抛异常就把异常信息记到 `error` 并判红。
 
@@ -62,7 +62,7 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:<真 Chrome 的 CDP �
 | `intl.number-de-DE` | `1.234.567,89` | 依赖 ICU/CLDR 的 locale 数据；`en-US` 分组规则最稳定 |
 | `intl.dtf-calendar` / `numbering-system` | `gregory` / `latn` | 默认 locale 为 `en-US` 时的解析结果 |
 
-## 50 项分别测什么
+## 67 项分别测什么
 
 | # | id | 分组 | 测什么 | 期望（真 Chrome 151） |
 | --- | --- | --- | --- | --- |
@@ -116,6 +116,23 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:<真 Chrome 的 CDP �
 | 48 | `array.sort-lexicographic` | collections | Array.prototype.sort without a comparator sorts as strings | `[1, 10, 9]` |
 | 49 | `event.synthetic-click-is-trusted` | events | el.click() dispatches an event with isTrusted === false | `false` |
 | 50 | `event.constructed-is-trusted` | events | new Event('x').isTrusted is false | `false` |
+| 51 | `error-stack.async-frame` | error-stack | stack propagated through `await` carries Chrome's `at async <fn> (url:line:col)` frame | `true` |
+| 52 | `error-stack.async-top-frame` | error-stack | the throwing async function itself is a normal `at <fn>` frame | `true` |
+| 53 | `triple.navigator-getter-descriptor` | triple-check | Navigator.prototype.userAgent: native getter, no setter, enumerable, configurable | `["function get userAgent() { [native code] }","undefined",true,true]` |
+| 54 | `triple.screen-getter-descriptor` | triple-check | Screen.prototype.width descriptor | `["function get width() { [native code] }","undefined",true,true]` |
+| 55 | `triple.navigator-getter-object-create` | triple-check | getter on Object.create(Navigator.prototype) throws Illegal invocation | `"TypeError: Illegal invocation"` |
+| 56 | `triple.screen-getter-object-create` | triple-check | getter on Object.create(Screen.prototype) throws Illegal invocation | `"TypeError: Illegal invocation"` |
+| 57 | `triple.navigator-getter-proxy-receiver` | triple-check | getter with a Proxy receiver throws Illegal invocation | `"TypeError: Illegal invocation"` |
+| 58 | `triple.navigator-proxy-read` | triple-check | navigator.userAgent read through a Proxy throws Illegal invocation | `"TypeError: Illegal invocation"` |
+| 59 | `triple.networkinfo-tag` | triple-check | navigator.connection tag | `"[object NetworkInformation]"` |
+| 60 | `triple.networkinfo-getter-descriptor` | triple-check | NetworkInformation.prototype.downlink descriptor | `["function get downlink() { [native code] }","undefined",true,true]` |
+| 61 | `triple.networkinfo-getter-forged-receiver` | triple-check | NetworkInformation getter on a forged receiver throws Illegal invocation | `"TypeError: Illegal invocation"` |
+| 62 | `triple.define-getter-native` | triple-check | Object.prototype.__defineGetter__ stringifies as native | `"function __defineGetter__() { [native code] }"` |
+| 63 | `triple.define-getter-roundtrip` | triple-check | __defineGetter__ / __lookupGetter__ still work | `[7,true,true]` |
+| 64 | `triple.navigator-lookup-getter` | triple-check | Navigator.prototype.__lookupGetter__ equals the descriptor getter | `true` |
+| 65 | `triple.navigator-constructor-name` | triple-check | Navigator / Screen constructor names | `["Navigator","Navigator",true,"Screen"]` |
+| 66 | `triple.uadata-tag` | triple-check | navigator.userAgentData tag | `"[object NavigatorUAData]"` |
+| 67 | `triple.uadata-getter-forged-receiver` | triple-check | NavigatorUAData getter on a forged receiver throws Illegal invocation | `"TypeError: Illegal invocation"` |
 
 ## 怎么判定 / 怎么用来修
 
@@ -173,3 +190,12 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:<真 Chrome 的 CDP �
 
 - `prototype.navigator-own-count`：29 → 81。`Navigator.prototype` 的自有属性名称集合与真 Chromium（本机 156 实测，同为 81 项）**完全一致**（无多余、无缺失）；原型上每个 getter / 方法 `toString()` 都是 `[native code]`，`Object.getOwnPropertyNames(navigator)` 为 `[]`（原来散落在实例上的 14 个自有属性搬到了原型）。实现：`device_profile.rs` 的 `install()` 收割实例自有属性、按 Chrome 名单补原生 getter / 方法，并在原生 profile 模式下不再注册桌面 Chrome 没有的 `globalPrivacyControl` / `share` / `canShare`。
 - `date.epoch-to-string`：**探针期望值问题**，不是引擎问题。旧正则把 `Thu Jan 01 1970 00:00:00` 写死在 UTC；会话时区不是 UTC 时 `new Date(0).toString()` 的日期时间会整体平移（`America/Los_Angeles` 下实测 `Wed Dec 31 1969 16:00:00 GMT-0800 (Pacific Standard Time)`，格式与 Chrome 完全一致）。现在这项校验 Chrome 的完整格式形状，并用字符串里声明的 GMT 偏移反推 UTC 必须等于 0（和 `getTimezoneOffset()` 一致），在 UTC 与非 UTC 时区下判定一致。
+
+
+## 2027-01-02：67 项 + 原生化复核
+
+新增 17 项（`error-stack.async-*` 2 项、`triple-check` 15 项），把「每个被伪装属性过三重检查」（`Function.prototype.toString`、`Object.getOwnPropertyDescriptor`、Proxy / 伪造 receiver）和 Error.stack 的 async 帧纳入门线。跑法不变；`--json` 的 `total` 现在是 67。
+
+本轮实测（2027-01-02，临时机 f6b864，obscura release-dist，20270101 身份 `en-US` / `America/Los_Angeles`）：
+- 50 项旧探针 + 17 项新探针：**67/67 pass, 0 fail**。
+- 修复前基线（同一构建前）：62/67，红的是 `triple.navigator-getter-object-create`、`triple.screen-getter-object-create`、`triple.networkinfo-*` 3 项。

@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "kind": "commercial",
+  "group": "commercial",
+  "policy": "stealth",
+  "site": "github",
+  "label": "GitHub",
+  "url": "https://github.com/",
+  "captured_at": "2027-01-02T06:31:45Z",
+  "runs": 3,
+  "passed": 0,
+  "pass_rate_pct": 0.0,
+  "threshold_bytes": 15360,
+  "criterion": "200 且无 challenge 且（快照 ≥15KB 真内容 或 命中业务关键词）",
+  "honest_red": false,
+  "samples": [
+    {
+      "status": 502,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 28067.2,
+      "error": "TimeoutError"
+    },
+    {
+      "status": 502,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 22517.3,
+      "error": "TimeoutError"
+    },
+    {
+      "status": 502,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 43537.9,
+      "error": "Error"
+    }
+  ]
+}

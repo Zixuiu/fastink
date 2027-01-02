@@ -9688,11 +9688,36 @@ fn throw_illegal(scope: &mut v8::PinScope<'_, '_>) {
     }
 }
 
+fn brand_key<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    ctor_name: &str,
+) -> Option<v8::Local<'s, v8::Private>> {
+    let key = v8::String::new(scope, &format!("obscura.{ctor_name}.brand"))?;
+    Some(v8::Private::for_api(scope, Some(key)))
+}
+
+fn brand_object<'s>(scope: &mut v8::PinScope<'s, '_>, object: v8::Local<'s, v8::Object>, ctor_name: &str) -> bool {
+    let Some(key) = brand_key(scope, ctor_name) else { return false };
+    object.set_private(scope, key, v8::Boolean::new(scope, true).into()).unwrap_or(false)
+}
+
 fn check_receiver<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     this: v8::Local<'s, v8::Object>,
     ctor_name: &str,
 ) -> bool {
+    // WebIDL brand checks reject a Proxy wrapper and plain objects that only
+    // inherit from the interface prototype: Chrome throws `Illegal invocation`
+    // for `getter.call(new Proxy(navigator, {}))` and
+    // `getter.call(Object.create(Navigator.prototype))`.
+    let receiver: v8::Local<v8::Value> = this.into();
+    if receiver.is_proxy() {
+        return false;
+    }
+    let Some(brand) = brand_key(scope, ctor_name) else { return false };
+    if this.has_private(scope, brand) != Some(true) {
+        return false;
+    }
     let global = scope.get_current_context().global(scope);
     let Some(key) = v8::String::new(scope, ctor_name) else { return false };
     let Some(ctor) = global.get(scope, key.into()) else { return false };
@@ -9700,7 +9725,6 @@ fn check_receiver<'s>(
     let Some(proto_key) = v8::String::new(scope, "prototype") else { return false };
     let Some(proto) = ctor.get(scope, proto_key.into()) else { return false };
     let Ok(proto) = v8::Local::<v8::Object>::try_from(proto) else { return false };
-    let receiver: v8::Local<v8::Value> = this.into();
     let mut current: Option<v8::Local<v8::Value>> = Some(receiver);
     while let Some(object) = current {
         if object == v8::Local::<v8::Value>::from(proto) {
@@ -9808,6 +9832,242 @@ fn define_native_value_member<'s>(
     let global = scope.get_current_context().global(scope);
     let arguments = [target.into(), name_key.into(), descriptor.into()];
     define_property.call(scope, global.into(), &arguments);
+}
+
+fn define_accessor_pair(
+    scope: &mut v8::PinScope<'_, '_>,
+    define_property: v8::Local<v8::Function>,
+    target: v8::Local<v8::Object>,
+    name: &str,
+    getter_cb: impl v8::MapFnTo<v8::FunctionCallback>,
+    setter_cb: impl v8::MapFnTo<v8::FunctionCallback>,
+) {
+    let getter_template = v8::FunctionTemplate::builder(getter_cb).build(scope);
+    let Some(getter) = getter_template.get_function(scope) else { return };
+    let setter_template = v8::FunctionTemplate::builder(setter_cb).build(scope);
+    let Some(setter) = setter_template.get_function(scope) else { return };
+    if let Some(text) = v8::String::new(scope, &format!("get {name}")) {
+        getter.set_name(text);
+    }
+    if let Some(text) = v8::String::new(scope, &format!("set {name}")) {
+        setter.set_name(text);
+    }
+    let descriptor = v8::Object::new(scope);
+    let Some(key) = v8::String::new(scope, "get") else { return };
+    descriptor.set(scope, key.into(), getter.into());
+    let Some(key) = v8::String::new(scope, "set") else { return };
+    descriptor.set(scope, key.into(), setter.into());
+    let Some(key) = v8::String::new(scope, "enumerable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(key) = v8::String::new(scope, "configurable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(name_key) = v8::String::new(scope, name) else { return };
+    let global = scope.get_current_context().global(scope);
+    let arguments = [target.into(), name_key.into(), descriptor.into()];
+    define_property.call(scope, global.into(), &arguments);
+}
+
+fn define_native_function(
+    scope: &mut v8::PinScope<'_, '_>,
+    define_property: v8::Local<v8::Function>,
+    target: v8::Local<v8::Object>,
+    name: &str,
+    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+) {
+    let template = v8::FunctionTemplate::builder(callback).build(scope);
+    let Some(function) = template.get_function(scope) else { return };
+    if let Some(text) = v8::String::new(scope, name) {
+        function.set_name(text);
+    }
+    let descriptor = v8::Object::new(scope);
+    let Some(key) = v8::String::new(scope, "value") else { return };
+    descriptor.set(scope, key.into(), function.into());
+    let Some(key) = v8::String::new(scope, "writable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(key) = v8::String::new(scope, "enumerable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(key) = v8::String::new(scope, "configurable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(name_key) = v8::String::new(scope, name) else { return };
+    let global = scope.get_current_context().global(scope);
+    let arguments = [target.into(), name_key.into(), descriptor.into()];
+    define_property.call(scope, global.into(), &arguments);
+}
+
+// ---- NetworkInformation (navigator.connection) --------------------------
+//
+// Moved out of the JavaScript bootstrap: the constructor, prototype getters
+// and methods are V8 API functions, so Function.prototype.toString reports
+// [native code], Object.getOwnPropertyDescriptor shows enumerable accessors,
+// and calling a getter on a forged receiver throws Illegal invocation.
+
+fn connection_downlink() -> f64 {
+    const POOL: [f64; 6] = [1.5, 2.3, 3.4, 5.0, 7.5, 10.0];
+    POOL[(fingerprint_seed() as usize) % POOL.len()]
+}
+
+fn connection_rtt() -> f64 {
+    const POOL: [f64; 4] = [25.0, 50.0, 75.0, 100.0];
+    POOL[((fingerprint_seed() as usize) / 7) % POOL.len()]
+}
+
+fn ni_illegal_constructor<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    _args: v8::FunctionCallbackArguments<'s>,
+    _rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if let Some(message) = v8::String::new(scope, "Illegal constructor") {
+        let error = v8::Exception::type_error(scope, message);
+        scope.throw_exception(error);
+    }
+}
+
+macro_rules! ni_number_getter {
+    ($fn_name:ident, $value:expr) => {
+        fn $fn_name<'s>(
+            scope: &mut v8::PinScope<'s, '_>,
+            args: v8::FunctionCallbackArguments<'s>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
+        ) {
+            if !check_receiver(scope, args.this(), "NetworkInformation") {
+                throw_illegal(scope);
+                return;
+            }
+            let value: f64 = $value;
+            rv.set(v8::Number::new(scope, value).into());
+        }
+    };
+}
+
+macro_rules! ni_bool_getter {
+    ($fn_name:ident, $value:expr) => {
+        fn $fn_name<'s>(
+            scope: &mut v8::PinScope<'s, '_>,
+            args: v8::FunctionCallbackArguments<'s>,
+            mut rv: v8::ReturnValue<'s, v8::Value>,
+        ) {
+            if !check_receiver(scope, args.this(), "NetworkInformation") {
+                throw_illegal(scope);
+                return;
+            }
+            rv.set(v8::Boolean::new(scope, $value).into());
+        }
+    };
+}
+
+ni_number_getter!(ni_downlink, connection_downlink());
+ni_number_getter!(ni_downlink_max, f64::INFINITY);
+ni_number_getter!(ni_rtt, connection_rtt());
+ni_bool_getter!(ni_save_data, false);
+
+fn ni_effective_type<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "NetworkInformation") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(text) = v8::String::new(scope, "4g") {
+        rv.set(text.into());
+    }
+}
+
+fn ni_type<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "NetworkInformation") {
+        throw_illegal(scope);
+        return;
+    }
+    if let Some(text) = v8::String::new(scope, "wifi") {
+        rv.set(text.into());
+    }
+}
+
+fn ni_null_getter<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "NetworkInformation") {
+        throw_illegal(scope);
+        return;
+    }
+    rv.set(v8::null(scope).into());
+}
+
+fn ni_null_setter<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    _rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "NetworkInformation") {
+        throw_illegal(scope);
+    }
+}
+
+fn ni_add_listener<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    _args: v8::FunctionCallbackArguments<'s>,
+    _rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if let Some(message) = v8::String::new(scope, "Illegal invocation") {
+        let _ = message;
+    }
+}
+
+fn ni_dispatch<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    _args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    rv.set(v8::Boolean::new(scope, true).into());
+}
+
+fn install_network_information(scope: &mut v8::PinScope<'_, '_>) {
+    let Some(object_key) = v8::String::new(scope, "Object") else { return };
+    let global = scope.get_current_context().global(scope);
+    let Some(object_ctor) = global.get(scope, object_key.into()) else { return };
+    let Ok(object_ctor) = v8::Local::<v8::Object>::try_from(object_ctor) else { return };
+    let Some(define_key) = v8::String::new(scope, "defineProperty") else { return };
+    let Some(define_property) = object_ctor.get(scope, define_key.into()) else { return };
+    let Ok(define_property) = v8::Local::<v8::Function>::try_from(define_property) else { return };
+
+    let template = v8::FunctionTemplate::builder(ni_illegal_constructor).build(scope);
+    let Some(class_name) = v8::String::new(scope, "NetworkInformation") else { return };
+    template.set_class_name(class_name);
+    let Some(ctor) = template.get_function(scope) else { return };
+    ctor.set_name(class_name);
+    let Some(proto_key) = v8::String::new(scope, "prototype") else { return };
+    let Some(proto_value) = ctor.get(scope, proto_key.into()) else { return };
+    let Ok(proto) = v8::Local::<v8::Object>::try_from(proto_value) else { return };
+    let symbol = v8::Symbol::get_to_string_tag(scope);
+    proto.set(scope, symbol.into(), class_name.into());
+    define_getter(scope, define_property, proto, "downlink", ni_downlink);
+    define_getter(scope, define_property, proto, "downlinkMax", ni_downlink_max);
+    define_getter(scope, define_property, proto, "effectiveType", ni_effective_type);
+    define_getter(scope, define_property, proto, "rtt", ni_rtt);
+    define_getter(scope, define_property, proto, "saveData", ni_save_data);
+    define_getter(scope, define_property, proto, "type", ni_type);
+    define_accessor_pair(scope, define_property, proto, "onchange", ni_null_getter, ni_null_setter);
+    define_accessor_pair(scope, define_property, proto, "ontypechange", ni_null_getter, ni_null_setter);
+    define_native_function(scope, define_property, proto, "addEventListener", ni_add_listener);
+    define_native_function(scope, define_property, proto, "removeEventListener", ni_add_listener);
+    define_native_function(scope, define_property, proto, "dispatchEvent", ni_dispatch);
+
+    global.set(scope, class_name.into(), ctor.into());
+    let instance = v8::Object::new(scope);
+    if instance.set_prototype(scope, proto.into()) != Some(true) {
+        return;
+    }
+    brand_object(scope, instance, "NetworkInformation");
+    if let Some(key) = v8::String::new(scope, "__obscura_connection") {
+        global.set(scope, key.into(), instance.into());
+    }
 }
 
 fn nav_interface_tag(name: &str) -> Option<&'static str> {
@@ -10647,6 +10907,14 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
         define_getter(scope, define_property, screen_proto, "isExtended", screen_is_extended);
         define_getter(scope, define_property, screen_proto, "orientation", screen_orientation);
     }
+    for (global_name, ctor_name) in [("navigator", "Navigator"), ("screen", "Screen")] {
+        if let Some(value) = global_value(scope, global_name) {
+            if let Ok(object) = v8::Local::<v8::Object>::try_from(value) {
+                brand_object(scope, object, ctor_name);
+            }
+        }
+    }
+    install_network_information(scope);
     ::device_profile::native_bindings::install(scope, &ua_data());
 }
 """

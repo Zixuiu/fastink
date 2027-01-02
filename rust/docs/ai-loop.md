@@ -26,8 +26,11 @@ flowchart LR
   H --> J[人工合并，不做自动合并]
 ```
 
-1. **拉 Chrome 身份**：`tools/ai-loop/chrome_fixture.py` 取最新 Stable 版本，拼出 UA（`Chrome/<major>.0.0.0`）与
-   `sec-ch-ua*`，对照仓库里的 fixture 找漂移；TLS JA4 不猜，只有 `tls.measured_versions` 里的版本才算「实测过」。
+1. **拉 Chrome 身份**：先由 `tools/ai-loop/chrome_identity_probe.py --download` 用真实 Chrome for Testing 无头访问
+   `tls.peet.ws/api/all`，重抓 UA / `sec-ch-ua*` / JA4 / HTTP2 指纹（下载被拒时回退到 `chrome_fixture.py` 只按版本号推算
+   UA / CH）；再对照仓库 fixture 找漂移。TLS 不猜，只有 `tls.measured_versions` 里的版本或本次实测一致才算「实测过」。
+   同时跑 `tools/ai-loop/chrome_diff.py` 对比 Chromium 源码（UA 模板 / Client Hints / Blink runtime features / V8），
+   产出「Chrome N→N+1 要改什么」清单。
 2. **跑检测脚本**（能跑哪些跑哪些）：
 
    | 工具 | 需要 | GitHub runner 上 |
@@ -86,9 +89,12 @@ GitHub runner 上没有 fastink-engine，完整一轮检测在带引擎的机器
 ```sh
 date=$(date -u +%F); out="bench/detection/loop/${date}"; mkdir -p "$out/raw"
 
-# 1) Chrome 身份
-python3 tools/ai-loop/chrome_fixture.py --out "$out/raw/chrome-stable.json" \
+# 1) Chrome 身份（真机重抓 → 失败回退版本推算）＋ N→N+1 跟版 diff
+python3 tools/ai-loop/chrome_identity_probe.py --download \
+    --out "$out/raw/chrome-stable.json" --compare bench/detection/fixtures/chrome-stable.json \
+  || python3 tools/ai-loop/chrome_fixture.py --out "$out/raw/chrome-stable.json" \
     --compare bench/detection/fixtures/chrome-stable.json
+python3 tools/ai-loop/chrome_diff.py --out "$out/raw/chrome-diff.json" --markdown "$out/raw/chrome-diff.md"
 
 # 2) 检测站 + 反爬站（服务已经在跑，比如 http://127.0.0.1:8793）
 python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --policy economy \
@@ -109,11 +115,16 @@ python3 tools/fingerprint-baseline/memory_gate.py --engine obscura --binary /opt
 python3 tools/ai-loop/aggregate.py --dir "$out" --date "$date" --detection-root bench/detection \
     --gates bench/detection/gates.json --commit "$(git rev-parse --short HEAD)"
 python3 bench/detection/summarize.py --weeks 8 --out /tmp/weekly.md
+
+# 7) 数据资产（SQLite + JSON）＋ 第 0 天基线
+python3 tools/ai-loop/dataset.py build --detection-root bench/detection \
+    --sqlite bench/detection/dataset.sqlite --json bench/detection/dataset.json
+python3 tools/ai-loop/dataset.py baseline --date "$date"
 ```
 
-`aggregate.py` 只认 `raw/` 里的固定文件名（`v8-<policy>.json`、`benchmark-<policy>.json`、
+`aggregate.py` 只认 `raw/` 里的固定文件名（`chrome-stable.json`、`v8-<policy>.json`、`benchmark-<policy>.json`、
 `layout-diff.json`、`memory-gate-<policy>.json`、`baseline-<policy>.json`、`antibot-<policy>-<n>.json`），
-命名对不上就会被当成这一步没跑。
+命名对不上就会被当成这一步没跑；`chrome-diff.json` / `chrome-diff.md` 是跟版产物，不进汇总红项。
 
 ## Workflow 配置
 
@@ -126,9 +137,67 @@ python3 bench/detection/summarize.py --weeks 8 --out /tmp/weekly.md
   workflow 里已给 detect job 声明了 `permissions`；无权限时 `open_green_pr.sh` 会在结果里记一行 skip 并正常退出，
   本轮显示成功（不是失败）。
 - 并发：`concurrency: ai-detect-loop`，同一时间只跑一轮。
-- 产物：上传 `bench/detection/loop/<date>/` 与 `bench/detection/results/` 为 artifact（保留 30 天），
-  并推到 `ai-detect/results` 分支。
+- 步骤：重抓 Chrome 身份（`chrome_identity_probe.py`，失败回退 `chrome_fixture.py`）→ Chrome 跟版 diff
+  （`chrome_diff.py`）→ V8 探针 → 检测站 / 反爬站 → 汇总红项 → 生成 SQLite/JSON 数据资产 → 按指纹建 issue →
+  推结果分支 → 全绿开 PR（不自动合并）。
+- 产物：上传 `bench/detection/loop/<date>/`、`bench/detection/results/`、`dataset.sqlite`、`dataset.json`
+  为 artifact（保留 30 天），并推到 `ai-detect/results` 分支。
 - 注意：GitHub 对 60 天没提交过的仓库会自动停掉定时工作流，届时在 Actions 页面点一次 enable。
+
+## Chrome 跟版（N→N+1）
+
+两个脚本各管一半，都不猜：
+
+- `tools/ai-loop/chrome_identity_probe.py`：真机重抓。下载 Chrome for Testing linux64
+  （或用 `--chrome` 指定二进制），无头访问 `https://tls.peet.ws/api/all`，把实测的 UA、`sec-ch-ua*`、
+  JA4、JA3、HTTP2 指纹写回 observed fixture；对照仓库 fixture 报 `tls.ja4` / CH 漂移。
+  Chrome for Testing 下载在部分网络区域会被 Google 403 拒绝，这时返回 3，workflow 自动回退到
+  `chrome_fixture.py` 的纯版本号检查并在 `skipped.jsonl` 留一行原因。
+- `tools/ai-loop/chrome_diff.py`：源码跟版。直接拉 chromium.googlesource.com 上两个 release tag
+  （GCSE base64）的 9 个关键文件，比较：
+
+  | 类别 | 文件 | 产出 |
+  | --- | --- | --- |
+  | 版本 | `chrome/VERSION` | major / 版本漂移 |
+  | UA / Client Hints | `components/embedder_support/user_agent_utils.{cc,h}`、`content/browser/client_hints/client_hints.cc` | 相关改动行 |
+  | Blink DOM | `third_party/blink/renderer/core/frame/{navigator,navigator_concurrent_hardware,navigator_language,screen}.idl` | 接口改动行 |
+  | Blink 开关 | `third_party/blink/renderer/platform/runtime_enabled_features.json5` | 新增 / 移除 / 状态变化（新增 104 个 stable 之类） |
+  | V8 | `DEPS` 的 `v8_revision` → `v8/include/v8-version.h` | V8 版本变化 |
+
+  输出一份 JSON（`--out`）和 Markdown 清单（`--markdown`），每条给 `id / severity / what / action / files`。
+  workflow 每轮都会跑，产物放 `bench/detection/loop/<date>/raw/chrome-diff.{json,md}`。
+
+```sh
+python3 tools/ai-loop/chrome_diff.py \
+  --from 159.0.8154.112 --to next \
+  --out bench/detection/loop/2027-01-02/raw/chrome-diff.json \
+  --markdown bench/detection/loop/2027-01-02/raw/chrome-diff.md
+```
+
+实测（2027-01-02）：`159.0.8154.112 → 161.0.8219.4`，V8 `15.9 → 16.1`，9 个文件里 3 个改动，
+Blink features 新增 142（stable 104）、状态变化 20（升 stable 12），清单 5 条：
+`chrome.version` / `chrome.ua-client-hints` / `chrome.blink-dom` / `chrome.blink-features` / `chrome.v8` / `chrome.tls`。
+
+## 数据资产（SQLite / JSON）
+
+`bench/detection/results/` 的逐份 JSON 会汇总成一张可查询的数据集，字段覆盖
+**seed × 站点 × verdict × 卡点阶段 × engine 版本**：
+
+- Schema：[`bench/detection/schema/dataset.sql`](../../bench/detection/schema/dataset.sql)
+  （`runs` 三轮记录元数据、`site_results` 每行一份 seed×site 结果、`red_items` 红项明细）
+- 写入脚本：[`tools/ai-loop/dataset.py`](../../tools/ai-loop/dataset.py)
+- 真实数据：`bench/detection/dataset.sqlite`、`bench/detection/dataset.json`
+- 第 0 天基线：`bench/detection/baseline-2027-01-02.json`
+
+`blocker_stage` 取值：`none`（全过）/ `detect`（页面判红）/ `extract`（页面没给结论）/
+`challenge`（被挑战拦住）/ `network` / `render` / `unknown`（error 细分）。`aggregate.py` 写入结果时
+已经带上 `blocker_stage` 与 `engine.version`，老结果由 `dataset.py` 按同一口径补齐。
+
+```sh
+python3 tools/ai-loop/dataset.py build --detection-root bench/detection \
+    --sqlite bench/detection/dataset.sqlite --json bench/detection/dataset.json
+python3 tools/ai-loop/dataset.py baseline --date 2027-01-02   # 写 baseline-2027-01-02.json
+```
 
 ## 周报
 
@@ -230,3 +299,46 @@ GH_TOKEN=… python3 tools/ai-loop/file_issues.py \
 PR `Zixuiu/fastink#68`（上一轮空检测建的），`tools/ai-loop/open_green_pr.sh` 检测到已有 open PR 会跳过，
 本轮不新开、不合并，#68 保持 open。本轮只跑了 V8 探针 + 检测站；反爬站（antibot）、`layout-diff`、
 `fingerprint-baseline`、`memory-gate` 仍按文档留给带引擎的机器单独补跑。
+
+## 第 0 天基线（2027-01-02，临时机 e043b9d7c006）
+
+同一天晚些时候在同一个 economy 实例（`http://127.0.0.1:18891`，引擎 commit `b6a5434`，version `0.1.0`）上完整跑了一轮，
+作为数据资产的第 0 天基线，原始产物在 `bench/detection/loop/2027-01-02/raw/`，基线与数据集：
+
+- `bench/detection/baseline-2027-01-02.json`
+- `bench/detection/dataset.sqlite`（`runs=1`、`site_results=10`、`red_items=0`）
+- `bench/detection/dataset.json`（同一份数据的扁平 JSON）
+
+**本轮命令**（全部走真实 `/render`，没有注入任何伪造数据）：
+
+```sh
+BASE=http://127.0.0.1:18891; out=bench/detection/loop/2027-01-02
+python3 tools/ai-loop/chrome_identity_probe.py --download --out "$out/raw/chrome-stable.json" \
+    --compare bench/detection/fixtures/chrome-stable.json || \
+  python3 tools/ai-loop/chrome_fixture.py --out "$out/raw/chrome-stable.json" \
+    --compare bench/detection/fixtures/chrome-stable.json
+python3 tools/ai-loop/chrome_diff.py --out "$out/raw/chrome-diff.json" --markdown "$out/raw/chrome-diff.md"
+python3 tools/v8_behavior_probe.py --base-url "$BASE" --policy economy --json "$out/raw/v8-economy.json"
+python3 rust/benchmark.py --base-url "$BASE" --policy economy --group detection,antibot \
+    --profiles 2 --antibot-runs 3 --settle-ms 6000 --stability-runs 1 \
+    --benchmark-dir /tmp/benchmark-economy-capy386 --out "$out/raw/benchmark-economy.json"
+python3 tools/ai-loop/aggregate.py --dir "$out" --date 2027-01-02 --detection-root bench/detection \
+    --commit b6a5434 --gates bench/detection/gates.json --fixture bench/detection/fixtures/chrome-stable.json
+python3 tools/ai-loop/dataset.py baseline --date 2027-01-02
+```
+
+**结果摘要**
+
+| 项目 | 结果 |
+| --- | --- |
+| Chrome Stable fixture | `159.0.8154.112`，无漂移（本地 CFT 下载被 403 拒绝，走版本推算回退；`chromium.googlesource.com` 可访问） |
+| Chrome 跟版 diff | `159.0.8154.112 → 161.0.8219.4`（Beta），V8 `15.9 → 16.1`，9 个关键文件 3 个改，5 条改动清单 |
+| V8 探针（economy） | **50/50** |
+| 检测站（2 seed × 5 站） | 10/10 `pass`，`blocker_stage=none`；CreepJS lies `[0, 0]`，`chromium: false`、`0% like headless / headless / stealth` |
+| FingerprintJS | 同 seed 稳定，但 2 个 seed 拿到同一个 visitor id（`distinct=1/2`）——「10 seed 全不同」这条还没达标，已记入 Needs |
+| 反爬站（每站 3 次） | Turnstile demo 0/3（全部 `challenge_detected`，低于 60% 门线 → 红项 `site:cloudflare_turnstile`）；DataDome 0/3（全部 `challenge_detected`，低于 50% 门线 → 红项 `site:datadome`）；Kasada 3/3、reCAPTCHA v3 3/3、普通站对照 3/3 |
+| `aggregate.py` | 红项 2 条（都是 antibot 通过率门线），写进 `loop/2027-01-02/red-items.json` |
+| `dataset.py` | 10 行 `site_results`（2 seed × 5 站），全部 `verdict=pass` / `blocker_stage=none` / `engine_version=0.1.0` |
+
+这轮同时清掉了 `bench/detection/results/economy/1e93…` 的旧红轮残留（05:23 那一轮，red-run 已存档在 `loop/2027-01-02/red-run/`），
+保留当天两次通过的 seed（`21a9…`、`6187…`）。反爬两个红项不是本轮要修的代码问题，保留在 `red-items.json` 给 issue 流程消费。

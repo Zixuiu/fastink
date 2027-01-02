@@ -41,6 +41,20 @@ Chrome 大版本要跟 **UA / TLS / Client Hints** 三张表同步：
 
 只动其中一张就是一眼假：UA 说 141、TLS 说 131，检测站直接记一条 lie。升版本的 PR 必须同时改完上面几项，并在描述里贴旧表 → 新表的 diff。
 
+## 版本策略：`v0.<chrome_ver>.x`
+
+- **版本号跟随 Chrome 大版本**：`v0.<chrome_ver>.x`，`<chrome_ver>` 是身份表（UA / Client Hints / TLS / HTTP/2 / profile 分布）对齐到的**最高 Chrome 稳定大版本**。当前身份池是 Chrome 143–147、最高稳定对齐 147，所以当前发布线是 **`v0.147.x`**。
+- `x` 是同一 Chrome 大版本内的发布序号，从 0 开始，每次发布 +1；不打「差不多就行」的预发布号。
+- 升 Chrome 大版本 = 一个破门 PR：把上面「版本表要一起动」的几项一起改完、贴 diff，合进 `main` 后发布线升到 `v0.<新大版本>.0`；只改一半不许发版。
+- 历史标签 `v0.1.0` 与 `obscura-<日期>-<sha>` / `fastink-engine-<日期>-<sha>` 保留不动；新发布一律用 `v0.<chrome_ver>.x`。
+- 改版本号的 PR 同时要更新 README「版本策略」里写的当前发布线。
+
+## 诚实边界与 known-gap
+
+- 对外文档、PR 描述、benchmark 里的「过 / 不过」一律按 [THREAT_MODEL.md](THREAT_MODEL.md)：没过就写「不过」写 0%，没实测就写「未实测」，不美化、不删行。
+- 已承认的缺口在 GitHub issue 上带 `known-gap` 标签（清单见 README「已知缺口」）；新缺口先建 issue + 打 `known-gap`，再写进文档，不要只在代码注释里提一句。
+- 不破解验证码、不做交互挑战自解、不拉外部浏览器兜底；Kasada / DataDome 明确不支持。
+
 ## 开发约定
 
 - 数据必须有复现命令和实测记录；没有跑过的数字不写、不猜、不"参考量级"。

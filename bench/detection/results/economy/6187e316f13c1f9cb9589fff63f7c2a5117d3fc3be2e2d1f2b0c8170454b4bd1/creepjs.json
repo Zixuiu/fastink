@@ -1,18 +1,20 @@
 {
   "schema_version": "1",
-  "seed": "1e939645ce2a6051675ddc17e91c7166b23358a36c3cb039f334a2a0839631cd",
+  "seed": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
   "policy": "economy",
-  "site": "browserscan",
-  "url": "https://www.browserscan.net/",
-  "captured_at": "2027-01-02T05:23:06Z",
+  "site": "creepjs",
+  "url": "https://abrahamjuliot.github.io/creepjs/",
+  "captured_at": "2027-01-02T06:05:39Z",
   "engine": {
     "binary": "fastink-engine",
+    "version": "0.1.0",
     "commit": "b6a5434"
   },
   "verdict": "pass",
+  "blocker_stage": "none",
   "red_items": [],
   "metrics": {
-    "lies": null,
+    "lies": 0,
     "blocked": null,
     "trust_score": null,
     "fingerprint_hash": null,
@@ -23,5 +25,5 @@
   },
   "artifact": null,
   "error": null,
-  "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json"
+  "notes": ""
 }

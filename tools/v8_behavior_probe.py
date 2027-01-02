@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """V8 behaviour parity probe for the single-binary engine (§1.9 / §1.8).
 
-Runs 50 behaviour checks inside a browser page and compares every result with
+Runs 67 behaviour checks inside a browser page and compares every result with
 the value real Chrome returns for the same expression. A failing check is a
 gap to fix in the engine, not a bug in the probe: the expected values are
 pinned to Chrome 151 (Linux x86_64, `en-US`, `TZ=UTC`, secure loopback page).
@@ -17,7 +17,7 @@ from a loopback HTTP server (a secure context, so `crypto.subtle` exists).
 `--base-url` goes through the FastInk `/render` endpoint: the same page runs
 the probe on load and writes its base64 result into the snapshot text.
 
-Exit code: 0 when all 50 checks pass, 1 when at least one fails, 2 on harness
+Exit code: 0 when all 67 checks pass, 1 when at least one fails, 2 on harness
 errors (endpoint unreachable, no result found in the page).
 """
 
@@ -46,7 +46,7 @@ def _raw(js: str) -> str:
 
 
 # --------------------------------------------------------------------------
-# The 50 checks. `expect` is what Chrome 151 returns for `js`; `expect_regex`
+# The 67 checks. `expect` is what Chrome 151 returns for `js`; `expect_regex`
 # is used where Chrome's answer contains a value that legitimately varies
 # (timezone, port, stack line numbers) but whose shape is still pinned.
 # --------------------------------------------------------------------------
@@ -412,10 +412,131 @@ CHECKS: list[dict] = [
         "js": "new Event('x').isTrusted",
         "expect": False,
     },
+    # --- Error.stack async frames (2) --------------------------------------
+    {
+        "id": "error-stack.async-frame",
+        "group": "error-stack",
+        "what": "stack of an error propagated through await carries Chrome's `    at async <fn> (<url>:<line>:<col>)` frame",
+        "js": "(async()=>{let s='';async function g(){await 0;throw new Error('x')}async function f(){try{await g()}catch(e){s=e.stack}}await f();return s.split('\\n').some(l=>/^\\s+at async f \\(.+:\\d+:\\d+\\)$/.test(l))})()",
+        "expect": True,
+    },
+    {
+        "id": "error-stack.async-top-frame",
+        "group": "error-stack",
+        "what": "the throwing async function itself is a normal `    at <fn> (<url>:<line>:<col>)` frame",
+        "js": "(async()=>{let s='';async function g(){await 0;throw new Error('x')}async function f(){try{await g()}catch(e){s=e.stack}}await f();return s.split('\\n').some(l=>/^\\s+at g \\(.+:\\d+:\\d+\\)$/.test(l))})()",
+        "expect": True,
+    },
+    # --- Triple check of disguised properties (10) -------------------------
+    {
+        "id": "triple.navigator-getter-descriptor",
+        "group": "triple-check",
+        "what": "Navigator.prototype.userAgent descriptor: native getter, no setter, enumerable, configurable",
+        "js": "(()=>{const d=Object.getOwnPropertyDescriptor(Navigator.prototype,'userAgent');return [d.get.toString(),typeof d.set,d.enumerable,d.configurable]})()",
+        "expect": ["function get userAgent() { [native code] }", "undefined", True, True],
+    },
+    {
+        "id": "triple.screen-getter-descriptor",
+        "group": "triple-check",
+        "what": "Screen.prototype.width descriptor: native getter, no setter, enumerable, configurable",
+        "js": "(()=>{const d=Object.getOwnPropertyDescriptor(Screen.prototype,'width');return [d.get.toString(),typeof d.set,d.enumerable,d.configurable]})()",
+        "expect": ["function get width() { [native code] }", "undefined", True, True],
+    },
+    {
+        "id": "triple.navigator-getter-object-create",
+        "group": "triple-check",
+        "what": "calling the Navigator getter on Object.create(Navigator.prototype) throws Illegal invocation",
+        "js": "(()=>{try{Object.getOwnPropertyDescriptor(Navigator.prototype,'userAgent').get.call(Object.create(Navigator.prototype));return 'ok'}catch(e){return e.name+': '+e.message}})()",
+        "expect": "TypeError: Illegal invocation",
+    },
+    {
+        "id": "triple.screen-getter-object-create",
+        "group": "triple-check",
+        "what": "calling the Screen getter on Object.create(Screen.prototype) throws Illegal invocation",
+        "js": "(()=>{try{Object.getOwnPropertyDescriptor(Screen.prototype,'width').get.call(Object.create(Screen.prototype));return 'ok'}catch(e){return e.name+': '+e.message}})()",
+        "expect": "TypeError: Illegal invocation",
+    },
+    {
+        "id": "triple.navigator-getter-proxy-receiver",
+        "group": "triple-check",
+        "what": "calling the Navigator getter with a Proxy receiver throws Illegal invocation",
+        "js": "(()=>{try{return Object.getOwnPropertyDescriptor(Navigator.prototype,'userAgent').get.call(new Proxy(navigator,{}))}catch(e){return e.name+': '+e.message}})()",
+        "expect": "TypeError: Illegal invocation",
+    },
+    {
+        "id": "triple.navigator-proxy-read",
+        "group": "triple-check",
+        "what": "reading navigator.userAgent through a Proxy throws Illegal invocation (WebIDL brand check)",
+        "js": "(()=>{try{return new Proxy(navigator,{}).userAgent}catch(e){return e.name+': '+e.message}})()",
+        "expect": "TypeError: Illegal invocation",
+    },
+    {
+        "id": "triple.networkinfo-tag",
+        "group": "triple-check",
+        "what": "navigator.connection is tagged [object NetworkInformation]",
+        "js": "Object.prototype.toString.call(navigator.connection)",
+        "expect": "[object NetworkInformation]",
+    },
+    {
+        "id": "triple.networkinfo-getter-descriptor",
+        "group": "triple-check",
+        "what": "NetworkInformation.prototype.downlink is a native enumerable configurable getter",
+        "js": "(()=>{const d=Object.getOwnPropertyDescriptor(NetworkInformation.prototype,'downlink');return [d.get.toString(),typeof d.set,d.enumerable,d.configurable]})()",
+        "expect": ["function get downlink() { [native code] }", "undefined", True, True],
+    },
+    {
+        "id": "triple.networkinfo-getter-forged-receiver",
+        "group": "triple-check",
+        "what": "NetworkInformation getter on a forged receiver throws Illegal invocation",
+        "js": "(()=>{try{Object.getOwnPropertyDescriptor(NetworkInformation.prototype,'downlink').get.call({});return 'ok'}catch(e){return e.name+': '+e.message}})()",
+        "expect": "TypeError: Illegal invocation",
+    },
+    {
+        "id": "triple.define-getter-native",
+        "group": "triple-check",
+        "what": "Object.prototype.__defineGetter__ stringifies as native code",
+        "js": "Object.prototype.__defineGetter__.toString()",
+        "expect": "function __defineGetter__() { [native code] }",
+    },
+    {
+        "id": "triple.define-getter-roundtrip",
+        "group": "triple-check",
+        "what": "__defineGetter__ / __lookupGetter__ still work on a plain object",
+        "js": "(()=>{const o={};o.__defineGetter__('x',function(){return 7});return [o.x,Object.prototype.__lookupGetter__('userAgent')===undefined,o.__lookupGetter__('x')===Object.getOwnPropertyDescriptor(o,'x').get]})()",
+        "expect": [7, True, True],
+    },
+    {
+        "id": "triple.navigator-lookup-getter",
+        "group": "triple-check",
+        "what": "Navigator.prototype.__lookupGetter__ returns the same native getter as the descriptor",
+        "js": "Navigator.prototype.__lookupGetter__('userAgent')===Object.getOwnPropertyDescriptor(Navigator.prototype,'userAgent').get",
+        "expect": True,
+    },
+    {
+        "id": "triple.navigator-constructor-name",
+        "group": "triple-check",
+        "what": "Navigator / Screen constructor and prototype.constructor names match Chrome",
+        "js": "(()=>{const d=Object.getOwnPropertyDescriptor(Navigator.prototype,'userAgent');return [Navigator.name, Navigator.prototype.constructor.name, Navigator.prototype.constructor===Navigator, Screen.prototype.constructor.name]})()",
+        "expect": ["Navigator", "Navigator", True, "Screen"],
+    },
+    {
+        "id": "triple.uadata-tag",
+        "group": "triple-check",
+        "what": "navigator.userAgentData is tagged [object NavigatorUAData]",
+        "js": "Object.prototype.toString.call(navigator.userAgentData)",
+        "expect": "[object NavigatorUAData]",
+    },
+    {
+        "id": "triple.uadata-getter-forged-receiver",
+        "group": "triple-check",
+        "what": "NavigatorUAData getter on a forged receiver throws Illegal invocation",
+        "js": "(()=>{try{Object.getOwnPropertyDescriptor(NavigatorUAData.prototype,'platform').get.call({});return 'ok'}catch(e){return e.name+': '+e.message}})()",
+        "expect": "TypeError: Illegal invocation",
+    },
 ]
 
-assert len(CHECKS) == 50, f"probe must define exactly 50 checks, got {len(CHECKS)}"
-assert len({c["id"] for c in CHECKS}) == 50, "duplicate check id"
+assert len(CHECKS) == 67, f"probe must define exactly 67 checks, got {len(CHECKS)}"
+assert len({c["id"] for c in CHECKS}) == 67, "duplicate check id"
 
 
 # --------------------------------------------------------------------------
@@ -423,14 +544,14 @@ assert len({c["id"] for c in CHECKS}) == 50, "duplicate check id"
 # --------------------------------------------------------------------------
 
 RUNNER = r"""
-(function () {
+(async function () {
   var checks = __CHECKS__;
   var out = [];
   for (var i = 0; i < checks.length; i++) {
     var c = checks[i];
     var actual, missing = false, err = null;
     try {
-      actual = (0, eval)(c.js);
+      actual = await (0, eval)(c.js);
       if (actual === undefined) { missing = true; actual = "__undefined__"; }
     } catch (e) {
       err = String((e && e.message) || e);
@@ -466,9 +587,13 @@ def runner_source(checks: list[dict]) -> str:
 def page_html(checks: list[dict]) -> str:
     run = (
         "try {\n"
-        f"  var __v8probeResult = {runner_source(checks)};\n"
-        "  document.getElementById('v8probe-result').textContent = "
+        f"  var __v8probeRun = {runner_source(checks)};\n"
+        "  Promise.resolve(__v8probeRun).then(function (__v8probeResult) {\n"
+        "    document.getElementById('v8probe-result').textContent = "
         f"'{RESULT_MARKER}' + btoa(unescape(encodeURIComponent(__v8probeResult)));\n"
+        "  }).catch(function (e) {\n"
+        "    document.getElementById('v8probe-result').textContent = 'V8PROBE-ERROR:' + e;\n"
+        "  });\n"
         "} catch (e) {\n"
         "  document.getElementById('v8probe-result').textContent = 'V8PROBE-ERROR:' + e;\n"
         "}\n"
@@ -736,7 +861,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", help="run only checks whose id starts with this prefix")
     parser.add_argument("--json", dest="json_path", help="write the full result set as JSON ('-' for stdout)")
     parser.add_argument("--timeout", type=float, default=60.0, help="per-request timeout in seconds")
-    parser.add_argument("--list", action="store_true", help="print the 50 checks and exit")
+    parser.add_argument("--list", action="store_true", help="print the 67 checks and exit")
     args = parser.parse_args(argv)
 
     all_checks = CHECKS
