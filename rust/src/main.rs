@@ -84,7 +84,7 @@ enum Action {
 
 #[derive(clap::Args)]
 struct PageArgs {
-    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, close.
+    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, upload, download, close.
     op: String,
     /// Session id returned by `page open`.
     #[arg(long)]
@@ -143,6 +143,12 @@ struct PageArgs {
     /// Cookie sameSite (Lax, Strict, None) for `cookies --action set`.
     #[arg(long)]
     same_site: Option<String>,
+    /// Server-side file paths for `upload` (repeat the flag for several files).
+    #[arg(long = "file")]
+    files: Vec<String>,
+    /// Relative subdirectory inside OBSCURA_DOWNLOAD_DIR for `download`.
+    #[arg(long)]
+    save_dir: Option<String>,
     /// fastink-engine address (default $FASTINK_ENDPOINT or http://127.0.0.1:8793).
     #[arg(short = 'e', long)]
     endpoint: Option<String>,
@@ -215,6 +221,12 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     }
     if let Some(same_site) = &args.same_site {
         payload["sameSite"] = serde_json::json!(same_site);
+    }
+    if !args.files.is_empty() {
+        payload["files"] = serde_json::json!(args.files);
+    }
+    if let Some(save_dir) = &args.save_dir {
+        payload["save_dir"] = serde_json::json!(save_dir);
     }
     payload
 }

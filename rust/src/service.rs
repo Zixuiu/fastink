@@ -1227,6 +1227,39 @@ impl BrowserPage for Service {
         .await
     }
 
+    async fn upload(&self, session: &str, locator: &Locator, files: &[String]) -> ActionResult {
+        if let Err(reason) = locator.kind() {
+            return ActionResult::failure("upload", reason).with_session(session);
+        }
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Upload {
+                locator: locator.clone(),
+                files: files.to_vec(),
+            },
+        )
+        .await
+    }
+
+    async fn download(
+        &self,
+        session: &str,
+        locator: &Locator,
+        save_dir: Option<&str>,
+    ) -> ActionResult {
+        if let Err(reason) = locator.kind() {
+            return ActionResult::failure("download", reason).with_session(session);
+        }
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Download {
+                locator: locator.clone(),
+                save_dir: save_dir.map(str::to_string),
+            },
+        )
+        .await
+    }
+
     async fn close(&self, session: &str) -> ActionResult {
         self.run_page_request(Some(session.to_string()), PageRequest::Close)
             .await
@@ -1347,6 +1380,31 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                 }
             }
         }
+        "upload" => match service_locator("upload", &session, &payload) {
+            Ok(locator) => {
+                let files: Vec<String> = match payload.get("files") {
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .map(|item| item.as_str().map(str::to_string))
+                        .collect::<Option<Vec<_>>>()
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                if files.is_empty() {
+                    ActionResult::failure("upload", "upload needs a `files` array of paths")
+                } else {
+                    service.upload(&session, &locator, &files).await
+                }
+            }
+            Err(failure) => failure,
+        },
+        "download" => match service_locator("download", &session, &payload) {
+            Ok(locator) => {
+                let save_dir = payload.get("save_dir").and_then(Value::as_str);
+                service.download(&session, &locator, save_dir).await
+            }
+            Err(failure) => failure,
+        },
         "close" => {
             if session.is_empty() {
                 missing_session("close")

@@ -294,6 +294,11 @@ pub fn engine_arguments(
         "0".into(),
         "--max-connections".into(),
         connections.to_string(),
+        // The page `upload` action reaches this engine only after
+        // `control::file_transfer` has confined every path to
+        // OBSCURA_UPLOAD_DIR; the engine refuses DOM.setFileInputFiles
+        // without its file-access opt-in.
+        "--allow-file-access".into(),
     ];
     if allow_private_network {
         arguments.push("--allow-private-network".into());

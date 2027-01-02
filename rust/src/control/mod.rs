@@ -4,6 +4,7 @@
 //! existing CDP connection (`worker::page::Page`), no external runtime.
 
 pub mod action;
+pub mod file_transfer;
 pub mod nav;
 pub mod screenshot;
 pub mod scroll;

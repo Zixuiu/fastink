@@ -219,7 +219,7 @@ async fn selector_rect(page: &Page, selector: &str) -> Result<Rect, String> {
     Ok(rect)
 }
 
-fn ref_selector(ref_id: &str) -> Result<String, String> {
+pub(crate) fn ref_selector(ref_id: &str) -> Result<String, String> {
     let digits = ref_id.strip_prefix('e').unwrap_or("");
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(format!("invalid ref `{ref_id}`: expected e1..eN"));
