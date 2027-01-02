@@ -263,16 +263,12 @@ pub struct Identity {
 }
 
 /// Enterprise fleet machines render with a software rasteriser and no GPU.
-const ENTERPRISE_GPUS: [(&str, &str); 2] = [
-    (
-        "Google Inc. (Google)",
-        "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
-    ),
-    (
-        "Mesa",
-        "llvmpipe (LLVM 18.1.8, 256 bits)",
-    ),
-];
+/// SwiftShader is left out on purpose: CreepJS flags it as `hasSwiftShader`
+/// (`like headless` 6%), while llvmpipe stays at 0%.
+const ENTERPRISE_GPUS: [(&str, &str); 1] = [(
+    "Mesa",
+    "llvmpipe (LLVM 18.1.8, 256 bits)",
+)];
 
 const ENTERPRISE_SCREENS: &[(u32, u32, f64)] = &[
     (1366, 768, 1.0),

@@ -53,3 +53,44 @@ python3 rust/accept_session.py --binary rust/target/release/fastink-engine --pol
 ```
 
 注：本轮（2027-01-01 18:5x UTC）重构后的 `/render?policy=...&session_id=...` 接口还没合入 cd11 上能跑的二进制，脚本按该接口写好但未在本机跑通；接口合入后直接执行上面的命令。
+
+## policy=stealth 档实测（2027-01-02，临时机 e043b9d7c006）
+
+同一套引擎两档，之前所有验收数字都来自 `economy`；这一节补上 `stealth` 档。基线 main `ac1cf4b`（含 CAPY-356 V8 50/50、CAPY-359 Navigator lie 清零 + 本节的 canvas 噪点种子与 SwiftShader 两处修复），重编产物：`obscura` release-dist `ff931224…`（87,796,816 字节）、`fastink-engine` `ed07665b…`（19,513,936 字节）。
+
+```sh
+fastink-engine --port 8911 --policy stealth \
+  --engine-executable /root/obscura/target/release-dist/obscura \
+  --engine-stealth --spoof identity --workers 1 \
+  --idle-seconds 900 --targets targets.json --no-prewarm
+```
+
+stealth 档身份（从 worker 进程 `FASTINK_DEVICE_PROFILE` 读出，每会话随机一档）：macOS（Chrome 146，MacIntel）、en-US / America/Los_Angeles、屏幕 1440×900（avail 1440×860，dpr 1）、hardwareConcurrency 4、deviceMemory 8、**WebGL 软件渲染**（`Mesa` / `llvmpipe (LLVM 18.1.8, 256 bits)`）。同轮抓到的 stealth 身份还有 Windows/Chrome 145/en-US Chicago/1366×768 等，都是企业档池子。`economy` 档同机对照身份是 Linux 1920×1080、hc 6、NVIDIA RTX 3060。
+
+| 检测项 | stealth 实测 | economy 对照（CAPY-358 / 354 / 356 记录） |
+| --- | --- | --- |
+| CreepJS `chromium` | **false** | false |
+| CreepJS `% like headless` / `% headless` / `% stealth` | **0% / 0% / 0%** | 0% / 0% / 0% |
+| CreepJS `lies` | **0**（页面无 `lies` 段） | 0（CAPY-359 后） |
+| CreepJS WebGL | `params (78)` `cfe1995e`、`exts (66)` `1de0171c`、`images` `d7c5d5a9`，GPU 读数是 profile 里的软件渲染（无 blocked / 无 lie） | 78 / 66，GPU 为 NVIDIA |
+| CreepJS FP ID（同身份同流程跑两次） | 两次都是 `00b879f79b6f…`（稳定） | 稳定 |
+| browserleaks fonts | 出表：Font Metrics + Unicode Glyphs，`U+20B9 891,2100`（一行 6 列一致） | 正常（891/2100） |
+| v8 行为探针 | **50/50**（en-US 会话） | 50/50（CAPY-356） |
+| FingerprintJS 10 个身份种子 | **10/10 visitor id 互不相同**；同一 seed（202）重跑两次都是 `2ef495b86027…` | 全不同、同 seed 稳定 |
+| Cloudflare Turnstile demo（20 次） | **20/20 通过（100%）**，无 409、无异常 | 20/20（CAPY-350） |
+
+stealth 相对 economy 的行为差异只在「设备档 + 代理档」：企业档屏幕池（1366×768 / 1920×1080 / 1600×900 / 1440×900）、固定 hc4/dm8、WebGL 软件渲染身份（llvmpipe），以及 `--stealth-proxy-url` 的强代理池（未配置时回落到普通代理池）。引擎、V8、布局、检测项判定完全一致。
+
+顺带记录：v8 探针的 `intl.dtf-locale` 硬编码期望 `en-US`，会话随到非 en 语种身份（如 pt-BR / America/Sao_Paulo、de-DE）时这一条会红，是探针口径问题，不是引擎缺陷；en-US 会话 50/50。
+
+### 本轮修掉的两处 stealth 档破绽
+
+1. **canvas 噪点种子没生效（10 个种子同一个指纹）**
+   - 现象：固定同一身份、只换 `canvas_noise_seed` 时 FingerprintJS 的 visitor id 完全相同（`473ceb7e…`），`toDataURL` / `getImageData` 的像素哈希也一模一样——canvas 噪点等于关闭。
+   - 根因：原生改造后 bootstrap 里的 `_obNoiseSeed()` JS 辅助函数已删（种子改由 `__obscura_canvas_noise_seed` 全局下发），但 skia 噪点路径 `_finalizePixels()` 仍按 `typeof _obNoiseSeed === 'function'` 取种子，条件永远为假 → `noise = 0`。
+   - 修复：`rust/obscura-kernel/kernel_patch.py`（`apply_skia_canvas` / `apply_clean_getimagedata`）改为 `_obNoiseSeed` 存在时用它，否则读 `globalThis.__obscura_canvas_noise_seed`；`getImageData` 路径仍传 `false` 保持干净。
+   - 修后：同 seed 稳定（202 两次 `2ef495b86027…`）、10 个 seed 10 个不同 id。
+2. **企业档 SwiftShader 被 CreepJS 标 `like headless 6%`**
+   - 现象：抓到 SwiftShader 身份的 stealth 会话，CreepJS `like headless` 6%（`hasSwiftShader`），其余 0%、lies 0；同一身份把 WebGL 换成 llvmpipe 后回到 0%。
+   - 修复：`rust/src/session.rs` 的 `ENTERPRISE_GPUS` 只保留 `Mesa` / `llvmpipe (LLVM 18.1.8, 256 bits)`（软件渲染无 GPU 的设定不变，但不再用被 CreepJS 点名的 SwiftShader 字符串）。
+   - 修后：stealth `like headless` 0%，`cargo test --release` 57 passed。

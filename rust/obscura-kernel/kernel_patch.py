@@ -5141,8 +5141,9 @@ SKIA_CLASS_HELPERS_JS = r'''  _skiaCall(kind, pathArray, paintArray, paramsArray
   _finalizePixels() {
     if (!_skiaActive || !this._w || !this._h) return;
     const node = _canvasSurfaceNode(this.canvas)._nid;
-    const noise = globalThis.__obscura_stealth && typeof _obNoiseSeed === 'function' ? 1 : 0;
-    const seed = noise ? _obNoiseSeed('canvas') : 0;
+    const noiseSeed = typeof _obNoiseSeed === 'function' ? _obNoiseSeed('canvas') : (typeof globalThis.__obscura_canvas_noise_seed === 'number' ? globalThis.__obscura_canvas_noise_seed : 0);
+    const noise = globalThis.__obscura_stealth && noiseSeed ? 1 : 0;
+    const seed = noise ? noiseSeed : 0;
     const bytes = _skiaFinalize(node, _realmFrameId, seed, noise);
     if (bytes && bytes.length) this._buf.set(bytes);
   }
@@ -5855,11 +5856,13 @@ def apply_clean_getimagedata(src_root):
     old_fn = """  _finalizePixels() {
     if (!_skiaActive || !this._w || !this._h) return;
     const node = _canvasSurfaceNode(this.canvas)._nid;
-    const noise = globalThis.__obscura_stealth && typeof _obNoiseSeed === 'function' ? 1 : 0;"""
+    const noiseSeed = typeof _obNoiseSeed === 'function' ? _obNoiseSeed('canvas') : (typeof globalThis.__obscura_canvas_noise_seed === 'number' ? globalThis.__obscura_canvas_noise_seed : 0);
+    const noise = globalThis.__obscura_stealth && noiseSeed ? 1 : 0;"""
     new_fn = """  _finalizePixels(withNoise = true) {
     if (!_skiaActive || !this._w || !this._h) return;
     const node = _canvasSurfaceNode(this.canvas)._nid;
-    const noise = withNoise && globalThis.__obscura_stealth && typeof _obNoiseSeed === 'function' ? 1 : 0;"""
+    const noiseSeed = typeof _obNoiseSeed === 'function' ? _obNoiseSeed('canvas') : (typeof globalThis.__obscura_canvas_noise_seed === 'number' ? globalThis.__obscura_canvas_noise_seed : 0);
+    const noise = withNoise && globalThis.__obscura_stealth && noiseSeed ? 1 : 0;"""
     old_call = """    const result = new _canvasImageData(w, h);
     const data = _getCanvasImageData(result).data;
     if (_skiaActive) this._finalizePixels();"""
