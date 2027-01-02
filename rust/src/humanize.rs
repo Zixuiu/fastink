@@ -122,10 +122,9 @@ pub fn mouse_path(
             gap_ms: 0.0,
         }];
     }
-    let duration = (fitts_ms(distance, target_width)
-        * 1.05
-        * rng.lognormal(1.0, 0.5).clamp(0.6, 3.0))
-        .clamp(180.0, 6000.0);
+    let duration =
+        (fitts_ms(distance, target_width) * 1.05 * rng.lognormal(1.0, 0.5).clamp(0.6, 3.0))
+            .clamp(180.0, 6000.0);
     let ux = dx / distance;
     let uy = dy / distance;
     let nx = -uy;
@@ -265,8 +264,8 @@ impl TypingPersona {
 }
 
 fn key_gap_ms(previous: char, next: char, persona: &TypingPersona, rng: &mut Rng) -> f64 {
-    let boundary = matches!(next, ' ' | '\n' | '\t')
-        || matches!(previous, '.' | ',' | '!' | '?' | ':' | ';');
+    let boundary =
+        matches!(next, ' ' | '\n' | '\t') || matches!(previous, '.' | ',' | '!' | '?' | ':' | ';');
     let median = (if boundary { 176.0 } else { 156.0 }) * persona.lat_scale;
     let mut gap = rng.lognormal(median, persona.lat_sigma).clamp(24.0, 2200.0);
     if rng.chance(persona.pause_probability) {

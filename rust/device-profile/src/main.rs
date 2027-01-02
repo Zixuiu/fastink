@@ -52,8 +52,12 @@ fn stats(count: u64, os: Option<&str>) {
                 accepted_scores.push(profile.coherence_score);
                 *accepted_os.entry(profile.os.clone()).or_insert(0) += 1;
                 *memory_counts.entry(profile.device_memory).or_insert(0) += 1;
-                *concurrency_counts.entry(profile.hw_concurrency).or_insert(0) += 1;
-                *speech_counts.entry(profile.speech_voices.len()).or_insert(0) += 1;
+                *concurrency_counts
+                    .entry(profile.hw_concurrency)
+                    .or_insert(0) += 1;
+                *speech_counts
+                    .entry(profile.speech_voices.len())
+                    .or_insert(0) += 1;
                 *plugin_counts.entry(profile.plugins.len()).or_insert(0) += 1;
                 if profile.battery.charging {
                     battery_charging += 1;

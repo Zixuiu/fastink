@@ -344,3 +344,201 @@ round-3 之后接力（分支 `feat/capy394-layout-r4`）在 `layout_patch.py` �
    大多数元素只是被父级 y 位移带偏（`rect.y` 仍是最大失败属性 5773 次）。
 6. **floats/clear 与 flex 交互**（lobste.rs 755：`.voters` float 宽度与 `.details` 高度；quotes.toscrape 的 bootstrap 栅格）：浮动盒旁边文本行宽和高度还没对上。
 7. **`details`/`summary` 内部盒宽**（lobste.rs）：closed details 的宽度引擎给 249、Chromium 50.7（`content-visibility: hidden` 的尺寸约束还没模拟）。
+
+## 2027-01-02 第六轮：字体回退链与度量对齐（临时机 e09483，CAPY-410）
+
+### 量出来的差异（Chromium 161 vs 引擎，16px、`The quick brown fox … 0123456789`）
+
+| CSS family | Chromium 实际用的字体 | 引擎（改之前） | 结论 |
+| --- | --- | --- | --- |
+| `sans-serif` / `Arial` / `Helvetica` | Liberation Sans | Liberation Sans | 一致 |
+| `serif` / `Times New Roman` | Liberation Serif | Liberation Serif | 一致 |
+| `monospace` | **DejaVu Sans Mono**（529.80） | Liberation Mono（528.09） | 差 1.7px，且行高 18 vs 19 |
+| `system-ui` | DejaVu Sans | DejaVu Sans | 一致 |
+| `DejaVu Sans` / `DejaVu Serif` | DejaVu Sans / DejaVu Serif | 没内置 DejaVu Serif；canvas 路径被改写成 Liberation Sans | 宽度差 57px |
+| `Verdana` / `Tahoma` | 没装 → 落到栈里下一个 generic（Liberation Sans） | 被别名成 DejaVu Sans | 差 57px |
+| `Georgia` | 没装 → Liberation Serif | Gelasio/DejaVu Serif | 差 10px |
+| `Segoe UI` / `Consolas` | 没装 → Liberation Sans / Mono | Carlito / Cousine | 差 20–42px |
+| 任何没装的名字且栈里没有 generic | 默认字族 = Liberation Serif | `resolve_font_family` 兜底 Liberation Serif | 一致（改后） |
+
+两个结构性毛病：
+
+1. **别名表在瞎猜**：`font_family_lookup_candidates` 把 Verdana/Tahoma/Georgia/Segoe UI/Consolas 等
+   映射到「长得像」的字体，Chromium 不这么干——fontconfig 只有 Arial↔Liberation Sans、
+   Times↔Liberation Serif、Courier↔Liberation Mono 这几组度量兼容别名，其余没装的名字一律跳过。
+2. **canvas 与布局两套解析**：`BundledCanvas::resolve` 的白名单只认 6 个字族名，其余落到
+   `bundled_family_for_css_token` 的旧规则（`contains("sans")` 之类），所以 `ctx.measureText('"DejaVu Sans"')`
+   拿到的是 Liberation Sans 的宽度，和同一页 DOM 里的宽度不一样。
+
+### 引擎侧改法（`rust/obscura-kernel/font_patch.py` 新增幂等段，marker `__OBSCURA_FONT_CHROMIUM_FALLBACK__`）
+
+- 内置字体加 6 个面：`DejaVu Sans Mono`（regular/bold/oblique/boldoblique）和 `DejaVu Serif`（regular/bold），
+  源文件放在 `rust/obscura-kernel/fonts/`，由补丁脚本拷进 `crates/obscura-render/assets/` 并写 provenance。
+  `BUNDLED_TEXT_FONTS` 14 → 20。
+- `bundled_family_for_css_token` 改成唯一一张「Chromium on Linux」表：generic + fontconfig 度量别名，
+  没装的名字返回 `None`（交给栈里下一个 token，兜底 Liberation Serif）。
+- `font_family_lookup_candidates`（宿主机字体目录开启时的候选链）改成以同一张表打头，
+  再补 metric-compatible 备选（monospace → Liberation Mono、sans-serif → Arimo/DejaVu Sans …）。
+- `bundled_font_bytes` / `bundled_face_metrics` / `text_input_width` / `textarea_columns_width`
+  补上 `DejaVu Sans Mono`（ascent 1901 / descent 483 / lineGap 0，2048 upem）和 `DejaVu Serif` 分支，
+  行高 `normal` 因此和 Chromium 对齐（16px monospace 19px）。
+- `BundledCanvas::resolve` 的 family 白名单改成调 `bundled_family_for_css_token`，
+  canvas 和布局走同一套解析。
+
+### 复测工具
+
+`python3 tools/font-metrics-diff.py --obscura-bin <obscura> [--browserleaks]`
+逐字体栈对比 canvas 宽度、DOM 宽度、`line-height: normal` 行盒高度、220px 折行高度，并可抓
+browserleaks Font Metrics / Unicode Glyphs 的文本输出。
+
+### 复测结果（2027-01-02，临时机 e09483，同一 34 站 golden）
+
+**字体度量探针**（`tools/font-metrics-diff.py`，Chromium 161 vs 引擎，16px）：
+
+| family | Chromium canvas / DOM | 改前 canvas / DOM | 改后 canvas / DOM |
+| --- | --- | --- | --- |
+| `sans-serif` / `Arial` | 414.48 / 414.48 | 414.48 / 415 | 414.48 / 415 |
+| `monospace` | 529.80 / 529.81（行高 19，折行 76） | 528.09 / 529（18 / 72） | **529.81 / 530（19 / 76）** |
+| `system-ui` | 471.84 / 471.84 | 448.24 / 472 | **471.84 / 472** |
+| `DejaVu Sans` | 471.84 / 471.84 | 414.48 / 472 | 414.48* / 472 |
+| `DejaVu Sans Mono` | 529.80 / 529.81 | 414.48 / 529 | 414.48* / 530 |
+| `DejaVu Serif` | 476.65 / 476.66 | 414.48 / 381 | 414.48* / 477 |
+| `Verdana` / `Tahoma` | 414.48 / 414.48 | 475.40 / 472 | **414.48 / 415** |
+| `Georgia` | 380.38 / 380.38 | 390.26 / 381 | **380.38 / 381** |
+| `Segoe UI` / `Consolas` | 414.48 / 529.80 | 393.75 / 487.42 | **414.48 / 529.81** |
+
+`*` 只剩 canvas 一处：stealth 下身份字体池（`__obscura_identity_fonts` / `profile_font_allowed`）仍然把
+Linux 专属家族名（DejaVu/Liberation）按 Windows 身份挡掉；DOM 一边所有栈都对齐到 1px 内。
+粗体/斜体的 canvas 与 DOM 也都一致（`bold monospace` 530.00 vs 528.09 这类差异消失）。
+
+**34 站 golden**（同一套 `tools/layout_diff.py`，1280×800、`--wait-ms 800`）：
+
+| 环境 | 页分类 | 2px 内元素 | 通过率 |
+| --- | --- | --- | --- |
+| r5 基线（DejaVu+Liberation，旧二进制） | 1/25/8/0 | 5570/12584 | 44.3% |
+| r6 装字体（本轮二进制） | 1/27/6/0 | 5307/13455 | 39.4% |
+| r6 不装 DejaVu（fontconfig 只留 Liberation） | 1/29/4/0 | 5807/15138 | 38.4% |
+
+同一批 25 个计分页对齐比较：44.3% → 39.5%（-4.8pp）。变化集中在两页：
+
+- `blog.rust-lang.org`（1765 元素）由 171 → 14：日期列 146 vs Chromium 156 的微小差把
+  `table.post-list` 自动列宽带偏，标题列从 940 缩到 226，419 行整页高度翻倍。
+- `pypi.org` 118 → 65（同类列宽/折行连锁）。
+- 变好：`sqlite.org` 86 → 170、`postgresql.org` 105 → 120；`danluu.com` / `openbsd.org` /
+  `lwn.net` 在补齐「默认 serif 兜底 = Liberation Serif」后恢复（中间一版曾因内置 DejaVu Serif
+  被兜底优先选中而整体变宽 25%）。
+
+结论：**字族匹配与字体度量已经和 Chromium 对齐（探针全绿），但页面级 golden 反而略降**——
+原因是引擎的表格自动列宽对字宽极其敏感，之前 940 的结果是「错字宽 + 错列宽」互相抵消出来的。
+下一步要么把表格自动列宽（`table-layout: auto` 的 max-content 列宽分配）按 Chromium 实现，
+要么先在 1px 级字宽上与 Chromium 对齐（当前引擎 415 vs 414.48 的 0.5px 取整差也要修）。
+
+### browserleaks 读数（同机、同二进制）
+
+`python3 tools/font-metrics-diff.py --obscura-bin <obscura> --browserleaks`，
+打开 https://browserleaks.com/fonts 取 `#fonts-metrics-output` / `#fonts-glyphs-output` / 两个 hash：
+
+- Chromium：Font Metrics 文本有 13 组读数（`sans-serif, Arial, Arimo, Helvetica, Liberation Sans 4342,143`、
+  `system-ui, DejaVu Sans, DejaVu Sans Light 4827,149`、`monospace 3790,149` …），
+  Unicode Glyphs 表 22 行、hash `✔ 458e40c2`。
+- Obscura：Unicode Glyphs 表同结构生成，hash 同为 `✔ 458e40c2`；**Font Metrics 文本框在 6s 内没填出来**
+  （该面板先做字体探测再逐族量宽，还没排到），所以这一项只能算「结构一致、读数需下次复核」。
+
+## 2027-01-02 flex/grid 专项轮（临时机 e8b8efc63863，CAPY-441）
+
+本轮只做 flex / grid（不碰表格自动列宽、百分比 margin、浮动、SVG、文字流，那是 CAPY-412 的线）。
+环境：新临时机全量装依赖后自编 obscura（release-dist，Debian 13，Chromium 156，DejaVu 字体已装），
+34 站口径与 round-5 完全一致（同 UA、Chromium 不隐藏滚动条、1280×800、`--wait-ms 800`、`--timeout-ms 40000`）。
+
+### 测法：把 34 站失败按 flex / grid 分类
+
+量测用的 harness 副本额外收集了 `align-content` / `align-self` / `justify-items` / `justify-self` /
+`flex-grow` / `flex-shrink` / `flex-basis` / `order` / `grid-template-rows` / `grid-auto-flow` /
+`row-gap` / `column-gap`，并把每个元素按「自己的 display 是不是 flex/grid」和
+「父级的 display 是不是 flex/grid」分成 `flex_container` / `flex_item` / `grid_container` /
+`grid_item` / `other` 五桶（一个元素可同时入两桶），逐桶统计 2px 内通过率。
+
+修前基线（本机，DejaVu，Chromium 156）：
+
+| 桶 | 2px 内 / 总数 | 通过率 |
+| --- | ---: | ---: |
+| 全站元素 | 6692 / 15133 | 44.2% |
+| `flex_container` | 467 / 912 | 51.2% |
+| `flex_item` | 818 / 1716 | 47.7% |
+| `grid_container` | 104 / 165 | 63.0% |
+| `grid_item` | 2138 / 2320 | 92.2% |
+| `other` | 3382 / 10463 | 32.3% |
+
+### 引擎侧改动（`layout_patch.py` round-6，marker `__OBSCURA_LAYOUT_PARITY_R6__`，幂等）
+
+**百分比 `gap` 的基准算错了**。原来 `row-gap` / `column-gap` 的百分比统一拿元素
+**包含块（父级内容宽）**当基准解析（`dom.rs` 样式下行里 `inh.cb_width`），于是
+`display:flex; width:500px; gap:5%` 的列间距算成 50px（5% × 1000，父级宽）而不是 24.9px（5% × 498 自身内容宽）。
+按 CSS Box Alignment / Chromium 实测口径：
+
+- `column-gap` 百分比 → 元素**自身内容盒宽**（弹 `padding`/`border` 之后）；
+- `row-gap` 百分比 → 自身内容盒高，高度确定时才有值；不确定时（`flex-direction: column` 且 `height:auto`）为 0；
+- 网格自动高度时 Chromium 用「不含 gap 的各行总高」当基准（本补丁未做这个二次迭代，见剩余差距）。
+
+补丁把两项百分比 gap 的解析挪到 `dom.rs` 里 `child_cb_width` / `child_cb_height` 算完之后，
+分别用 `child_cb_width` 和 `child_cb_height`（仅当本元素高度确定，否则 0）作基准。
+不用百分比的值（`px`/`em`/`rem`/`vw`/`calc`）仍走原来的解析路径。
+
+隔离探针（`tools/layout-diff/flexgrid-probes/`，Chromium 156 当参照、逐元素矩形比 2px）：
+
+| 探针页 | 修前不一致 | 修后不一致 |
+| --- | ---: | ---: |
+| `01-gap-percent.html`（行/列 flex、grid、padding+border 下的百分比 gap） | 1 / 60 | **0 / 60** |
+| `02-flex-grid-edges.html`（baseline、margin:auto、minmax、aspect-ratio、overflow 等） | 2 / 38 | **1 / 38** |
+| `03-inline-flex-wrap.html`（inline-flex 原子在块流里折行） | 1 / 21 | 1 / 21 |
+| `04-mixed-cases.html`（wrap-reverse、order、百分比 basis、grid-auto-flow 等） | 0 / 45 | 0 / 45 |
+
+02 页剩下的 1 项、03 页的 1 项都不是 gap：见下面「剩余差距」。
+
+### 34 站 golden 写前 / 写后
+
+同一台临时机、同一份 Chromium/字体、同一口径，写前 / 写后两个二进制：
+
+| 指标 | 修前（base） | 修后（R6） |
+| --- | ---: | ---: |
+| 页面分类（34） | PASS 1 / FAIL 29 / STRUCT 4 / ERROR 0 | PASS 1 / FAIL 27 / STRUCT 6 / ERROR 0 |
+| 计分页元素-元素对 | 15133（30 计分页） | 13650（28 计分页） |
+| 2px 内元素 | 6692 | 6130 |
+| **元素通过率** | **44.2%** | **44.9%** |
+
+两轮之间 nodejs.org、geeksforgeeks 两页从 FAIL 漂成 STRUCT（页面内容/出口网络漂移，不计分），
+所以整表数字不可直接比。**只取两轮都计分的 28 个页面**对比：
+
+| 指标（共同 28 计分页） | 修前 | 修后 |
+| --- | ---: | ---: |
+| 元素-元素对 | 13647 | 13650 |
+| 2px 内元素 | 6129 | 6130 |
+| 元素通过率 | 44.9% | 44.9% |
+| `flex_container` | 421 / 730 = 57.7% | 421 / 730 = 57.7% |
+| `flex_item` | 742 / 1375 = 54.0% | 742 / 1375 = 54.0% |
+| `grid_container` | 99 / 157 = 63.1% | 99 / 157 = 63.1% |
+| `grid_item` | 2075 / 2235 = 92.8% | 2075 / 2235 = 92.8% |
+
+也就是：**这 34 个站点上没有页面用到百分比 `gap`**，补丁在真站上的 delta 只有 rfc-editor 的 +1 个元素；
+flex/grid 的尺寸算法在这批站点上已经和 Chromium 基本对齐，探针页能证明的 gap 缺陷在真站上不出现。
+结果文件：`bench/layout-results/golden-2027-01-02-fg-base.{json,md}` /
+`golden-2027-01-02-fg-r6.{json,md}`（带上面的分桶统计）。
+
+### 剩余差距分类（本轮实测，按来源归到别的线）
+
+1. **页面级纵向位移（占了 flex/grid 失败的大头）**：danluu 258、mozilla.org 202、MDN 137 等页的 flex/grid
+   失败都是「`rect.y` 整体偏 20–100px」，源头是文字流/行高/浮动/表格在别处的高度差（CAPY-412 的线）；
+   元素自身尺寸和 Chromium 一致。
+2. **SVG 子元素 0 尺寸（rfc-editor 54、nodejs、freebsd）**：`<svg>` 里的 `<path>/<g>` 和
+   flex 项里的 inline `<svg>`（go.dev `Footer-listItem` 宽差 18px、lobste.rs `.upvoter` 宽差 12.2px）
+   都是 SVG 子元素几何没有盒（CAPY-412 的线）。
+3. **行内原子盒（nodejs 页脚 10 个 `inline-flex` 链接）**：引擎把 10 个原子放一行、边距也没算进折行，
+   Chromium 折成两行居中；属于 inline 布局那条线（`inline.rs` 的原子行内盒）。
+4. **CSS 级联没匹配到（MDN 的 `mdn-language-switcher` 宽 260 vs 132.5、`white-space: nowrap` 没继承到；
+   pypi 的 `nav` 读不到 `flex-shrink: 0`）**：是样式匹配/媒体查询那条线，不是 flex 算法。
+5. **flex `align-items: baseline`**：探针 02 里两项字号不同（20px / 10px）时第二项 y 差 4px ——
+   taffy 0.12 的叶节点没有文字基线（`LeafMeasure` 只回尺寸），要在 taffy 里加基线接口才能对齐；
+   这轮没做。
+6. **grid 自动高度下的百分比 `row-gap`**：Chromium 用「不含 gap 的各行总高」当百分比基准（所以
+   `grid-auto-rows` 场景要二次布局才知道），这轮把不确定高度按 0 处理，和 Chromium 在
+   「显式高度或行高固定」时一致，自动高度时会偏小。

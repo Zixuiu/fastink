@@ -1856,9 +1856,112 @@ def patch_dom_round5(root: Path):
     ], marker=MARKER5)
 
 
-# ---------------------------------------------- round 6: percent tables, max-width cb
+# --------------------------------------------- round 6: flex/grid percentage gaps
 
 MARKER6 = "__OBSCURA_LAYOUT_PARITY_R6__"
+
+D6_GAP_ANCHOR = """                child_cb_width = if definite_content_box {
+                    used_w.max(0.0)
+                } else {
+                    (used_w
+                        - style.padding.left
+                        - style.padding.right
+                        - style.border.left
+                        - style.border.right)
+                        .max(0.0)
+                };
+                if child_cb_height_definite {
+                    let used_height = match style.height {
+                        crate::Dimension::Px(height) => height,
+                        crate::Dimension::Percent(percent) => percent * inh.cb_height,
+                        _ => 0.0,
+                    };
+                    child_cb_height = if style.box_sizing == crate::BoxSizing::ContentBox {
+                        used_height.max(0.0)
+                    } else {
+                        (used_height
+                            - style.padding.top
+                            - style.padding.bottom
+                            - style.border.top
+                            - style.border.bottom)
+                            .max(0.0)
+                    };
+                }
+"""
+
+D6_GAP_NEW = """                child_cb_width = if definite_content_box {
+                    used_w.max(0.0)
+                } else {
+                    (used_w
+                        - style.padding.left
+                        - style.padding.right
+                        - style.border.left
+                        - style.border.right)
+                        .max(0.0)
+                };
+                if child_cb_height_definite {
+                    let used_height = match style.height {
+                        crate::Dimension::Px(height) => height,
+                        crate::Dimension::Percent(percent) => percent * inh.cb_height,
+                        _ => 0.0,
+                    };
+                    child_cb_height = if style.box_sizing == crate::BoxSizing::ContentBox {
+                        used_height.max(0.0)
+                    } else {
+                        (used_height
+                            - style.padding.top
+                            - style.padding.bottom
+                            - style.border.top
+                            - style.border.bottom)
+                            .max(0.0)
+                    };
+                }
+                // __OBSCURA_LAYOUT_PARITY_R6__ a percentage gap resolves against
+                // the element's own content box, not its containing block:
+                // column-gap against the content width, row-gap against a
+                // definite content height (0 while that height is indefinite).
+                if let Some(expression) = style.column_gap_expression.as_deref() {
+                    if expression.contains('%') {
+                        style.column_gap = crate::style::resolve_contextual_length(
+                            expression,
+                            em_px,
+                            root_fs,
+                            vw,
+                            vh,
+                            child_cb_width,
+                        );
+                    }
+                }
+                if let Some(expression) = style.row_gap_expression.as_deref() {
+                    if expression.contains('%') {
+                        let gap_basis = if child_cb_height_definite {
+                            child_cb_height
+                        } else {
+                            0.0
+                        };
+                        style.row_gap = crate::style::resolve_contextual_length(
+                            expression,
+                            em_px,
+                            root_fs,
+                            vw,
+                            vh,
+                            gap_basis,
+                        );
+                    }
+                }
+"""
+
+
+def patch_dom_round6(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("gap percentage basis", D6_GAP_ANCHOR, D6_GAP_NEW),
+    ], marker=MARKER6)
+
+
+# ---------------------------------------------- round 8: percent tables, max-width cb
+
+MARKER8 = "__OBSCURA_LAYOUT_PARITY_R8__"
 
 D6_TABLE_PERCENT_OLD = """                        // A percentage-width table resolves against its container, so
                         // leave taffy's percentage handling in place.
@@ -1867,7 +1970,7 @@ D6_TABLE_PERCENT_OLD = """                        // A percentage-width table re
                             continue;
                         }"""
 
-D6_TABLE_PERCENT_NEW = """                        // __OBSCURA_LAYOUT_PARITY_R6__ A percentage-width table still
+D6_TABLE_PERCENT_NEW = """                        // __OBSCURA_LAYOUT_PARITY_R8__ A percentage-width table still
                         // sizes its columns with the CSS auto-table distribution:
                         // resolve the percentage against the containing block and run
                         // the auto pass, instead of leaving the tracks to the grid's
@@ -1921,7 +2024,7 @@ D6_REUSED_CB_NEW = """                    let cb_w = inh.cb_width;
                         crate::Dimension::Px(_) | crate::Dimension::Percent(_)
                     ) && style.box_sizing
                         == crate::BoxSizing::ContentBox;
-                    // __OBSCURA_LAYOUT_PARITY_R6__ descendants resolve percentages
+                    // __OBSCURA_LAYOUT_PARITY_R8__ descendants resolve percentages
                     // against the element's USED content width, which the min/max
                     // width clamps narrow or widen.
                     let box_edges = style.padding.left
@@ -1984,7 +2087,7 @@ D6_FRESH_CB_NEW = """                let used_w = match style.width {
                     style.width,
                     crate::Dimension::Px(_) | crate::Dimension::Percent(_)
                 ) && style.box_sizing == crate::BoxSizing::ContentBox;
-                // __OBSCURA_LAYOUT_PARITY_R6__ descendants resolve percentages
+                // __OBSCURA_LAYOUT_PARITY_R8__ descendants resolve percentages
                 // against the element's USED content width, clamped by max/min.
                 let box_edges = style.padding.left
                     + style.padding.right
@@ -2049,7 +2152,7 @@ D6_SNAPSHOT_STORE_NEW = """                                    style.width == cr
                                         || matches!(style.width, crate::Dimension::Percent(_))"""
 
 
-def patch_dom_round6(root: Path):
+def patch_dom_round8(root: Path):
     path = root / "crates/obscura-render/src/dom.rs"
     return patch(path, [
         ("percent table auto columns", D6_TABLE_PERCENT_OLD, D6_TABLE_PERCENT_NEW),
@@ -2057,12 +2160,12 @@ def patch_dom_round6(root: Path):
         ("fresh cb width clamp", D6_FRESH_CB_OLD, D6_FRESH_CB_NEW),
         ("percent table snapshot need", D6_SNAPSHOT_NEEDS_OLD, D6_SNAPSHOT_NEEDS_NEW),
         ("percent table snapshot store", D6_SNAPSHOT_STORE_OLD, D6_SNAPSHOT_STORE_NEW),
-    ], marker=MARKER6)
+    ], marker=MARKER8)
 
 
-# ------------------------------- round 7: root gutter width, cell-height rows
+# ------------------------------- round 9: root gutter width, cell-height rows
 
-MARKER7 = "__OBSCURA_LAYOUT_PARITY_R7__"
+MARKER9 = "__OBSCURA_LAYOUT_PARITY_R9__"
 
 D7_ROOT_WIDTH_OLD = """            if let Some(root_style) = styles.get(&root_id) {
                 if root_style.width == crate::Dimension::Auto
@@ -2090,7 +2193,7 @@ D7_EMPTY_ROW_NEW = """        if let Some(rect) = section {
             rects.insert(id, rect);
         }
     }
-    // __OBSCURA_LAYOUT_PARITY_R7__ A row with no cells (for example a bare
+    // __OBSCURA_LAYOUT_PARITY_R9__ A row with no cells (for example a bare
     // `<tr style=\"height:10px\">`) still occupies its grid track; Chromium
     // reports the row box with the table's inline extent.
     for id in rendered_descendants(tree, tree.document()) {
@@ -2147,12 +2250,12 @@ D7_EMPTY_ROW_NEW = """        if let Some(rect) = section {
 }"""
 
 
-def patch_dom_round7(root: Path):
+def patch_dom_round9(root: Path):
     path = root / "crates/obscura-render/src/dom.rs"
     return patch(path, [
         ("root gutter width", D7_ROOT_WIDTH_OLD, D7_ROOT_WIDTH_NEW),
         ("cell-less row rect", D7_EMPTY_ROW_OLD, D7_EMPTY_ROW_NEW),
-    ], marker=MARKER7)
+    ], marker=MARKER9)
 
 
 def main():
@@ -2165,8 +2268,10 @@ def main():
                  patch_dom_round2_baselines, patch_dom_round2_baselines_fn,
                  patch_dom_round2_space, patch_bootstrap_round3, patch_style_round3,
                  patch_dom_round4,
-                 patch_dom_round5, patch_dom_round6,
-                 patch_dom_round7):
+                 patch_dom_round5,
+                 patch_dom_round6,
+                 patch_dom_round8,
+                 patch_dom_round9):
         rc = step(root)
         if rc:
             return rc

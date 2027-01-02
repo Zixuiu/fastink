@@ -75,7 +75,10 @@ pub async fn settle(page: &TargetPage, stealth: bool) -> Result<bool, WorkerErro
         return Ok(false);
     }
     if !self_solvable(&state) {
-        eprintln!("challenge detected markers={:?} title={} self_solve=no", state.markers, state.title_challenge);
+        eprintln!(
+            "challenge detected markers={:?} title={} self_solve=no",
+            state.markers, state.title_challenge
+        );
         return Err(WorkerError::Challenge);
     }
     if !stealth {

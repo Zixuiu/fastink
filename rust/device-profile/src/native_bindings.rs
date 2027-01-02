@@ -69,7 +69,9 @@ fn global_value<'s>(
 }
 
 fn set_hidden<'s>(scope: &mut v8::PinScope<'s, '_>, key: &str, value: v8::Local<'s, v8::Value>) {
-    let Some(name) = v8::String::new(scope, key) else { return };
+    let Some(name) = v8::String::new(scope, key) else {
+        return;
+    };
     global_of(scope).set(scope, name.into(), value);
 }
 
@@ -107,7 +109,9 @@ fn check_receiver<'s>(
             return false;
         }
     }
-    let Some(proto) = prototype_of(scope, ctor_name) else { return false };
+    let Some(proto) = prototype_of(scope, ctor_name) else {
+        return false;
+    };
     let receiver: v8::Local<v8::Value> = this.into();
     let mut current: Option<v8::Local<v8::Value>> = Some(receiver);
     while let Some(object) = current {
@@ -116,7 +120,9 @@ fn check_receiver<'s>(
             // valid receiver: WebIDL throws `TypeError: Illegal invocation`.
             return object != receiver;
         }
-        let Ok(obj) = v8::Local::<v8::Object>::try_from(object) else { return false };
+        let Ok(obj) = v8::Local::<v8::Object>::try_from(object) else {
+            return false;
+        };
         current = obj.get_prototype(scope);
     }
     false
@@ -128,18 +134,32 @@ fn define_property<'s>(
     name: &str,
     descriptor: v8::Local<'s, v8::Object>,
 ) -> bool {
-    let Some(object_key) = v8::String::new(scope, "Object") else { return false };
-    let Some(object_ctor) = global_of(scope).get(scope, object_key.into()) else { return false };
-    let Ok(object_ctor) = v8::Local::<v8::Object>::try_from(object_ctor) else { return false };
-    let Some(define_key) = v8::String::new(scope, "defineProperty") else { return false };
-    let Some(define_property) = object_ctor.get(scope, define_key.into()) else { return false };
+    let Some(object_key) = v8::String::new(scope, "Object") else {
+        return false;
+    };
+    let Some(object_ctor) = global_of(scope).get(scope, object_key.into()) else {
+        return false;
+    };
+    let Ok(object_ctor) = v8::Local::<v8::Object>::try_from(object_ctor) else {
+        return false;
+    };
+    let Some(define_key) = v8::String::new(scope, "defineProperty") else {
+        return false;
+    };
+    let Some(define_property) = object_ctor.get(scope, define_key.into()) else {
+        return false;
+    };
     let Ok(define_property) = v8::Local::<v8::Function>::try_from(define_property) else {
         return false;
     };
-    let Some(name_key) = v8::String::new(scope, name) else { return false };
+    let Some(name_key) = v8::String::new(scope, name) else {
+        return false;
+    };
     let arguments = [target.into(), name_key.into(), descriptor.into()];
     let global = global_of(scope);
-    define_property.call(scope, global.into(), &arguments).is_some()
+    define_property
+        .call(scope, global.into(), &arguments)
+        .is_some()
 }
 
 fn accessor_descriptor<'s>(
@@ -184,8 +204,12 @@ fn define_accessor<'s>(
     name: &str,
     getter: impl v8::MapFnTo<v8::FunctionCallback>,
 ) {
-    let Some(function) = native_function(scope, &format!("get {name}"), getter) else { return };
-    let Some(descriptor) = accessor_descriptor(scope, Some(function), None) else { return };
+    let Some(function) = native_function(scope, &format!("get {name}"), getter) else {
+        return;
+    };
+    let Some(descriptor) = accessor_descriptor(scope, Some(function), None) else {
+        return;
+    };
     define_property(scope, target, name, descriptor);
 }
 
@@ -196,9 +220,15 @@ fn define_read_write_accessor<'s>(
     getter: impl v8::MapFnTo<v8::FunctionCallback>,
     setter: impl v8::MapFnTo<v8::FunctionCallback>,
 ) {
-    let Some(get_fn) = native_function(scope, &format!("get {name}"), getter) else { return };
-    let Some(set_fn) = native_function(scope, &format!("set {name}"), setter) else { return };
-    let Some(descriptor) = accessor_descriptor(scope, Some(get_fn), Some(set_fn)) else { return };
+    let Some(get_fn) = native_function(scope, &format!("get {name}"), getter) else {
+        return;
+    };
+    let Some(set_fn) = native_function(scope, &format!("set {name}"), setter) else {
+        return;
+    };
+    let Some(descriptor) = accessor_descriptor(scope, Some(get_fn), Some(set_fn)) else {
+        return;
+    };
     define_property(scope, target, name, descriptor);
 }
 
@@ -208,7 +238,9 @@ fn define_method<'s>(
     name: &str,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
 ) {
-    let Some(function) = native_function(scope, name, callback) else { return };
+    let Some(function) = native_function(scope, name, callback) else {
+        return;
+    };
     let descriptor = v8::Object::new(scope);
     if let Some(key) = v8::String::new(scope, "value") {
         descriptor.set(scope, key.into(), function.into());
@@ -246,8 +278,12 @@ fn viewport_write<'s>(
     field: &str,
     value: v8::Local<'s, v8::Value>,
 ) {
-    let Some(viewport) = viewport_object(scope) else { return };
-    let Some(key) = v8::String::new(scope, field) else { return };
+    let Some(viewport) = viewport_object(scope) else {
+        return;
+    };
+    let Some(key) = v8::String::new(scope, field) else {
+        return;
+    };
     viewport.set(scope, key.into(), value);
 }
 
@@ -276,9 +312,17 @@ macro_rules! viewport_accessor {
 }
 
 viewport_accessor!(viewport_inner_width, set_viewport_inner_width, "innerWidth");
-viewport_accessor!(viewport_inner_height, set_viewport_inner_height, "innerHeight");
+viewport_accessor!(
+    viewport_inner_height,
+    set_viewport_inner_height,
+    "innerHeight"
+);
 viewport_accessor!(viewport_outer_width, set_viewport_outer_width, "outerWidth");
-viewport_accessor!(viewport_outer_height, set_viewport_outer_height, "outerHeight");
+viewport_accessor!(
+    viewport_outer_height,
+    set_viewport_outer_height,
+    "outerHeight"
+);
 viewport_accessor!(viewport_dpr, set_viewport_dpr, "devicePixelRatio");
 
 fn install_viewport(scope: &mut v8::PinScope<'_, '_>) {
@@ -288,7 +332,9 @@ fn install_viewport(scope: &mut v8::PinScope<'_, '_>) {
     if viewport_object(scope).is_none() {
         let object = v8::Object::new(scope);
         for field in VIEWPORT_FIELDS {
-            let Some(name) = v8::String::new(scope, field) else { continue };
+            let Some(name) = v8::String::new(scope, field) else {
+                continue;
+            };
             if let Some(value) = global_value(scope, field) {
                 if value.is_number() {
                     object.set(scope, name.into(), value);
@@ -434,7 +480,9 @@ fn ua_high_entropy<'s>(
         throw_illegal(scope);
         return;
     }
-    let Some(resolver) = v8::PromiseResolver::new(scope) else { return };
+    let Some(resolver) = v8::PromiseResolver::new(scope) else {
+        return;
+    };
     let promise = resolver.get_promise(scope);
     if let Some(data) = ua_data() {
         let result = v8::Object::new(scope);
@@ -459,13 +507,26 @@ fn ua_high_entropy<'s>(
                 set_field(scope, result, name, value.into());
             }
         }
-        set_field(scope, result, "mobile", v8::Boolean::new(scope, data.mobile).into());
-        set_field(scope, result, "wow64", v8::Boolean::new(scope, data.wow64).into());
+        set_field(
+            scope,
+            result,
+            "mobile",
+            v8::Boolean::new(scope, data.mobile).into(),
+        );
+        set_field(
+            scope,
+            result,
+            "wow64",
+            v8::Boolean::new(scope, data.wow64).into(),
+        );
         for (name, text) in [
             ("prefersColorScheme", &data.prefers_color_scheme),
             ("prefersReducedMotion", &data.prefers_reduced_motion),
             ("prefersReducedData", &data.prefers_reduced_data),
-            ("prefersReducedTransparency", &data.prefers_reduced_transparency),
+            (
+                "prefersReducedTransparency",
+                &data.prefers_reduced_transparency,
+            ),
         ] {
             if !text.is_empty() {
                 if let Some(value) = v8::String::new(scope, text) {
@@ -495,7 +556,11 @@ fn ua_to_json<'s>(
         }
     }
     if let Some(key) = v8::String::new(scope, "mobile") {
-        result.set(scope, key.into(), v8::Boolean::new(scope, data.mobile).into());
+        result.set(
+            scope,
+            key.into(),
+            v8::Boolean::new(scope, data.mobile).into(),
+        );
     }
     if let Some(text) = v8::String::new(scope, &data.platform) {
         if let Some(key) = v8::String::new(scope, "platform") {
@@ -518,13 +583,23 @@ fn ua_constructor<'s>(
 
 fn install_ua_data(scope: &mut v8::PinScope<'_, '_>) {
     let template = v8::FunctionTemplate::builder(ua_constructor).build(scope);
-    let Some(name) = v8::String::new(scope, "NavigatorUAData") else { return };
+    let Some(name) = v8::String::new(scope, "NavigatorUAData") else {
+        return;
+    };
     template.set_class_name(name);
-    let Some(ctor) = template.get_function(scope) else { return };
+    let Some(ctor) = template.get_function(scope) else {
+        return;
+    };
     ctor.set_name(name);
-    let Some(proto_key) = v8::String::new(scope, "prototype") else { return };
-    let Some(proto_value) = ctor.get(scope, proto_key.into()) else { return };
-    let Ok(proto) = v8::Local::<v8::Object>::try_from(proto_value) else { return };
+    let Some(proto_key) = v8::String::new(scope, "prototype") else {
+        return;
+    };
+    let Some(proto_value) = ctor.get(scope, proto_key.into()) else {
+        return;
+    };
+    let Ok(proto) = v8::Local::<v8::Object>::try_from(proto_value) else {
+        return;
+    };
     if let Some(tag) = v8::String::new(scope, "NavigatorUAData") {
         let symbol = v8::Symbol::get_to_string_tag(scope);
         proto.set(scope, symbol.into(), tag.into());
@@ -659,15 +734,29 @@ fn define_property_key<'s>(
     key: v8::Local<'s, v8::Value>,
     descriptor: v8::Local<'s, v8::Object>,
 ) -> bool {
-    let Some(object_key) = v8::String::new(scope, "Object") else { return false };
-    let Some(object_ctor) = global_of(scope).get(scope, object_key.into()) else { return false };
-    let Ok(object_ctor) = v8::Local::<v8::Object>::try_from(object_ctor) else { return false };
-    let Some(define_key) = v8::String::new(scope, "defineProperty") else { return false };
-    let Some(define_property) = object_ctor.get(scope, define_key.into()) else { return false };
-    let Ok(define_property) = v8::Local::<v8::Function>::try_from(define_property) else { return false };
+    let Some(object_key) = v8::String::new(scope, "Object") else {
+        return false;
+    };
+    let Some(object_ctor) = global_of(scope).get(scope, object_key.into()) else {
+        return false;
+    };
+    let Ok(object_ctor) = v8::Local::<v8::Object>::try_from(object_ctor) else {
+        return false;
+    };
+    let Some(define_key) = v8::String::new(scope, "defineProperty") else {
+        return false;
+    };
+    let Some(define_property) = object_ctor.get(scope, define_key.into()) else {
+        return false;
+    };
+    let Ok(define_property) = v8::Local::<v8::Function>::try_from(define_property) else {
+        return false;
+    };
     let arguments = [target.into(), key, descriptor.into()];
     let global = global_of(scope);
-    define_property.call(scope, global.into(), &arguments).is_some()
+    define_property
+        .call(scope, global.into(), &arguments)
+        .is_some()
 }
 
 fn define_data_property<'s>(
@@ -698,7 +787,9 @@ fn set_global_value<'s>(
     name: &str,
     value: v8::Local<'s, v8::Value>,
 ) {
-    let Some(key) = v8::String::new(scope, name) else { return };
+    let Some(key) = v8::String::new(scope, name) else {
+        return;
+    };
     let target = global_of(scope);
     define_data_property(scope, target, key.into(), value, false);
 }
@@ -734,7 +825,9 @@ fn interface_surface<'s>(
 }
 
 fn inherit_event_target<'s>(scope: &mut v8::PinScope<'s, '_>, proto: v8::Local<'s, v8::Object>) {
-    let Some(event_target) = prototype_of(scope, "EventTarget") else { return };
+    let Some(event_target) = prototype_of(scope, "EventTarget") else {
+        return;
+    };
     let _ = proto.set_prototype(scope, event_target.into());
 }
 
@@ -751,7 +844,9 @@ fn define_own_getter<'s>(
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .data(data)
         .build(scope);
-    let Some(getter) = template.get_function(scope) else { return };
+    let Some(getter) = template.get_function(scope) else {
+        return;
+    };
     if let Some(text) = v8::String::new(scope, &format!("get {name}")) {
         getter.set_name(text);
     }
@@ -760,7 +855,11 @@ fn define_own_getter<'s>(
         descriptor.set(scope, key.into(), getter.into());
     }
     if let Some(key) = v8::String::new(scope, "enumerable") {
-        descriptor.set(scope, key.into(), v8::Boolean::new(scope, enumerable).into());
+        descriptor.set(
+            scope,
+            key.into(),
+            v8::Boolean::new(scope, enumerable).into(),
+        );
     }
     if let Some(key) = v8::String::new(scope, "configurable") {
         descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
@@ -780,12 +879,16 @@ fn define_accessor_with_data<'s>(
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .data(data)
         .build(scope);
-    let Some(getter) = getter_template.get_function(scope) else { return };
+    let Some(getter) = getter_template.get_function(scope) else {
+        return;
+    };
     let setter_template = v8::FunctionTemplate::builder(setter_cb)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .data(data)
         .build(scope);
-    let Some(setter) = setter_template.get_function(scope) else { return };
+    let Some(setter) = setter_template.get_function(scope) else {
+        return;
+    };
     if let Some(text) = v8::String::new(scope, &format!("get {name}")) {
         getter.set_name(text);
     }
@@ -809,10 +912,16 @@ fn define_accessor_with_data<'s>(
 }
 
 fn copy_array_iteration<'s>(scope: &mut v8::PinScope<'s, '_>, proto: v8::Local<'s, v8::Object>) {
-    let Some(array_proto) = prototype_of(scope, "Array") else { return };
+    let Some(array_proto) = prototype_of(scope, "Array") else {
+        return;
+    };
     for name in ["forEach", "entries", "keys", "values"] {
-        let Some(key) = v8::String::new(scope, name) else { continue };
-        let Some(value) = array_proto.get(scope, key.into()) else { continue };
+        let Some(key) = v8::String::new(scope, name) else {
+            continue;
+        };
+        let Some(value) = array_proto.get(scope, key.into()) else {
+            continue;
+        };
         define_data_property(scope, proto, key.into(), value, true);
     }
     if let Some(key) = v8::String::new(scope, "values") {
@@ -823,7 +932,10 @@ fn copy_array_iteration<'s>(scope: &mut v8::PinScope<'s, '_>, proto: v8::Local<'
     }
 }
 
-fn arg_index<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Value>) -> Option<usize> {
+fn arg_index<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+) -> Option<usize> {
     let number = value.number_value(scope)?;
     if number.is_nan() || number < 0.0 {
         return None;
@@ -831,7 +943,10 @@ fn arg_index<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Valu
     Some(number as usize)
 }
 
-fn arg_text<'s>(scope: &mut v8::PinScope<'s, '_>, value: v8::Local<'s, v8::Value>) -> Option<String> {
+fn arg_text<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+) -> Option<String> {
     let text = v8::Local::<v8::String>::try_from(value).ok()?;
     Some(text.to_rust_string_lossy(scope))
 }
@@ -862,7 +977,12 @@ fn create_mime<'s>(
             "obscura.MimeType.plugin",
             v8::Number::new(scope, index as f64).into(),
         ),
-        None => store_slot(scope, object, "obscura.MimeType.plugin", v8::null(scope).into()),
+        None => store_slot(
+            scope,
+            object,
+            "obscura.MimeType.plugin",
+            v8::null(scope).into(),
+        ),
     }
     brand_instance(scope, object, "MimeType");
     Some(object)
@@ -874,7 +994,11 @@ fn create_top_mime<'s>(
 ) -> Option<v8::Local<'s, v8::Object>> {
     let data = surfaces()?;
     let mime = data.mime_types.get(index)?;
-    let owner = if data.plugins.is_empty() { None } else { Some(0) };
+    let owner = if data.plugins.is_empty() {
+        None
+    } else {
+        Some(0)
+    };
     create_mime(scope, mime, owner)
 }
 
@@ -909,8 +1033,22 @@ fn create_plugin<'s>(
         store_slot(scope, object, "obscura.Plugin.description", text.into());
     }
     for (slot, mime) in plugin.mime_types.iter().enumerate() {
-        define_own_getter(scope, object, &slot.to_string(), plugin_mime_getter, slot, true);
-        define_own_getter(scope, object, &mime.mime_type, plugin_mime_getter, slot, false);
+        define_own_getter(
+            scope,
+            object,
+            &slot.to_string(),
+            plugin_mime_getter,
+            slot,
+            true,
+        );
+        define_own_getter(
+            scope,
+            object,
+            &mime.mime_type,
+            plugin_mime_getter,
+            slot,
+            false,
+        );
     }
     brand_instance(scope, object, "Plugin");
     Some(object)
@@ -922,8 +1060,22 @@ fn create_plugin_array<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local
     let object = v8::Object::new(scope);
     object.set_prototype(scope, proto.into());
     for (index, plugin) in data.plugins.iter().enumerate() {
-        define_own_getter(scope, object, &index.to_string(), plugin_array_getter, index, true);
-        define_own_getter(scope, object, &plugin.name, plugin_array_getter, index, false);
+        define_own_getter(
+            scope,
+            object,
+            &index.to_string(),
+            plugin_array_getter,
+            index,
+            true,
+        );
+        define_own_getter(
+            scope,
+            object,
+            &plugin.name,
+            plugin_array_getter,
+            index,
+            false,
+        );
     }
     brand_instance(scope, object, "PluginArray");
     Some(object)
@@ -967,7 +1119,9 @@ fn plugin_array_getter<'s>(
         throw_illegal(scope);
         return;
     }
-    let Some(index) = args.data().number_value(scope) else { return };
+    let Some(index) = args.data().number_value(scope) else {
+        return;
+    };
     if let Some(plugin) = create_plugin(scope, index as usize) {
         rv.set(plugin.into());
     }
@@ -982,7 +1136,9 @@ fn mime_type_array_getter<'s>(
         throw_illegal(scope);
         return;
     }
-    let Some(index) = args.data().number_value(scope) else { return };
+    let Some(index) = args.data().number_value(scope) else {
+        return;
+    };
     if let Some(mime) = create_top_mime(scope, index as usize) {
         rv.set(mime.into());
     }
@@ -997,11 +1153,19 @@ fn plugin_mime_getter<'s>(
         throw_illegal(scope);
         return;
     }
-    let Some(slot) = args.data().number_value(scope) else { return };
-    let Some(index) = load_slot_index(scope, args.this(), "obscura.Plugin.index") else { return };
+    let Some(slot) = args.data().number_value(scope) else {
+        return;
+    };
+    let Some(index) = load_slot_index(scope, args.this(), "obscura.Plugin.index") else {
+        return;
+    };
     let Some(data) = surfaces() else { return };
-    let Some(plugin) = data.plugins.get(index) else { return };
-    let Some(mime) = plugin.mime_types.get(slot as usize) else { return };
+    let Some(plugin) = data.plugins.get(index) else {
+        return;
+    };
+    let Some(mime) = plugin.mime_types.get(slot as usize) else {
+        return;
+    };
     if let Some(object) = create_mime(scope, mime, Some(index)) {
         rv.set(object.into());
     }
@@ -1028,11 +1192,23 @@ macro_rules! slot_getter {
 }
 
 slot_getter!(mime_type_getter, "MimeType", "obscura.MimeType.type");
-slot_getter!(mime_description_getter, "MimeType", "obscura.MimeType.description");
-slot_getter!(mime_suffixes_getter, "MimeType", "obscura.MimeType.suffixes");
+slot_getter!(
+    mime_description_getter,
+    "MimeType",
+    "obscura.MimeType.description"
+);
+slot_getter!(
+    mime_suffixes_getter,
+    "MimeType",
+    "obscura.MimeType.suffixes"
+);
 slot_getter!(plugin_name_getter, "Plugin", "obscura.Plugin.name");
 slot_getter!(plugin_filename_getter, "Plugin", "obscura.Plugin.filename");
-slot_getter!(plugin_description_getter, "Plugin", "obscura.Plugin.description");
+slot_getter!(
+    plugin_description_getter,
+    "Plugin",
+    "obscura.Plugin.description"
+);
 
 fn mime_enabled_plugin_getter<'s>(
     scope: &mut v8::PinScope<'s, '_>,
@@ -1222,7 +1398,11 @@ fn mime_type_array_named_item<'s>(
     }
     let object = arg_text(scope, args.get(0))
         .and_then(|name| {
-            surfaces().and_then(|data| data.mime_types.iter().position(|mime| mime.mime_type == name))
+            surfaces().and_then(|data| {
+                data.mime_types
+                    .iter()
+                    .position(|mime| mime.mime_type == name)
+            })
         })
         .and_then(|index| create_top_mime(scope, index));
     match object {
@@ -1232,20 +1412,37 @@ fn mime_type_array_named_item<'s>(
 }
 
 fn install_plugins<'s>(scope: &mut v8::PinScope<'s, '_>) {
-    let Some((mime_ctor, mime_proto)) = interface_surface(scope, "MimeType") else { return };
-    let Some((plugin_ctor, plugin_proto)) = interface_surface(scope, "Plugin") else { return };
-    let Some((array_ctor, array_proto)) = interface_surface(scope, "PluginArray") else { return };
-    let Some((mime_array_ctor, mime_array_proto)) = interface_surface(scope, "MimeTypeArray") else {
+    let Some((mime_ctor, mime_proto)) = interface_surface(scope, "MimeType") else {
+        return;
+    };
+    let Some((plugin_ctor, plugin_proto)) = interface_surface(scope, "Plugin") else {
+        return;
+    };
+    let Some((array_ctor, array_proto)) = interface_surface(scope, "PluginArray") else {
+        return;
+    };
+    let Some((mime_array_ctor, mime_array_proto)) = interface_surface(scope, "MimeTypeArray")
+    else {
         return;
     };
     define_accessor(scope, mime_proto, "type", mime_type_getter);
     define_accessor(scope, mime_proto, "description", mime_description_getter);
     define_accessor(scope, mime_proto, "suffixes", mime_suffixes_getter);
-    define_accessor(scope, mime_proto, "enabledPlugin", mime_enabled_plugin_getter);
+    define_accessor(
+        scope,
+        mime_proto,
+        "enabledPlugin",
+        mime_enabled_plugin_getter,
+    );
 
     define_accessor(scope, plugin_proto, "name", plugin_name_getter);
     define_accessor(scope, plugin_proto, "filename", plugin_filename_getter);
-    define_accessor(scope, plugin_proto, "description", plugin_description_getter);
+    define_accessor(
+        scope,
+        plugin_proto,
+        "description",
+        plugin_description_getter,
+    );
     define_accessor(scope, plugin_proto, "length", plugin_length_getter);
     define_method(scope, plugin_proto, "item", plugin_item);
     define_method(scope, plugin_proto, "namedItem", plugin_named_item);
@@ -1257,9 +1454,19 @@ fn install_plugins<'s>(scope: &mut v8::PinScope<'s, '_>) {
     define_method(scope, array_proto, "refresh", plugin_array_refresh);
     copy_array_iteration(scope, array_proto);
 
-    define_accessor(scope, mime_array_proto, "length", mime_type_array_length_getter);
+    define_accessor(
+        scope,
+        mime_array_proto,
+        "length",
+        mime_type_array_length_getter,
+    );
     define_method(scope, mime_array_proto, "item", mime_type_array_item);
-    define_method(scope, mime_array_proto, "namedItem", mime_type_array_named_item);
+    define_method(
+        scope,
+        mime_array_proto,
+        "namedItem",
+        mime_type_array_named_item,
+    );
     copy_array_iteration(scope, mime_array_proto);
 
     define_global_constructor(scope, "MimeType", mime_ctor);
@@ -1436,7 +1643,9 @@ fn define_method_with_data<'s>(
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .data(data)
         .build(scope);
-    let Some(function) = template.get_function(scope) else { return };
+    let Some(function) = template.get_function(scope) else {
+        return;
+    };
     if let Some(text) = v8::String::new(scope, name) {
         function.set_name(text);
     }
@@ -1461,11 +1670,31 @@ fn define_event_target_methods<'s>(
     proto: v8::Local<'s, v8::Object>,
     ctor_name: &str,
 ) {
-    let Some(text) = v8::String::new(scope, ctor_name) else { return };
+    let Some(text) = v8::String::new(scope, ctor_name) else {
+        return;
+    };
     let data: v8::Local<'s, v8::Value> = text.into();
-    define_method_with_data(scope, proto, "addEventListener", event_target_add_listener, data);
-    define_method_with_data(scope, proto, "removeEventListener", event_target_remove_listener, data);
-    define_method_with_data(scope, proto, "dispatchEvent", event_target_dispatch_event, data);
+    define_method_with_data(
+        scope,
+        proto,
+        "addEventListener",
+        event_target_add_listener,
+        data,
+    );
+    define_method_with_data(
+        scope,
+        proto,
+        "removeEventListener",
+        event_target_remove_listener,
+        data,
+    );
+    define_method_with_data(
+        scope,
+        proto,
+        "dispatchEvent",
+        event_target_dispatch_event,
+        data,
+    );
 }
 
 fn create_battery<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Object>> {
@@ -1485,7 +1714,9 @@ fn navigator_get_battery<'s>(
         throw_illegal(scope);
         return;
     }
-    let Some(resolver) = v8::PromiseResolver::new(scope) else { return };
+    let Some(resolver) = v8::PromiseResolver::new(scope) else {
+        return;
+    };
     let promise = resolver.get_promise(scope);
     if let Some(battery) = create_battery(scope) {
         resolver.resolve(scope, battery.into());
@@ -1494,11 +1725,18 @@ fn navigator_get_battery<'s>(
 }
 
 fn install_battery<'s>(scope: &mut v8::PinScope<'s, '_>) {
-    let Some((ctor, proto)) = interface_surface(scope, "BatteryManager") else { return };
+    let Some((ctor, proto)) = interface_surface(scope, "BatteryManager") else {
+        return;
+    };
     inherit_event_target(scope, proto);
     define_accessor(scope, proto, "charging", battery_charging_getter);
     define_accessor(scope, proto, "chargingTime", battery_charging_time_getter);
-    define_accessor(scope, proto, "dischargingTime", battery_discharging_time_getter);
+    define_accessor(
+        scope,
+        proto,
+        "dischargingTime",
+        battery_discharging_time_getter,
+    );
     define_accessor(scope, proto, "level", battery_level_getter);
     define_accessor_with_data(
         scope,
@@ -1549,16 +1787,27 @@ macro_rules! voice_bool_getter {
                 throw_illegal(scope);
                 return;
             }
-            let value = load_slot(scope, args.this(), $slot)
-                .map_or(false, |value| value.is_true());
+            let value = load_slot(scope, args.this(), $slot).map_or(false, |value| value.is_true());
             rv.set(v8::Boolean::new(scope, value).into());
         }
     };
 }
 
-slot_getter!(voice_name_getter, "SpeechSynthesisVoice", "obscura.Voice.name");
-slot_getter!(voice_lang_getter, "SpeechSynthesisVoice", "obscura.Voice.lang");
-slot_getter!(voice_uri_getter, "SpeechSynthesisVoice", "obscura.Voice.voiceURI");
+slot_getter!(
+    voice_name_getter,
+    "SpeechSynthesisVoice",
+    "obscura.Voice.name"
+);
+slot_getter!(
+    voice_lang_getter,
+    "SpeechSynthesisVoice",
+    "obscura.Voice.lang"
+);
+slot_getter!(
+    voice_uri_getter,
+    "SpeechSynthesisVoice",
+    "obscura.Voice.voiceURI"
+);
 voice_bool_getter!(voice_local_service_getter, "obscura.Voice.localService");
 voice_bool_getter!(voice_default_getter, "obscura.Voice.default");
 
@@ -1696,7 +1945,12 @@ fn install_speech<'s>(scope: &mut v8::PinScope<'s, '_>) {
     define_accessor(scope, voice_proto, "voiceURI", voice_uri_getter);
     define_accessor(scope, voice_proto, "name", voice_name_getter);
     define_accessor(scope, voice_proto, "lang", voice_lang_getter);
-    define_accessor(scope, voice_proto, "localService", voice_local_service_getter);
+    define_accessor(
+        scope,
+        voice_proto,
+        "localService",
+        voice_local_service_getter,
+    );
     define_accessor(scope, voice_proto, "default", voice_default_getter);
 
     inherit_event_target(scope, speech_proto);
@@ -1735,10 +1989,18 @@ fn window_offset_getter<'s>(
     args: v8::FunctionCallbackArguments<'s>,
     mut rv: v8::ReturnValue<'s, v8::Value>,
 ) {
-    let Some(field) = arg_text(scope, args.data()) else { return };
-    let Some(state) = global_value(scope, "__obscura_window_offset") else { return };
-    let Ok(state) = v8::Local::<v8::Object>::try_from(state) else { return };
-    let Some(key) = v8::String::new(scope, &field) else { return };
+    let Some(field) = arg_text(scope, args.data()) else {
+        return;
+    };
+    let Some(state) = global_value(scope, "__obscura_window_offset") else {
+        return;
+    };
+    let Ok(state) = v8::Local::<v8::Object>::try_from(state) else {
+        return;
+    };
+    let Some(key) = v8::String::new(scope, &field) else {
+        return;
+    };
     if let Some(value) = state.get(scope, key.into()) {
         if value.is_number() {
             rv.set(value);
@@ -1751,10 +2013,18 @@ fn window_offset_setter<'s>(
     args: v8::FunctionCallbackArguments<'s>,
     _rv: v8::ReturnValue<'s, v8::Value>,
 ) {
-    let Some(field) = arg_text(scope, args.data()) else { return };
-    let Some(state) = global_value(scope, "__obscura_window_offset") else { return };
-    let Ok(state) = v8::Local::<v8::Object>::try_from(state) else { return };
-    let Some(key) = v8::String::new(scope, &field) else { return };
+    let Some(field) = arg_text(scope, args.data()) else {
+        return;
+    };
+    let Some(state) = global_value(scope, "__obscura_window_offset") else {
+        return;
+    };
+    let Ok(state) = v8::Local::<v8::Object>::try_from(state) else {
+        return;
+    };
+    let Some(key) = v8::String::new(scope, &field) else {
+        return;
+    };
     let value = args.get(0);
     if value.is_number() {
         let _ = state.set(scope, key.into(), value);
@@ -1762,8 +2032,8 @@ fn window_offset_setter<'s>(
 }
 
 fn install_window_position(scope: &mut v8::PinScope<'_, '_>) {
-    let existing = global_value(scope, "__obscura_window_offset")
-        .map_or(true, |value| value.is_undefined());
+    let existing =
+        global_value(scope, "__obscura_window_offset").map_or(true, |value| value.is_undefined());
     if existing {
         let state = v8::Object::new(scope);
         for field in ["left", "top"] {
@@ -1780,7 +2050,9 @@ fn install_window_position(scope: &mut v8::PinScope<'_, '_>) {
         ("screenTop", "top"),
         ("screenY", "top"),
     ] {
-        let Some(text) = v8::String::new(scope, field) else { continue };
+        let Some(text) = v8::String::new(scope, field) else {
+            continue;
+        };
         let data: v8::Local<v8::Value> = text.into();
         define_accessor_with_data(
             scope,
@@ -1833,7 +2105,9 @@ fn navigator_java_enabled<'s>(
 }
 
 fn install_navigator_methods<'s>(scope: &mut v8::PinScope<'s, '_>) {
-    let Some(nav_proto) = prototype_of(scope, "Navigator") else { return };
+    let Some(nav_proto) = prototype_of(scope, "Navigator") else {
+        return;
+    };
     define_method(scope, nav_proto, "getBattery", navigator_get_battery);
     define_method(scope, nav_proto, "getGamepads", navigator_get_gamepads);
     define_method(scope, nav_proto, "sendBeacon", navigator_send_beacon);

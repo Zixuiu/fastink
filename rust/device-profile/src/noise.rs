@@ -73,7 +73,11 @@ pub fn image_noise(pixels: &mut [u8], width: usize, height: usize, seed: u32) ->
             continue;
         }
         let channel = (noise_unit(seed, i as u32, 9200, 0) * 3.0) as usize;
-        let delta = if noise_unit(seed, i as u32, 9300, 0) < 0.5 { -1i32 } else { 1i32 };
+        let delta = if noise_unit(seed, i as u32, 9300, 0) < 0.5 {
+            -1i32
+        } else {
+            1i32
+        };
         let value = pixels[offset + channel] as i32 + delta;
         pixels[offset + channel] = value.clamp(0, 255) as u8;
     }
@@ -107,11 +111,24 @@ mod tests {
     fn noise_is_deterministic_and_bounded() {
         let mut first = vec![10u8; 64 * 64 * 4];
         let mut second = first.clone();
-        assert!(alpha_rect_noise(&mut first, 64, 64, 0.0, 0.0, 64.0, 64.0, 7));
-        assert!(alpha_rect_noise(&mut second, 64, 64, 0.0, 0.0, 64.0, 64.0, 7));
+        assert!(alpha_rect_noise(
+            &mut first, 64, 64, 0.0, 0.0, 64.0, 64.0, 7
+        ));
+        assert!(alpha_rect_noise(
+            &mut second,
+            64,
+            64,
+            0.0,
+            0.0,
+            64.0,
+            64.0,
+            7
+        ));
         assert_eq!(first, second);
         let mut other = vec![10u8; 64 * 64 * 4];
-        assert!(alpha_rect_noise(&mut other, 64, 64, 0.0, 0.0, 64.0, 64.0, 8));
+        assert!(alpha_rect_noise(
+            &mut other, 64, 64, 0.0, 0.0, 64.0, 64.0, 8
+        ));
         assert_ne!(first, other);
         for alpha in first.iter().skip(3).step_by(4) {
             assert!(*alpha >= 9 && *alpha <= 11);
@@ -120,12 +137,18 @@ mod tests {
 
     #[test]
     fn audio_and_image_noise_are_deterministic() {
-        let mut a = vec![0.5f32; 128].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let mut a = vec![0.5f32; 128]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>();
         let mut b = a.clone();
         assert!(audio_channel_noise(&mut a, 0, 3));
         assert!(audio_channel_noise(&mut b, 0, 3));
         assert_eq!(a, b);
-        let original = vec![0.25f32; 8192].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let original = vec![0.25f32; 8192]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>();
         let mut long = original.clone();
         let mut copy = original.clone();
         assert!(audio_channel_noise(&mut long, 0, 3));

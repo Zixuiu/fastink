@@ -60,22 +60,14 @@ impl Launched {
         let ready = temp.path().join("ready.json");
         let storage = temp.path().join("storage");
         let mut command = Command::new(executable);
-        let mut arguments = vec![
-            "serve".to_string(),
-            "--host".into(),
-            "127.0.0.1".into(),
-            "--port".into(),
-            "0".into(),
-            "--max-connections".into(),
-            connections.to_string(),
-            "--allow-private-network".into(),
-        ];
-        if stealth {
-            arguments.push("--stealth".into());
-        }
-        arguments.push("--storage-dir".into());
+        let arguments = engine_arguments(
+            connections,
+            stealth,
+            crate::ssrf::process_allows_private_network(),
+        );
         command
             .args(&arguments)
+            .arg("--storage-dir")
             .arg(&storage)
             .arg("--quiet")
             .arg("--ready-file")
@@ -99,7 +91,8 @@ impl Launched {
         let deadline = Instant::now() + Duration::from_secs(5);
         let port = loop {
             if let Ok(text) = std::fs::read_to_string(&ready) {
-                let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+                let value: Value =
+                    serde_json::from_str(&text).map_err(|error| error.to_string())?;
                 let port = value
                     .get("port")
                     .and_then(Value::as_u64)
@@ -233,8 +226,36 @@ pub fn find_chromium() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// Command-line arguments for `fastink-engine serve`. The engine's private
+/// network guard stays on unless this process was explicitly opted out of it
+/// (`OBSCURA_ALLOW_PRIVATE_NETWORK=1`); individual destinations are opened via
+/// `OBSCURA_SSRF_ALLOWLIST`, which the engine inherits from this process.
+pub fn engine_arguments(
+    connections: usize,
+    stealth: bool,
+    allow_private_network: bool,
+) -> Vec<String> {
+    let mut arguments = vec![
+        "serve".to_string(),
+        "--host".into(),
+        "127.0.0.1".into(),
+        "--port".into(),
+        "0".into(),
+        "--max-connections".into(),
+        connections.to_string(),
+    ];
+    if allow_private_network {
+        arguments.push("--allow-private-network".into());
+    }
+    if stealth {
+        arguments.push("--stealth".into());
+    }
+    arguments
+}
+
 pub fn free_port() -> Result<u16, String> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
+    let listener =
+        std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
     listener
         .local_addr()
         .map(|address| address.port())
@@ -253,7 +274,10 @@ async fn browser_ws_url(endpoint: &str) -> Result<String, String> {
         .await
         .map_err(|error| error.to_string())?;
     if !response.status().is_success() {
-        return Err(format!("CDP version endpoint returned {}", response.status()));
+        return Err(format!(
+            "CDP version endpoint returned {}",
+            response.status()
+        ));
     }
     let text = response.text().await.map_err(|error| error.to_string())?;
     let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
@@ -262,4 +286,37 @@ async fn browser_ws_url(endpoint: &str) -> Result<String, String> {
         .and_then(Value::as_str)
         .map(String::from)
         .ok_or_else(|| "CDP version endpoint has no webSocketDebuggerUrl".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_keeps_private_network_guard_on_by_default() {
+        let arguments = engine_arguments(4, false, false);
+        assert!(!arguments.iter().any(|arg| arg == "--allow-private-network"));
+        assert!(arguments.iter().any(|arg| arg == "--max-connections"));
+    }
+
+    #[test]
+    fn engine_only_gets_private_network_access_when_explicitly_opted_in() {
+        let arguments = engine_arguments(2, true, true);
+        assert!(arguments.iter().any(|arg| arg == "--allow-private-network"));
+        assert!(arguments.iter().any(|arg| arg == "--stealth"));
+    }
+
+    #[test]
+    fn process_private_network_opt_in_is_env_gated() {
+        let _guard = crate::ssrf::ENV_LOCK.lock().unwrap();
+        let previous = std::env::var(crate::ssrf::ALLOW_PRIVATE_ENV).ok();
+        std::env::remove_var(crate::ssrf::ALLOW_PRIVATE_ENV);
+        assert!(!crate::ssrf::process_allows_private_network());
+        std::env::set_var(crate::ssrf::ALLOW_PRIVATE_ENV, "1");
+        assert!(crate::ssrf::process_allows_private_network());
+        match previous {
+            Some(value) => std::env::set_var(crate::ssrf::ALLOW_PRIVATE_ENV, value),
+            None => std::env::remove_var(crate::ssrf::ALLOW_PRIVATE_ENV),
+        }
+    }
 }
