@@ -8,6 +8,22 @@
 - 因此 1.1 的实际决策点是：**要不要把 fastink-engine 里的这个 100 行 transform 沙箱也搬到 V8**。本轮加了抽象层和开关，默认仍用 QuickJS；等 bench/build 数字（见下）之后建议**保留 QuickJS 为默认**，只有需要「全栈单一 JS 引擎 / V8 专有语义」时才开 `engine-js-v8`。
 - 探针通过项：V8 路径（obscura）在 `tools/v8_behavior_probe.py` 上 **67/67**（原 50 项 + 本轮新增 17 项），en-US 与 en-AU 身份都 67/67；CreepJS `chromium: false`、`lies 0`。
 
+## 2027-01-02 更新：默认已切到 V8（W3）
+
+`rust/Cargo.toml` 的默认 feature 现为 `engine-js-v8`，`rquickjs` 退为可选
+`engine-js-quickjs`。最新 main（`ed65d33`）+ 本改动在临时机 e8b8efc63863 复测：
+
+| 项 | 基线（默认 QuickJS） | 现在（默认 V8） |
+| --- | --- | --- |
+| 默认 release 二进制 | 19,550,320 字节 | **85,516,704 字节**（×4.37） |
+| 冷编耗时（`-j2`） | 分钟级 | **约 21 分钟**（deno_core / V8 / boringssl） |
+| `cargo test --release --locked` | 63 项 | **96 项通过 / 0 失败** |
+| V8 行为探针 | 67/67 | **67/67** |
+| 身份面探针 | 47/47 | **47/47** |
+| CreepJS | chromium false / lies 0 | **chromium false / 0% / 0% / 0% / lies 0** |
+
+证据 JSON 见 `bench/v8-default/v1.json`。上面「建议 1（保留 QuickJS 默认）」已被这条决定取代。
+
 ## 本轮落地（不要求完成的部分已完成骨架）
 
 1. `rust/src/extract.rs` 新增 `TransformSandbox` trait：`fn run(&self, source: &str, html: &str) -> Option<Value>`。

@@ -1,0 +1,69 @@
+{
+  "schema_version": "1",
+  "date": "2027-01-02",
+  "machine": "e8b8efc63863",
+  "branch": "wave/3-v8-default",
+  "base_main": "ed65d33",
+  "engine_default": "engine-js-v8",
+  "optional_engine": "engine-js-quickjs",
+  "build": {
+    "command": "flock /tmp/cargo-build.lock -c 'cargo build --release --locked -j2'",
+    "binary": "rust/target/release/fastink-engine",
+    "binary_bytes": 85516704,
+    "binary_sha256": "4a10e02ce7b60c8cde346849f16ba1509ecf3e96f85b21776d85e0acb88625bc",
+    "baseline_binary_bytes": 19550320,
+    "binary_delta_bytes": 65966384,
+    "binary_ratio": 4.374,
+    "cold_compile_seconds_approx": 1248,
+    "incremental_relink_seconds": 93,
+    "note": "冷编含 deno_core/V8 14.5 静态库，-j2；本机容器限 4 核。首轮缺 libclang 在 btls-sys 绑定处失败，装 libclang 后同一步编译通过。"
+  },
+  "cargo_test": {
+    "command": "flock /tmp/cargo-build.lock -c 'cargo test --release --locked -j2'",
+    "passed": 96,
+    "failed": 0,
+    "ignored": 0,
+    "baseline_passed": 63,
+    "elapsed_seconds": 99,
+    "sandbox_tests": [
+      "extract::tests::default_engine_is_v8",
+      "extract::tests::oversized_output_is_rejected",
+      "extract::tests::operator_transform_reads_html_without_executing_it",
+      "extract::tests::broken_transform_returns_none",
+      "extract::tests::invalid_output_shape_is_rejected",
+      "extract::tests::transform_receives_html_verbatim",
+      "extract::tests::runaway_transform_is_terminated"
+    ]
+  },
+  "v8_behavior_probe": {
+    "command": "python3 tools/v8_behavior_probe.py --base-url http://127.0.0.1:18851 --policy stealth",
+    "passed": 67,
+    "failed": 0,
+    "total": 67
+  },
+  "identity_surface_probe": {
+    "command": "python3 tools/device_profile_surface_probe.py --binary /root/obscura/target/release-dist/obscura --profile tools/device-profile-surface-sample.json --stealth",
+    "passed": 47,
+    "total": 47
+  },
+  "creepjs": {
+    "command": "python3 bench/detection/run_matrix.py --service stealth=http://127.0.0.1:18851 --only creepjs",
+    "verdict": "pass",
+    "red_items": 0,
+    "chromium": false,
+    "like_headless_percent": 0,
+    "headless_percent": 0,
+    "stealth_percent": 0,
+    "lies": 0,
+    "fingerprint_hash": "04aec5bd8ab4a51f82000ac5e7bee1c683d4db3cd7ce1c7ba0c63b0a4d9143f6"
+  },
+  "probe_engine": {
+    "binary": "obscura release-dist (stealth)",
+    "bytes": 88390736,
+    "sha256": "70a97f6a1c900a76fdf5c37fab62c64cb5d18d08a136128c1b025c12a26e75f0"
+  },
+  "guards": {
+    "anti_regression_source": "OK",
+    "anti_regression_package_name": "OK"
+  }
+}
