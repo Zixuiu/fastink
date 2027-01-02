@@ -173,8 +173,7 @@ impl Service {
             baseline: settings.baseline,
             thin_bytes: settings.thin_bytes,
             pool: WorkerPool::new(
-                PoolConfig::new(settings.worker_slots)
-                    .with_queue_capacity(settings.queue_capacity),
+                PoolConfig::new(settings.worker_slots).with_queue_capacity(settings.queue_capacity),
             ),
             scheduler: Scheduler::new(
                 SchedulerConfig::new(settings.worker_slots)
@@ -540,12 +539,7 @@ impl Service {
     /// The renderer calls the one backend fixed for this process and reports
     /// failures as they are. A challenge / 403 / captcha burns the session so
     /// the next request starts on a fresh identity of the same backend.
-    async fn render_in_session(
-        &self,
-        target: &Target,
-        token: Option<String>,
-        key: &str,
-    ) -> Reply {
+    async fn render_in_session(&self, target: &Target, token: Option<String>, key: &str) -> Reply {
         for attempt in 0..3 {
             let session = match self.session(key).await {
                 Ok(session) => session,
@@ -2692,6 +2686,8 @@ mod tests {
         assert_eq!(stats["scheduler"]["succeeded"], 3);
         assert_eq!(stats["scheduler"]["concurrency"], 4);
         assert_eq!(stats["session"]["named_sessions"], 2);
+        assert_eq!(stats["session"]["named_reuses"], 1);
+        assert_eq!(stats["session"]["named_created"], 2);
         assert!(stats["latency_ms"]["count"].as_u64().unwrap() >= 3);
         assert!(stats["avg_pss_mb"].as_f64().unwrap() > 0.0);
         assert!(stats["backoffs"].is_number());

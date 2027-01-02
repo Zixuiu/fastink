@@ -643,6 +643,8 @@ pub struct SessionManager {
     storage_root: Option<PathBuf>,
     idle_timeout: Duration,
     max_sessions: usize,
+    named_reuses: AtomicU64,
+    named_created: AtomicU64,
 }
 
 impl SessionManager {
@@ -667,6 +669,8 @@ impl SessionManager {
             storage_root: None,
             idle_timeout: ttl,
             max_sessions: 16,
+            named_reuses: AtomicU64::new(0),
+            named_created: AtomicU64::new(0),
         }
     }
 
@@ -828,6 +832,7 @@ impl SessionManager {
                 if let Some(entry) = guard.named.get_mut(key) {
                     entry.last_used = now;
                 }
+                self.named_reuses.fetch_add(1, Ordering::Relaxed);
                 return Ok(session);
             }
             if let Some(old) = guard.named.remove(key) {
@@ -850,6 +855,7 @@ impl SessionManager {
             }
         }
         let session = self.create_with(Some(key))?;
+        self.named_created.fetch_add(1, Ordering::Relaxed);
         guard.named.insert(
             key.to_owned(),
             NamedSession {
@@ -1027,6 +1033,8 @@ impl SessionManager {
             "idle_timeout_seconds": self.idle_timeout.as_secs(),
             "max_sessions": self.max_sessions,
             "named_sessions": named.len(),
+            "named_reuses": self.named_reuses.load(Ordering::Relaxed),
+            "named_created": self.named_created.load(Ordering::Relaxed),
             "named": named,
             "resilience": self.survival.report(now_ms()),
             "current": table.current.as_ref().map(|session| session.report()),
@@ -1354,7 +1362,10 @@ mod tests {
         let beta = manager.acquire_named("beta").await.unwrap();
         assert_ne!(alpha.id, beta.id);
         assert_ne!(alpha.identity_hash, beta.identity_hash);
-        assert!(beta.cookie_header().is_none(), "cookie jars stay per session");
+        assert!(
+            beta.cookie_header().is_none(),
+            "cookie jars stay per session"
+        );
         assert_eq!(alpha.cookie_header().as_deref(), Some("sid=alpha"));
         let storage_a = alpha_storage(&seen, &alpha.id).expect("alpha has a storage dir");
         let storage_b = alpha_storage(&seen, &beta.id).expect("beta has a storage dir");
