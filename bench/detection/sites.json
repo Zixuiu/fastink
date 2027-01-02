@@ -46,7 +46,7 @@
       "acceptance": "无 high 红项"
     },
     {
-      "id": "amunique",
+      "id": "amiunique",
       "name": "AmIUnique",
       "url": "https://amiunique.org/",
       "red_item_rules": [

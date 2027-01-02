@@ -29,7 +29,7 @@
       "enum": ["economy", "stealth"]
     },
     "site": {
-      "enum": ["creepjs", "browserscan", "fingerprintjs", "sannysoft", "amunique"]
+      "enum": ["creepjs", "creepjs_worker", "browserscan", "fingerprintjs", "sannysoft", "amiunique", "pixelscan", "deviceinfo", "iphey", "ipleak"]
     },
     "url": {
       "type": "string",

@@ -1,0 +1,25 @@
+{
+  "schema_version": "1",
+  "seed": "cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415",
+  "policy": "economy",
+  "site": "deviceinfo",
+  "url": "https://www.deviceinfo.me/",
+  "captured_at": "2027-01-02T05:56:13Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": ""
+  },
+  "verdict": "fail",
+  "red_items": [
+    {
+      "id": "deviceinfo.field.canvas_fingerprinting",
+      "label": "Canvas Fingerprinting: Spoofed",
+      "severity": "medium",
+      "detail": null
+    }
+  ],
+  "metrics": {},
+  "artifact": null,
+  "error": null,
+  "notes": "Fingerprinting Resistance=Detected；Canvas Fingerprinting=Spoofed；AudioContext Fingerprinting=Disabled, or blocked by browser setting(s) and/or extension(s), or not supported.；Graphics Card Name / Driver=Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version；HTTP Version=2.0；Operating System=macOS version 10.15.7"
+}

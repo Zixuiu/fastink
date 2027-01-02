@@ -10,6 +10,13 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 同一个 URL 的响应在进程内缓存（L0，默认 5 分钟 TTL），未命中才渲染；渲染只用一套自洽的浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声、WebGL、布局等），进程运行期间不换引擎、不换身份、不回退。
 
+## 基准通过率（policy × 检测项）
+
+<!-- BENCH_TABLE:BEGIN -->
+<!-- BENCH_TABLE:END -->
+
+表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站 10 项、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。
+
 `policy` 是 **profile 难度档**，不是"换一个引擎"：
 
 | policy | profile 档位 | 说明 |

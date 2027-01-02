@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "kind": "commercial",
+  "group": "antibot",
+  "policy": "economy",
+  "site": "recaptcha_v3",
+  "label": "reCAPTCHA v3 demo",
+  "url": "https://www.google.com/recaptcha/api2/demo",
+  "captured_at": "2027-01-02T05:57:56Z",
+  "runs": 3,
+  "passed": 3,
+  "pass_rate_pct": 100.0,
+  "threshold_bytes": 15360,
+  "criterion": "200 且无 challenge 且（快照 ≥15KB 真内容 或 命中业务关键词）",
+  "honest_red": false,
+  "samples": [
+    {
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 571,
+      "marker_hit": true,
+      "passed": true,
+      "honest_red": false,
+      "elapsed_ms": 2601.2,
+      "error": null
+    },
+    {
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 571,
+      "marker_hit": true,
+      "passed": true,
+      "honest_red": false,
+      "elapsed_ms": 3298.2,
+      "error": null
+    },
+    {
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 571,
+      "marker_hit": true,
+      "passed": true,
+      "honest_red": false,
+      "elapsed_ms": 2129.2,
+      "error": null
+    }
+  ]
+}

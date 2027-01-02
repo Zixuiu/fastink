@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "kind": "commercial",
+  "group": "antibot",
+  "policy": "economy",
+  "site": "datadome",
+  "label": "DataDome demo",
+  "url": "https://datadome.co/bot-management/",
+  "captured_at": "2027-01-02T05:57:48Z",
+  "runs": 3,
+  "passed": 0,
+  "pass_rate_pct": 0.0,
+  "threshold_bytes": 15360,
+  "criterion": "200 且无 challenge 且（快照 ≥15KB 真内容 或 命中业务关键词）",
+  "honest_red": true,
+  "samples": [
+    {
+      "status": 409,
+      "challenge_detected": true,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": true,
+      "elapsed_ms": 1439.8,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "status": 409,
+      "challenge_detected": true,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": true,
+      "elapsed_ms": 173.2,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "status": 409,
+      "challenge_detected": true,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": true,
+      "elapsed_ms": 784.8,
+      "error": "CHALLENGE_DETECTED"
+    }
+  ]
+}
