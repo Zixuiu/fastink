@@ -1,7 +1,7 @@
 # BrowserPage 控制层（Rust）
 
 交互式页面控制面：服务端的 `BrowserPage` trait + worker 侧真 CDP 动作、HTTP `/page/*`
-会话端点、MCP `page_*` 十个工具。既有 `/render` 契约完全没动。
+会话端点、MCP `page_*` 十二个工具（含 cookie 与会话登录态）。既有 `/render` 契约完全没动。
 
 ## 组成
 
@@ -12,8 +12,9 @@
 | worker 会话表 | `rust/src/worker/runtime.rs` | `Runtime::page_op`：`open` 占一个 worker 槽位；会话在 `close` 时释放槽位并关 page/context |
 | 传输 | `rust/src/browser.rs`、`rust/src/worker/mod.rs` | 新增 worker 目标 `kind: "page"`（`session` + `PageRequest` flatten），复用现有 worker 子进程标准输入输出 |
 | HTTP | `rust/src/service.rs` | `POST /page/<op>`（open / navigate / snapshot / click / fill / type_text / press_key / scroll / screenshot / close），也接受 `POST /page` + body 里的 `op` |
-| MCP | `rust/src/mcp.rs` | `page_open`、`page_navigate`、`page_snapshot`、`page_click`、`page_fill`、`page_type_text`、`page_press_key`、`page_scroll`、`page_screenshot`、`page_close`（与 `render`、`dom_query` 并存） |
+| MCP | `rust/src/mcp.rs` | `page_open`、`page_navigate`、`page_snapshot`、`page_click`、`page_fill`、`page_type_text`、`page_press_key`、`page_scroll`、`page_screenshot`、`page_cookies`、`page_state`、`page_close`（与 `render`、`dom_query` 并存） |
 | CLI | `rust/src/main.rs` | `fastink-engine page <op>`，参数 `--session/--url/--selector/--ref/--x/--y/--text/--key/--delta-px/--full-page/--endpoint/--json`，同样走 `POST /page/<op>` |
+| cookie / 登录态 | `rust/src/worker/page_cookies.rs`、`rust/src/control/session_store.rs` | `cookies`（get/set/clear）与 `state`（save/load/clear），会话隔离 cookie jar + cookie/localStorage 存档，详见 [cookie-state-persistence.md](cookie-state-persistence.md) |
 
 三个入口共用同一套实现：CLI 与 MCP 都通过 `mcp::post_page` 打到服务的 `/page/<op>`，服务端 `Service` 实现 `BrowserPage` trait，最终由 worker 的 `Runtime::page_op` 在真 CDP 页面上执行；不存在各写一套的分叉。三入口的逐项一致性（字段、超时、错误码）核对见 [docs/page-control-entry-consistency.md](../../docs/page-control-entry-consistency.md)。
 
@@ -75,8 +76,12 @@ POST /page/type_text   {"session_id":"..","text":"abc"}
 POST /page/press_key   {"session_id":"..","key":"Enter"}   （或 "Control+a"）
 POST /page/scroll      {"session_id":"..","delta_px":600}
 POST /page/screenshot  {"session_id":"..","full_page":false}
+POST /page/cookies     {"session_id":"..","action":"get"|"set"|"clear", ...}
+POST /page/state       {"session_id":"..","action":"save"|"load"|"clear","name":".."}
 POST /page/close       {"session_id":".."}
 ```
+
+`cookies` 与 `state` 的字段、存储路径与安全边界见 [cookie-state-persistence.md](cookie-state-persistence.md)。
 
 `locator` 必须且只能是三路之一；混用、缺字段、ref 不是 `e<数字>` 都会直接被拒。
 `navigate` 与 `/render` 共用 SSRF 守卫：私网/元数据地址不在 `OBSCURA_SSRF_ALLOWLIST` 里会被
@@ -108,7 +113,7 @@ fastink-engine page close --session p-1-1
 
 - 单测：`control/{mod,action}.rs`（locator 三路与拒绝、PageRequest 线格式、StateChange、decode_reply）、
   `worker/page_ops.rs`（命名键/单字符键解析、DOM 哈希、ref/selector 定位脚本）、
-  `mcp.rs`（12 个工具与参数 schema：`render`、`dom_query` + 10 个 `page_*`）、`service.rs`（/page 错误分支永不当成功）。
+  `mcp.rs`（14 个工具与参数 schema：`render`、`dom_query` + 12 个 `page_*`）、`service.rs`（/page 错误分支永不当成功）。
 - 真引擎端到端测试：`rust/tests/page_control.rs`，用 `FASTINK_TEST_ENGINE`（或本机
   `/root/obscura/target/release-dist/obscura` 等路径）起 `fastink-engine --engine-executable <obscura>`，
   对本地 fixture HTTP 服务跑 16 个用例（e01–e16）：打开测试页、snapshot、定位（selector/ref/缺元素）、

@@ -239,6 +239,130 @@ impl ActionResult {
     }
 }
 
+/// One cookie to store in the session's jar. Either `domain` or `url`
+/// anchors the cookie; the rest is optional and mirrors the CDP fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CookieSpec {
+    pub name: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<f64>,
+    #[serde(default, alias = "httpOnly")]
+    pub http_only: bool,
+    #[serde(default)]
+    pub secure: bool,
+    #[serde(default, alias = "sameSite", skip_serializing_if = "Option::is_none")]
+    pub same_site: Option<String>,
+}
+
+fn unsafe_cookie_text(text: &str) -> bool {
+    text.bytes()
+        .any(|byte| byte == b'\r' || byte == b'\n' || byte == 0)
+}
+
+impl CookieSpec {
+    /// Rejects values that could forge a Cookie/Set-Cookie header or point at
+    /// a non-http target before anything reaches CDP.
+    pub fn validate(&self) -> Result<(), String> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err("cookie needs a non-empty `name`".into());
+        }
+        if name.len() > 256 || self.value.len() > 4096 {
+            return Err("cookie name or value is too long".into());
+        }
+        if unsafe_cookie_text(name) || unsafe_cookie_text(&self.value) {
+            return Err("cookie name/value must not contain control characters".into());
+        }
+        if name.contains('=') || name.contains(';') {
+            return Err("cookie name must not contain `=` or `;`".into());
+        }
+        let domain_given = self
+            .domain
+            .as_deref()
+            .is_some_and(|domain| !domain.trim().is_empty());
+        let url_given = self
+            .url
+            .as_deref()
+            .is_some_and(|url| !url.trim().is_empty());
+        if !domain_given && !url_given {
+            return Err("cookie needs a `domain` or `url`".into());
+        }
+        if let Some(domain) = &self.domain {
+            if domain
+                .bytes()
+                .any(|byte| byte.is_ascii_whitespace() || byte == b'/')
+            {
+                return Err("cookie `domain` is invalid".into());
+            }
+        }
+        if let Some(url) = &self.url {
+            match url::Url::parse(url) {
+                Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => {}
+                _ => return Err("cookie `url` must be an http or https URL".into()),
+            }
+        }
+        if let Some(path) = &self.path {
+            if !path.is_empty() && (!path.starts_with('/') || unsafe_cookie_text(path)) {
+                return Err("cookie `path` must start with `/`".into());
+            }
+        }
+        if let Some(expires) = self.expires {
+            if !expires.is_finite() || expires < 0.0 {
+                return Err("cookie `expires` must be a non-negative unix timestamp".into());
+            }
+        }
+        if let Some(same_site) = &self.same_site {
+            if !matches!(
+                same_site.to_ascii_lowercase().as_str(),
+                "lax" | "strict" | "none"
+            ) {
+                return Err("cookie `same_site` must be Lax, Strict or None".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn normalized_same_site(&self) -> Option<&'static str> {
+        self.same_site
+            .as_deref()
+            .map(|same_site| match same_site.to_ascii_lowercase().as_str() {
+                "strict" => "Strict",
+                "none" => "None",
+                _ => "Lax",
+            })
+    }
+}
+
+/// Cookie jar action on one page session's isolated jar.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum CookieRequest {
+    Get,
+    Set {
+        #[serde(flatten)]
+        cookie: CookieSpec,
+    },
+    Clear,
+}
+
+/// Login-state action: serialise cookies + localStorage to the server-side
+/// state directory (`OBSCURA_STATE_DIR`), restore them, or drop a saved state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum StateAction {
+    Save { name: String },
+    Load { name: String },
+    Clear { name: String },
+}
+
 /// Wire request for one browser page operation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -269,6 +393,14 @@ pub enum PageRequest {
         #[serde(default)]
         full_page: bool,
     },
+    Cookies {
+        #[serde(flatten)]
+        request: CookieRequest,
+    },
+    State {
+        #[serde(flatten)]
+        action: StateAction,
+    },
     Close,
 }
 
@@ -284,6 +416,8 @@ impl PageRequest {
             PageRequest::PressKey { .. } => "press_key",
             PageRequest::Scroll { .. } => "scroll",
             PageRequest::Screenshot { .. } => "screenshot",
+            PageRequest::Cookies { .. } => "cookies",
+            PageRequest::State { .. } => "state",
             PageRequest::Close => "close",
         }
     }
@@ -304,6 +438,17 @@ pub trait BrowserPage: Send + Sync {
     async fn scroll(&self, session: &str, delta_px: i64) -> ActionResult;
     async fn screenshot(&self, session: &str, full_page: bool) -> ActionResult;
     async fn close(&self, session: &str) -> ActionResult;
+    async fn cookies(&self, session: &str, request: &CookieRequest) -> ActionResult {
+        let _ = (session, request);
+        ActionResult::failure("cookies", "cookie management unsupported by this engine")
+    }
+    async fn state(&self, session: &str, action: &StateAction) -> ActionResult {
+        let _ = (session, action);
+        ActionResult::failure(
+            "state",
+            "session state persistence unsupported by this engine",
+        )
+    }
 }
 
 /// Decode a worker/service reply into an ActionResult; a non-200 reply or a
@@ -408,6 +553,150 @@ mod tests {
                 .action_name(),
             "scroll"
         );
+    }
+
+    #[test]
+    fn cookie_requests_round_trip_on_the_wire() {
+        let get = PageRequest::Cookies {
+            request: CookieRequest::Get,
+        };
+        let wire = serde_json::to_value(&get).unwrap();
+        assert_eq!(wire["op"], "cookies");
+        assert_eq!(wire["action"], "get");
+        assert_eq!(serde_json::from_value::<PageRequest>(wire).unwrap(), get);
+
+        let set = serde_json::from_value::<PageRequest>(json!({
+            "op": "cookies",
+            "action": "set",
+            "name": "session",
+            "value": "abc",
+            "domain": "127.0.0.1",
+            "path": "/",
+            "httpOnly": true,
+            "secure": false,
+            "sameSite": "Lax",
+            "expires": 1_900_000_000.0
+        }))
+        .unwrap();
+        match &set {
+            PageRequest::Cookies {
+                request: CookieRequest::Set { cookie },
+            } => {
+                assert_eq!(cookie.name, "session");
+                assert_eq!(cookie.value, "abc");
+                assert_eq!(cookie.domain.as_deref(), Some("127.0.0.1"));
+                assert!(cookie.http_only);
+                assert_eq!(cookie.same_site.as_deref(), Some("Lax"));
+                assert_eq!(cookie.expires, Some(1_900_000_000.0));
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+        let serialized = serde_json::to_value(&set).unwrap();
+        assert_eq!(serialized["action"], "set");
+        assert_eq!(serialized["name"], "session");
+        assert_eq!(serialized["http_only"], true);
+        assert_eq!(
+            serde_json::from_value::<PageRequest>(serialized).unwrap(),
+            set
+        );
+
+        let clear = serde_json::from_value::<PageRequest>(json!({
+            "op": "cookies",
+            "action": "clear"
+        }))
+        .unwrap();
+        assert_eq!(
+            clear,
+            PageRequest::Cookies {
+                request: CookieRequest::Clear
+            }
+        );
+    }
+
+    #[test]
+    fn state_requests_round_trip_on_the_wire() {
+        for (wire, expected) in [
+            (
+                json!({"op": "state", "action": "save", "name": "alice"}),
+                PageRequest::State {
+                    action: StateAction::Save {
+                        name: "alice".into(),
+                    },
+                },
+            ),
+            (
+                json!({"op": "state", "action": "load", "name": "alice"}),
+                PageRequest::State {
+                    action: StateAction::Load {
+                        name: "alice".into(),
+                    },
+                },
+            ),
+            (
+                json!({"op": "state", "action": "clear", "name": "alice"}),
+                PageRequest::State {
+                    action: StateAction::Clear {
+                        name: "alice".into(),
+                    },
+                },
+            ),
+        ] {
+            let parsed = serde_json::from_value::<PageRequest>(wire.clone()).unwrap();
+            assert_eq!(parsed, expected);
+            assert_eq!(serde_json::to_value(&parsed).unwrap(), wire);
+        }
+        assert_eq!(
+            PageRequest::State {
+                action: StateAction::Save {
+                    name: "alice".into()
+                }
+            }
+            .action_name(),
+            "state"
+        );
+    }
+
+    #[test]
+    fn cookie_spec_validation_rejects_bad_fields() {
+        let ok = CookieSpec {
+            name: "session".into(),
+            value: "abc".into(),
+            domain: Some("127.0.0.1".into()),
+            path: Some("/".into()),
+            same_site: Some("lax".into()),
+            ..CookieSpec::default()
+        };
+        assert!(ok.validate().is_ok());
+        assert_eq!(ok.normalized_same_site(), Some("Lax"));
+
+        let mut missing_target = ok.clone();
+        missing_target.domain = None;
+        assert!(missing_target.validate().is_err());
+
+        let mut injected = ok.clone();
+        injected.value = "abc\r\nSet-Cookie: evil=1".into();
+        assert!(injected.validate().is_err());
+
+        let mut bad_name = ok.clone();
+        bad_name.name = "a=b".into();
+        assert!(bad_name.validate().is_err());
+
+        let mut bad_path = ok.clone();
+        bad_path.path = Some("relative".into());
+        assert!(bad_path.validate().is_err());
+
+        let mut bad_site = ok.clone();
+        bad_site.same_site = Some("Whenever".into());
+        assert!(bad_site.validate().is_err());
+
+        let mut bad_url = ok.clone();
+        bad_url.domain = None;
+        bad_url.url = Some("file:///etc/passwd".into());
+        assert!(bad_url.validate().is_err());
+
+        let mut negative_expiry = ok;
+        negative_expiry.expires = Some(-5.0);
+        assert!(negative_expiry.validate().is_err());
     }
 
     #[test]
