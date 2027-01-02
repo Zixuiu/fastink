@@ -535,7 +535,13 @@ mod tests {
         }
     }
 
-    fn spawn_http_server(body: &'static str) -> (String, std::sync::mpsc::Receiver<String>, std::thread::JoinHandle<()>) {
+    fn spawn_http_server(
+        body: &'static str,
+    ) -> (
+        String,
+        std::sync::mpsc::Receiver<String>,
+        std::thread::JoinHandle<()>,
+    ) {
         use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::sync::mpsc;
