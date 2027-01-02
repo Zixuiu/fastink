@@ -4,7 +4,73 @@
 升级以前是手工下载 Release 资产、备份、替换、重启、看 `/stats`；现在固定成 `scripts/deploy-engine.sh`。
 本文写清什么时候换、怎么换、怎么确认新引擎生效、以及怎么回滚。
 
-## 最新：引擎 + 服务一起换到 obscura-20270102-7c8b0a3（stealth 验收版）
+## 最新：只换服务端 fastink-engine 到 fastink-engine-20270102-73f6205（Kasada 403 解压 + 判 409）
+
+**只换服务端**：只替换 `/root/.capy/work/fastink-bin/fastink-engine`，**引擎 `/opt/obscura/obscura` 不动**（继续沿用 `obscura-20270102-7c8b0a3` 里的 `obscura-linux-x64-ff931224`，sha256 `ff9312240bd186c815d2b4bf060f131ff53e4193861070ec129a456a5044be58`）。永久机只下载、替换、重启，**不编译**。
+
+- Release：<https://github.com/Zixuiu/fastink/releases/tag/fastink-engine-20270102-73f6205>
+- 资产：`fastink-engine-linux-x64-5e801d24`（19,550,288 字节，fastink main `73f6205`，对应提交 `73f6205930c6a9db0d9c384a63d395d9b76a617d`）
+- sha256：`5e801d24cbfa8a14e3672c5d4e3571fc93b28e3c76ad4fe07c042cfb52ae9639`
+- 说明文件：`fastink-engine-20270102-73f6205-notes.md`（同一 Release 里）
+- 本版内含：CAPY-367 —— 解压被压缩的拒绝响应体，把 Kasada / Vercel 的挑战页判成干净的 409（不再当 200 假页面、不再等到超时）。
+- 验收（临时机 e043b9d7c006，2027-01-02）：`cargo build --release --locked -j4` 通过；`cargo test -j4` **61 passed / 0 failed**；Release 资产回取 sha256 一致。
+
+### 1. 下载到临时目录
+
+```sh
+umask 077
+CFG=/tmp/gh-curl.cfg
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /root/.config/ck-git/github.com.token)" > "$CFG"
+TMP=$(mktemp -d /tmp/fastink-dl.XXXXXX)
+curl -sSL -K "$CFG" -o "$TMP/fastink-engine-linux-x64-5e801d24" \
+  https://github.com/Zixuiu/fastink/releases/download/fastink-engine-20270102-73f6205/fastink-engine-linux-x64-5e801d24
+rm -f "$CFG"
+ls -l "$TMP/fastink-engine-linux-x64-5e801d24"   # 应为 19550288 字节
+```
+
+### 2. 校验 sha256
+
+```sh
+echo "5e801d24cbfa8a14e3672c5d4e3571fc93b28e3c76ad4fe07c042cfb52ae9639  $TMP/fastink-engine-linux-x64-5e801d24" | sha256sum -c -
+```
+
+输出 `OK` 才继续；不匹配就删掉临时目录，别动 `/root/.capy/work/fastink-bin/`。
+
+### 3. 备份旧二进制并替换（服务端一个）
+
+```sh
+cp -p /root/.capy/work/fastink-bin/fastink-engine /root/.capy/work/fastink-bin/fastink-engine.bak-$(date +%m%d-%H%M)
+install -m 0755 "$TMP/fastink-engine-linux-x64-5e801d24" /root/.capy/work/fastink-bin/fastink-engine.new
+sync
+mv -f /root/.capy/work/fastink-bin/fastink-engine.new /root/.capy/work/fastink-bin/fastink-engine
+sha256sum /root/.capy/work/fastink-bin/fastink-engine   # 应等于 5e801d24...
+rm -rf "$TMP"
+```
+
+`/opt/obscura/obscura` 保持不动，部署前后 `sha256sum /opt/obscura/obscura` 都应是 `ff931224...`。
+
+### 4. 重启 8793 并自检
+
+先停掉 8793 的进程组，再按原参数重启：
+
+```sh
+PID=$(ss -ltnp | awk '$4 ~ /:8793$/ {print $0}' | grep -o 'pid=[0-9]*' | cut -d= -f2)
+PGID=$(ps -o pgid= -p "$PID" | tr -d ' ')
+kill -TERM -- "-$PGID"
+GITHUB_USER= GITHUB_PASS= GITHUB_CODE= bash /root/oc/restart-fastink.sh
+sleep 3
+curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://127.0.0.1:8793/stats    # 期望 200
+curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -30
+ps -eo args | grep 'fastink-engine --port 8793'
+```
+
+- `/stats` 返回 200，`browser.engine` 是 `obscura`；
+- `browser.launches`、`requests` 归零（确认是新进程）；
+- worker 参数里仍带 `--engine-executable /opt/obscura/obscura`。
+
+10 秒内 `/stats` 不回 200，把 `fastink-engine.bak-<月日-时分>` 换回 `/root/.capy/work/fastink-bin/fastink-engine` 再重启。启动参数见下面 `fastink-engine-20270102-34aea42` 那节的第 4 步。
+
+## 引擎 + 服务一起换到 obscura-20270102-7c8b0a3（stealth 验收版）
 
 这一节**两个二进制一起换**（`/opt/obscura/obscura` 与服务端 `/root/.capy/work/fastink-bin/fastink-engine`），避免线上出现「CreepJS lies 0 但 V8 48/50」这类错配。永久机只下载、替换、重启，**不编译**。
 
