@@ -1856,6 +1856,109 @@ def patch_dom_round5(root: Path):
     ], marker=MARKER5)
 
 
+# --------------------------------------------- round 6: flex/grid percentage gaps
+
+MARKER6 = "__OBSCURA_LAYOUT_PARITY_R6__"
+
+D6_GAP_ANCHOR = """                child_cb_width = if definite_content_box {
+                    used_w.max(0.0)
+                } else {
+                    (used_w
+                        - style.padding.left
+                        - style.padding.right
+                        - style.border.left
+                        - style.border.right)
+                        .max(0.0)
+                };
+                if child_cb_height_definite {
+                    let used_height = match style.height {
+                        crate::Dimension::Px(height) => height,
+                        crate::Dimension::Percent(percent) => percent * inh.cb_height,
+                        _ => 0.0,
+                    };
+                    child_cb_height = if style.box_sizing == crate::BoxSizing::ContentBox {
+                        used_height.max(0.0)
+                    } else {
+                        (used_height
+                            - style.padding.top
+                            - style.padding.bottom
+                            - style.border.top
+                            - style.border.bottom)
+                            .max(0.0)
+                    };
+                }
+"""
+
+D6_GAP_NEW = """                child_cb_width = if definite_content_box {
+                    used_w.max(0.0)
+                } else {
+                    (used_w
+                        - style.padding.left
+                        - style.padding.right
+                        - style.border.left
+                        - style.border.right)
+                        .max(0.0)
+                };
+                if child_cb_height_definite {
+                    let used_height = match style.height {
+                        crate::Dimension::Px(height) => height,
+                        crate::Dimension::Percent(percent) => percent * inh.cb_height,
+                        _ => 0.0,
+                    };
+                    child_cb_height = if style.box_sizing == crate::BoxSizing::ContentBox {
+                        used_height.max(0.0)
+                    } else {
+                        (used_height
+                            - style.padding.top
+                            - style.padding.bottom
+                            - style.border.top
+                            - style.border.bottom)
+                            .max(0.0)
+                    };
+                }
+                // __OBSCURA_LAYOUT_PARITY_R6__ a percentage gap resolves against
+                // the element's own content box, not its containing block:
+                // column-gap against the content width, row-gap against a
+                // definite content height (0 while that height is indefinite).
+                if let Some(expression) = style.column_gap_expression.as_deref() {
+                    if expression.contains('%') {
+                        style.column_gap = crate::style::resolve_contextual_length(
+                            expression,
+                            em_px,
+                            root_fs,
+                            vw,
+                            vh,
+                            child_cb_width,
+                        );
+                    }
+                }
+                if let Some(expression) = style.row_gap_expression.as_deref() {
+                    if expression.contains('%') {
+                        let gap_basis = if child_cb_height_definite {
+                            child_cb_height
+                        } else {
+                            0.0
+                        };
+                        style.row_gap = crate::style::resolve_contextual_length(
+                            expression,
+                            em_px,
+                            root_fs,
+                            vw,
+                            vh,
+                            gap_basis,
+                        );
+                    }
+                }
+"""
+
+
+def patch_dom_round6(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("gap percentage basis", D6_GAP_ANCHOR, D6_GAP_NEW),
+    ], marker=MARKER6)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: layout_patch.py <obscura-source-root>")
@@ -1866,7 +1969,8 @@ def main():
                  patch_dom_round2_baselines, patch_dom_round2_baselines_fn,
                  patch_dom_round2_space, patch_bootstrap_round3, patch_style_round3,
                  patch_dom_round4,
-                 patch_dom_round5):
+                 patch_dom_round5,
+                 patch_dom_round6):
         rc = step(root)
         if rc:
             return rc
