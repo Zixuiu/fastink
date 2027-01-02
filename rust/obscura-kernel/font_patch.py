@@ -896,6 +896,64 @@ def patch_fallback(root: Path):
     return 0
 
 
+
+STEALTH_MARKER = "__OBSCURA_FONT_STEALTH_PARITY__"
+
+RESTRICT_OLD = """    for (var j = 0; j < allowed.length; j++) {
+      if (allowed[j].toLowerCase() === lower) { kept.push(name); break; }
+    }"""
+
+RESTRICT_NEW = """    var listed = false;
+    for (var j = 0; j < allowed.length; j++) {
+      if (allowed[j].toLowerCase() === lower) { listed = true; break; }
+    }
+    // __OBSCURA_FONT_STEALTH_PARITY__ Keep a family the layout engine can
+    // actually draw. Dropping it here made canvas measureText use a different
+    // face than the element that declares the same font-family.
+    if (listed || _obscuraFontAvailable(name)) kept.push(name);"""
+
+SCALE_OLD = """function _obscuraFontMetricScale(font, values) {
+  try {
+    if (!globalThis.__obscura_stealth) return;
+    const m = /([\\d.]+)px\\s+(.+)$/.exec(String(font || '').trim());
+    if (!m) return;
+    const family = String(m[2]).split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase();
+    const ratio = _obscuraFontMetricRatios[family];
+    if (!ratio || ratio === 1) return;
+    values[0] *= ratio;
+    values[1] *= ratio;
+    values[2] *= ratio;
+  } catch (e) {}
+}"""
+
+SCALE_NEW = """function _obscuraFontMetricScale(font, values) {
+  // __OBSCURA_FONT_STEALTH_PARITY__ Measure what the engine really draws. The
+  // per-family ratio table rewrote canvas widths for faces this host does not
+  // have, so measureText disagreed with DOM text using the same font-family.
+  return;
+}"""
+
+
+def patch_stealth_fonts(root: Path):
+    path = root / "crates/obscura-js/js/bootstrap.js"
+    src = path.read_text(encoding="utf-8")
+    if STEALTH_MARKER in src:
+        print(f"already patched: {path}")
+        return 0
+    for name, anchor, repl in [
+        ("canvas font restriction", RESTRICT_OLD, RESTRICT_NEW),
+        ("canvas font metric ratios", SCALE_OLD, SCALE_NEW),
+    ]:
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched {name} in {path}")
+    path.write_text(src, encoding="utf-8")
+    return 0
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: font_patch.py <obscura-source-root>")
@@ -908,6 +966,9 @@ def main():
     if rc:
         return rc
     rc = patch_fallback(root)
+    if rc:
+        return rc
+    rc = patch_stealth_fonts(root)
     if rc:
         return rc
     print("font patch done")

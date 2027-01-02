@@ -56,6 +56,10 @@ PROBE = r"""(() => {
   for (const [label, stack] of Object.entries(stacks)) {
     ctx.font = `16px ${stack}`;
     const canvasWidth = +ctx.measureText(sample).width.toFixed(2);
+    ctx.font = `bold 16px ${stack}`;
+    const boldWidth = +ctx.measureText(sample).width.toFixed(2);
+    ctx.font = `italic 16px ${stack}`;
+    const italicWidth = +ctx.measureText(sample).width.toFixed(2);
     const span = document.createElement('span');
     span.style.cssText = `position:absolute;white-space:nowrap;font-size:16px;font-family:${stack}`;
     span.textContent = sample;
@@ -71,6 +75,8 @@ PROBE = r"""(() => {
     block.remove();
     out[label] = {
       canvas: canvasWidth,
+      bold: boldWidth,
+      italic: italicWidth,
       domWidth: +rect.width.toFixed(2),
       lineHeight: +rect.height.toFixed(2),
       wrapHeight: wrap,
@@ -83,7 +89,9 @@ PROBE = r"""(() => {
 BROWSERLEAKS = r"""(() => {
   const text = id => {
     const el = document.getElementById(id);
-    return el ? (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 4000) : null;
+    if (!el) return null;
+    const raw = 'value' in el && typeof el.value === 'string' && el.value ? el.value : el.textContent;
+    return (raw || '').trim().replace(/\s+/g, ' ').slice(0, 4000);
   };
   return {
     metricsHash: text('fonts-metrics-hash'),
@@ -171,13 +179,15 @@ async def main():
 
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=1))
-    print(f"{'family':22} {'chr_canvas':>10} {'obs_canvas':>10} {'chr_dom':>8} {'obs_dom':>8}"
+    print(f"{'family':22} {'chr_canvas':>10} {'obs_canvas':>10} {'chr_bold':>8} {'obs_bold':>8}"
+          f" {'chr_ital':>8} {'obs_ital':>8} {'chr_dom':>8} {'obs_dom':>8}"
           f" {'chr_lh':>7} {'obs_lh':>7} {'chr_wrap':>8} {'obs_wrap':>8}")
     for label in STACKS:
         c = report["chromium"][label]
         o = report["obscura"][label]
-        print(f"{label:22} {c['canvas']:10.2f} {o['canvas']:10.2f} {c['domWidth']:8.2f}"
-              f" {o['domWidth']:8.2f} {c['lineHeight']:7.2f} {o['lineHeight']:7.2f}"
+        print(f"{label:22} {c['canvas']:10.2f} {o['canvas']:10.2f} {c['bold']:8.2f} {o['bold']:8.2f}"
+              f" {c['italic']:8.2f} {o['italic']:8.2f} {c['domWidth']:8.2f} {o['domWidth']:8.2f}"
+              f" {c['lineHeight']:7.2f} {o['lineHeight']:7.2f}"
               f" {c['wrapHeight']:8.2f} {o['wrapHeight']:8.2f}")
     if args.browserleaks:
         for backend in ("chromium", "obscura"):
