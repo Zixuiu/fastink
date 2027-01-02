@@ -1,5 +1,10 @@
 # 统一元素定位与 ElementRef 生命周期
 
+> **状态（main `d50ab22`，2027-01-02）**：本层目前只在 `browser-core` 库与测试里提供，**尚未接入**
+> HTTP `/page/*`、MCP `page_*`、CLI `page` 所在的 `rust/src/control*` 与 `worker/page_ops.rs`
+> （`rust/src/main.rs` 里 `mod locator_live` 只在 `#[cfg(test)]` 下编译）。三个控制入口仍使用
+> 无版本的下标 ref 与单通道三选一定位，现状见 [docs/page-control-entry-consistency.md](../../docs/page-control-entry-consistency.md)。
+
 `browser-core` 提供统一元素定位器与带版本的元素引用（纯 Rust，无 Python/Node/Playwright）。
 页面内 JS 只用来执行页面自身的 DOM 查询（`document.evaluate` / `querySelector` / `MutationObserver`），
 控制逻辑全部在 Rust。
@@ -73,10 +78,11 @@ Role 的隐式角色映射（`a[href]`→link、`input[type=checkbox]`→checkbo
   歧义策略、超时、错误码；
 - XPath 与 ARIA Role/无障碍名称定位（活页 JS + 静态 Rust 各一套同规则实现）。
 
-接入方式：`/page/snapshot` 返回 `LiveRefDom::snapshot()` 的 `ElementRef` 列表，`click`/`fill` 等把
-`Locator.ref_id` 交给 `locate_target(&LiveRefDom, &TargetQuery, Some(registry))`；`navigate` 后调用
+计划接入方式（**尚未实现**，当前 `/page/snapshot` 仍返回无版本的 `e1..eN` 列表）：`/page/snapshot`
+返回 `LiveRefDom::snapshot()` 的 `ElementRef` 列表，`click`/`fill` 等把 `Locator.ref_id` 交给
+`locate_target(&LiveRefDom, &TargetQuery, Some(registry))`；`navigate` 后调用
 `LiveRefDom::on_navigation()`；旧的 `e1..eN` 客户端仍可用 `TargetQuery::element_ref("e1")`。
-本分支不改 437 的 `rust/src/control*` 与 `worker/page_ops.rs`，避免冲突。
+本分支未改 437 的 `rust/src/control*` 与 `worker/page_ops.rs`，接入需要后续单独 PR。
 
 ## 依赖
 
