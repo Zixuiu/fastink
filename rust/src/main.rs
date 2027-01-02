@@ -7,6 +7,7 @@ mod humanize;
 mod l0_cache;
 mod l1_http;
 mod l2_cfsolve;
+mod mcp;
 mod platform;
 mod recorder;
 mod service;
@@ -61,6 +62,29 @@ enum Action {
     },
     /// Run the browser worker process over private stdio.
     Worker(WorkerArgs),
+    /// Serve one `render(url)` MCP tool over stdio against a running service.
+    Mcp(McpArgs),
+    /// Render one URL through a running service and print the snapshot text.
+    Render(RenderArgs),
+}
+
+#[derive(clap::Args)]
+struct McpArgs {
+    /// fastink-engine address (default $FASTINK_ENDPOINT or http://127.0.0.1:8793).
+    #[arg(short = 'e', long)]
+    endpoint: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct RenderArgs {
+    /// Absolute http(s) URL to render.
+    url: String,
+    /// fastink-engine address (default $FASTINK_ENDPOINT or http://127.0.0.1:8793).
+    #[arg(short = 'e', long)]
+    endpoint: Option<String>,
+    /// Print the raw /render JSON body instead of the snapshot text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -270,6 +294,20 @@ struct Args {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
+    if let Some(Action::Mcp(mcp_args)) = &args.action {
+        let config = mcp::Config {
+            endpoint: client_endpoint(mcp_args.endpoint.as_deref()),
+            policy: args.policy.as_str().to_owned(),
+        };
+        return mcp::serve(&config).await;
+    }
+    if let Some(Action::Render(render_args)) = &args.action {
+        let config = mcp::Config {
+            endpoint: client_endpoint(render_args.endpoint.as_deref()),
+            policy: args.policy.as_str().to_owned(),
+        };
+        return mcp::render(&config, &render_args.url, render_args.json).await;
+    }
     if let Some(Action::Humanize {
         kind,
         count,
@@ -499,12 +537,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             web_server(args.port, Arc::clone(&service)).await
         }
-        Some(Action::Worker(_)) => Ok(()),
+        Some(Action::Worker(_)) | Some(Action::Mcp(_)) | Some(Action::Render(_)) => Ok(()),
         Some(Action::Humanize { .. }) => Ok(()),
     };
     service.shutdown().await;
     fixture_server.abort();
     result
+}
+
+fn client_endpoint(flag: Option<&str>) -> String {
+    flag.map(str::to_owned)
+        .or_else(|| std::env::var("FASTINK_ENDPOINT").ok())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8793".to_owned())
 }
 
 fn executable(path: &Path) -> bool {

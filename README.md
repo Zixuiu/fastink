@@ -129,6 +129,30 @@ fastink mcp [--endpoint http://127.0.0.1:8793] [--policy economy|stealth]
 
 挂 Claude Desktop / Cursor 的 `mcpServers` 片段、CLI 与 Python 绑定的用法、以及 MCP 冒烟脚本 `clients/test_mcp.py` 见 [clients/README.md](clients/README.md)。
 
+## 单二进制怎么跑（一条命令验收）
+
+`fastink-engine` 这**同一个二进制**三个角色都干：起 axum 服务（`/api/health`、`/stats`、`/render`）、命令行渲染一个 URL（`fastink-engine render <url>`）、以及在 stdio 上说 MCP（`fastink-engine mcp`）。后两个只是到本机 `/render` 的 HTTP 客户端，不另起进程、不启动浏览器。独立的 `fastink` CLI（`clients/rust/fastink-cli`）是同一个协议的另一份客户端实现，输出的 Markdown 转换在它那边；`fastink-engine mcp` 返回的是 `/render` 的 aria 快照文本。
+
+```sh
+# 起服务（需要一份 obscura 引擎二进制；默认从 PATH 找 obscura，也可 --engine-executable 指定）
+rust/target/release/fastink-engine --port 8793 --policy economy --engine-executable /path/to/obscura
+# 同一个二进制做 CLI 与 MCP
+rust/target/release/fastink-engine render https://example.com -e http://127.0.0.1:8793
+rust/target/release/fastink-engine mcp --endpoint http://127.0.0.1:8793
+```
+
+一条命令跑完「起服务 → /api/health → /stats → /render（诚实 409 + 真实页）→ MCP 握手 → 进程/ldd 红线」：
+
+```sh
+tools/single-binary-accept.sh [binary] [obscura-executable]
+# 或
+BIN=rust/target/release/fastink-engine ENGINE=/path/to/obscura tools/single-binary-accept.sh
+```
+
+脚本每步都打印原始数字（`identity_hash`、`backend_used`、`challenge_detected`、HTTP 状态），并如实区分三种结果：挑战页必须是 409 `CHALLENGE_DETECTED`（不会为了交差给一个假 200）；真实页渲染 200 就打印四个契约字段，渲染没跑成（502/504）就记 `deferred` 并在末尾写明，不伪造；MCP 的 `initialize` / `tools/list` / `tools/call` 握手走的是同一个二进制。
+
+`/render` 的 HTTP 语义（脚本逐条核对）：`200` 正常渲染（必带 `backend_used` / `policy` / `session_id` / `identity_hash` / `challenge_detected`）；`400` 请求里的 `policy` 与进程启动档位不一致（或缺少 `url`）；`404` 未知目标；`409` 检测到挑战（`CHALLENGE_DETECTED`，连续 3 次被烧是 `BLOCKED_CHALLENGE`）；`422` 源站拒绝但不是挑战页；`502` 上游/传输失败；`504` 渲染超时（服务不打 408）。
+
 
 ## 验收线
 
@@ -136,7 +160,7 @@ fastink mcp [--endpoint http://127.0.0.1:8793] [--policy economy|stealth]
 
 | # | 验收项 | 通过条件 | 怎么测 |
 | --- | --- | --- | --- |
-| 1 | 单二进制 | `ldd` 不依赖 `libmozjs` / `libxul` / 任何 Camoufox 的 `.so`；`ps` 里没有 `camoufox`、`firefox` 进程 | `ldd target/release/fastink-engine \| grep -Ei 'mozjs\|xul\|firefox\|camou'` 无输出；渲染 10 页期间 `ps -eo comm,args \| grep -Ei 'camoufox\|firefox'`（排除 grep 自身）无输出 |
+| 1 | 单二进制 | `ldd` 不依赖 `libmozjs` / `libxul` / 任何 Camoufox 的 `.so`；`ps` 里没有 `camoufox`、`firefox` 进程；server / CLI / MCP 三个角色来自同一个 `fastink-engine` 二进制 | `tools/single-binary-accept.sh`（一条命令：起服务 → `/api/health` → `/stats` → `/render` 诚实 409 + 真实页 → `fastink-engine render` / `fastink-engine mcp` 握手 → `ldd` / `ps`）；也可单独看 `ldd target/release/fastink-engine \| grep -Ei 'mozjs\|xul\|firefox\|camou'` 无输出、渲染期间 `ps -eo comm,args \| grep -Ei 'camoufox\|firefox'`（排除 grep 自身）无输出 |
 | 2 | 内存 | 10 页渲染（10 个不同 profile）PSS：**稳态 ≤110 MB、峰值 ≤110 MB**（重度检测页 CreepJS 单列，见下面内存实测） | `rust/memory_pss.py`（或 `smem -P fastink-engine`）报每实例 PSS，取 10 页的 95 分位；没装 smem 时读 `/proc/<pid>/smaps_rollup` 的 `Pss` 并在输出里标来源 |
 | 3 | CreepJS | **lie < 5**，且 **layout 一项 0 红**（layout 相关条目全绿） | CreepJS 检测页，`policy=economy`，10 个 seed，逐 seed 记录 `lies` 与 layout 段红项数 |
 | 4 | FingerprintJS | **10 个 seed 的指纹哈希两两不同**，且 **同一个 seed 跑 10 次哈希完全一致** | FingerprintJS demo 页，10 seed × 1 次对唯一性，抽 1 个 seed × 10 次对稳定性 |

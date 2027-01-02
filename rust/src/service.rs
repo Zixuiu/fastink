@@ -608,6 +608,17 @@ impl Service {
             return HttpResult::NotModified(reply.validators);
         }
         if reply.blocked() {
+            // A challenge page is reported the same way as on the target path:
+            // a clean 409 CHALLENGE_DETECTED. A plain denial stays 422.
+            if reply.challenge_page() || reply.denied_challenge() || reply.cloudflare_challenge() {
+                return HttpResult::Error((
+                    StatusCode::CONFLICT,
+                    json!({
+                        "error": crate::challenge::CHALLENGE_DETECTED,
+                        "challenge_detected": true,
+                    }),
+                ));
+            }
             return HttpResult::Error((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({"error": "The fixture denied access"}),
@@ -1103,6 +1114,34 @@ mod tests {
         let service = shared_service("http://127.0.0.1:1", &engine, Policy::Economy, Duration::from_secs(2400), None);
         service.warmup().await;
         assert_eq!(*engine.warmups.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn fixture_challenge_is_a_clean_409_and_denied_stays_422() {
+        let fixtures = Arc::new(crate::fixtures::load().unwrap());
+        let origin = spawn(
+            Router::new()
+                .fallback(crate::fixtures::serve)
+                .with_state(Arc::clone(&fixtures)),
+        )
+        .await;
+        let engine = MockEngine::new(None, None);
+        let mut service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
+        service.fixtures = fixtures;
+        let reply = service.render("challenge").await;
+        assert_eq!(reply.0, StatusCode::CONFLICT);
+        assert_eq!(reply.1["error"], "CHALLENGE_DETECTED");
+        assert_eq!(reply.1["challenge_detected"], true);
+        assert!(reply.1.get("snapshot").is_none());
+        let reply = service.render("denied").await;
+        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(engine.calls().is_empty());
     }
 
     #[tokio::test]
