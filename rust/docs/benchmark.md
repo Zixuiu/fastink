@@ -70,6 +70,56 @@ python3 rust/benchmark.py \
 
 ## 本次实测记录
 
+### 2027-01-02 04:2x UTC，临时机 e043b9d7c006（economy 门线复测）
+
+环境：临时机 e043b9d7c006（Linux x86_64，32 核 / 187 GiB），出口 IP 23.109.214.189；main `91f0a15` + 本轮 `bench_sites.json` 判定标记修正；二进制 obscura `ff931224` + fastink-engine `ed07665b`（Release `obscura-20270102-7c8b0a3`）。服务按验收口径起：`--port 8915 --policy economy --spoof identity --workers 1 --cache-ttl-seconds 0 --idle-seconds 900 --no-prewarm`（端口避开 8793/9222/9333，L0 关闭以便每次都真渲染）。
+
+命令：`python3 rust/benchmark.py --base-url http://127.0.0.1:8915 --group antibot --policy economy --antibot-runs 20 --keep-samples`。
+
+**反爬站组（economy，每站 20 次，修正判定标记后）**
+
+| 站点 | 通过/总数 | 通过率 | 95% Wilson 区间 | challenge_detected | 失败但未标 challenge | 响应分布 | 门线 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Cloudflare Turnstile demo | 0/20 | 0.0% | 0.0%–16.1% | 20 | 0 | 20×409 `CHALLENGE_DETECTED` | 允许失败，失败必须标 challenge ✅ |
+| Kasada demo | 0/20 | 0.0% | 0.0%–16.1% | 0 | 20 | 20×422 `The origin denied access` | 允许失败；但 422 未标 challenge ⚠️ |
+| DataDome demo | 0/20 | 0.0% | 0.0%–16.1% | 20 | 0 | 20×409 `CHALLENGE_DETECTED` | 允许失败，失败必须标 challenge ✅ |
+| reCAPTCHA v3 demo | 20/20 | 100.0% | 83.9%–100.0% | 0 | 0 | 20×200 | 无经济档门线 |
+| **普通站对照（example.com）** | **20/20** | **100.0%** | 83.9%–100.0% | 0 | 0 | 20×200，p50 175.2 ms / mean 192.6 ms | **≥95% ✅** |
+
+- **economy 普通站门线 20/20 = 100%**（Wilson 下界 83.9%，点是 100%）。
+- **409 干净率**：本轮全部失败请求 60 次，其中 40 次（Turnstile + DataDome）是干净的 409 `CHALLENGE_DETECTED`（没有一次用 200 + 页面文字混过去）；余下 20 次是 Kasada 的 422。按「挑战型站点」口径两项 40/40 = 100%。
+- **Kasada 422 的归因**：失败发生在 L1 HTTP 预检（无渲染日志，耗时 15–30 ms，回包 `{"error":"The origin denied access"}`）。同一出口 IP 上 burst 到第 17 次开始全部 422，静置 4 分钟后恢复 200；同一时刻同 IP 的 `curl` 25 连发全 200——所以不是出口 IP 被整段拉黑，而是我们的 L1 预检请求（wreq Chrome147 模拟、不带 cookie/JS）在突发下被 Kasada 判定并 403，而 403 回包不带任何 challenge 标记，服务按既有规则回 422（不是 409）。这条在 economy 门线里不扣分，但「失败必须带 challenge_detected」这一条对 Kasada 目前是 0/20 达标。
+- 第一轮（修正标记前）Kasada 还过了 16/20（200），另外 4 次就是同样的 422。
+
+**判定标记修正（本轮改的，属基准自身问题）**
+
+- `control` 的 pass marker 原为 `Example Domain`：example.com 已改版，页面只剩一段无 `h1` 的说明文字，正文里是 `documentation examples`。旧标记让「渲染完全成功（20×200、正文完整）」的请求被判成 0/20。已改为 `documentation examples`。
+- `recaptcha_v3` 的 pass marker 原为 `reCAPTCHA`，页面实际文案是 `Sample Form with ReCAPTCHA`（首字母大写 ReCAPTCHA），已对齐。
+- 两处都只是基准标记与实际页面文本不一致，引擎侧 20/20 都是 200 且有正文。
+
+**补充：普通站扩样（每站 20 次，同一服务、同一参数）**
+
+仓库清单里经济档只有 example.com 一个对照站，为了验证「普通站 ≥95%」不是单站运气，另用同一服务扩测 11 个常见站点（`~/.capy/work/econ-bench/ordinary.py`，判定 = 200 且无 challenge 且快照含页面正文关键词）：
+
+| 站点 | 通过/总数 | 平均耗时 |
+| --- | --- | --- |
+| example.com | 20/20 | 192.8 ms |
+| example.org | 20/20 | 206.9 ms |
+| iana.org/domains/reserved | 20/20 | 334.5 ms |
+| en.wikipedia.org/wiki/Web_browser | 20/20 | 2734.7 ms |
+| developer.mozilla.org | 20/20 | 878.5 ms |
+| docs.python.org/3 | 20/20 | 303.7 ms |
+| python.org | 20/20 | 2122.1 ms |
+| news.ycombinator.com | 20/20 | 1285.3 ms |
+| rust-lang.org | 20/20 | 396.7 ms |
+| lobste.rs | 20/20 | 1401.4 ms |
+| debian.org | 20/20 | 941.4 ms |
+| gnu.org | 2/20 | 1244.9 ms（成功样本） |
+
+- 扩样合计 **222/240 = 92.5%**；扣掉 gnu.org 后 **220/220 = 100%**。
+- `gnu.org` 20 次里 18 次是 502（超时，~20 s），原因是这个出口 IP 被 gnu.org 拖死：同一时刻从本机 `curl https://www.gnu.org/` 三次全部超时（`000`）。属出口 IP / 对方站点问题，不是渲染失败。
+- `www.rust-lang.org` 会 301 到 apex 域，L1 预检不跟随重定向会 502；换 apex 域后 20/20。这是已知行为（`redirect(Policy::none())`），扩样时按最终 URL 测。
+
 ### 2027-01-01 18:5x UTC，临时机 cd11（重构接口合入前）
 
 环境：cgroup 4 核 / 8 GiB，共享宿主机（同时有另一条编译在跑）；出口 IP 89.38.97.116；二进制 GitHub Release v0.1.0（重构前的 main）+ `--worker rust --obscura-stealth --spoof camoufox`。服务没有 `policy=...` 接口，走 `api: legacy`，所以只有附加的两组数，检测站组 / 反爬站组 / 内存组待重构接口合入后重跑。
@@ -93,7 +143,7 @@ python3 rust/benchmark.py \
 
 ### 待跑
 
-- 检测站组（10 profile × 5 站）、反爬站组（20 次 × 5 站，economy 与 stealth 各一轮）、内存实测（smem）：本机 Camoufox 缓存已被清空且 GitHub API 限流，当时起不了旧 stealth 对照臂；单二进制单引擎合入后在临时机上按新口径重跑。
+- 检测站组（10 profile × 5 站）、内存实测（smem）、反爬站组 stealth 一轮：economy 反爬站组已于 2027-01-02 在 e043b9d7c006 跑完（见上一节），其余三组待补。
 
 ## 会话一致性验收
 
