@@ -1,5 +1,6 @@
 mod browser;
 mod challenge;
+mod control;
 mod dispatch;
 mod extract;
 mod fixtures;

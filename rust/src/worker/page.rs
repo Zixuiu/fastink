@@ -1,9 +1,9 @@
 //! Browser contexts and pages driven over CDP.
 
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
-
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{json, Map, Value};
@@ -248,6 +248,9 @@ impl PageContext {
             init_scripts: Arc::new(Mutex::new(Vec::new())),
             requests: Arc::new(Mutex::new(Vec::new())),
             cursor: Arc::new(Mutex::new((0.0, 0.0))),
+            console_errors: Arc::new(AtomicU32::new(0)),
+            inflight: Arc::new(Mutex::new(HashSet::new())),
+            last_activity: Arc::new(Mutex::new(Instant::now())),
         };
         {
             let mut session_targets = page.session_targets.lock().await;
@@ -304,6 +307,9 @@ pub struct Page {
     init_scripts: Arc<Mutex<Vec<String>>>,
     requests: Arc<Mutex<Vec<AttributedRequest>>>,
     cursor: Arc<Mutex<(f64, f64)>>,
+    console_errors: Arc<AtomicU32>,
+    inflight: Arc<Mutex<HashSet<String>>>,
+    last_activity: Arc<Mutex<Instant>>,
 }
 
 pub struct NavResponse {
@@ -346,6 +352,9 @@ impl Page {
         let session_targets = Arc::clone(&self.session_targets);
         let init_scripts = Arc::clone(&self.init_scripts);
         let requests = Arc::clone(&self.requests);
+        let console_errors = Arc::clone(&self.console_errors);
+        let inflight = Arc::clone(&self.inflight);
+        let last_activity = Arc::clone(&self.last_activity);
         tokio::spawn(async move {
             loop {
                 match events.recv().await {
@@ -458,12 +467,35 @@ impl Page {
                                     target_type: "page".to_string(),
                                     target_url: String::new(),
                                 });
+                            if let Some(request_id) =
+                                event.params.get("requestId").and_then(Value::as_str)
+                            {
+                                inflight.lock().await.insert(format!("{session}:{request_id}"));
+                                *last_activity.lock().await = Instant::now();
+                            }
                             if let Some(record) = attributed_request(&event, &target) {
                                 let mut list = requests.lock().await;
                                 if list.len() >= MAX_TRACE_REQUESTS {
                                     list.remove(0);
                                 }
                                 list.push(record);
+                            }
+                        }
+                        "Network.loadingFinished" | "Network.loadingFailed" => {
+                            if let Some(request_id) =
+                                event.params.get("requestId").and_then(Value::as_str)
+                            {
+                                let suffix = format!(":{request_id}");
+                                inflight.lock().await.retain(|key| !key.ends_with(&suffix));
+                                *last_activity.lock().await = Instant::now();
+                            }
+                        }
+                        "Runtime.exceptionThrown" => {
+                            console_errors.fetch_add(1, Ordering::Relaxed);
+                        }
+                        "Runtime.consoleAPICalled" => {
+                            if event.params.get("type").and_then(Value::as_str) == Some("error") {
+                                console_errors.fetch_add(1, Ordering::Relaxed);
                             }
                         }
                         _ => {}
@@ -477,6 +509,18 @@ impl Page {
 
     pub async fn attributed_requests(&self) -> Vec<AttributedRequest> {
         self.requests.lock().await.clone()
+    }
+
+    /// Console errors and uncaught exceptions seen on this page so far.
+    pub fn console_error_count(&self) -> u32 {
+        self.console_errors.load(Ordering::Relaxed)
+    }
+
+    /// In-flight network request count and when network activity last changed.
+    pub async fn network_activity(&self) -> (usize, Instant) {
+        let inflight = self.inflight.lock().await.len();
+        let last = *self.last_activity.lock().await;
+        (inflight, last)
     }
 
     pub async fn targets(&self) -> Vec<TargetSummary> {
