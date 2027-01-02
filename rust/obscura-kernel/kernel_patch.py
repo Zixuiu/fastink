@@ -9295,6 +9295,36 @@ def apply_js_engine_net(src_root):
 
 
 
+CANVAS_NATIVE_MASK_JS = r"""
+/* __OBSCURA_CANVAS_NATIVE_MASK__ */
+(function () {
+  try {
+    if (typeof _markNative !== 'function') return;
+    var targets = [
+      globalThis.CanvasRenderingContext2D,
+      globalThis.HTMLCanvasElement,
+      globalThis.OffscreenCanvasRenderingContext2D,
+      globalThis.OffscreenCanvas
+    ];
+    for (var i = 0; i < targets.length; i++) {
+      var C = targets[i];
+      if (!C || !C.prototype) continue;
+      var names = Object.getOwnPropertyNames(C.prototype);
+      for (var j = 0; j < names.length; j++) {
+        var n = names[j];
+        if (n === 'constructor') continue;
+        var d = Object.getOwnPropertyDescriptor(C.prototype, n);
+        if (!d) continue;
+        if (typeof d.value === 'function') _markNative(d.value);
+        if (typeof d.get === 'function') { try { _markNativeGetter(d.get, n); } catch (e) {} }
+        if (typeof d.set === 'function') { try { _markNativeSetter(d.set, n); } catch (e) {} }
+      }
+    }
+  } catch (e) {}
+})();
+"""
+
+
 def apply_forged_noise(src_root):
     """Canvas 2D raster noise, OfflineAudioContext noise and profile fonts."""
     path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
@@ -9414,6 +9444,8 @@ const _canvasModes = new Set([""",
             return 1
         src = src.replace(anchor, repl, 1)
         print(f"patched forged-{name} in {path}")
+    if "OBSCURA_CANVAS_NATIVE_MASK" not in src:
+        src += CANVAS_NATIVE_MASK_JS
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
     return 0
