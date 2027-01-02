@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset=utf-8><style>
+body{margin:0;font:14px/20px sans-serif}
+.f{display:flex}.col{flex-direction:column}.wrap{flex-wrap:wrap}
+.b{background:#eee;border:1px solid #333;box-sizing:border-box}
+</style></head><body>
+<div id=b1 class="f wrap b" style="width:400px;height:150px;align-content:space-between;row-gap:4px">
+ <div class=b style="width:120px">1</div><div class=b style="width:120px">2</div><div class=b style="width:120px">3</div><div class=b style="width:120px">4</div></div>
+<div id=b2 class="f b" style="width:300px;flex-wrap:wrap-reverse;height:80px;align-content:flex-start">
+ <div class=b style="width:200px">1</div><div class=b style="width:200px">2</div></div>
+<div id=b3 class="f b" style="width:400px">
+ <div class=b style="flex:0 0 50%;padding:4px">half</div><div class=b style="flex:1 1 0">rest</div></div>
+<div id=b4 class="f b" style="width:400px;flex-direction:row-reverse;justify-content:flex-start;gap:5px">
+ <div class=b style="width:60px">a</div><div class=b style="width:60px">b</div><div class=b style="width:60px">c</div></div>
+<div id=b5 class="f b" style="width:400px;gap:10px;padding:5px;box-sizing:border-box">
+ <div class=b style="margin-left:10%;width:50px">m</div><div class=b style="margin-left:auto;width:50px">a</div></div>
+<div id=g1 style="display:grid;grid-template-columns:repeat(3,1fr);width:400px;grid-auto-rows:minmax(40px,max-content);gap:4px" class=b>
+ <div class=b>one two three four five six</div><div class=b>short</div><div class=b>mid size text</div><div class=b>a</div><div class=b style="grid-column:span 2">span two</div></div>
+<div id=g2 style="display:grid;grid-template-columns:minmax(100px,1fr) max-content 20%;width:500px;gap:6px 8px" class=b>
+ <div class=b>column one content</div><div class=b>max content col</div><div class=b>twenty pct</div></div>
+<div id=g3 style="display:grid;grid-template-columns:100px 100px;grid-auto-flow:column;grid-auto-columns:30px;width:400px" class=b>
+ <div class=b style="grid-row:span 2">tall</div><div class=b>a</div><div class=b>b</div><div class=b>c</div></div>
+<div id=g4 style="display:grid;grid-template-columns:1fr 1fr;width:300px;place-items:center;gap:2px" class=b>
+ <div class=b style="width:50px;height:30px">a</div><div class=b style="width:50px">b</div></div>
+<div id=g5 style="display:grid;grid-template-columns:auto 1fr;width:300px" class=b>
+ <div class=b style="padding:0 12px">long label here</div><div class=b>value</div></div>
+<div id=f6 class="f col b" style="width:200px;height:120px;justify-content:space-evenly;align-items:flex-end">
+ <div class=b>a</div><div class=b style="align-self:stretch">b</div></div>
+<div id=f7 class="f b" style="width:300px;height:50px">
+ <div class=b style="flex:1;min-width:auto">averylongwordwithoutspaces</div><div class=b style="flex:1">b</div></div>
+</body></html>
