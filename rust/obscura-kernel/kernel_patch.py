@@ -5990,9 +5990,47 @@ fn ssrf_host_entry_ips(entry: &str) -> Vec<IpAddr> {
     ips
 }
 
+/// Unwrap IPv4-mapped IPv6 so allowlist CIDR matching sees the embedded v4.
+fn ssrf_unmapped(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        other => other,
+    }
+}
+
+/// Cloud metadata / link-local addresses that stay blocked even when listed
+/// in `OBSCURA_SSRF_ALLOWLIST`: 169.254.0.0/16 (AWS/GCP/Azure IMDS), the ECS
+/// task credentials address, Alibaba's metadata endpoint, Azure WireServer
+/// (168.63.129.16) and the IPv6 IMDS address.
+pub fn ssrf_always_forbidden_ip(ip: IpAddr) -> bool {
+    match ssrf_unmapped(ip) {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            (o[0] == 169 && o[1] == 254)
+                || matches!(
+                    (o[0], o[1], o[2], o[3]),
+                    (100, 100, 100, 200)
+                        | (192, 0, 0, 192)
+                        | (168, 63, 129, 16)
+                )
+        }
+        IpAddr::V6(v6) => {
+            v6.is_unicast_link_local()
+                || v6.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]
+        }
+    }
+}
+
 /// True when `ip` matches one entry of the `spec` allowlist (an IP, a CIDR
 /// block, or the resolution of a host name listed there).
 pub fn ssrf_allowlist_allows_ip_in(spec: &str, ip: IpAddr) -> bool {
+    let ip = ssrf_unmapped(ip);
+    if ssrf_always_forbidden_ip(ip) {
+        return false;
+    }
     for entry in spec.split(',') {
         let entry = entry.trim();
         if entry.is_empty() {
@@ -6052,6 +6090,9 @@ pub fn ssrf_allowlist_allows_host(host: &str) -> bool {
 
 SSRF_ALLOWLIST_WRAPPER = '''
 pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if ssrf_always_forbidden_ip(ip) {
+        return true;
+    }
     if ssrf_allowlist_allows_ip(ip) {
         return false;
     }
@@ -6068,6 +6109,23 @@ mod ssrf_allowlist_tests {
 
     fn v4(s: &str) -> IpAddr {
         IpAddr::V4(s.parse().unwrap())
+    }
+
+    #[test]
+    fn metadata_and_link_local_stay_blocked_even_when_allowlisted() {
+        let spec = "169.254.169.254,169.254.0.0/16,0.0.0.0/0,168.63.129.16,100.100.100.200";
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("169.254.169.254")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("169.254.170.2")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("169.254.10.20")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("168.63.129.16")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("100.100.100.200")));
+        assert!(!ssrf_allowlist_allows_ip_in(
+            spec,
+            "::ffff:169.254.169.254".parse().unwrap()
+        ));
+        assert!(ssrf_always_forbidden_ip(v4("169.254.169.254")));
+        assert!(ssrf_always_forbidden_ip(v4("168.63.129.16")));
+        assert!(!ssrf_always_forbidden_ip(v4("10.99.3.4")));
     }
 
     #[test]
@@ -6122,6 +6180,16 @@ mod ssrf_allowlist_tests {
         assert!(is_forbidden_ip(v4("169.254.169.254")));
         assert!(!is_forbidden_ip(v4("1.1.1.1")));
 
+        std::env::set_var(
+            SSRF_ALLOWLIST_ENV,
+            "169.254.169.254,169.254.0.0/16,0.0.0.0/0,168.63.129.16",
+        );
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(is_forbidden_ip(v4("169.254.170.2")));
+        assert!(is_forbidden_ip(v4("168.63.129.16")));
+        assert!(is_forbidden_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+
         std::env::remove_var(SSRF_ALLOWLIST_ENV);
         assert!(is_forbidden_ip(v4("127.0.0.1")));
     }
@@ -6174,9 +6242,85 @@ def apply_ssrf_allowlist(src_root):
             return 1
         src = src.replace(anchor, SSRF_ALLOWLIST_MODULE.strip("\n") + "\n" + SSRF_ALLOWLIST_WRAPPER, 1)
         print(f"patched ssrf allowlist in {ssrf_path}")
+    if "fn ssrf_always_forbidden_ip" not in src:
+        old_guard = """/// True when `ip` matches one entry of the `spec` allowlist (an IP, a CIDR
+/// block, or the resolution of a host name listed there).
+pub fn ssrf_allowlist_allows_ip_in(spec: &str, ip: IpAddr) -> bool {
+    for entry in spec.split(',') {"""
+        new_guard = """/// Unwrap IPv4-mapped IPv6 so allowlist CIDR matching sees the embedded v4.
+fn ssrf_unmapped(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        other => other,
+    }
+}
+
+/// Cloud metadata / link-local addresses that stay blocked even when listed
+/// in `OBSCURA_SSRF_ALLOWLIST`: 169.254.0.0/16 (AWS/GCP/Azure IMDS), the ECS
+/// task credentials address, Alibaba's metadata endpoint, Azure WireServer
+/// (168.63.129.16) and the IPv6 IMDS address.
+pub fn ssrf_always_forbidden_ip(ip: IpAddr) -> bool {
+    match ssrf_unmapped(ip) {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            (o[0] == 169 && o[1] == 254)
+                || matches!(
+                    (o[0], o[1], o[2], o[3]),
+                    (100, 100, 100, 200)
+                        | (192, 0, 0, 192)
+                        | (168, 63, 129, 16)
+                )
+        }
+        IpAddr::V6(v6) => {
+            v6.is_unicast_link_local()
+                || v6.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]
+        }
+    }
+}
+
+/// True when `ip` matches one entry of the `spec` allowlist (an IP, a CIDR
+/// block, or the resolution of a host name listed there).
+pub fn ssrf_allowlist_allows_ip_in(spec: &str, ip: IpAddr) -> bool {
+    let ip = ssrf_unmapped(ip);
+    if ssrf_always_forbidden_ip(ip) {
+        return false;
+    }
+    for entry in spec.split(',') {"""
+        if src.count(old_guard) != 1:
+            print(f"FAIL anchor ssrf guarded allowlist in {ssrf_path}: found {src.count(old_guard)} times")
+            return 1
+        src = src.replace(old_guard, new_guard, 1)
+        print(f"upgraded ssrf allowlist metadata guard in {ssrf_path}")
+    old_wrapper = """pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if ssrf_allowlist_allows_ip(ip) {
+        return false;
+    }
+    is_forbidden_ip_denied(ip)
+}"""
+    new_wrapper = """pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if ssrf_always_forbidden_ip(ip) {
+        return true;
+    }
+    if ssrf_allowlist_allows_ip(ip) {
+        return false;
+    }
+    is_forbidden_ip_denied(ip)
+}"""
+    if src.count(old_wrapper) == 1:
+        src = src.replace(old_wrapper, new_wrapper, 1)
+        print(f"upgraded ssrf allowlist wrapper in {ssrf_path}")
     if "mod ssrf_allowlist_tests" not in src:
         src = src.rstrip("\n") + "\n" + SSRF_ALLOWLIST_TESTS.lstrip("\n")
         print(f"patched ssrf allowlist tests in {ssrf_path}")
+    elif "metadata_and_link_local_stay_blocked_even_when_allowlisted" not in src:
+        marker = "\n#[cfg(test)]\nmod ssrf_allowlist_tests {"
+        idx = src.rfind(marker)
+        if idx != -1:
+            src = src[:idx].rstrip("\n") + "\n" + SSRF_ALLOWLIST_TESTS.lstrip("\n")
+            print(f"upgraded ssrf allowlist tests in {ssrf_path}")
     with open(ssrf_path, "w", encoding="utf-8") as fh:
         fh.write(src)
     if not _patch_once(

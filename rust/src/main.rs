@@ -10,6 +10,8 @@ mod humanize;
 mod l0_cache;
 mod l1_http;
 mod l2_cfsolve;
+#[cfg(test)]
+mod locator_live;
 mod mcp;
 mod metrics;
 mod platform;

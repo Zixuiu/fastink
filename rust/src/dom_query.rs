@@ -80,6 +80,14 @@ pub async fn handle(service: &Service, body: &Bytes) -> Response {
             "url must be http or https",
         );
     }
+    if let Err(blocked) = crate::ssrf::check_url_async(&parsed).await {
+        return (
+            StatusCode::FORBIDDEN,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({"ok": false, "error": "BlockedBySSRF", "reason": blocked.to_string()})),
+        )
+            .into_response();
+    }
     if backend == "live" {
         return live_query(service, url, &request.query).await;
     }
@@ -169,7 +177,10 @@ fn dom_error_response(error: &DomError) -> Response {
     let status = match error {
         DomError::InvalidQuery(_) | DomError::InvalidSelector(_) => StatusCode::BAD_REQUEST,
         DomError::ElementNotFound => StatusCode::NOT_FOUND,
-        DomError::Unsupported(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        DomError::Unsupported(_) | DomError::Ambiguous { .. } | DomError::Timeout { .. } => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+        DomError::StaleElementRef { .. } => StatusCode::CONFLICT,
         DomError::Backend(_) | DomError::Source(_) => StatusCode::BAD_GATEWAY,
     };
     error_response(status, error.kind(), error.to_string())
@@ -405,9 +416,8 @@ mod tests {
     async fn url_queries_fetch_the_page_and_match_nothing_as_an_empty_list() {
         // The test page listens on loopback; the SSRF policy blocks private
         // destinations unless they are listed in the allowlist.
-        if std::env::var_os(crate::ssrf::ALLOWLIST_ENV).is_none() {
-            std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1,::1");
-        }
+        let _guard = crate::ssrf::ENV_LOCK.lock().unwrap();
+        std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1,::1");
         let page = Router::new().route(
             "/page",
             get(|| async {
@@ -447,6 +457,8 @@ mod tests {
 
     #[tokio::test]
     async fn live_backend_returns_worker_elements_with_rects() {
+        let _guard = crate::ssrf::ENV_LOCK.lock().unwrap();
+        std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1,::1");
         let engine = Arc::new(StubEngine {
             dom_reply: (
                 StatusCode::OK,
@@ -480,6 +492,8 @@ mod tests {
 
     #[tokio::test]
     async fn live_backend_without_worker_support_reports_the_engine_status() {
+        let _guard = crate::ssrf::ENV_LOCK.lock().unwrap();
+        std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1,::1");
         let service = service();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -493,5 +507,23 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
         assert_eq!(body["ok"], false);
+    }
+
+    #[tokio::test]
+    async fn url_queries_apply_service_side_ssrf_to_both_backends() {
+        let service = service();
+        for backend in ["static", "live"] {
+            let (status, body) = post(
+                &service,
+                serde_json::json!({
+                    "url": "http://169.254.169.254/latest/meta-data/",
+                    "backend": backend,
+                    "query": {"kind": "css", "selector": "h1"},
+                }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(body["error"], "BlockedBySSRF");
+        }
     }
 }

@@ -53,7 +53,7 @@ fastink = 缓存 + 单一会话渲染服务：**一套自研引擎（Obscura 内
 | Cloudflare | Cloudflare Turnstile demo (demo.turnstile.workers.dev) | 0/20 · 0.0% | 20/20 · 100.0% | economy: challenge_detected=20；stealth: token=20 |
 <!-- BENCH_TABLE:END -->
 
-表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站 10 项 × 10 seed × 两档（逐 seed 重启服务换 identity_hash）、126 站语料按域名取最优 profile（`bench/detection/corpus-126.json`，严格门线 ≥15KB 真内容）、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。
+表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站按 `bench/detection/results/**` 里实际存在的 seed 目录统计（当前 economy 14 个、stealth 11 个；逐 seed 重启服务换 identity_hash）、126 站语料按域名取最优 profile（`bench/detection/corpus-126.json`，严格门线 ≥15KB 真内容）、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。
 
 `policy` 是 **profile 难度档**，不是"换一个引擎"：
 
@@ -72,7 +72,7 @@ fastink = 缓存 + 单一会话渲染服务：**一套自研引擎（Obscura 内
 
 | 项目 | 快慢 | 反检测 / 反爬过不过（数字出处） | 自家缺点 |
 | --- | --- | --- | --- |
-| **fastink**（本项目） | **轻**：内存与延迟的实测记录在 [rust/docs/memory-gate.md](rust/docs/memory-gate.md) 与 [rust/docs/benchmark.md](rust/docs/benchmark.md)（这两组数只有文档记录，未入 `results/` JSON） | 全部出自 `bench/detection/results/**/*.json`：CreepJS verdict `pass` / `lies 0`（`economy/*/creepjs.json`、`stealth/*/creepjs.json`）；普通站对照 3/3（`commercial/*/control.json`）；Turnstile **stealth 20/20、economy 0/20**（`cloudflare/{economy,stealth}/turnstile.json`）；**Kasada 0/3、DataDome 0/3，如实写不过**（`commercial/*/kasada.json`、`commercial/*/datadome.json`）；整页 Cloudflare 0/20（`cloudflare/*/interstitial.json`） | 不是 Chromium 替代品（34 页布局 golden 只有 1 页通过，元素级通过率 17.7%，尚未达到 95% 目标，见 `bench/layout-results/golden-2027-01-02.json`；媒体播放没实现，字体光栅化有差异）；WPT 没实测、目标只 60%（#73）；只做 Chrome 身份、没有 Firefox/Safari 档（#94）；Kasada / DataDome / 整页 CF 过不去（#71、#72） |
+| **fastink**（本项目） | **轻**：内存与延迟的实测记录在 [rust/docs/memory-gate.md](rust/docs/memory-gate.md) 与 [rust/docs/benchmark.md](rust/docs/benchmark.md)（这两组数只有文档记录，未入 `results/` JSON） | 全部出自 `bench/detection/results/**/*.json`：CreepJS verdict `pass` / `lies 0`（`economy/*/creepjs.json`、`stealth/*/creepjs.json`）；普通站对照 3/3（`commercial/*/control.json`）；Turnstile **stealth 20/20、economy 0/20**（`cloudflare/{economy,stealth}/turnstile.json`）；**Kasada 0/3、DataDome 0/3，如实写不过**（`commercial/*/kasada.json`、`commercial/*/datadome.json`）；整页 Cloudflare 0/20（`cloudflare/*/interstitial.json`） | 不是 Chromium 替代品（排版对齐是元素级（2px 内）：94 站基线 33.2%（50 计分页、PASS 0）；34 站子集 44.9%（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比，尚未达到 95% 目标，见 `bench/layout-results/golden-2027-01-02-expanded.json`、`golden-2027-01-02-fg-r6.json`；媒体播放没实现，字体光栅化有差异）；WPT 没实测、目标只 60%（#73）；只做 Chrome 身份、没有 Firefox/Safari 档（#94）；Kasada / DataDome / 整页 CF 过不去（#71、#72） |
 | **Camoufox** | **慢、重**：改过的 Firefox 内核，单实例是 200 MB+ 量级、冷启动秒级（本项目未实测，不写具体数） | 成熟的 Firefox 身份反检测方案，指纹检测通常能过；**但只能是 Firefox，冒充不了 Chrome**；本项目未实测，不替它背书分数 | 重（Firefox 量级）；身份固定是 Firefox，遇到只认 Chrome 的检测会吃亏；需要一份被改过的浏览器二进制 |
 | **Obscura**（上游 `h4ckf0r0day/obscura`，本项目引擎底座） | **快、轻**：从零写的 Rust 引擎（V8 做 JS，自研布局与绘制）；上游公开 98 个真实页面渲染成功率 94/98；内存与延迟的数就是 fastink 打补丁后那几行 | 上游公开 WPT Core 83.3% / Relevant 86.8% / Full 67.6%、障碍赛 33/33；**裸引擎没做指纹一致性对齐，直接上检测站会被抓**（fastink 补的就是这块）；Kasada 也过不去 | 长尾 CSS / 媒体播放 / 字体光栅化跟 Chrome 有差异；指纹面本身要大量补丁才能用（不是拿来即用）；没有交互挑战能力 |
 | **BrowserOxide** | 从零写的 Rust 引擎（不背 Gecko、不背现成浏览器二进制）；**快慢本项目未实测，不写数字** | 公开成绩检测项 **118/126**；**Kasada 过不去**（公认的共同缺口） | 检测项没满分；同样不是 Chromium 替代品；反爬交互挑战是缺口；没有本项目口径下的独立复测 |
@@ -175,7 +175,7 @@ BIN=rust/target/release/fastink-engine ENGINE=/path/to/obscura tools/single-bina
 
 | 验收项 | economy | stealth | JSON 出处 |
 | --- | --- | --- | --- |
-| CreepJS | 3/3 seed `pass`，`lies 0` | 1/1 seed `pass`，`lies 0` | `bench/detection/results/economy/*/creepjs.json`（3 个 seed 目录）、`bench/detection/results/stealth/1eef38b0…/creepjs.json` |
+| CreepJS | 14/14 seed `pass`，`lies 0` | 10/11 seed `pass`，`lies 0`（1 个 seed 的快照没有结论段） | `bench/detection/results/economy/*/creepjs.json`（14 个 seed 目录）、`bench/detection/results/stealth/*/creepjs.json`（11 个 seed 目录） |
 | FingerprintJS demo | `pass` | `pass` | `bench/detection/results/economy/*/fingerprintjs.json`、`bench/detection/results/stealth/1eef38b0…/fingerprintjs.json` |
 | 普通站对照（3 次） | **3/3** | **3/3** | `bench/detection/results/commercial/{economy,stealth}/control.json` |
 | Cloudflare Turnstile demo（20 次） | **0/20**（20 次都是 `challenge_detected` → 409） | **20/20**（`token_rate_pct` 100.0） | `bench/detection/results/cloudflare/{economy,stealth}/turnstile.json` |
@@ -214,7 +214,7 @@ BIN=rust/target/release/fastink-engine ENGINE=/path/to/obscura tools/single-bina
 | 8 | 可选 `webgl-swiftshader` feature 未单独编译实测 | [#78](https://github.com/Zixuiu/fastink/issues/78) |
 | 9 | AI 检测闭环暂无逐 seed 检测数据 | [#79](https://github.com/Zixuiu/fastink/issues/79) |
 | 10 | 只做 Chrome 身份档（没有 Firefox / Safari profile 档） | [#94](https://github.com/Zixuiu/fastink/issues/94) |
-| 11 | 布局与真 Chrome 的像素级一致率未达标（34 页 golden 只 1 页通过，元素级通过率 17.7%，未达 95%；W4/CAPY-394、CAPY-405，见 `bench/layout-results/golden-2027-01-02.json`） | [#95](https://github.com/Zixuiu/fastink/issues/95) |
+| 11 | 布局与真 Chrome 的像素级一致率未达标（元素级（2px 内）：94 站基线 33.2%（50 计分页、PASS 0）；34 站子集 44.9%（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比；未达 95%；W4/CAPY-394、CAPY-405，见 `bench/layout-results/golden-2027-01-02-expanded.json`、`golden-2027-01-02-fg-r6.json`） | [#95](https://github.com/Zixuiu/fastink/issues/95) |
 | 12 | W8 内核去外置（`fastink-native` 后端）搁置：`browser_oxide` 与 `wreq` 同链 BoringSSL（`links = "boringssl"`）冲突，无法与现有 `fastink-engine` 链进同一二进制 | [#100](https://github.com/Zixuiu/fastink/issues/100) |
 
 已知缺口指向 issue #100（W8 内核去外置因 BoringSSL links 冲突搁置）。
@@ -302,7 +302,7 @@ python3 rust/accept_session.py --base-url http://127.0.0.1:8793 --policy stealth
 
 ## 用法与接口
 
-服务绑定 `127.0.0.1`，所有接口就四个（路由见 `rust/src/service.rs::serve`，`/render` 的参数与校验见 `render_request`）：
+服务绑定 `127.0.0.1`，除渲染与状态四个接口外，还有 `POST /dom/query` 与交互式 `POST /page/*`（路由见 `rust/src/service.rs::serve`，`/render` 的参数与校验见 `render_request`）：
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
@@ -310,6 +310,8 @@ python3 rust/accept_session.py --base-url http://127.0.0.1:8793 --policy stealth
 | `GET` | `/stats` | 请求计数、会话状态、渲染/缓存统计与内存水位。 |
 | `GET` | `/api/health` | 存活检查，返回 `{"ok": true}`。 |
 | `POST` | `/cache/invalidate[?url=<URL 编码的 URL>]` | 清空 L0 缓存（给 `url` 时只清该目标），返回 `{"invalidated": N}`。 |
+| `POST` | `/dom/query` | DOM 元素查询（static / live 后端），见 [rust/docs/browser-core-dom.md](rust/docs/browser-core-dom.md)。 |
+| `POST` | `/page`、`/page/<op>` | 交互式页面控制（open / navigate / snapshot / click / fill / type_text / press_key / scroll / screenshot / close 共 10 个 op），见 [rust/docs/browser-page-control.md](rust/docs/browser-page-control.md)。 |
 
 `/render` 的约定：
 
