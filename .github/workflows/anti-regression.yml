@@ -5,7 +5,7 @@ name: anti-regression
 #
 #   Guard 1  ps  - no camoufox / firefox process may be alive
 #   Guard 2  ldd - the built engine must not link mozjs / libxul / camoufox
-#   Guard 3  src - rust/src and rust/device-profile must not spawn camoufox, call execve, or use playwright
+#   Guard 3  src - rust/src and rust/device-profile must not spawn an external browser (camoufox/chromium/google-chrome/chrome/firefox/playwright), call execve, or use playwright
 #   Guard 4  pkg - no Cargo package or target name may contain camoufox (must be fastink-engine)
 #
 # All four live in scripts/anti-regression.sh so they can be rerun locally.
@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Guard 3 - rust sources must not spawn camoufox / execve / playwright
+      - name: Guard 3 - rust sources must not spawn camoufox / chromium / google-chrome / chrome / firefox / execve / playwright
         run: |
           set -euo pipefail
           bash scripts/anti-regression.sh source

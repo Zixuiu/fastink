@@ -2,7 +2,7 @@
 # FastInk anti-regression guards ("焊门"). See rust/docs/anti-regression.md.
 #
 # Usage:
-#   scripts/anti-regression.sh source                  # no camoufox / execve / playwright in Rust sources
+#   scripts/anti-regression.sh source                  # no spawned camoufox/chromium/google-chrome/chrome/firefox, execve or playwright in Rust sources
 #   scripts/anti-regression.sh package-name            # no Cargo package/target name contains camoufox
 #   scripts/anti-regression.sh ps                      # no camoufox / firefox process is alive
 #   scripts/anti-regression.sh ldd <binary>            # binary links no mozjs / libxul / camou
@@ -22,13 +22,13 @@ fail() {
 
 guard_source() {
   local hits
-  hits="$(grep -rn 'Command::new("camoufox\|execve\|playwright' rust/src rust/device-profile 2>/dev/null || true)"
+  hits="$(grep -rnE 'Command::new\([^)]*(camoufox|chromium|google-chrome|chrome|firefox|playwright)|execve|playwright' rust/src rust/device-profile 2>/dev/null || true)"
   if [ -n "$hits" ]; then
     echo "$hits"
-    fail "rust/src or rust/device-profile mentions camoufox / execve / playwright"
+    fail "rust/src or rust/device-profile spawns an external browser (camoufox/chromium/google-chrome/chrome/firefox/playwright), calls execve or uses playwright"
     return 1
   fi
-  echo "OK    source: rust/src and rust/device-profile clean"
+  echo "OK    source: rust/src and rust/device-profile clean (no external browser spawn / execve / playwright)"
 }
 
 guard_package_name() {

@@ -54,7 +54,8 @@ Camoufox 对照臂已随单二进制规范移除。
 ## 内存门线（memory gate）
 
 `memory_gate.py` 用同一份基线脚本跑 5 轮，取进程树 RSS 的峰值 / 稳态，和历史基线
-（`results/memory-baseline.json`）对比，并按门线判定（峰值 ≤ 250 MiB、稳态 ≤ 100 MiB）：
+（`results/memory-baseline.json`）对比，并按门线判定（稳态 ≤ 110 MiB、峰值 ≤ 110 MiB，与
+`rust/docs/memory-gate.md` / 根目录 `README.md` 的 PSS 门线一致；正式判定的量法是 `rust/memory_pss.py`）：
 
 ```sh
 python3 memory_gate.py --engine obscura --binary /opt/obscura/obscura --runs 5 --public

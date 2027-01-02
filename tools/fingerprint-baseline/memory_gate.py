@@ -3,6 +3,11 @@
 engine RSS peak / steady state, compare with the historical baseline and fail
 when the gate is exceeded.
 
+Gate lines match the PSS gate in rust/docs/memory-gate.md / README.md:
+steady <= 110 MiB and peak <= 110 MiB (the official measurement is
+rust/memory_pss.py; this script uses the same 110/110 thresholds on the
+baseline run's RSS numbers).
+
 Examples:
   python3 memory_gate.py --engine obscura --binary /opt/obscura/obscura --runs 5 --public
   python3 memory_gate.py --engine obscura --stealth --binary /opt/obscura/obscura --runs 5 --public
@@ -23,8 +28,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_BASELINE = HERE / "results" / "memory-baseline.json"
-DEFAULT_PEAK_MIB = 250.0
-DEFAULT_STEADY_MIB = 100.0
+DEFAULT_PEAK_MIB = 110.0
+DEFAULT_STEADY_MIB = 110.0
 
 
 def engine_label(engine: str, stealth: bool) -> str:
