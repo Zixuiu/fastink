@@ -728,7 +728,14 @@ async fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> 
         )
     };
     let (status, body) = reply;
-    (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+    let response = (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response();
+    // A render churns through the JSON/Cdp buffers and leaves glibc arenas
+    // holding several MiB of free pages; hand them back so the steady PSS of
+    // the service drops right after the response is built.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    response
 }
 
 pub async fn serve(

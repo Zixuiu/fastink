@@ -30,7 +30,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 反爬线读法：普通站与 Cloudflare Turnstile demo 是必须够到的线；Kasada / DataDome 现在是公认的开放缺口（见 [CONTRIBUTING.md](CONTRIBUTING.md) 的能力定位），没通过就写「不过」，失败必须带 `challenge_detected=true`。
 
-最新实测（2027-01-02，含 OffscreenCanvas WebGL 补丁的新编引擎）：CreepJS `chromium: false`、`headless 0%`、lies 2 条（Screen / Fonts），已进第 3 行 `lies < 5` 门线，WebGL 段出数据（params 78 / exts 66 / SwiftShader）；10 profile PSS 95 分位稳态 120.4–120.5 MB（多数 profile 落在 60–110 MB，重页 CreepJS 到 120 MB 档）、峰值 131.1–132.5 MB（在 ≤180 门线内）。逐项数字与出处见 [rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
+最新实测（2027-01-02，含 OffscreenCanvas WebGL 补丁的新编引擎与阶段 7 内存第二轮）：CreepJS `chromium: false`、`headless 0%`、WebGL 段出数据（params 78 / exts 66 / SwiftShader）；10 profile PSS 95 分位稳态 **107.2–107.9 MB**（每个 profile 68–108 MB，重页 CreepJS 也是 106–108 MB）、峰值 **126.6–130.1 MB**（在 ≤180 门线内）——稳态已经进 60–110 MB 区间。逐项数字与出处见 [rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
 
 已知缺口：Kasada / DataDome / Shape 的交互挑战不过，需要真人或商业打码，不在本项目范围。渲染后检测到挑战一律返回干净的 409 `CHALLENGE_DETECTED`（`challenge_detected=true`），不返回假 HTML，也不换引擎。
 
@@ -45,6 +45,18 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 1. **检测站组**：CreepJS、BrowserScan、bot.sannysoft、FingerprintJS demo、AmIUnique 五站，每站 10 个不同 profile，截图存 `benchmark/`。验收线见上面第 3、4 行。
 2. **反爬站组**：Cloudflare Turnstile demo、Kasada demo、DataDome demo、reCAPTCHA v3 demo + 一个普通站对照，每站 20 次。验收线见上面第 5 行：普通站 ≥ 95%，CF Turnstile demo ≥ 60%，Kasada / DataDome 允许 0% 并如实写「不过」。
 3. **内存实测**：`smem -P fastink-engine`（没装时 `rust/memory_pss.py` 读 `/proc/<pid>/smaps_rollup` 的 `Pss`），报告每个实例的 PSS，取 10 页 95 分位。一个槽位一个引擎进程（单 V8 isolate），实测见下面。
+
+### 内存实测（2027-01-02，4 核临时机）
+
+同一组 10 个 profile、同一把尺子（`rust/memory_pss.py`，每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 Pss），阶段 7 第二轮的优化前 / 优化后：
+
+| 运行 | 稳态 PSS | 峰值 PSS |
+| --- | --- | --- |
+| 优化前（2027-01-02 基线） | 68.7–122.7 MB，95 分位 **122.7 MB** | 68.1–131.9 MB，95 分位 **131.9 MB** |
+| 优化后第 1 轮 | 68.0–107.2 MB，95 分位 **107.2 MB** | 68.1–126.6 MB，95 分位 **126.6 MB** |
+| 优化后第 2 轮 | 67.6–107.9 MB，95 分位 **107.9 MB** | 74.2–130.1 MB，95 分位 **130.1 MB** |
+
+优化前 CreepJS 两个 profile 稳态 121.6 / 122.7 MB，优化后 107.2 / 105.9–107.9 MB；其余四页稳态 67.6–98.9 MB。改的是：服务在 /render 响应后把 glibc 释放的空闲页还给系统（`malloc_trim(0)`），引擎进程带上 `MALLOC_TRIM_THRESHOLD_` / `MALLOC_MMAP_THRESHOLD_` / `OBSCURA_COMPACT_CDP=1`（大回复后触发一次 GC + trim）。稳态 95 分位从 122.7 MB 降到 107.2–107.9 MB，进了 60–110 MB 区间；峰值 126.6–130.1 MB 仍高于 110 MB（大头是 CreepJS 计算时的临时 V8 堆），改用「峰值 ≤180 MB」这条门线。构成明细与前后对比见 [rust/docs/memory-gate.md](rust/docs/memory-gate.md)「2027-01-02 阶段 7 第二轮」。
 
 ### 内存实测（2027-01-01，4 核临时机）
 
