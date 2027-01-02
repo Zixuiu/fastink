@@ -8,7 +8,7 @@
   "engine": {
     "binary": "fastink-engine",
     "version": "0.1.0",
-    "commit": "b6a5434"
+    "commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179"
   },
   "verdict": "pass",
   "blocker_stage": "none",

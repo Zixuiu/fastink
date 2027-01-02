@@ -2,8 +2,8 @@
   "schema_version": 1,
   "kind": "red-items",
   "date": "2027-01-02",
-  "generated_at": "2027-01-02T06:08:38Z",
-  "commit": "b6a5434",
+  "generated_at": "2027-01-02T06:39:43Z",
+  "commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
   "total": 2,
   "by_severity": {
     "fail": 2,

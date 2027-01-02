@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "detection-dataset",
-  "generated_at": "2027-01-02T06:09:10Z",
+  "generated_at": "2027-01-02T06:39:43Z",
   "description": "seed x site x verdict x blocker_stage x engine version（数据来自真实检测，非示例）",
   "runs": [
     {
@@ -12,63 +12,84 @@
       "engine_version": "0.1.0",
       "engine_commit": "b6a5434",
       "chrome_fixture_version": "159.0.8154.112",
-      "generated_at": "2027-01-02T06:08:38Z",
+      "generated_at": "2027-01-02T06:39:43Z",
       "source_loop": "bench/detection/loop/2027-01-02/economy.json"
+    },
+    {
+      "run_id": "2027-01-02-stealth",
+      "date": "2027-01-02",
+      "policy": "stealth",
+      "engine_name": "fastink-engine",
+      "engine_version": "0.1.0",
+      "engine_commit": null,
+      "chrome_fixture_version": null,
+      "generated_at": null,
+      "source_loop": null
     }
   ],
   "summary": {
-    "samples": 10,
-    "seeds": 2,
+    "samples": 20,
+    "seeds": 4,
     "by_verdict": {
-      "pass": 10
+      "pass": 14,
+      "error": 2,
+      "fail": 4
     },
     "by_blocker_stage": {
-      "none": 10
+      "none": 14,
+      "render": 2,
+      "detect": 4
     },
     "by_site": {
       "amiunique": {
-        "samples": 2,
+        "samples": 4,
         "by_verdict": {
-          "pass": 2
+          "pass": 2,
+          "error": 2
         },
         "by_stage": {
-          "none": 2
+          "none": 2,
+          "render": 2
         }
       },
       "browserscan": {
-        "samples": 2,
+        "samples": 4,
         "by_verdict": {
-          "pass": 2
+          "pass": 2,
+          "fail": 2
         },
         "by_stage": {
-          "none": 2
+          "none": 2,
+          "detect": 2
         }
       },
       "creepjs": {
-        "samples": 2,
+        "samples": 4,
         "by_verdict": {
-          "pass": 2
+          "pass": 4
         },
         "by_stage": {
-          "none": 2
+          "none": 4
         }
       },
       "fingerprintjs": {
-        "samples": 2,
+        "samples": 4,
         "by_verdict": {
-          "pass": 2
+          "pass": 4
         },
         "by_stage": {
-          "none": 2
+          "none": 4
         }
       },
       "sannysoft": {
-        "samples": 2,
+        "samples": 4,
         "by_verdict": {
-          "pass": 2
+          "pass": 2,
+          "fail": 2
         },
         "by_stage": {
-          "none": 2
+          "none": 2,
+          "detect": 2
         }
       }
     }
@@ -204,7 +225,7 @@
       "verdict": "pass",
       "blocker_stage": "none",
       "engine_version": "0.1.0",
-      "engine_commit": "b6a5434",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
       "chrome_fixture_version": "159.0.8154.112",
       "captured_at": "2027-01-02T06:05:39Z",
       "lies": null,
@@ -228,7 +249,7 @@
       "verdict": "pass",
       "blocker_stage": "none",
       "engine_version": "0.1.0",
-      "engine_commit": "b6a5434",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
       "chrome_fixture_version": "159.0.8154.112",
       "captured_at": "2027-01-02T06:05:39Z",
       "lies": null,
@@ -252,7 +273,7 @@
       "verdict": "pass",
       "blocker_stage": "none",
       "engine_version": "0.1.0",
-      "engine_commit": "b6a5434",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
       "chrome_fixture_version": "159.0.8154.112",
       "captured_at": "2027-01-02T06:05:39Z",
       "lies": 0,
@@ -276,7 +297,7 @@
       "verdict": "pass",
       "blocker_stage": "none",
       "engine_version": "0.1.0",
-      "engine_commit": "b6a5434",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
       "chrome_fixture_version": "159.0.8154.112",
       "captured_at": "2027-01-02T06:05:39Z",
       "lies": null,
@@ -300,7 +321,7 @@
       "verdict": "pass",
       "blocker_stage": "none",
       "engine_version": "0.1.0",
-      "engine_commit": "b6a5434",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
       "chrome_fixture_version": "159.0.8154.112",
       "captured_at": "2027-01-02T06:05:39Z",
       "lies": null,
@@ -313,6 +334,304 @@
       "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json",
       "red_items": [],
       "source": "bench/detection/results/economy/6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1/sannysoft.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415",
+      "site": "amiunique",
+      "url": "https://amiunique.org/fingerprint",
+      "verdict": "error",
+      "blocker_stage": "render",
+      "engine_version": "0.1.0",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:55:29Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": "AmIUnique 指纹属性表只有 0 行，页面没算完",
+      "notes": "AmIUnique 指纹属性表只有 0 行，页面没算完",
+      "red_items": [],
+      "source": "bench/detection/results/economy/cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415/amiunique.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415",
+      "site": "browserscan",
+      "url": "https://www.browserscan.net/",
+      "verdict": "fail",
+      "blocker_stage": "detect",
+      "engine_version": "0.1.0",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:54:40Z",
+      "lies": null,
+      "anomalies": 1,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": 1,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "authenticity=100%",
+      "red_items": [
+        {
+          "id": "browserscan.deduction.incognito_mode",
+          "label": "Incognito mode -10",
+          "severity": "medium",
+          "detail": "Incognito mode -10% You have Incognito mode turned on, which could be interpreted as an attempt to impersonate a completely new identity, especially in use cases where using promotional coupons, redee"
+        }
+      ],
+      "source": "bench/detection/results/economy/cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415/browserscan.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415",
+      "site": "creepjs",
+      "url": "https://abrahamjuliot.github.io/creepjs/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:54:28Z",
+      "lies": 0,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": "b3767530c40d97333ed859d94e45fabcfa62a016a0e8eb89575b5f2819b17622",
+      "error": null,
+      "notes": "",
+      "red_items": [],
+      "source": "bench/detection/results/economy/cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415/creepjs.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415",
+      "site": "fingerprintjs",
+      "url": "https://fingerprintjs.github.io/fingerprintjs/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:54:49Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": "95ddad62165b3922e21b75ca3b26e443",
+      "error": null,
+      "notes": "",
+      "red_items": [],
+      "source": "bench/detection/results/economy/cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415/fingerprintjs.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415",
+      "site": "sannysoft",
+      "url": "https://bot.sannysoft.com/",
+      "verdict": "fail",
+      "blocker_stage": "detect",
+      "engine_version": "0.1.0",
+      "engine_commit": "690457797fb0fc88546e1fcfe84f4bed35d3b179",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:55:00Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": 3,
+      "warn_rows": 0,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "rows=38, 无文本结论（图片/空）的 31 行: ['Permissions (New)', 'Plugins Length (Old)', 'Plugins is of type PluginArray', 'Languages (Old)', 'WebGL Vendor', 'WebGL Renderer']",
+      "red_items": [
+        {
+          "id": "sannysoft.table.webdriver_new",
+          "label": "WebDriver (New): present (failed)",
+          "severity": "high",
+          "detail": null
+        },
+        {
+          "id": "sannysoft.table.webdriver_advanced",
+          "label": "WebDriver Advanced: failed",
+          "severity": "high",
+          "detail": null
+        },
+        {
+          "id": "sannysoft.table.chrome_new",
+          "label": "Chrome (New): missing (failed)",
+          "severity": "high",
+          "detail": null
+        }
+      ],
+      "source": "bench/detection/results/economy/cb3ffef7d0a0d2d4e590ce315063196661f8e4111b475411c983856c91637415/sannysoft.json"
+    },
+    {
+      "run_id": "2027-01-02-stealth",
+      "date": "2027-01-02",
+      "policy": "stealth",
+      "seed": "1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121",
+      "site": "amiunique",
+      "url": "https://amiunique.org/fingerprint",
+      "verdict": "error",
+      "blocker_stage": "render",
+      "engine_version": "0.1.0",
+      "engine_commit": null,
+      "chrome_fixture_version": null,
+      "captured_at": "2027-01-02T05:58:01Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": "AmIUnique 指纹属性表只有 0 行，页面没算完",
+      "notes": "AmIUnique 指纹属性表只有 0 行，页面没算完",
+      "red_items": [],
+      "source": "bench/detection/results/stealth/1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121/amiunique.json"
+    },
+    {
+      "run_id": "2027-01-02-stealth",
+      "date": "2027-01-02",
+      "policy": "stealth",
+      "seed": "1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121",
+      "site": "browserscan",
+      "url": "https://www.browserscan.net/",
+      "verdict": "fail",
+      "blocker_stage": "detect",
+      "engine_version": "0.1.0",
+      "engine_commit": null,
+      "chrome_fixture_version": null,
+      "captured_at": "2027-01-02T05:57:21Z",
+      "lies": null,
+      "anomalies": 2,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": 0,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "authenticity=95%",
+      "red_items": [
+        {
+          "id": "browserscan.authenticity",
+          "label": "authenticity 95%",
+          "severity": "high",
+          "detail": "BrowserScan 的指纹真实性不足 100%"
+        },
+        {
+          "id": "browserscan.deduction.incognito_mode",
+          "label": "Incognito mode -10",
+          "severity": "medium",
+          "detail": "Incognito mode -10% You have Incognito mode turned on, which could be interpreted as an attempt to impersonate a completely new identity, especially in use cases where using promotional coupons, redee"
+        }
+      ],
+      "source": "bench/detection/results/stealth/1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121/browserscan.json"
+    },
+    {
+      "run_id": "2027-01-02-stealth",
+      "date": "2027-01-02",
+      "policy": "stealth",
+      "seed": "1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121",
+      "site": "creepjs",
+      "url": "https://abrahamjuliot.github.io/creepjs/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": null,
+      "chrome_fixture_version": null,
+      "captured_at": "2027-01-02T05:57:11Z",
+      "lies": 0,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": "16e5c79e04a37eae57ac7f58bb09eb5fe6990a21af01e2f9aadffd1c93fc995c",
+      "error": null,
+      "notes": "",
+      "red_items": [],
+      "source": "bench/detection/results/stealth/1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121/creepjs.json"
+    },
+    {
+      "run_id": "2027-01-02-stealth",
+      "date": "2027-01-02",
+      "policy": "stealth",
+      "seed": "1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121",
+      "site": "fingerprintjs",
+      "url": "https://fingerprintjs.github.io/fingerprintjs/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": null,
+      "chrome_fixture_version": null,
+      "captured_at": "2027-01-02T05:57:29Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": "4e413223fffe4632060ae2e59581c02e",
+      "error": null,
+      "notes": "",
+      "red_items": [],
+      "source": "bench/detection/results/stealth/1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121/fingerprintjs.json"
+    },
+    {
+      "run_id": "2027-01-02-stealth",
+      "date": "2027-01-02",
+      "policy": "stealth",
+      "seed": "1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121",
+      "site": "sannysoft",
+      "url": "https://bot.sannysoft.com/",
+      "verdict": "fail",
+      "blocker_stage": "detect",
+      "engine_version": "0.1.0",
+      "engine_commit": null,
+      "chrome_fixture_version": null,
+      "captured_at": "2027-01-02T05:57:40Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": 3,
+      "warn_rows": 0,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "rows=38, 无文本结论（图片/空）的 31 行: ['Permissions (New)', 'Plugins Length (Old)', 'Plugins is of type PluginArray', 'Languages (Old)', 'WebGL Vendor', 'WebGL Renderer']",
+      "red_items": [
+        {
+          "id": "sannysoft.table.webdriver_new",
+          "label": "WebDriver (New): present (failed)",
+          "severity": "high",
+          "detail": null
+        },
+        {
+          "id": "sannysoft.table.webdriver_advanced",
+          "label": "WebDriver Advanced: failed",
+          "severity": "high",
+          "detail": null
+        },
+        {
+          "id": "sannysoft.table.chrome_new",
+          "label": "Chrome (New): missing (failed)",
+          "severity": "high",
+          "detail": null
+        }
+      ],
+      "source": "bench/detection/results/stealth/1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121/sannysoft.json"
     }
   ]
 }
