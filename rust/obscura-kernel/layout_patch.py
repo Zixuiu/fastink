@@ -1561,10 +1561,22 @@ D4_QUERY_SEED_CALL_OLD = """    layout_dom_with_web_fonts_pass_limit_and_query_s
         mutations, media_type, animation_sample, animation_timeline, Some(query_seed),
     ).0"""
 
-D4_QUERY_SEED_CALL_NEW = """    layout_dom_with_web_fonts_pass_limit_and_query_seed(
-        tree, viewport, intrinsic, make_text_engine, None, Some(stylesheet_cache), retained,
-        mutations, media_type, animation_sample, animation_timeline, Some(query_seed), 0,
-    ).0"""
+D4_QUERY_SEED_CALL_NEW = """    let mut stylesheet_cache = stylesheet_cache;
+    let mut laid = layout_dom_with_web_fonts_pass_limit_and_query_seed(
+        tree, viewport, intrinsic, make_text_engine, None,
+        Some(&mut *stylesheet_cache), retained,
+        mutations, media_type, animation_sample, animation_timeline,
+        Some(&mut *query_seed), 0,
+    ).0;
+    if viewport_reserves_classic_scrollbar(tree, &laid, viewport) {
+        laid = layout_dom_with_web_fonts_pass_limit_and_query_seed(
+            tree, viewport, intrinsic, make_text_engine, None,
+            Some(&mut *stylesheet_cache), None,
+            mutations, media_type, animation_sample, animation_timeline,
+            Some(&mut *query_seed), 1,
+        ).0;
+    }
+    laid"""
 
 D4_OUTER_OLD = """    layout_dom_with_web_fonts_pass_limit_and_query_seed(
         tree, viewport, intrinsic,
