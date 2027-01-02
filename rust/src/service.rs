@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use crate::browser::Reply;
+use crate::control::{decode_reply, ActionResult, BrowserPage, Locator, PageRequest};
 use crate::dispatch::{
     after_fetch, is_blocked_challenge, is_challenge_detected, HttpStep, BLOCKED_CHALLENGE,
 };
@@ -210,10 +211,7 @@ impl Service {
     async fn session(&self) -> Result<Arc<Session>, Reply> {
         self.sessions.acquire().await.map_err(|error| {
             eprintln!("Session launch failed: {error}");
-            (
-                StatusCode::BAD_GATEWAY,
-                json!({"error": "RuntimeError"}),
-            )
+            (StatusCode::BAD_GATEWAY, json!({"error": "RuntimeError"}))
         })
     }
 
@@ -343,10 +341,8 @@ impl Service {
                     self.stats.count(Event::L2Attempt);
                     match stage.solve(target.url.as_str()).await {
                         Outcome::Clearance(clearance) => {
-                            let options = RequestOptions::clearance(
-                                clearance.cookie,
-                                clearance.user_agent,
-                            );
+                            let options =
+                                RequestOptions::clearance(clearance.cookie, clearance.user_agent);
                             match fetch_with(
                                 &self.client,
                                 target.url.as_str(),
@@ -365,13 +361,9 @@ impl Service {
                         }
                         Outcome::Token(value) => {
                             let retry = RequestOptions::token(value.clone());
-                            if let Ok(retry) = fetch_with(
-                                &self.client,
-                                target.url.as_str(),
-                                None,
-                                Some(&retry),
-                            )
-                            .await
+                            if let Ok(retry) =
+                                fetch_with(&self.client, target.url.as_str(), None, Some(&retry))
+                                    .await
                             {
                                 reply = Some(retry);
                             }
@@ -423,48 +415,50 @@ impl Service {
                         }
                         if reply.status == StatusCode::OK && reply.is_html() {
                             if let Some(sample) = &target.approved {
-                            if digest(&reply.body) == sample.sha256 {
-                                if !solved {
-                                    self.stats.count(Event::Http);
+                                if digest(&reply.body) == sample.sha256 {
+                                    if !solved {
+                                        self.stats.count(Event::Http);
+                                    }
+                                    self.cache
+                                        .insert(
+                                            key.clone(),
+                                            entry_for(
+                                                target,
+                                                sample.output.clone(),
+                                                reply.validators.clone(),
+                                            ),
+                                        )
+                                        .await;
+                                    return Probe::Reply((StatusCode::OK, sample.output.clone()));
                                 }
-                                self.cache
-                                    .insert(
-                                        key.clone(),
-                                        entry_for(
-                                            target,
-                                            sample.output.clone(),
-                                            reply.validators.clone(),
-                                        ),
-                                    )
-                                    .await;
-                                return Probe::Reply((StatusCode::OK, sample.output.clone()));
-                            }
-                            if let (Some(source), Some(approved_main)) =
-                                (&target.transform, &sample.main_sha256)
-                            {
-                                if main_digest(&reply.body, &target.main_selector).as_ref()
-                                    == Some(approved_main)
+                                if let (Some(source), Some(approved_main)) =
+                                    (&target.transform, &sample.main_sha256)
                                 {
-                                    let candidate =
-                                        self.extractor.extract_static(source, &reply.body).await;
-                                    if let Some(output) =
-                                        candidate.filter(|output| sample.matches(output))
+                                    if main_digest(&reply.body, &target.main_selector).as_ref()
+                                        == Some(approved_main)
                                     {
-                                        self.stats.count(Event::Extract);
-                                        self.cache
-                                            .insert(
-                                                key.clone(),
-                                                entry_for(
-                                                    target,
-                                                    output.clone(),
-                                                    reply.validators.clone(),
-                                                ),
-                                            )
+                                        let candidate = self
+                                            .extractor
+                                            .extract_static(source, &reply.body)
                                             .await;
-                                        return Probe::Reply((StatusCode::OK, output));
+                                        if let Some(output) =
+                                            candidate.filter(|output| sample.matches(output))
+                                        {
+                                            self.stats.count(Event::Extract);
+                                            self.cache
+                                                .insert(
+                                                    key.clone(),
+                                                    entry_for(
+                                                        target,
+                                                        output.clone(),
+                                                        reply.validators.clone(),
+                                                    ),
+                                                )
+                                                .await;
+                                            return Probe::Reply((StatusCode::OK, output));
+                                        }
                                     }
                                 }
-                            }
                             }
                         }
                     }
@@ -480,48 +474,63 @@ impl Service {
     /// failures as they are. A challenge / 403 / captcha burns the session so
     /// the next request starts on a fresh identity of the same backend.
     async fn render_in_session(&self, target: &Target, token: Option<String>) -> Reply {
-        let session = match self.session().await {
-            Ok(session) => session,
-            Err(reply) => return reply,
-        };
-        self.stats.count(Event::BrowserRequest);
-        self.stats.count_backend(session.backend);
-        session.count_render();
-        if token.is_some() {
-            self.stats.count(Event::L2);
-        }
-        let mut result = session.engine.render_target(target, token).await;
-        let block = BlockClass::from_response(result.0, &result.1);
-        let challenge_detected = block.is_some_and(BlockClass::burns_identity);
-        let worker_blocked =
-            is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
-        match block {
-            Some(class) if class.burns_identity() => {
-                let streak = self.sessions.burn_class(&session, class).await;
-                if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
-                    result = blocked_challenge();
+        for attempt in 0..3 {
+            let session = match self.session().await {
+                Ok(session) => session,
+                Err(reply) => return reply,
+            };
+            if session.engine.is_retiring() {
+                if attempt < 2 {
+                    continue;
                 }
+                break;
             }
-            Some(class) => self.sessions.backoff(&session, class).await,
-            None => {
-                if result.0 == StatusCode::OK {
-                    self.sessions.note_success_in(&session);
-                    self.stats.count(Event::BrowserHit);
-                    if let Some(fields) = result.1.as_object_mut() {
-                        fields.remove("main_sha256");
+            self.stats.count(Event::BrowserRequest);
+            self.stats.count_backend(session.backend);
+            session.count_render();
+            if token.is_some() {
+                self.stats.count(Event::L2);
+            }
+            let mut result = session.engine.render_target(target, token.clone()).await;
+            if is_session_retired(&result) {
+                if attempt < 2 {
+                    continue;
+                }
+                break;
+            }
+            let block = BlockClass::from_response(result.0, &result.1);
+            let challenge_detected = block.is_some_and(BlockClass::burns_identity);
+            let worker_blocked =
+                is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
+            match block {
+                Some(class) if class.burns_identity() => {
+                    let streak = self.sessions.burn_class(&session, class).await;
+                    if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                        result = blocked_challenge();
+                    }
+                }
+                Some(class) => self.sessions.backoff(&session, class).await,
+                None => {
+                    if result.0 == StatusCode::OK {
+                        self.sessions.note_success_in(&session);
+                        self.stats.count(Event::BrowserHit);
+                        if let Some(fields) = result.1.as_object_mut() {
+                            fields.remove("main_sha256");
+                        }
                     }
                 }
             }
+            self.stamp(&mut result.1, &session, challenge_detected);
+            self.log_render(
+                "target",
+                target.url.as_str(),
+                &session,
+                result.0,
+                challenge_detected,
+            );
+            return result;
         }
-        self.stamp(&mut result.1, &session, challenge_detected);
-        self.log_render(
-            "target",
-            target.url.as_str(),
-            &session,
-            result.0,
-            challenge_detected,
-        );
-        result
+        (StatusCode::SERVICE_UNAVAILABLE, json!({"error": "RuntimeError"}))
     }
 
     pub async fn extract(&self, source: &str, html: &[u8]) -> Option<Value> {
@@ -578,49 +587,64 @@ impl Service {
             }
         }
 
-        let session = match self.session().await {
-            Ok(session) => session,
-            Err(reply) => return reply,
-        };
-        self.stats.count(Event::BrowserRequest);
-        self.stats.count_backend(session.backend);
-        session.count_render();
-        let mut result = session.engine.render(fixture).await;
-        let block = BlockClass::from_response(result.0, &result.1);
-        let challenge_detected = block.is_some_and(BlockClass::burns_identity);
-        let worker_blocked =
-            is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
-        match block {
-            Some(class) if class.burns_identity() => {
-                let streak = self.sessions.burn_class(&session, class).await;
-                if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
-                    result = blocked_challenge();
+        for attempt in 0..3 {
+            let session = match self.session().await {
+                Ok(session) => session,
+                Err(reply) => return reply,
+            };
+            if session.engine.is_retiring() {
+                if attempt < 2 {
+                    continue;
+                }
+                break;
+            }
+            self.stats.count(Event::BrowserRequest);
+            self.stats.count_backend(session.backend);
+            session.count_render();
+            let mut result = session.engine.render(fixture).await;
+            if is_session_retired(&result) {
+                if attempt < 2 {
+                    continue;
+                }
+                break;
+            }
+            let block = BlockClass::from_response(result.0, &result.1);
+            let challenge_detected = block.is_some_and(BlockClass::burns_identity);
+            let worker_blocked =
+                is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
+            match block {
+                Some(class) if class.burns_identity() => {
+                    let streak = self.sessions.burn_class(&session, class).await;
+                    if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
+                        result = blocked_challenge();
+                    }
+                }
+                Some(class) => self.sessions.backoff(&session, class).await,
+                None => {
+                    if result.0 == StatusCode::OK {
+                        self.sessions.note_success_in(&session);
+                        self.stats.count(Event::BrowserHit);
+                    }
                 }
             }
-            Some(class) => self.sessions.backoff(&session, class).await,
-            None => {
-                if result.0 == StatusCode::OK {
-                    self.sessions.note_success_in(&session);
-                    self.stats.count(Event::BrowserHit);
-                }
+            self.stamp(&mut result.1, &session, challenge_detected);
+            self.log_render(
+                "fixture",
+                fixture,
+                &session,
+                result.0,
+                challenge_detected,
+            );
+            if result.0 == StatusCode::OK {
+                self.cache
+                    .insert(key.clone(), Entry::new(result.1.clone(), Validators::default()))
+                    .await;
+            } else if refresh {
+                self.cache.remove(&key).await;
             }
+            return result;
         }
-        self.stamp(&mut result.1, &session, challenge_detected);
-        self.log_render(
-            "fixture",
-            fixture,
-            &session,
-            result.0,
-            challenge_detected,
-        );
-        if result.0 == StatusCode::OK {
-            self.cache
-                .insert(key, Entry::new(result.1.clone(), Validators::default()))
-                .await;
-        } else if refresh {
-            self.cache.remove(&key).await;
-        }
-        result
+        (StatusCode::SERVICE_UNAVAILABLE, json!({"error": "RuntimeError"}))
     }
 
     async fn http(&self, fixture: &str, validators: Option<&Validators>) -> HttpResult {
@@ -683,10 +707,12 @@ enum HttpResult {
 const BLOCKED_CHALLENGE_STREAK: u64 = 3;
 
 fn blocked_challenge() -> Reply {
-    (
-        StatusCode::CONFLICT,
-        json!({"error": BLOCKED_CHALLENGE}),
-    )
+    (StatusCode::CONFLICT, json!({"error": BLOCKED_CHALLENGE}))
+}
+
+fn is_session_retired(reply: &Reply) -> bool {
+    reply.0 == StatusCode::SERVICE_UNAVAILABLE
+        && reply.1.get("error").and_then(Value::as_str) == Some("SessionRetired")
 }
 
 fn fetch_error(error: FetchError) -> Reply {
@@ -806,10 +832,11 @@ pub async fn serve(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if method == Method::POST && (uri.path() == "/page" || uri.path().starts_with("/page/")) {
+        return page_http(&service, uri.path(), &body).await;
+    }
     if method == Method::POST && uri.path() == "/cache/invalidate" {
-        let target = uri
-            .query()
-            .and_then(|query| query_param(query, "url"));
+        let target = uri.query().and_then(|query| query_param(query, "url"));
         let invalidated = service.cache.invalidate(target.as_deref()).await;
         return (
             StatusCode::OK,
@@ -856,6 +883,273 @@ pub async fn serve(
         )
             .into_response(),
     }
+}
+
+impl Service {
+    async fn run_page_request(
+        &self,
+        session: Option<String>,
+        request: PageRequest,
+    ) -> ActionResult {
+        let action = request.action_name();
+        let active = match self.sessions.acquire().await {
+            Ok(active) => active,
+            Err(error) => {
+                return ActionResult::failure(action, format!("session unavailable: {error}"))
+            }
+        };
+        let (status, body) = active.engine.page(session, request).await;
+        decode_reply(action, status.as_u16(), body)
+    }
+}
+
+fn service_locator(action: &str, session: &str, payload: &Value) -> Result<Locator, ActionResult> {
+    let locator = if let Some(value) = payload.get("locator") {
+        serde_json::from_value::<Locator>(value.clone())
+            .map_err(|error| ActionResult::failure(action, format!("invalid locator: {error}")))
+    } else if ["selector", "ref", "x", "y"]
+        .iter()
+        .any(|key| payload.get(*key).is_some())
+    {
+        serde_json::from_value::<Locator>(payload.clone())
+            .map_err(|error| ActionResult::failure(action, format!("invalid locator: {error}")))
+    } else {
+        Err(ActionResult::failure(
+            action,
+            "action needs a `locator` object with selector, ref or x/y",
+        ))
+    }?;
+    locator
+        .kind()
+        .map_err(|reason| ActionResult::failure(action, reason))?;
+    if session.is_empty() {
+        return Err(ActionResult::failure(action, "session_id is required"));
+    }
+    Ok(locator)
+}
+
+fn action_text(
+    action: &str,
+    session: &str,
+    payload: &Value,
+    field: &str,
+) -> Result<String, ActionResult> {
+    if session.is_empty() {
+        return Err(ActionResult::failure(action, "session_id is required"));
+    }
+    payload
+        .get(field)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| ActionResult::failure(action, format!("{action} needs a `{field}` string")))
+}
+
+impl BrowserPage for Service {
+    async fn open(&self) -> ActionResult {
+        self.run_page_request(None, PageRequest::Open).await
+    }
+
+    async fn navigate(&self, session: &str, url: &str) -> ActionResult {
+        if url.trim().is_empty() {
+            return ActionResult::failure("navigate", "navigate needs a non-empty url")
+                .with_session(session);
+        }
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Navigate {
+                url: url.to_string(),
+            },
+        )
+        .await
+    }
+
+    async fn snapshot(&self, session: &str) -> ActionResult {
+        self.run_page_request(Some(session.to_string()), PageRequest::Snapshot)
+            .await
+    }
+
+    async fn click(&self, session: &str, locator: &Locator) -> ActionResult {
+        if let Err(reason) = locator.kind() {
+            return ActionResult::failure("click", reason).with_session(session);
+        }
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Click {
+                locator: locator.clone(),
+            },
+        )
+        .await
+    }
+
+    async fn fill(&self, session: &str, locator: &Locator, text: &str) -> ActionResult {
+        if let Err(reason) = locator.kind() {
+            return ActionResult::failure("fill", reason).with_session(session);
+        }
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Fill {
+                locator: locator.clone(),
+                text: text.to_string(),
+            },
+        )
+        .await
+    }
+
+    async fn type_text(&self, session: &str, text: &str) -> ActionResult {
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::TypeText {
+                text: text.to_string(),
+            },
+        )
+        .await
+    }
+
+    async fn press_key(&self, session: &str, key: &str) -> ActionResult {
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::PressKey {
+                key: key.to_string(),
+            },
+        )
+        .await
+    }
+
+    async fn scroll(&self, session: &str, delta_px: i64) -> ActionResult {
+        self.run_page_request(Some(session.to_string()), PageRequest::Scroll { delta_px })
+            .await
+    }
+
+    async fn screenshot(&self, session: &str, full_page: bool) -> ActionResult {
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Screenshot { full_page },
+        )
+        .await
+    }
+
+    async fn close(&self, session: &str) -> ActionResult {
+        self.run_page_request(Some(session.to_string()), PageRequest::Close)
+            .await
+    }
+}
+
+async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> Response {
+    let payload: Value = if body.is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_slice::<Value>(body) {
+            Ok(value @ Value::Object(_)) => value,
+            Ok(_) => {
+                return page_reply(ActionResult::failure(
+                    "page",
+                    "request body must be a JSON object",
+                ))
+            }
+            Err(error) => {
+                return page_reply(ActionResult::failure(
+                    "page",
+                    format!("invalid JSON body: {error}"),
+                ))
+            }
+        }
+    };
+    let op = if path == "/page" {
+        payload
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    } else {
+        path.trim_start_matches("/page/")
+            .trim_matches('/')
+            .to_string()
+    };
+    let session = payload
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let missing_session = |action: &str| ActionResult::failure(action, "session_id is required");
+    let result = match op.as_str() {
+        "open" => service.open().await,
+        "navigate" => match action_text("navigate", &session, &payload, "url") {
+            Ok(url) => service.navigate(&session, &url).await,
+            Err(failure) => failure,
+        },
+        "snapshot" => {
+            if session.is_empty() {
+                missing_session("snapshot")
+            } else {
+                service.snapshot(&session).await
+            }
+        }
+        "click" => match service_locator("click", &session, &payload) {
+            Ok(locator) => service.click(&session, &locator).await,
+            Err(failure) => failure,
+        },
+        "fill" => match (
+            service_locator("fill", &session, &payload),
+            action_text("fill", &session, &payload, "text"),
+        ) {
+            (Ok(locator), Ok(text)) => service.fill(&session, &locator, &text).await,
+            (Err(failure), _) | (_, Err(failure)) => failure,
+        },
+        "type_text" => match action_text("type_text", &session, &payload, "text") {
+            Ok(text) => service.type_text(&session, &text).await,
+            Err(failure) => failure,
+        },
+        "press_key" => match action_text("press_key", &session, &payload, "key") {
+            Ok(key) => service.press_key(&session, &key).await,
+            Err(failure) => failure,
+        },
+        "scroll" => match payload.get("delta_px").and_then(Value::as_i64) {
+            Some(delta_px) => {
+                if session.is_empty() {
+                    missing_session("scroll")
+                } else {
+                    service.scroll(&session, delta_px).await
+                }
+            }
+            None => ActionResult::failure("scroll", "scroll needs an integer `delta_px`"),
+        },
+        "screenshot" => {
+            if session.is_empty() {
+                missing_session("screenshot")
+            } else {
+                let full_page = payload
+                    .get("full_page")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                service.screenshot(&session, full_page).await
+            }
+        }
+        "close" => {
+            if session.is_empty() {
+                missing_session("close")
+            } else {
+                service.close(&session).await
+            }
+        }
+        other => {
+            return (
+                StatusCode::NOT_FOUND,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(json!({"error": format!("unknown page endpoint /page/{other}")})),
+            )
+                .into_response()
+        }
+    };
+    page_reply(result)
+}
+
+fn page_reply(result: ActionResult) -> Response {
+    let status = if result.ok {
+        StatusCode::OK
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    (status, [(header::CACHE_CONTROL, "no-store")], Json(result)).into_response()
 }
 
 fn percent_decode(input: &str) -> String {
@@ -935,10 +1229,11 @@ mod tests {
         }
 
         fn next(&self) -> Reply {
-            self.replies.lock().unwrap().pop_front().unwrap_or((
-                StatusCode::OK,
-                json!({"snapshot": "default", "refs": {}}),
-            ))
+            self.replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or((StatusCode::OK, json!({"snapshot": "default", "refs": {}})))
         }
     }
 
@@ -1044,9 +1339,7 @@ mod tests {
             ttl,
             Vec::new(),
             Vec::new(),
-            Box::new(move |_seed| {
-                Ok(Arc::clone(&engine) as Arc<dyn crate::browser::Engine>)
-            }),
+            Box::new(move |_seed| Ok(Arc::clone(&engine) as Arc<dyn crate::browser::Engine>)),
         );
         let solver: Option<Arc<dyn Solver>> =
             l2.map(|solver| Arc::clone(solver) as Arc<dyn Solver>);
@@ -1104,7 +1397,11 @@ mod tests {
     }
 
     async fn approved_page() -> impl IntoResponse {
-        (StatusCode::OK, [(header::CONTENT_TYPE, CONTENT_TYPE)], APPROVED_HTML)
+        (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, CONTENT_TYPE)],
+            APPROVED_HTML,
+        )
     }
 
     async fn denied_page() -> impl IntoResponse {
@@ -1152,7 +1449,13 @@ mod tests {
     #[tokio::test]
     async fn warmup_prepares_the_session_backend() {
         let engine = MockEngine::new(None, None);
-        let service = shared_service("http://127.0.0.1:1", &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            "http://127.0.0.1:1",
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         service.warmup().await;
         assert_eq!(*engine.warmups.lock().unwrap(), 1);
     }
@@ -1189,7 +1492,13 @@ mod tests {
     async fn denied_http_returns_422_without_renderer() {
         let origin = spawn(Router::new().route("/denied", get(denied_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/denied")), None),
@@ -1213,8 +1522,17 @@ mod tests {
         )
         .await;
         let engine = MockEngine::new(None, None);
-        engine.reply(StatusCode::OK, json!({"snapshot": "redirected page", "refs": {}}));
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        engine.reply(
+            StatusCode::OK,
+            json!({"snapshot": "redirected page", "refs": {}}),
+        );
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/moved")), None),
@@ -1240,7 +1558,13 @@ mod tests {
         .await;
         let engine = MockEngine::new(None, None);
         engine.reply(StatusCode::OK, json!({"snapshot": "rendered", "refs": {}}));
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/accepted")), None),
@@ -1266,7 +1590,13 @@ mod tests {
         .await;
         let engine = MockEngine::new(None, None);
         engine.reply(StatusCode::OK, json!({"snapshot": "rendered", "refs": {}}));
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/big")), None),
@@ -1289,7 +1619,13 @@ mod tests {
     async fn datadome_denied_page_is_a_clean_409_not_a_422() {
         let origin = spawn(Router::new().route("/dd", get(datadome_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Stealth,
+            Duration::from_secs(2400),
+            None,
+        );
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/dd")), None),
@@ -1360,7 +1696,13 @@ mod tests {
     async fn challenge_without_solver_returns_409_without_fake_html() {
         let origin = spawn(Router::new().route("/challenge", get(challenge_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/challenge")), None),
@@ -1388,7 +1730,10 @@ mod tests {
         ))
         .await;
         let engine = MockEngine::new(None, None);
-        engine.reply(StatusCode::OK, json!({"snapshot": "solved widget", "refs": {}}));
+        engine.reply(
+            StatusCode::OK,
+            json!({"snapshot": "solved widget", "refs": {}}),
+        );
         engine.reply(
             StatusCode::CONFLICT,
             json!({"error": "CHALLENGE_DETECTED", "challenge_detected": true}),
@@ -1426,7 +1771,13 @@ mod tests {
     async fn approved_http_response_short_circuits_renderer() {
         let origin = spawn(Router::new().route("/approved", get(approved_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let mut target = target(&format!("{origin}/approved"));
         target.approved = Some(approved_sample());
         let reply = service
@@ -1442,7 +1793,13 @@ mod tests {
     async fn dynamic_fixture_result_is_cached() {
         let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let first = service.render_with("dynamic", None).await;
         let second = service.render_with("dynamic", None).await;
         assert_eq!(first.0, StatusCode::OK);
@@ -1460,7 +1817,13 @@ mod tests {
         let engine = MockEngine::new(None, None);
         engine.reply(StatusCode::OK, json!({"snapshot": "one", "refs": {}}));
         engine.reply(StatusCode::OK, json!({"snapshot": "two", "refs": {}}));
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let first = service.render_with("dynamic", None).await;
         assert_eq!(first.1["snapshot"], "one");
         let mut headers = HeaderMap::new();
@@ -1477,7 +1840,13 @@ mod tests {
     async fn target_ttl_zero_disables_caching() {
         let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let mut target = target(&format!("{origin}/dynamic"));
         target.ttl_seconds = Some(0);
         assert_eq!(
@@ -1502,8 +1871,19 @@ mod tests {
     async fn invalidate_endpoint_drops_cached_entries() {
         let origin = spawn(Router::new().route("/dynamic", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = Arc::new(shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None));
-        let api = spawn(Router::new().fallback(serve).with_state(Arc::clone(&service))).await;
+        let service = Arc::new(shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        ));
+        let api = spawn(
+            Router::new()
+                .fallback(serve)
+                .with_state(Arc::clone(&service)),
+        )
+        .await;
         assert_eq!(service.render_with("dynamic", None).await.0, StatusCode::OK);
         assert_eq!(engine.calls().len(), 1);
         let client = reqwest::Client::new();
@@ -1532,7 +1912,13 @@ mod tests {
         let origin = spawn(Router::new().route("/page", get(html_page))).await;
         let engine = MockEngine::new(None, None);
         engine.reply(StatusCode::BAD_GATEWAY, json!({"error": "RuntimeError"}));
-        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/page")), None),
@@ -1550,7 +1936,13 @@ mod tests {
     async fn stealth_policy_reports_the_same_engine() {
         let origin = spawn(Router::new().route("/page", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Stealth,
+            Duration::from_secs(2400),
+            None,
+        );
         let reply = service
             .tracked(
                 service.render_target(&target(&format!("{origin}/page")), None),
@@ -1568,7 +1960,13 @@ mod tests {
     async fn ten_requests_share_session_and_identity() {
         let origin = spawn(Router::new().route("/page", get(html_page))).await;
         let engine = MockEngine::new(None, None);
-        let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Stealth,
+            Duration::from_secs(2400),
+            None,
+        );
         let mut ids = Vec::new();
         let mut hashes = Vec::new();
         for _ in 0..10 {
@@ -1599,7 +1997,13 @@ mod tests {
             json!({"error": "The page denied access"}),
         );
         engine.reply(StatusCode::OK, json!({"snapshot": "rebuilt", "refs": {}}));
-        let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Stealth,
+            Duration::from_secs(2400),
+            None,
+        );
         let mut bypass = HeaderMap::new();
         bypass.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
         let first = service
@@ -1731,11 +2135,19 @@ mod tests {
             Duration::from_secs(2400),
             None,
         ));
-        let api = spawn(Router::new().fallback(serve).with_state(Arc::clone(&service))).await;
+        let api = spawn(
+            Router::new()
+                .fallback(serve)
+                .with_state(Arc::clone(&service)),
+        )
+        .await;
         let client = reqwest::Client::new();
         let url = reqwest::Url::parse_with_params(
             &format!("{api}/render"),
-            &[("url", format!("{origin}/page")), ("policy", "economy".into())],
+            &[
+                ("url", format!("{origin}/page")),
+                ("policy", "economy".into()),
+            ],
         )
         .unwrap();
         let response = client.get(url).send().await.unwrap();
@@ -1746,7 +2158,10 @@ mod tests {
 
         let url = reqwest::Url::parse_with_params(
             &format!("{api}/render"),
-            &[("url", format!("{origin}/page")), ("policy", "stealth".into())],
+            &[
+                ("url", format!("{origin}/page")),
+                ("policy", "stealth".into()),
+            ],
         )
         .unwrap();
         let response = client.get(url).send().await.unwrap();
@@ -1780,10 +2195,7 @@ mod tests {
             )
             .await;
         assert_ne!(first.1["session_id"], second.1["session_id"]);
-        assert_ne!(
-            first.1["identity_hash"],
-            second.1["identity_hash"]
-        );
+        assert_ne!(first.1["identity_hash"], second.1["identity_hash"]);
         assert_eq!(first.1["backend_used"], second.1["backend_used"]);
     }
 
@@ -1900,6 +2312,107 @@ mod tests {
         assert_eq!(reply.1["identity_hash"], "worker-hash");
         assert_eq!(reply.1["challenge_detected"], true);
         assert_eq!(reply.1["backend_used"], "fastink-engine");
+    }
+
+    async fn page_body(response: Response) -> (StatusCode, Value) {
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn page_endpoints_reject_bad_requests_without_pretending_success() {
+        let engine = MockEngine::new(None, None);
+        let service = shared_service(
+            "http://127.0.0.1:1",
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
+
+        let (status, body) = page_body(
+            page_http(
+                &service,
+                "/page/click",
+                &axum::body::Bytes::from_static(b"{}"),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["action"], "click");
+        assert!(body["reason"].as_str().unwrap().contains("locator"));
+
+        let (status, body) = page_body(
+            page_http(
+                &service,
+                "/page/click",
+                &axum::body::Bytes::from_static(
+                    br##"{"session_id":"p-1","locator":{"selector":"#a","ref":"e1"}}"##,
+                ),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["ok"], false);
+        assert!(body["reason"].as_str().unwrap().contains("exactly one"));
+
+        let (status, body) = page_body(
+            page_http(
+                &service,
+                "/page/scroll",
+                &axum::body::Bytes::from_static(br#"{"session_id":"p-1"}"#),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["ok"], false);
+        assert!(body["reason"].as_str().unwrap().contains("delta_px"));
+
+        let (status, _) = page_body(
+            page_http(
+                &service,
+                "/page/teleport",
+                &axum::body::Bytes::from_static(b"{}"),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, body) = page_body(
+            page_http(
+                &service,
+                "/page/open",
+                &axum::body::Bytes::from_static(b"{not json"),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["ok"], false);
+    }
+
+    #[tokio::test]
+    async fn page_open_reports_engine_refusal_as_failure() {
+        let engine = MockEngine::new(None, None);
+        let service = shared_service(
+            "http://127.0.0.1:1",
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
+        let result = service.open().await;
+        assert!(!result.ok);
+        assert_eq!(result.action, "open");
+        assert!(result.reason.unwrap().contains("unsupported"));
     }
 
     #[tokio::test]

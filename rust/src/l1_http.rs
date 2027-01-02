@@ -29,12 +29,7 @@ const CHALLENGE_MARKERS: [&[u8]; 11] = [
 // literal refusal from an edge in front of the origin. They are only read on
 // denied replies so a normal page that merely mentions the vendor is not
 // mistaken for a refusal.
-const DENIED_MARKERS: [&[u8]; 4] = [
-    b"kpsdk",
-    b"x-kpsdk",
-    b"kasada",
-    b"the origin denied access",
-];
+const DENIED_MARKERS: [&[u8]; 4] = [b"kpsdk", b"x-kpsdk", b"kasada", b"the origin denied access"];
 
 const CLOUDFLARE_MARKERS: [&[u8]; 5] = [
     b"cf-browser-verification",
@@ -314,7 +309,11 @@ pub async fn fetch_with(
     let denied = DENIED_STATUSES.contains(&status.as_u16());
     let mut body = Vec::new();
     if !challenge {
-        let limit = if denied { DENIED_BODY_LIMIT } else { MAX_HTML_BYTES };
+        let limit = if denied {
+            DENIED_BODY_LIMIT
+        } else {
+            MAX_HTML_BYTES
+        };
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| FetchError::Transport)?;
@@ -376,7 +375,6 @@ fn decode_body(body: Vec<u8>, encoding: Option<&str>) -> Vec<u8> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,9 +422,7 @@ mod tests {
         assert!(cloudflare.challenge_page());
         assert!(cloudflare.blocked_page());
 
-        let datadome = reply(
-            b"<script src=\"https://ct.captcha-delivery.com/c.js\"></script>",
-        );
+        let datadome = reply(b"<script src=\"https://ct.captcha-delivery.com/c.js\"></script>");
         assert!(datadome.challenge_page());
         assert!(datadome.blocked_page());
 

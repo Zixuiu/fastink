@@ -76,6 +76,9 @@ mod tests {
         }
         let _ = child.kill();
         let _ = child.wait();
-        assert!(backend > 0, "the worker subtree must be attributed to the backend");
+        assert!(
+            backend > 0,
+            "the worker subtree must be attributed to the backend"
+        );
     }
 }

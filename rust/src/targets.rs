@@ -116,9 +116,16 @@ pub fn load(path: &Path) -> Result<Targets, Box<dyn std::error::Error>> {
                         return Err(format!("Invalid fill selector for target {name}").into());
                     }
                     if action.value.is_none() && action.value_env.is_none() {
-                        return Err(format!("Fill action for target {name} needs value or value_env").into());
+                        return Err(format!(
+                            "Fill action for target {name} needs value or value_env"
+                        )
+                        .into());
                     }
-                    if action.value_env.as_ref().is_some_and(|name| name.is_empty() || name.len() > 128) {
+                    if action
+                        .value_env
+                        .as_ref()
+                        .is_some_and(|name| name.is_empty() || name.len() > 128)
+                    {
                         return Err(format!("Invalid value_env for target {name}").into());
                     }
                 } else if let Some(selector) = &action.click {
@@ -157,7 +164,8 @@ mod tests {
 
     #[test]
     fn parses_and_rejects_invalid_actions() {
-        let directory = std::env::temp_dir().join(format!("fastink-targets-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("fastink-targets-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
         let path = directory.join("targets.json");
         fs::write(

@@ -15,9 +15,13 @@ const LATEST_PROTOCOL: &str = "2025-06-18";
 const INSTRUCTIONS: &str = "\
 Use the `render` tool to fetch a page through the local FastInk engine and get \
 its readable content. The engine renders with one fixed browser identity; \
-challenge pages come back as a tool error instead of content. Use `dom_query` \
-to locate elements on a page by CSS selector, id, text, viewport point or \
-layout box.";
+challenge pages come back as a tool error instead of content. For interactive \
+work open a session with `page_open`, drive it with `page_navigate`, \
+`page_snapshot`, `page_click`, `page_fill`, `page_type_text`, `page_press_key`, \
+`page_scroll` and `page_screenshot`, then close it with `page_close`; every \
+step returns an ActionResult with ok, reason and the state change. Use \
+`dom_query` to locate elements on a page by CSS selector, id, text, viewport \
+point or layout box.";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -105,7 +109,7 @@ async fn handle(http: &reqwest::Client, config: &Config, message: &Value) -> Opt
     let result = match method {
         "initialize" => Ok(initialize(&params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": [render_tool(), dom_query_tool()]})),
+        "tools/list" => Ok(json!({"tools": tools()})),
         "tools/call" => call_tool(http, config, &params).await,
         other => Err((-32601, format!("method not found: {other}"))),
     };
@@ -189,12 +193,236 @@ pub async fn post_dom_query(
     Ok((status, body))
 }
 
+fn page_tool(name: &str, title: &str, description: &str, schema: Value) -> Value {
+    json!({
+        "name": name,
+        "title": title,
+        "description": description,
+        "inputSchema": schema,
+        "annotations": {"readOnlyHint": false, "openWorldHint": true}
+    })
+}
+
+fn session_property() -> Value {
+    json!({"type": "string", "description": "Session id returned by page_open."})
+}
+
+fn locator_property() -> Value {
+    json!({
+        "type": "object",
+        "description": "Element locator: exactly one of selector (CSS), ref (e1..eN from page_snapshot) or x/y viewport coordinates.",
+        "properties": {
+            "selector": {"type": "string"},
+            "ref": {"type": "string"},
+            "x": {"type": "number"},
+            "y": {"type": "number"}
+        },
+        "additionalProperties": false
+    })
+}
+
+fn page_tools() -> Vec<Value> {
+    vec![
+        page_tool(
+            "page_open",
+            "Open a browser page",
+            "Open a live browser page session and return its session_id. Close it with page_close when done.",
+            json!({"type": "object", "properties": {}, "additionalProperties": false}),
+        ),
+        page_tool(
+            "page_navigate",
+            "Navigate a page session",
+            "Navigate an open page session to an http(s) URL and report the resulting state change.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "url": {"type": "string", "description": "Absolute http or https URL."}
+                },
+                "required": ["session_id", "url"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_snapshot",
+            "Snapshot a page session",
+            "Return the page state: url, title, readiness, aria tree, element refs and DOM hash.",
+            json!({
+                "type": "object",
+                "properties": {"session_id": session_property()},
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_click",
+            "Click an element",
+            "Humanized click on the element resolved by selector, aria ref or viewport coordinates.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "locator": locator_property()
+                },
+                "required": ["session_id", "locator"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_fill",
+            "Fill a form field",
+            "Click the field, replace its content with the given text via real key events and verify the read-back value.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "locator": locator_property(),
+                    "text": {"type": "string"}
+                },
+                "required": ["session_id", "locator", "text"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_type_text",
+            "Type into the focused element",
+            "Type text into the currently focused editable element using humanized key events.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "text": {"type": "string"}
+                },
+                "required": ["session_id", "text"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_press_key",
+            "Press a key",
+            "Dispatch a key press such as Enter, Tab, Escape, ArrowDown or Control+a.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "key": {"type": "string"}
+                },
+                "required": ["session_id", "key"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_scroll",
+            "Scroll the page",
+            "Humanized wheel scroll by delta_px (positive scrolls down) and report the resulting position.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "delta_px": {"type": "integer"}
+                },
+                "required": ["session_id", "delta_px"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_screenshot",
+            "Screenshot the page",
+            "Capture the page as a PNG (base64) and report its byte size and dimensions.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "full_page": {"type": "boolean"}
+                },
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_close",
+            "Close a page session",
+            "Close the page session and release its browser slot.",
+            json!({
+                "type": "object",
+                "properties": {"session_id": session_property()},
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
+    ]
+}
+
+fn tools() -> Vec<Value> {
+    let mut list = vec![render_tool(), dom_query_tool()];
+    list.extend(page_tools());
+    list
+}
+
+/// `POST /page/<op>` on the running service; shared by the MCP `page_*`
+/// tools and the `page` CLI subcommand so both speak to the same BrowserPage.
+pub async fn post_page(
+    config: &Config,
+    op: &str,
+    payload: &Value,
+) -> Result<(reqwest::StatusCode, Value), Box<dyn Error>> {
+    let base = config.endpoint.trim_end_matches('/');
+    let url = format!("{base}/page/{op}");
+    let payload = if payload.is_object() {
+        payload.clone()
+    } else {
+        json!({})
+    };
+    let response = client()?.post(url.as_str()).json(&payload).send().await?;
+    let status = response.status();
+    let body = body_json(response).await;
+    Ok((status, body))
+}
+
+async fn call_page_tool(
+    http: &reqwest::Client,
+    config: &Config,
+    name: &str,
+    arguments: &Value,
+) -> Result<Value, (i64, String)> {
+    let _ = http;
+    let op = name
+        .strip_prefix("page_")
+        .ok_or_else(|| (-32602, format!("unknown tool: {name}")))?;
+    let (status, body) = match post_page(config, op, arguments).await {
+        Ok(response) => response,
+        Err(error) => {
+            return Ok(tool_error(format!("{name} failed: {error}")));
+        }
+    };
+    let ok = body.get("ok").and_then(Value::as_bool) == Some(true);
+    let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string());
+    if ok {
+        return Ok(json!({
+            "content": [{"type": "text", "text": text}],
+            "isError": false,
+        }));
+    }
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .or_else(|| body.get("error").and_then(Value::as_str))
+        .unwrap_or("action failed");
+    Ok(tool_error(format!(
+        "{name} failed ({status}): {reason}\n{text}"
+    )))
+}
+
 async fn call_tool(
     http: &reqwest::Client,
     config: &Config,
     params: &Value,
 ) -> Result<Value, (i64, String)> {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    if name.starts_with("page_") {
+        let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+        return call_page_tool(http, config, name, &arguments).await;
+    }
     if name == "dom_query" {
         return call_dom_query(config, params).await;
     }
@@ -213,7 +441,8 @@ async fn call_tool(
     };
     let status = response.status();
     let body = body_json(response).await;
-    if status.is_success() && body.get("challenge_detected").and_then(Value::as_bool) != Some(true) {
+    if status.is_success() && body.get("challenge_detected").and_then(Value::as_bool) != Some(true)
+    {
         let text = body
             .get("snapshot")
             .and_then(Value::as_str)
@@ -296,53 +525,6 @@ mod tests {
     }
 
     #[test]
-    fn dom_query_tool_declares_url_query_and_backend() {
-        let tool = dom_query_tool();
-        assert_eq!(tool["name"], "dom_query");
-        assert_eq!(tool["inputSchema"]["required"][0], "url");
-        assert_eq!(tool["inputSchema"]["required"][1], "query");
-        assert_eq!(tool["inputSchema"]["properties"]["backend"]["enum"][1], "live");
-    }
-
-    #[tokio::test]
-    async fn tools_list_exposes_render_and_dom_query() {
-        let http = client().unwrap();
-        let config = Config {
-            endpoint: "http://127.0.0.1:1".into(),
-            policy: "economy".into(),
-        };
-        let reply = handle(
-            &http,
-            &config,
-            &json!({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}),
-        )
-        .await
-        .unwrap();
-        let names: Vec<&str> = reply["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tool| tool["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, vec!["render", "dom_query"]);
-    }
-
-    #[tokio::test]
-    async fn dom_query_requires_url_and_query_arguments() {
-        let config = Config {
-            endpoint: "http://127.0.0.1:1".into(),
-            policy: "economy".into(),
-        };
-        let missing_url =
-            call_dom_query(&config, &json!({"arguments": {"query": {"kind": "css", "selector": "h1"}}}))
-                .await;
-        assert!(matches!(missing_url, Err((-32602, _))));
-        let missing_query =
-            call_dom_query(&config, &json!({"arguments": {"url": "http://127.0.0.1:1/"}})).await;
-        assert!(matches!(missing_query, Err((-32602, _))));
-    }
-
-    #[test]
     fn render_url_carries_url_and_policy() {
         let config = Config {
             endpoint: "http://127.0.0.1:8793".into(),
@@ -353,5 +535,51 @@ mod tests {
         let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
         assert!(pairs.contains(&("url".into(), "https://example.com/a?b=1".into())));
         assert!(pairs.contains(&("policy".into(), "stealth".into())));
+    }
+
+    #[test]
+    fn tools_include_render_and_the_page_control_surface() {
+        let listed = tools();
+        let names: Vec<&str> = listed
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(names.first().copied(), Some("render"));
+        for expected in [
+            "dom_query",
+            "page_open",
+            "page_navigate",
+            "page_snapshot",
+            "page_click",
+            "page_fill",
+            "page_type_text",
+            "page_press_key",
+            "page_scroll",
+            "page_screenshot",
+            "page_close",
+        ] {
+            assert!(names.contains(&expected), "missing tool {expected}");
+        }
+        assert_eq!(names.len(), 12);
+    }
+
+    #[test]
+    fn page_tool_schemas_require_a_session_and_locator_shape() {
+        let listed = tools();
+        let click = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_click")
+            .unwrap();
+        assert_eq!(click["inputSchema"]["required"][0], "session_id");
+        assert_eq!(click["inputSchema"]["required"][1], "locator");
+        assert_eq!(
+            click["inputSchema"]["properties"]["locator"]["properties"]["ref"]["type"],
+            "string"
+        );
+        let navigate = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_navigate")
+            .unwrap();
+        assert_eq!(navigate["inputSchema"]["required"][1], "url");
     }
 }

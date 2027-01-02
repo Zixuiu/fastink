@@ -296,9 +296,7 @@ impl ReputationTable {
                 continue;
             };
             let score = entry.decayed(now_ms);
-            if entry.is_available(now_ms)
-                && best_available.is_none_or(|(_, best)| score > best)
-            {
+            if entry.is_available(now_ms) && best_available.is_none_or(|(_, best)| score > best) {
                 best_available = Some((index, score));
             }
             let waiting = entry.quarantined_until_ms.saturating_sub(now_ms);
@@ -549,7 +547,9 @@ pub fn simulate_chaos(config: ChaosConfig) -> ChaosReport {
     let survival = Survival::new(config.budget);
     let mut rng = ChaosRng::new(config.seed);
     let mut now_ms = 0u64;
-    let mut current = survival.best_proxy(&proxied, now_ms).unwrap_or_else(|| proxied[0].clone());
+    let mut current = survival
+        .best_proxy(&proxied, now_ms)
+        .unwrap_or_else(|| proxied[0].clone());
     let mut session_renders = 0u64;
     let mut session_started_ms = 0u64;
     let mut session_seed = 1u64;
@@ -728,10 +728,7 @@ mod tests {
             None
         );
         assert_eq!(
-            BlockClass::from_response(
-                StatusCode::CONFLICT,
-                &json!({"error": "BLOCKED_CHALLENGE"})
-            ),
+            BlockClass::from_response(StatusCode::CONFLICT, &json!({"error": "BLOCKED_CHALLENGE"})),
             Some(BlockClass::Forbidden)
         );
         assert_eq!(
@@ -799,7 +796,10 @@ mod tests {
 
         let cooldown = table.record_block(Some("http://a"), BlockClass::Forbidden, 0);
         let after = table.entry(Some("http://a"));
-        assert_eq!(after.score, REPUTATION_MAX - BlockClass::Forbidden.tier().penalty);
+        assert_eq!(
+            after.score,
+            REPUTATION_MAX - BlockClass::Forbidden.tier().penalty
+        );
         assert_eq!(after.blocks, 1);
         assert_eq!(after.streak, 1);
         assert_eq!(cooldown, BlockClass::Forbidden.tier().base_ms);
