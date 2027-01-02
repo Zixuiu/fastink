@@ -11,6 +11,9 @@
 #   LANG_GATE_MIN   minimum Rust share in percent (default 90)
 #   LANG_GATE_STRICT  "0" -> the api check prints numbers but never fails
 #                     (used on pull_request, where /languages still reflects main)
+#   LANG_GATE_API_ATTEMPTS / LANG_GATE_API_INTERVAL
+#                     on a strict api check, GitHub needs a moment after a push
+#                     to recompute the language bar: retry (default 20 x 15 s)
 #   GITHUB_TOKEN    optional; used for the api call when set
 #   GITHUB_REPOSITORY  owner/repo for the api call (set by GitHub Actions)
 set -euo pipefail
@@ -58,8 +61,6 @@ BY_EXT = {
     ".css": "CSS", ".sql": "SQL", ".cmd": "Batchfile", ".bat": "Batchfile",
     ".c": "C", ".h": "C", ".cpp": "C++", ".go": "Go",
 }
-# Linguist drops prose and data languages (Markdown / JSON / YAML / TOML / txt)
-# from the language bar; mirror that here.
 IGNORED_NAMES = {
     "Dockerfile": "Dockerfile", "Makefile": "Makefile",
 }
@@ -76,10 +77,13 @@ def language(path):
 totals = defaultdict(int)
 for path in files:
     a = attrs.get(path, {})
+    # git check-attr reports a bare attribute as "set"; "unset" means false.
     if any(a.get(k) in ("set", "true") for k in
            ("linguist-vendored", "linguist-generated", "linguist-documentation")) \
             or a.get("linguist-detectable") in ("unset", "false"):
         continue
+    # Linguist drops prose and data languages (Markdown / JSON / YAML / TOML /
+    # txt) from the language bar; mirror that here.
     lang = language(path)
     if not lang or not os.path.isfile(path):
         continue
@@ -98,22 +102,12 @@ print(f"OK    lang-gate: Rust is {rust:.2f}% (>= {min_pct:.0f}%)")
 PY
 }
 
-guard_api() {
-  local repo="${GITHUB_REPOSITORY:-}"
-  if [ -z "$repo" ]; then
-    repo="$(git config --get remote.origin.url | sed -E 's#.*github\.com[:/]##; s#\.git$##')"
-  fi
-  [ -n "$repo" ] || fail "lang-gate: cannot determine the GitHub repository"
-  local body
-  if [ -n "${GITHUB_TOKEN:-}" ]; then
-    body="$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/repos/"$repo"/languages)"
-  else
-    body="$(curl -fsSL https://api.github.com/repos/"$repo"/languages)"
-  fi
-  LANG_GATE_MIN="$MIN" LANG_GATE_STRICT="${LANG_GATE_STRICT:-1}" python3 - "$repo" <<PY
+api_share() {
+  local repo="$1" body="$2"
+  LANG_GATE_MIN="$MIN" LANG_GATE_STRICT="${LANG_GATE_STRICT:-1}" python3 - "$repo" "$body" <<'PY'
 import json, os, sys
 repo = sys.argv[1]
-data = json.loads('''$body''')
+data = json.loads(sys.argv[2])
 min_pct = float(os.environ["LANG_GATE_MIN"])
 strict = os.environ.get("LANG_GATE_STRICT", "1") != "0"
 total = sum(data.values()) or 1
@@ -124,13 +118,41 @@ for name, size, pct in shares:
 rust = next((pct for name, size, pct in shares if name == "Rust"), 0.0)
 if rust >= min_pct:
     print(f"OK    lang-gate: GitHub reports Rust {rust:.2f}% (>= {min_pct:.0f}%)")
-elif strict:
-    print(f"FAIL  lang-gate: GitHub reports Rust {rust:.2f}% (< {min_pct:.0f}%)", file=sys.stderr)
+    sys.exit(0)
+if strict:
     sys.exit(1)
-else:
-    print(f"NOTE  lang-gate: GitHub reports Rust {rust:.2f}% on main "
-          f"(< {min_pct:.0f}%) -- informational on pull_request; strictly checked on push to main")
+print(f"NOTE  lang-gate: GitHub reports Rust {rust:.2f}% on main "
+      f"(< {min_pct:.0f}%) -- informational on pull_request; strictly checked on push to main")
 PY
+}
+
+guard_api() {
+  local repo="${GITHUB_REPOSITORY:-}"
+  if [ -z "$repo" ]; then
+    repo="$(git config --get remote.origin.url | sed -E 's#.*github\.com[:/]##; s#\.git$##')"
+  fi
+  [ -n "$repo" ] || fail "lang-gate: cannot determine the GitHub repository"
+  local strict="${LANG_GATE_STRICT:-1}"
+  local attempts=1
+  if [ "$strict" != "0" ]; then
+    attempts="${LANG_GATE_API_ATTEMPTS:-20}"
+  fi
+  local i body
+  for i in $(seq 1 "$attempts"); do
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+      body="$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/repos/"$repo"/languages)"
+    else
+      body="$(curl -fsSL https://api.github.com/repos/"$repo"/languages)"
+    fi
+    if api_share "$repo" "$body"; then
+      return 0
+    fi
+    if [ "$i" -lt "$attempts" ]; then
+      echo "lang-gate: GitHub has not finished recomputing the language bar yet (attempt $i/$attempts); retrying in ${LANG_GATE_API_INTERVAL:-15}s"
+      sleep "${LANG_GATE_API_INTERVAL:-15}"
+    fi
+  done
+  fail "lang-gate: GitHub /languages reports Rust below ${MIN}% for $repo"
 }
 
 case "$MODE" in
