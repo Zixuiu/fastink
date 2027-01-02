@@ -66,6 +66,10 @@ enum TargetSpec {
         #[serde(default)]
         trace: bool,
     },
+    DomQuery {
+        url: String,
+        query: browser_core::LocatorQuery,
+    },
 }
 
 pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>> {
@@ -150,6 +154,14 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
                 Err(WorkerError::Failure("ValueError".into()))
             } else {
                 runtime.render_fixture(&fixture).await
+            }
+        }
+        TargetSpec::DomQuery { url, query } => {
+            match tokio::time::timeout(Duration::from_secs(30), runtime.dom_query(&url, &query))
+                .await
+            {
+                Ok(result) => result,
+                Err(_) => Err(WorkerError::Timeout),
             }
         }
         TargetSpec::Target {

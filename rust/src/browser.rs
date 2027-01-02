@@ -40,6 +40,22 @@ pub trait Engine: Send + Sync {
         Box::pin(async {})
     }
 
+    /// Locate elements on a rendered page. Backends that cannot drive a live
+    /// page keep this default so existing implementations stay valid.
+    fn dom_query<'a>(
+        &'a self,
+        url: &'a str,
+        query: &'a browser_core::LocatorQuery,
+    ) -> BoxFuture<'a, Reply> {
+        let _ = (url, query);
+        Box::pin(async {
+            (
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"error": "dom_query is not supported by this backend"}),
+            )
+        })
+    }
+
     fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()>;
 }
 
@@ -166,6 +182,10 @@ enum JobTarget {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         allow_images: bool,
     },
+    DomQuery {
+        url: String,
+        query: browser_core::LocatorQuery,
+    },
 }
 
 #[derive(Deserialize)]
@@ -249,6 +269,21 @@ impl Browser {
                 (
                     StatusCode::GATEWAY_TIMEOUT,
                     json!({"error": "Render timed out"}),
+                )
+            })
+    }
+
+    pub async fn dom_query(&self, url: &str, query: &browser_core::LocatorQuery) -> Reply {
+        let job = JobTarget::DomQuery {
+            url: url.to_owned(),
+            query: query.clone(),
+        };
+        timeout(Duration::from_secs(35), self.submit(job))
+            .await
+            .unwrap_or_else(|_| {
+                (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    json!({"error": "DOM query timed out"}),
                 )
             })
     }
@@ -403,6 +438,14 @@ impl Engine for Browser {
         Box::pin(async move {
             Browser::warmup(self).await;
         })
+    }
+
+    fn dom_query<'a>(
+        &'a self,
+        url: &'a str,
+        query: &'a browser_core::LocatorQuery,
+    ) -> BoxFuture<'a, Reply> {
+        Box::pin(async move { Browser::dom_query(self, url, query).await })
     }
 
     fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()> {
