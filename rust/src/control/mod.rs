@@ -20,6 +20,6 @@ mod real_engine;
 
 pub use action::{
     decode_reply, ActionResult, BrowserPage, CookieRequest, CookieSpec, ElementRef, ErrorKind,
-    Locator, LocatorKind, PageRequest, PageRestore, PageSnapshot, RecoverOptions, Rect,
-    StateAction, StateChange, StateDigest,
+    Locator, PageRequest, PageRestore, PageSnapshot, RecoverOptions, Rect, StateAction,
+    StateChange, StateDigest,
 };
