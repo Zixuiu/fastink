@@ -11,7 +11,7 @@ mod rss;
 
 use std::path::PathBuf;
 
-pub use rss::process_tree_rss;
+pub use rss::{process_tree_pss, process_tree_rss};
 
 /// Memory ceiling for this process: the cgroup v2 limit when present,
 /// otherwise total system memory.

@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
@@ -23,7 +23,9 @@ use crate::l1_http::{
     digest, fetch, fetch_with, main_digest, Client, FetchError, RequestOptions, Validators,
 };
 use crate::l2_cfsolve::{Outcome, Solver};
+use crate::pool::{PoolConfig, PoolError, WorkerPool};
 use crate::resilience::BlockClass;
+use crate::scheduler::{Priority, Scheduler, SchedulerConfig, TaskError, TaskMeta};
 use crate::session::{Backend, Policy, Session, SessionManager};
 use crate::stats::{Event, Stats};
 use crate::targets::{Action, Target, Targets};
@@ -67,6 +69,8 @@ pub struct Service {
     flight: Flight,
     baseline: BTreeMap<String, Sample>,
     thin_bytes: usize,
+    pool: Arc<WorkerPool>,
+    scheduler: Scheduler,
 }
 
 pub struct Settings {
@@ -75,6 +79,31 @@ pub struct Settings {
     pub cache_max_bytes: usize,
     pub baseline: BTreeMap<String, Sample>,
     pub thin_bytes: usize,
+    /// Worker slot ceiling (memory-budget derived: see `slot_limit`).
+    pub worker_slots: usize,
+    /// Requests allowed to wait for a slot before backpressure rejects them.
+    pub queue_capacity: usize,
+}
+
+/// The session key a request is bound to: `x-fastink-session` or the
+/// process-wide `default` session.
+fn session_key(headers: Option<&HeaderMap>) -> String {
+    headers
+        .and_then(|map| map.get("x-fastink-session"))
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("default")
+        .to_owned()
+}
+
+/// Request priority: `x-fastink-priority` = high | normal | low.
+fn request_priority(headers: Option<&HeaderMap>) -> Priority {
+    headers
+        .and_then(|map| map.get("x-fastink-priority"))
+        .and_then(|value| value.to_str().ok())
+        .map(Priority::from_str)
+        .unwrap_or(Priority::Normal)
 }
 
 fn cache_key(url: &str, headers: Option<&HeaderMap>, policy: Policy) -> CacheKey {
@@ -143,6 +172,14 @@ impl Service {
             flight: Flight::new(),
             baseline: settings.baseline,
             thin_bytes: settings.thin_bytes,
+            pool: WorkerPool::new(
+                PoolConfig::new(settings.worker_slots)
+                    .with_queue_capacity(settings.queue_capacity),
+            ),
+            scheduler: Scheduler::new(
+                SchedulerConfig::new(settings.worker_slots)
+                    .with_queue_capacity(settings.queue_capacity),
+            ),
         }
     }
 
@@ -177,6 +214,22 @@ impl Service {
         self.stats.sample_memory(self.sessions.worker_pid());
     }
 
+    /// Periodic maintenance: memory/PSS sample plus idle-session reclamation
+    /// once the worker pool has been fully idle for its idle window.
+    pub async fn tick(&self) {
+        self.sample_memory();
+        if self.pool.idle_expired() {
+            let retired = self.sessions.reap_idle().await;
+            if retired > 0 {
+                crate::metrics::log_event(
+                    "info",
+                    "idle_reclaim",
+                    json!({"retired_sessions": retired}),
+                );
+            }
+        }
+    }
+
     /// One live browser session for DOM queries that need a rendered page.
     pub async fn acquire_session(&self) -> Result<Arc<Session>, String> {
         self.sessions.acquire().await
@@ -186,12 +239,22 @@ impl Service {
         self.sessions.shutdown().await;
     }
 
+    /// One request end to end: one pool slot, one latency sample, and the
+    /// timeout that bounds the render.
     async fn tracked(
         &self,
         operation: impl std::future::Future<Output = Reply>,
         seconds: u64,
     ) -> Reply {
         self.stats.count(Event::Request);
+        let started = Instant::now();
+        let lease = match self.pool.acquire().await {
+            Ok(lease) => lease,
+            Err(error) => {
+                self.stats.count(Event::Overloaded);
+                return pool_reply(error);
+            }
+        };
         let (status, body) = timeout(Duration::from_secs(seconds), operation)
             .await
             .unwrap_or_else(|_| {
@@ -200,6 +263,8 @@ impl Service {
                     json!({"error": "Render timed out"}),
                 )
             });
+        drop(lease);
+        self.stats.record_latency(started.elapsed());
         if status == StatusCode::UNPROCESSABLE_ENTITY || status == StatusCode::CONFLICT {
             self.stats.count(Event::Blocked);
         } else if status.is_server_error() {
@@ -208,8 +273,8 @@ impl Service {
         (status, body)
     }
 
-    async fn session(&self) -> Result<Arc<Session>, Reply> {
-        self.sessions.acquire().await.map_err(|error| {
+    async fn session(&self, key: &str) -> Result<Arc<Session>, Reply> {
+        self.sessions.acquire_named(key).await.map_err(|error| {
             eprintln!("Session launch failed: {error}");
             (StatusCode::BAD_GATEWAY, json!({"error": "RuntimeError"}))
         })
@@ -282,7 +347,9 @@ impl Service {
                 reply
             }
             Probe::Renderer { token } => {
-                let reply = self.render_in_session(target, token).await;
+                let reply = self
+                    .render_in_session(target, token, &session_key(headers))
+                    .await;
                 if reply.0 == StatusCode::OK {
                     let entry = entry_for(target, reply.1.clone(), Validators::default());
                     self.cache.insert(key, entry).await;
@@ -473,9 +540,14 @@ impl Service {
     /// The renderer calls the one backend fixed for this process and reports
     /// failures as they are. A challenge / 403 / captcha burns the session so
     /// the next request starts on a fresh identity of the same backend.
-    async fn render_in_session(&self, target: &Target, token: Option<String>) -> Reply {
+    async fn render_in_session(
+        &self,
+        target: &Target,
+        token: Option<String>,
+        key: &str,
+    ) -> Reply {
         for attempt in 0..3 {
-            let session = match self.session().await {
+            let session = match self.session(key).await {
                 Ok(session) => session,
                 Err(reply) => return reply,
             };
@@ -509,7 +581,10 @@ impl Service {
                         result = blocked_challenge();
                     }
                 }
-                Some(class) => self.sessions.backoff(&session, class).await,
+                Some(class) => {
+                    self.sessions.backoff(&session, class).await;
+                    self.stats.count(Event::Backoff);
+                }
                 None => {
                     if result.0 == StatusCode::OK {
                         self.sessions.note_success_in(&session);
@@ -591,7 +666,7 @@ impl Service {
         }
 
         for attempt in 0..3 {
-            let session = match self.session().await {
+            let session = match self.session(&session_key(headers)).await {
                 Ok(session) => session,
                 Err(reply) => return reply,
             };
@@ -622,7 +697,10 @@ impl Service {
                         result = blocked_challenge();
                     }
                 }
-                Some(class) => self.sessions.backoff(&session, class).await,
+                Some(class) => {
+                    self.sessions.backoff(&session, class).await;
+                    self.stats.count(Event::Backoff);
+                }
                 None => {
                     if result.0 == StatusCode::OK {
                         self.sessions.note_success_in(&session);
@@ -730,6 +808,66 @@ fn query_param(query: &str, name: &str) -> Option<String> {
         let (key, value) = pair.split_once('=')?;
         (key == name).then(|| percent_decode(value))
     })
+}
+
+fn pool_reply(error: PoolError) -> Reply {
+    let (status, retry) = match error {
+        PoolError::Busy => (StatusCode::SERVICE_UNAVAILABLE, Some(1)),
+        PoolError::Timeout => (StatusCode::SERVICE_UNAVAILABLE, Some(1)),
+        PoolError::Closed => (StatusCode::SERVICE_UNAVAILABLE, None),
+    };
+    let mut body = json!({"error": error.code()});
+    if let Some(retry) = retry {
+        body["retry_after_seconds"] = json!(retry);
+    }
+    (status, body)
+}
+
+fn scheduler_reply(error: TaskError) -> Response {
+    let (status, code) = match error {
+        TaskError::Overloaded => (StatusCode::SERVICE_UNAVAILABLE, "scheduler_overloaded"),
+        TaskError::Timeout => (StatusCode::GATEWAY_TIMEOUT, "scheduler_timeout"),
+        TaskError::Cancelled => (StatusCode::SERVICE_UNAVAILABLE, "scheduler_cancelled"),
+        TaskError::Failed(_) => (StatusCode::BAD_GATEWAY, "scheduler_failed"),
+    };
+    (
+        status,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"error": code})),
+    )
+        .into_response()
+}
+
+/// Queue one `/render` through the scheduler: priority (high/normal/low) and
+/// per-session round-robin fairness bound by the worker slots. Dropping the
+/// request (client gone) drops the task handle, which cancels the task.
+async fn render_scheduled(service: Arc<Service>, uri: &Uri, headers: &HeaderMap) -> Response {
+    let query = uri.query().unwrap_or_default().to_owned();
+    let mut headers = headers.clone();
+    if let Some(key) = query_param(&query, "session") {
+        if let Ok(value) = HeaderValue::from_str(&key) {
+            headers.insert("x-fastink-session", value);
+        }
+    }
+    if let Some(priority) = query_param(&query, "priority") {
+        if let Ok(value) = HeaderValue::from_str(&priority) {
+            headers.insert("x-fastink-priority", value);
+        }
+    }
+    let tenant = session_key(Some(&headers));
+    let priority = request_priority(Some(&headers));
+    let meta = TaskMeta::new(tenant, priority, Duration::from_secs(78));
+    let inner = Arc::clone(&service);
+    let handle = service.scheduler.submit(meta, move || async move {
+        Ok::<Response, TaskError>(render_request(&inner, &query, &headers).await)
+    });
+    match handle.wait().await {
+        Ok(response) => response,
+        Err(error) => {
+            service.stats.count(Event::Overloaded);
+            scheduler_reply(error)
+        }
+    }
 }
 
 async fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> Response {
@@ -870,6 +1008,8 @@ pub async fn serve(
             );
             if let Some(fields) = report.as_object_mut() {
                 fields.insert("cache".to_owned(), service.cache.report().await);
+                fields.insert("pool".to_owned(), service.pool.report());
+                fields.insert("scheduler".to_owned(), service.scheduler.report());
             }
             (
                 StatusCode::OK,
@@ -878,7 +1018,7 @@ pub async fn serve(
             )
                 .into_response()
         }
-        "/render" => render_request(&service, uri.query().unwrap_or_default(), &headers).await,
+        "/render" => render_scheduled(Arc::clone(&service), &uri, &headers).await,
         _ => (
             StatusCode::NOT_FOUND,
             [(header::CACHE_CONTROL, "no-store")],
@@ -1366,6 +1506,8 @@ mod tests {
                 cache_max_bytes: 16 * 1024 * 1024,
                 baseline: BTreeMap::new(),
                 thin_bytes: 10,
+                worker_slots: 4,
+                queue_capacity: 64,
             },
         )
     }
@@ -2490,5 +2632,68 @@ mod tests {
             "metadata address must be refused before reaching the worker"
         );
         assert!(engine.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn render_endpoint_isolates_named_sessions_and_reports_scheduler() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let engine = MockEngine::new(None, None);
+        let service = Arc::new(shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        ));
+        let api = spawn(
+            Router::new()
+                .fallback(serve)
+                .with_state(Arc::clone(&service)),
+        )
+        .await;
+        let client = reqwest::Client::new();
+        let mut ids = Vec::new();
+        for key in ["alpha", "alpha", "beta"] {
+            let url = reqwest::Url::parse_with_params(
+                &format!("{api}/render"),
+                &[
+                    ("url", format!("{origin}/page")),
+                    ("session", key.to_owned()),
+                    ("priority", "high".to_owned()),
+                ],
+            )
+            .unwrap();
+            let response = client
+                .get(url)
+                .header("cache-control", "no-cache")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body: Value = response.json().await.unwrap();
+            ids.push(body["session_id"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(ids[0], ids[1], "same session key reuses one identity");
+        assert_ne!(ids[0], ids[2], "different session keys are isolated");
+        service.sample_memory();
+        let stats: Value = client
+            .get(format!("{api}/stats"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(stats["pool"]["capacity"], 4);
+        assert_eq!(stats["pool"]["acquired"], 3);
+        assert_eq!(stats["pool"]["in_use"], 0);
+        assert_eq!(stats["pool"]["peak_in_use"], 1);
+        assert_eq!(stats["scheduler"]["completed"], 3);
+        assert_eq!(stats["scheduler"]["succeeded"], 3);
+        assert_eq!(stats["scheduler"]["concurrency"], 4);
+        assert_eq!(stats["session"]["named_sessions"], 2);
+        assert!(stats["latency_ms"]["count"].as_u64().unwrap() >= 3);
+        assert!(stats["avg_pss_mb"].as_f64().unwrap() > 0.0);
+        assert!(stats["backoffs"].is_number());
     }
 }

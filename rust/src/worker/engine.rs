@@ -55,10 +55,37 @@ impl Launched {
         connections: usize,
         stealth: bool,
     ) -> Result<Launched, String> {
+        Self::launch_obscura_in(executable, connections, stealth, None).await
+    }
+
+    /// Launch the engine with a caller-owned persistent storage directory
+    /// (one per session, so cookies / localStorage stay isolated and survive
+    /// worker restarts). A `None` directory keeps the private temporary store.
+    pub async fn launch_obscura_in(
+        executable: &Path,
+        connections: usize,
+        stealth: bool,
+        storage_dir: Option<&Path>,
+    ) -> Result<Launched, String> {
         let connections = connections.max(1);
-        let temp = TempDir::new("fastink-obscura").map_err(|error| error.to_string())?;
-        let ready = temp.path().join("ready.json");
-        let storage = temp.path().join("storage");
+        let persistent = storage_dir.map(Path::to_path_buf);
+        if let Some(dir) = &persistent {
+            std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        }
+        let temp = if persistent.is_none() {
+            Some(TempDir::new("fastink-obscura").map_err(|error| error.to_string())?)
+        } else {
+            None
+        };
+        let storage = match (&persistent, &temp) {
+            (Some(dir), _) => dir.clone(),
+            (None, Some(temp)) => temp.path().join("storage"),
+            (None, None) => unreachable!("temporary store or persistent store"),
+        };
+        let ready = temp
+            .as_ref()
+            .map(|temp| temp.path().join("ready.json"))
+            .unwrap_or_else(|| storage.join(".ready.json"));
         let mut command = Command::new(executable);
         let arguments = engine_arguments(
             connections,
@@ -122,7 +149,7 @@ impl Launched {
             pid,
             cdps,
             child,
-            _temp: Some(temp),
+            _temp: temp,
         })
     }
 

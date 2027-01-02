@@ -1,9 +1,11 @@
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::browser::BrowserStats;
-use crate::platform::process_tree_rss;
+use crate::metrics::LatencyHistogram;
+use crate::platform::{process_tree_pss, process_tree_rss};
 use crate::session::Backend;
 
 const MIB: f64 = 1_048_576.0;
@@ -12,6 +14,7 @@ const MIB: f64 = 1_048_576.0;
 pub struct Stats {
     counters: Mutex<Counters>,
     memory: Mutex<Memory>,
+    latency: LatencyHistogram,
 }
 
 #[derive(Default)]
@@ -30,6 +33,8 @@ struct Counters {
     browser_hits: u64,
     blocked: u64,
     failed: u64,
+    backoffs: u64,
+    overloaded: u64,
 }
 
 #[derive(Default)]
@@ -39,6 +44,8 @@ struct Memory {
     peak: u64,
     peak_with_backend: u64,
     backend_peak: u64,
+    pss_sum: u128,
+    pss_peak: u64,
 }
 
 pub enum Event {
@@ -55,6 +62,8 @@ pub enum Event {
     BrowserHit,
     Blocked,
     Failed,
+    Backoff,
+    Overloaded,
 }
 
 impl Stats {
@@ -77,7 +86,14 @@ impl Stats {
             Event::BrowserHit => counters.browser_hits += 1,
             Event::Blocked => counters.blocked += 1,
             Event::Failed => counters.failed += 1,
+            Event::Backoff => counters.backoffs += 1,
+            Event::Overloaded => counters.overloaded += 1,
         }
+    }
+
+    /// Record one completed request latency.
+    pub fn record_latency(&self, elapsed: Duration) {
+        self.latency.record(elapsed);
     }
 
     pub fn count_backend(&self, backend: Backend) {
@@ -89,12 +105,15 @@ impl Stats {
 
     pub fn sample_memory(&self, backend_worker: Option<u32>) {
         let (bytes, backend_bytes) = process_tree_rss(backend_worker);
+        let pss = process_tree_pss(backend_worker);
         let mut memory = self.memory.lock().unwrap();
         memory.sum += bytes as u128;
         memory.count += 1;
         memory.peak = memory.peak.max(bytes);
         memory.peak_with_backend = memory.peak_with_backend.max(bytes + backend_bytes);
         memory.backend_peak = memory.backend_peak.max(backend_bytes);
+        memory.pss_sum += pss as u128;
+        memory.pss_peak = memory.pss_peak.max(pss);
     }
 
     pub fn report(
@@ -141,6 +160,11 @@ impl Stats {
             "peak_rss_mb": memory.peak as f64 / MIB,
             "peak_rss_with_backend_mb": memory.peak_with_backend as f64 / MIB,
             "backend_peak_rss_mb": memory.backend_peak as f64 / MIB,
+            "avg_pss_mb": memory.pss_sum as f64 / memory.count.max(1) as f64 / MIB,
+            "peak_pss_mb": memory.pss_peak as f64 / MIB,
+            "latency_ms": self.latency.report(),
+            "backoffs": counters.backoffs,
+            "overloaded": counters.overloaded,
             "active_targets": browser.active_contexts(),
         })
     }

@@ -11,9 +11,12 @@ mod l0_cache;
 mod l1_http;
 mod l2_cfsolve;
 mod mcp;
+mod metrics;
 mod platform;
+mod pool;
 mod recorder;
 mod resilience;
+mod scheduler;
 mod service;
 mod session;
 mod ssrf;
@@ -415,6 +418,8 @@ struct WorkerArgs {
     chromium_executable: Option<PathBuf>,
     #[arg(long, default_value_t = 0)]
     worker_idle_seconds: u64,
+    #[arg(long)]
+    storage_dir: Option<PathBuf>,
 }
 
 #[derive(Parser)]
@@ -470,6 +475,20 @@ struct Args {
     /// context) is rebuilt when it expires.
     #[arg(long, default_value_t = 2400, global = true)]
     session_ttl_seconds: u64,
+    /// Root directory for per-session engine storage (`--storage-dir`); each
+    /// named session gets its own subdirectory. Unset keeps private temp dirs.
+    #[arg(long)]
+    session_storage_root: Option<PathBuf>,
+    /// Maximum live named sessions; the least recently used one is retired.
+    #[arg(long, default_value_t = 16)]
+    max_sessions: usize,
+    /// Named session idle window in seconds before it is retired.
+    #[arg(long, default_value_t = 600)]
+    session_idle_seconds: u64,
+    /// Requests allowed to wait for a worker slot before new ones are rejected
+    /// with 503 (backpressure).
+    #[arg(long, default_value_t = 64)]
+    queue_capacity: usize,
     /// Proxy URL for the session. May be repeated; new sessions rotate
     /// through the list.
     #[arg(long, global = true)]
@@ -613,6 +632,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             engine_stealth: args.engine_stealth,
             spoof: (args.spoof == Spoof::Identity).then(|| "identity".to_string()),
             policy: args.policy,
+            storage_dir: worker_args.storage_dir.clone(),
         })
         .await;
     }
@@ -722,9 +742,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .transpose()?,
         identity: None,
         proxy: None,
+        storage_dir: None,
     };
     let launches = base_config.clone();
-    let sessions = SessionManager::new(
+    let mut sessions = SessionManager::new(
         args.policy,
         Duration::from_secs(args.session_ttl_seconds),
         args.proxy_url.clone(),
@@ -733,11 +754,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let config = Config {
                 identity: Some(seed.identity.clone()),
                 proxy: seed.proxy.clone(),
+                storage_dir: seed.storage_dir.clone(),
                 ..launches.clone()
             };
             Ok(Arc::new(Browser::new(config)) as Arc<dyn Engine>)
         }),
+    )
+    .with_session_limits(
+        args.max_sessions,
+        Duration::from_secs(args.session_idle_seconds),
     );
+    if let Some(root) = &args.session_storage_root {
+        std::fs::create_dir_all(root)?;
+        sessions = sessions.with_storage_root(root.clone());
+    }
     let l2: Option<Arc<dyn l2_cfsolve::Solver>> = match (args.cfsolve_bin, args.cfsolve_profiles) {
         (Some(binary), Some(profiles)) => {
             if !executable(&binary) {
@@ -770,6 +800,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .unwrap_or(usize::MAX),
             baseline,
             thin_bytes: args.thin_bytes,
+            worker_slots: slots,
+            queue_capacity: args.queue_capacity,
         },
     ));
     let fixture_router = Router::new().fallback(fixtures::serve).with_state(fixtures);
@@ -882,7 +914,7 @@ async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Erro
             let mut cadence = tokio::time::interval(Duration::from_millis(250));
             loop {
                 cadence.tick().await;
-                service.sample_memory();
+                service.tick().await;
             }
         })
     };
