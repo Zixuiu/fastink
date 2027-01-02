@@ -11,14 +11,18 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-for major in 145 146 147; do
+for major in $(seq 120 148); do
   var="CHROME_${major}"
   chrome="${!var:-}"
   if [ -z "$chrome" ]; then
     echo "skip $major: $var is not set"
     continue
   fi
+  extra=""
+  if [ "$major" -lt 135 ]; then
+    extra="--allow-unstable"
+  fi
   python3 "$HERE/capture_chrome_clienthello.py" \
-    --chrome "$chrome" --major "$major" \
+    --chrome "$chrome" --major "$major" $extra \
     --out "$REPO/fixtures/tls/chrome-${major}.bin"
 done

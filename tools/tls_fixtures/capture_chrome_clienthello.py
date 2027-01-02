@@ -135,6 +135,12 @@ def main() -> int:
     ap.add_argument("--major", type=int, help="Chrome major (default: parsed from --version)")
     ap.add_argument("--out", required=True, help="path of the .bin fixture")
     ap.add_argument("--runs", type=int, default=3, help="handshakes to observe (JA4 is asserted stable)")
+    ap.add_argument(
+        "--allow-unstable",
+        action="store_true",
+        help="accept old Chrome builds that emit two JA4 variants per capture: keep the majority variant "
+        "and record every observed JA4 in the metadata",
+    )
     args = ap.parse_args()
 
     version = chrome_version(args.chrome)
@@ -148,15 +154,20 @@ def main() -> int:
         print("no ClientHello captured", file=sys.stderr)
         return 1
     hellos = [T.ClientHello(r) for r in records]
-    ja4s = {h.ja4() for h in hellos}
-    if len(ja4s) != 1:
+    ja4_counts: dict[str, int] = {}
+    for h in hellos:
+        ja4_counts[h.ja4()] = ja4_counts.get(h.ja4(), 0) + 1
+    ja4s = set(ja4_counts)
+    if len(ja4s) != 1 and not args.allow_unstable:
         print(f"JA4 unstable across {args.runs} handshakes: {sorted(ja4s)}", file=sys.stderr)
         return 1
+    majority_ja4 = max(ja4_counts, key=lambda key: (ja4_counts[key], key))
+    pick = next(i for i, h in enumerate(hellos) if h.ja4() == majority_ja4)
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    sample = records[0]
-    hello = hellos[0]
+    sample = records[pick]
+    hello = hellos[pick]
     out.write_bytes(sample)
     meta = {
         "chrome_version": version,
@@ -167,6 +178,8 @@ def main() -> int:
         "runs": args.runs,
         "ja4": hello.ja4(),
         "ja4_stable_across_runs": len(ja4s) == 1,
+        "ja4_variants": dict(sorted(ja4_counts.items())),
+        "ja4_majority": majority_ja4,
         "record_bytes": len(sample),
         "sha256": hashlib.sha256(sample).hexdigest(),
         "ciphers": [f"{c:04x}" for c in hello.ciphers],

@@ -1,0 +1,28 @@
+{
+  "schema_version": "1",
+  "seed": "dd098078ddfeb5ee2ef4c5b53b56ca98dd0951d326ae8ea2824514986d480318",
+  "policy": "economy",
+  "site": "browserscan",
+  "url": "https://www.browserscan.net/",
+  "captured_at": "2027-01-02T08:37:23Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "fail",
+  "red_items": [
+    {
+      "id": "browserscan.deduction.incognito_mode",
+      "label": "Incognito mode -10",
+      "severity": "medium",
+      "detail": "Incognito mode -10% You have Incognito mode turned on, which could be interpreted as an attempt to impersonate a completely new identity, especially in use cases where using promotional coupons, redee"
+    }
+  ],
+  "metrics": {
+    "anomalies": 1,
+    "unique": true
+  },
+  "artifact": null,
+  "error": null,
+  "notes": "authenticity=100%"
+}

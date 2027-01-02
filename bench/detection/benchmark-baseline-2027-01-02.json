@@ -2,7 +2,7 @@
   "schema_version": "1",
   "kind": "benchmark-baseline",
   "date": "2027-01-02",
-  "generated_at": "2027-01-02T06:34:06Z",
+  "generated_at": "2027-01-02T09:06:02Z",
   "source": "bench/detection/results/**/*.json",
   "policies": [
     "economy",
@@ -12,109 +12,124 @@
     "检测站": {
       "CreepJS": {
         "economy": {
-          "passed": 1,
-          "total": 1
+          "passed": 14,
+          "total": 14
         },
         "stealth": {
-          "passed": 1,
-          "total": 1
-        }
+          "passed": 10,
+          "total": 11
+        },
+        "note": "stealth: 快照里没有 CreepJS 的结论段"
       },
       "CreepJS Worker 段": {
         "economy": {
-          "passed": 1,
-          "total": 1
+          "passed": 4,
+          "total": 12
         },
         "stealth": {
-          "passed": 1,
-          "total": 1
-        }
+          "passed": 10,
+          "total": 11
+        },
+        "note": "economy: creepjs_worker.confidence；stealth: 快照里没有 CreepJS 的 Worker 段（DedicatedWorkerGlobalScope）"
       },
       "BrowserScan": {
         "economy": {
-          "passed": 0,
-          "total": 1
+          "passed": 2,
+          "total": 14
         },
         "stealth": {
           "passed": 0,
-          "total": 1
+          "total": 11
         },
-        "note": "economy: browserscan.deduction.incognito_mode；stealth: browserscan.authenticity, browserscan.deduction.incognito_mode"
+        "note": "economy: browserscan.deduction.incognito_mode, browserscan.authenticity；stealth: browserscan.deduction.incognito_mode, browserscan.authenticity"
       },
       "FingerprintJS demo": {
         "economy": {
-          "passed": 1,
-          "total": 1
+          "passed": 14,
+          "total": 14
         },
         "stealth": {
-          "passed": 1,
-          "total": 1
+          "passed": 11,
+          "total": 11
         }
       },
       "bot.sannysoft": {
         "economy": {
-          "passed": 0,
-          "total": 1
+          "passed": 2,
+          "total": 14
         },
         "stealth": {
           "passed": 0,
-          "total": 1
+          "total": 11
         },
         "note": "economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new"
       },
       "AmIUnique": {
         "economy": {
-          "passed": 0,
-          "total": 1
+          "passed": 2,
+          "total": 14
         },
         "stealth": {
           "passed": 0,
-          "total": 1
+          "total": 11
         },
-        "note": "economy: AmIUnique 指纹属性表只有 0 行，页面没算完；stealth: AmIUnique 指纹属性表只有 0 行，页面没算完"
+        "note": "economy: AmIUnique 指纹属性表只有 0 行，页面没算完, AmIUnique 指纹属性表只有 5 行，页面没算完；stealth: AmIUnique 指纹属性表只有 5 行，页面没算完, AmIUnique 指纹属性表只有 0 行，页面没算完"
       },
       "Pixelscan": {
         "economy": {
           "passed": 0,
-          "total": 1
+          "total": 12
         },
         "stealth": {
           "passed": 0,
-          "total": 1
+          "total": 11
         },
         "note": "economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论"
       },
       "DeviceInfo": {
         "economy": {
           "passed": 0,
-          "total": 1
+          "total": 10
         },
         "stealth": {
-          "passed": 1,
-          "total": 1
+          "passed": 2,
+          "total": 10
         },
-        "note": "economy: deviceinfo.field.canvas_fingerprinting"
+        "note": "economy: deviceinfo.field.canvas_fingerprinting；stealth: deviceinfo.field.canvas_fingerprinting"
       },
       "iphey": {
         "economy": {
           "passed": 0,
-          "total": 1
+          "total": 11
         },
         "stealth": {
           "passed": 0,
-          "total": 1
+          "total": 11
         },
         "note": "economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完"
       },
       "ipleak": {
         "economy": {
-          "passed": 1,
-          "total": 1
+          "passed": 11,
+          "total": 11
         },
         "stealth": {
-          "passed": 1,
-          "total": 1
+          "passed": 11,
+          "total": 11
         }
+      }
+    },
+    "126 站语料": {
+      "商业站语料（按域名选最优 profile）": {
+        "economy": {
+          "passed": 17,
+          "total": 126
+        },
+        "stealth": {
+          "passed": 16,
+          "total": 126
+        },
+        "note": "按域名取最优 profile 18/126（对标 BrowserOxide 118/126；过线 = HTTP 200 且无挑战且 ≥15KB 真内容）；未过 108 个"
       }
     },
     "商业站": {

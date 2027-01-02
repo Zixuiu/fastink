@@ -276,6 +276,42 @@ pub fn click(selector: &str) -> String {
     )
 }
 
+/// Viewport centre and box of an element, used to aim humanized clicks.
+pub fn center(selector: &str) -> String {
+    format!(
+        r#"((selector) => {{
+    const element = document.querySelector(selector);
+    if (!element) return null;
+    try {{ element.scrollIntoView({{block: 'center', inline: 'center'}}); }} catch (error) {{}}
+    const rect = element.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+    return {{
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        width: rect.width,
+        height: rect.height,
+    }};
+}})({selector})"#,
+        selector = Value::String(selector.to_string()),
+    )
+}
+
+/// Focus an input and select its contents so humanized typing replaces it.
+pub fn focus_for_typing(selector: &str) -> String {
+    format!(
+        r#"((selector) => {{
+    const element = document.querySelector(selector);
+    if (!element) return false;
+    if (element.focus) element.focus();
+    if (typeof element.select === 'function') {{
+        try {{ element.select(); }} catch (error) {{}}
+    }}
+    return true;
+}})({selector})"#,
+        selector = Value::String(selector.to_string()),
+    )
+}
+
 pub const READY_STATE: &str = "document.readyState";
 
 pub const NAVIGATION_STATUS: &str = r#"(() => {

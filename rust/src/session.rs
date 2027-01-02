@@ -9,6 +9,7 @@
 //! with a challenge / 403 / captcha, and are then rebuilt as a whole: new
 //! profile, new proxy, new browser context, same engine.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -236,7 +237,7 @@ const LOCALES: [(&str, &str, &[&str]); 15] = [
     ("ru-RU", "Europe/Moscow", &["ru-RU", "ru"]),
 ];
 
-const CHROME_VERSIONS: [u32; 5] = [143, 144, 145, 146, 147];
+const CHROME_VERSIONS: [u32; 6] = [143, 144, 145, 146, 147, 148];
 const HARDWARE_CONCURRENCY: [u32; 6] = [4, 6, 8, 8, 12, 16];
 const DEVICE_MEMORY: [u32; 3] = [4, 8, 8];
 
@@ -252,6 +253,13 @@ pub struct Identity {
     pub platform: String,
     pub ua_platform: String,
     pub ua_platform_version: String,
+    /// Every `Sec-CH-UA-*` / `Sec-CH-Prefers-*` Client Hint the device
+    /// profile claims, produced by the same generator as the User-Agent. The
+    /// engine and the HTTP client read this map instead of re-deriving hints
+    /// from the UA, so the page, the wire headers and `getHighEntropyValues`
+    /// all report the very same values.
+    #[serde(default)]
+    pub ua_client_hints: BTreeMap<String, String>,
     pub locale: String,
     pub timezone: String,
     pub languages: Vec<String>,
@@ -310,6 +318,7 @@ impl Identity {
             languages.insert(0, device.locale.clone());
         }
         let os = device.os.clone();
+        let ua_client_hints = device_profile::wire_claim(&device).hints;
         let ua_platform = unquote(&device.sec_ch_ua_platform);
         let ua_platform_version = unquote(&device.sec_ch_ua_platform_version);
         Self {
@@ -320,6 +329,7 @@ impl Identity {
             platform: device.platform.clone(),
             ua_platform,
             ua_platform_version,
+            ua_client_hints,
             locale: device.locale.clone(),
             timezone: device.timezone.clone(),
             languages,
@@ -406,6 +416,7 @@ impl Identity {
         put("doNotTrack", Value::Null);
         put("uaPlatform", json!(self.ua_platform));
         put("uaPlatformVersion", json!(self.ua_platform_version));
+        put("uaClientHints", json!(self.ua_client_hints));
         put("locale", json!(self.locale));
         put("timezone", json!(self.timezone));
         put("screen", screen);

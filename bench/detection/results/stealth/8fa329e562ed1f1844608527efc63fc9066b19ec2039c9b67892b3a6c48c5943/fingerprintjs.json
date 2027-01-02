@@ -1,0 +1,20 @@
+{
+  "schema_version": "1",
+  "seed": "8fa329e562ed1f1844608527efc63fc9066b19ec2039c9b67892b3a6c48c5943",
+  "policy": "stealth",
+  "site": "fingerprintjs",
+  "url": "https://fingerprintjs.github.io/fingerprintjs/",
+  "captured_at": "2027-01-02T08:59:11Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "pass",
+  "red_items": [],
+  "metrics": {
+    "fingerprint_hash": "d55f84de88de53b3943758df2f4b8c84"
+  },
+  "artifact": null,
+  "error": null,
+  "notes": ""
+}

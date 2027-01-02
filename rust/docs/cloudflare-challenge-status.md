@@ -140,3 +140,33 @@ obscura fetch --stealth --wait 15 --timeout 30 --dump html "https://nopecha.com/
   3. `l1_http.rs` 新增 `Reply::denied_challenge()`：只在 401/403/407/429/451 上再认 `kpsdk` / `x-kpsdk` / `kasada` / `the origin denied access` 这类反爬拒绝特征；不在 200 页面上生效，避免把正文提到 Kasada 的正常页误判成质询。
   4. `rust/src/service.rs` 分类改为 `challenge_page() || denied_challenge() || cf-mitigated` 归 409；没有任何特征、正文只有 `Access denied` 的普通 403 仍是 422。
 - **复测（economy，每站 20 次）**：Kasada 20×409 `CHALLENGE_DETECTED`（修前 20×422）；DataDome 20×409 不变；Turnstile demo 20×409 不变；example.com 20×200 不变。单测 `cargo test -j4` 61 passed。
+
+## 2027-01-02 blob Worker 本地解析：economy 也能拿到 Turnstile token（CAPY-392）
+
+**现象**：Turnstile 的挑战脚本先用 `URL.createObjectURL(new Blob([...]))` 造一个 blob Worker，再在其中做 `fetch` / `XHR` / `importScripts` / `<script src="blob:...">` 自检。修复前这些请求都落到网络层，返回 `net::ERR_FAILED`；blob Worker 里的相对地址又以无法作基址的 `blob:` 地址解析，直接抛 `Invalid URL`，所以 Turnstile 的 `/fo/`、`/di/` 请求一个都没发出，economy 档一直是 0 token。
+
+**修复**（全部在引擎内核补丁里，幂等，`kernel_patch.py::apply_blob_local`）：
+
+1. `URL.createObjectURL` 同步把内容与 MIME 登记到 Rust 侧的 blob 注册表（新增 op `op_blob_put` / `op_blob_get` / `op_blob_revoke`）；`revokeObjectURL` 同步删除。
+2. 页面 / Worker 的 `fetch`、异步与同步 `XHR`、动态 `script.src` 遇到 `blob:` 直接从注册表出内容，不再走网络；HTML 解析出来的 `<script src="blob:...">` 在 `obscura-browser` 的 `fetch_classic_scripts` 里也走本地注册表。
+3. blob Worker 的相对地址解析基准改为 blob 内部 URL（`blob:https://host/uuid` → `https://host/uuid`），`fetch` / `Request` / 嵌套 `Worker` / `importScripts` 四处统一，不再报 `Invalid URL`。
+4. `policy=economy` 遇到 Turnstile 组件时不再立刻 409：先给页面 10 秒让组件自己把 token 填上（不点击、不换身份、不换引擎），拿到就正常 200，拿不到仍如实返回 409 `CHALLENGE_DETECTED`；`stealth` 档行为保持不变。
+
+**实测**（临时机 e043b9d7c006，独立引擎树 `5bafa46` + `build.sh --patch`，出口 IP 23.109.214.189）：
+
+| 项目 | 修复前 | 修复后 |
+| --- | --- | --- |
+| blob 探针（主页面 fetch/XHR/script src、Worker 启动/fetch/XHR/importScripts/相对地址 fetch，共 8 项） | 1/8（只有 Worker 能启动） | **8/8** |
+| WebAssembly（主页面 / Worker 里 `WebAssembly` 命名空间完整，实例化返回 42，Worker `instantiateStreaming`） | 主页面通过，Worker 里相对 fetch 报 `Invalid URL` | 主页面与 Worker 均通过（`inst:42`、`stream:42`） |
+| Cloudflare Turnstile demo，economy 20 次 | 0/20（干净 409） | **20/20 token**（均 5.10 s） |
+| Cloudflare Turnstile demo，stealth 20 次 | 20/20 | **20/20 token**（均 4.57 s，无退化） |
+| v8 行为探针（两档） | — | **67/67** 通过 |
+| CreepJS（stealth） | — | `chromium=false`、headless/like headless/stealth 全 0%、lies 0 |
+| CreepJS（economy） | — | lies 0；Worker 段本次 seed 置信度 moderate（1 条 worker 红项，见下） |
+
+**仍然存在的限制**：
+
+- Worker 目前还是与页面共享同一个 V8 isolate 的 `eval` 沙箱（不是独立的 V8 isolate / 线程），Turnstile 的 blob Worker 在这个沙箱里已经能跑完 fetch/XHR/importScripts 并发出 `/fo/`、`/di/`，但隔离度与真实浏览器不同。
+- WebAssembly 面本身已经完整（Memory/Module/Instance/instantiate/instantiateStreaming 都在，主页面与 Worker 都能真实实例化）；之前 Worker 里唯一失败的是相对地址 fetch，不是 WASM。
+- 整页 Cloudflare interstitial（`Just a moment...`）仍然不在自解范围，两档都如实返回 409；Kasada / DataDome 同样不做自解。
+- economy 的 CreepJS Worker 段这次 seed 报 `confidence: moderate`（`worker lang/timezone=['en-US (1 US dollar)', 'America/Chicago (360)']`）；页面段 lies 0，stealth 档 Worker 段通过。该项与本轮 blob 改动无关，是 profile 随机到时区/语言组合的既有波动，留给后续 profile 一致性线程。
