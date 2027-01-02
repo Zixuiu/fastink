@@ -1354,6 +1354,10 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                 service.close(&session).await
             }
         }
+        "task" => match crate::control::task::TaskRequest::from_payload(&payload) {
+            Ok(request) => crate::control::task::execute(service, request).await,
+            Err(reason) => ActionResult::failure("task", reason),
+        },
         other => {
             return (
                 StatusCode::NOT_FOUND,

@@ -130,6 +130,7 @@ async fn harness() -> Option<Arc<Harness>> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .env("OBSCURA_ALLOW_PRIVATE_NETWORK", "1")
+        .env("OBSCURA_SSRF_ALLOWLIST", "127.0.0.1,::1")
         .process_group(0)
         .spawn()
         .expect("spawn fastink-engine service");

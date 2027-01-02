@@ -9,6 +9,7 @@ pub mod screenshot;
 pub mod scroll;
 pub mod session_store;
 pub mod state;
+pub mod task;
 pub mod wait;
 
 #[cfg(test)]

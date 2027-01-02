@@ -84,7 +84,7 @@ enum Action {
 
 #[derive(clap::Args)]
 struct PageArgs {
-    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, close.
+    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, task, close.
     op: String,
     /// Session id returned by `page open`.
     #[arg(long)]
@@ -116,6 +116,15 @@ struct PageArgs {
     /// Capture the whole scrollable document for `screenshot`.
     #[arg(long)]
     full_page: bool,
+    /// Natural-language task for `task` (e.g. 点击登录按钮，在搜索框输入 Rust，然后截图).
+    #[arg(long)]
+    task: Option<String>,
+    /// Maximum steps for `task` (default 12, max 50).
+    #[arg(long)]
+    max_steps: Option<usize>,
+    /// Overall time limit in milliseconds for `task` (default 30000).
+    #[arg(long)]
+    timeout_ms: Option<u64>,
     /// Sub-action for `cookies` (get/set/clear) and `state` (save/load/clear).
     #[arg(long)]
     action: Option<String>,
@@ -188,6 +197,19 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     }
     if args.full_page {
         payload["full_page"] = serde_json::json!(true);
+    }
+    if let Some(task) = &args.task {
+        payload["task"] = serde_json::json!(task);
+    }
+    if args.max_steps.is_some() || args.timeout_ms.is_some() {
+        let mut limits = serde_json::json!({});
+        if let Some(max_steps) = args.max_steps {
+            limits["max_steps"] = serde_json::json!(max_steps);
+        }
+        if let Some(timeout_ms) = args.timeout_ms {
+            limits["timeout_ms"] = serde_json::json!(timeout_ms);
+        }
+        payload["limits"] = limits;
     }
     if let Some(action) = &args.action {
         payload["action"] = serde_json::json!(action);

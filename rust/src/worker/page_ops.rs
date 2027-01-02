@@ -14,9 +14,6 @@ use crate::control::{
     ActionResult, ElementRef, Locator, LocatorKind, PageSnapshot, Rect, StateChange, StateDigest,
 };
 
-/// Ref ids from `refs()` are stamped on the element as `data-fastink-ref` by
-/// the snapshot script, so a ref resolves to the exact element it was issued
-/// for and fails as stale after that element is removed.
 const REF_ATTR: &str = "data-fastink-ref";
 /// Pre-snapshot refs (no stamped token yet) keep the old index lookup.
 const LEGACY_REFS_SELECTOR: &str = "a[href], button";
