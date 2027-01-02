@@ -561,7 +561,10 @@ pub trait BrowserPage: Send + Sync {
             "session state persistence unsupported by this engine",
         )
     }
-    async fn recover(&self, session: &str, options: RecoverOptions) -> ActionResult;
+    async fn recover(&self, session: &str, options: RecoverOptions) -> ActionResult {
+        let _ = (session, options);
+        ActionResult::failure("recover", "page recovery unsupported by this engine")
+    }
 }
 
 /// Decode a worker/service reply into an ActionResult; a non-200 reply or a
