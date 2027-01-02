@@ -954,6 +954,27 @@ def patch_stealth_fonts(root: Path):
     return 0
 
 
+
+DEFAULT_FALLBACK_OLD = """    for fallback in ["noto serif", "dejavu serif", "liberation serif"] {"""
+DEFAULT_FALLBACK_NEW = """    // __OBSCURA_FONT_DEFAULT_SERIF__ Chromium's default standard font on
+    // Linux is Times New Roman -> Liberation Serif. Keep it first now that a
+    // metric-deviating DejaVu Serif face is bundled as a last resort only.
+    for fallback in ["liberation serif", "dejavu serif", "noto serif"] {"""
+
+
+def patch_default_serif(root: Path):
+    path = root / "crates/obscura-render/src/inline.rs"
+    src = path.read_text(encoding="utf-8")
+    if "__OBSCURA_FONT_DEFAULT_SERIF__" in src:
+        return 0
+    if src.count(DEFAULT_FALLBACK_OLD) != 1:
+        print("FAIL anchor default serif fallback")
+        return 1
+    path.write_text(src.replace(DEFAULT_FALLBACK_OLD, DEFAULT_FALLBACK_NEW), encoding="utf-8")
+    print(f"patched default serif fallback in {path}")
+    return 0
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: font_patch.py <obscura-source-root>")
@@ -966,6 +987,9 @@ def main():
     if rc:
         return rc
     rc = patch_fallback(root)
+    if rc:
+        return rc
+    rc = patch_default_serif(root)
     if rc:
         return rc
     rc = patch_stealth_fonts(root)
