@@ -8,6 +8,7 @@
 
 use std::io::Write;
 use std::net::TcpListener;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use axum::routing::get;
 use axum::Router;
 use base64::Engine as _;
 use serde_json::{json, Value};
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::Mutex;
 
 const ROOT: &str = r#"<!doctype html>
 <html><head><title>Control fixture</title></head>
@@ -58,6 +59,9 @@ struct Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
+        unsafe {
+            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -87,79 +91,75 @@ fn engine_binary() -> Option<PathBuf> {
     None
 }
 
-static HARNESS: OnceCell<Option<Arc<Harness>>> = OnceCell::const_new();
 static SERIAL: Mutex<()> = Mutex::const_new(());
 
 async fn harness() -> Option<Arc<Harness>> {
-    HARNESS
-        .get_or_init(|| async {
-            let engine = engine_binary()?;
-            let fixture_port = free_port();
-            let fixture_listener = tokio::net::TcpListener::bind(("127.0.0.1", fixture_port))
-                .await
-                .expect("bind fixture port");
-            let fixture_app = Router::new()
-                .route("/", get(|| async { Html(ROOT) }))
-                .route("/page2", get(|| async { Html(PAGE_TWO) }))
-                .route("/submitted", get(|| async { Html(SUBMITTED) }))
-                .route(
-                    "/hang",
-                    get(|| async {
-                        tokio::time::sleep(Duration::from_secs(60)).await;
-                        Html("<html><title>late</title></html>")
-                    }),
-                );
-            tokio::spawn(async move {
-                let _ = axum::serve(fixture_listener, fixture_app).await;
-            });
-            let port = free_port();
-            let binary = env!("CARGO_BIN_EXE_fastink-engine");
-            let child = Command::new(binary)
-                .args([
-                    "--port",
-                    &port.to_string(),
-                    "--policy",
-                    "economy",
-                    "--workers",
-                    "3",
-                    "--no-prewarm",
-                    "--engine-executable",
-                    engine.to_string_lossy().as_ref(),
-                ])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("spawn fastink-engine service");
-            let harness = Arc::new(Harness {
-                child,
-                base: format!("http://127.0.0.1:{port}"),
-                fixture: format!("http://127.0.0.1:{fixture_port}"),
-                client: reqwest::Client::builder()
-                    .timeout(Duration::from_secs(90))
-                    .build()
-                    .unwrap(),
-            });
-            let deadline = Instant::now() + Duration::from_secs(20);
-            let mut healthy = false;
-            while Instant::now() < deadline {
-                if let Ok(response) = harness
-                    .client
-                    .get(format!("{}/api/health", harness.base))
-                    .send()
-                    .await
-                {
-                    if response.status().is_success() {
-                        healthy = true;
-                        break;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            assert!(healthy, "service never became healthy");
-            Some(harness)
-        })
+    let engine = engine_binary()?;
+    let fixture_port = free_port();
+    let fixture_listener = tokio::net::TcpListener::bind(("127.0.0.1", fixture_port))
         .await
-        .clone()
+        .expect("bind fixture port");
+    let fixture_app = Router::new()
+        .route("/", get(|| async { Html(ROOT) }))
+        .route("/page2", get(|| async { Html(PAGE_TWO) }))
+        .route("/submitted", get(|| async { Html(SUBMITTED) }))
+        .route(
+            "/hang",
+            get(|| async {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                Html("<html><title>late</title></html>")
+            }),
+        );
+    tokio::spawn(async move {
+        let _ = axum::serve(fixture_listener, fixture_app).await;
+    });
+    let port = free_port();
+    let binary = env!("CARGO_BIN_EXE_fastink-engine");
+    let child = Command::new(binary)
+        .args([
+            "--port",
+            &port.to_string(),
+            "--policy",
+            "economy",
+            "--workers",
+            "3",
+            "--no-prewarm",
+            "--engine-executable",
+            engine.to_string_lossy().as_ref(),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .env("OBSCURA_ALLOW_PRIVATE_NETWORK", "1")
+        .process_group(0)
+        .spawn()
+        .expect("spawn fastink-engine service");
+    let harness = Arc::new(Harness {
+        child,
+        base: format!("http://127.0.0.1:{port}"),
+        fixture: format!("http://127.0.0.1:{fixture_port}"),
+        client: reqwest::Client::builder()
+            .timeout(Duration::from_secs(90))
+            .build()
+            .unwrap(),
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut healthy = false;
+    while Instant::now() < deadline {
+        if let Ok(response) = harness
+            .client
+            .get(format!("{}/api/health", harness.base))
+            .send()
+            .await
+        {
+            if response.status().is_success() {
+                healthy = true;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(healthy, "service never became healthy");
+    Some(harness)
 }
 
 async fn post_page(harness: &Harness, op: &str, body: Value) -> (u16, Value) {
