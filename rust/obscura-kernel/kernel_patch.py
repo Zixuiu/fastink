@@ -5976,6 +5976,9 @@ def main():
         rc = apply_creepjs_navigator_lies(str(root))
         if rc:
             return rc
+        rc = apply_blob_local(str(root))
+        if rc:
+            return rc
         rc = apply_device_profile_consumers(str(root))
         if rc:
             return rc
@@ -6042,6 +6045,9 @@ def main():
         if rc:
             return rc
         rc = apply_creepjs_navigator_lies(str(root))
+        if rc:
+            return rc
+        rc = apply_blob_local(str(root))
         if rc:
             return rc
         rc = apply_device_profile_consumers(str(root))
@@ -14001,6 +14007,292 @@ Object.defineProperties(MimeType.prototype, {
         if name in ("plugin array named properties", "mimetype array named properties") and \
                 "function __obscura_consume_device_profile" in existing_text:
             continue
+        if not _patch_once(path, name, anchor, replacement):
+            return 1
+    return 0
+
+
+BLOB_HELPER_JS = r"""/* ---- obscura blob: local resolution + blob worker base ---- */
+function _obscuraBlobLookupURL(url) {
+  try {
+    if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && __obscuraCore.ops.op_blob_get) {
+      const raw = __obscuraCore.ops.op_blob_get(String(url));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.text === 'string') {
+          return { text: parsed.text, type: parsed.mime || 'application/octet-stream' };
+        }
+      }
+    }
+  } catch (e) {}
+  try {
+    const store = globalThis.__blobStore || (typeof window !== 'undefined' ? window.__blobStore : undefined);
+    if (store && Object.prototype.hasOwnProperty.call(store, url)) {
+      return { text: String(store[url]), type: 'application/octet-stream' };
+    }
+  } catch (e) {}
+  return null;
+}
+function _obscuraWorkerBaseURL(url) {
+  const s = String(url || '');
+  if (s.startsWith('blob:')) {
+    const inner = s.slice(5);
+    try { return new URL(inner).href; } catch (e) { return inner || 'about:blank'; }
+  }
+  return s;
+}
+"""
+
+BLOB_REGISTRY_RS = r"""static BLOB_STORE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
+> = std::sync::OnceLock::new();
+
+fn blob_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, String)>> {
+    BLOB_STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn blob_put(url: &str, text: &str, mime: &str) {
+    if let Ok(mut store) = blob_store().lock() {
+        store.insert(url.to_string(), (mime.to_string(), text.to_string()));
+    }
+}
+
+pub fn blob_lookup(url: &str) -> Option<String> {
+    blob_store()
+        .lock()
+        .ok()
+        .and_then(|store| store.get(url).map(|(_, text)| text.clone()))
+}
+
+pub fn blob_revoke(url: &str) {
+    if let Ok(mut store) = blob_store().lock() {
+        store.remove(url);
+    }
+}
+
+#[op2(fast)]
+fn op_blob_put(#[string] url: String, #[string] text: String, #[string] mime: String) {
+    blob_put(&url, &text, &mime);
+}
+
+#[op2]
+#[string]
+fn op_blob_get(#[string] url: String) -> String {
+    blob_store()
+        .lock()
+        .ok()
+        .and_then(|store| {
+            store.get(&url).map(|(mime, text)| {
+                serde_json::json!({"mime": mime, "text": text}).to_string()
+            })
+        })
+        .unwrap_or_default()
+}
+
+#[op2(fast)]
+fn op_blob_revoke(#[string] url: String) {
+    blob_revoke(&url);
+}
+
+"""
+
+BLOB_SCRIPT_BRANCH_RS = r"""                    if parsed.scheme() == "blob" {
+                        if let Some(body) = obscura_js::ops::blob_lookup(&url) {
+                            let mut headers = std::collections::HashMap::new();
+                            headers.insert("content-type".to_string(), "text/javascript".to_string());
+                            let resp = obscura_net::Response {
+                                url: parsed,
+                                status: 200,
+                                headers,
+                                body: body.into_bytes(),
+                                redirected_from: Vec::new(),
+                            };
+                            return Some((
+                                idx,
+                                nid,
+                                ClassicScriptFetchItem {
+                                    order,
+                                    url,
+                                    result: Ok((None, resp)),
+                                    intercepted_id: None,
+                                    intercepted: false,
+                                },
+                            ));
+                        }
+                    }
+"""
+
+
+def apply_blob_local(src_root):
+    """Resolve blob: URLs inside the engine instead of hitting the network.
+
+    createObjectURL registers the blob text in a Rust-side registry (ops
+    op_blob_put), so a Worker created from a blob URL can fetch(), XHR,
+    importScripts() or load <script src="blob:..."> without a network round
+    trip. Worker relative URLs resolve against the blob's inner URL instead
+    of failing as an opaque-path base.
+    """
+    js_path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    ops_path = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
+    page_path = os.path.join(src_root, "crates/obscura-browser/src/page.rs")
+    steps = [
+        (
+            js_path,
+            "blob helper",
+            "const _fetch = (async function _fetch(input, init = {}, resourceType = \"Fetch\", workerHint = '') {",
+            BLOB_HELPER_JS
+            + "const _fetch = (async function _fetch(input, init = {}, resourceType = \"Fetch\", workerHint = '') {",
+        ),
+        (
+            js_path,
+            "blob fetch intercept",
+            "  url = _resolveUrl(url);\n  // Normalize the method to uppercase, matching the Request constructor, so",
+            "  url = _resolveUrl(url);\n"
+            "  if (url.startsWith('blob:')) {\n"
+            "    const _blobLocal = _obscuraBlobLookupURL(url);\n"
+            "    if (_blobLocal) {\n"
+            "      return _createInternalResponse(new TextEncoder().encode(_blobLocal.text), {\n"
+            "        status: 200, statusText: 'OK',\n"
+            "        headers: { 'content-type': _blobLocal.type || 'application/octet-stream' },\n"
+            "        type: 'basic', url: url, redirected: false,\n"
+            "      });\n"
+            "    }\n"
+            "    throw new TypeError('Failed to fetch');\n"
+            "  }\n"
+            "  // Normalize the method to uppercase, matching the Request constructor, so",
+        ),
+        (
+            js_path,
+            "blob dynamic script",
+            "  let body;\n  if (task.url.startsWith('data:')) {",
+            "  let body;\n"
+            "  if (task.url.startsWith('blob:')) {\n"
+            "    const _blobLocal = _obscuraBlobLookupURL(task.url);\n"
+            "    if (!_blobLocal) throw new TypeError('Failed to fetch');\n"
+            "    body = _blobLocal.text;\n"
+            "  } else if (task.url.startsWith('data:')) {",
+        ),
+        (
+            js_path,
+            "blob importScripts",
+            "        for (const url of urls) {\n          if (worker._terminated) return;\n          const raw = __obscuraCore.ops.op_fetch_url_sync(url, 'GET', '{}', _realmFrameId, true);",
+            "        for (const url of urls) {\n"
+            "          if (worker._terminated) return;\n"
+            "          if (url.startsWith('blob:')) {\n"
+            "            const _blobLocal = _obscuraBlobLookupURL(url);\n"
+            "            if (!_blobLocal) throw new DOMException('Failed to fetch worker script', 'NetworkError');\n"
+            "            _workerTimerEvaluator ??= new _workerFunction(\n"
+            "              'with (this) { return function(source) { eval(source); }; }');\n"
+            "            _workerTimerEvaluator.call(scope).call(scope, _blobLocal.text);\n"
+            "            continue;\n"
+            "          }\n"
+            "          const raw = __obscuraCore.ops.op_fetch_url_sync(url, 'GET', '{}', _realmFrameId, true);",
+        ),
+        (
+            js_path,
+            "blob worker fetch base",
+            "          const target = input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href;",
+            "          const target = input instanceof RequestImpl ? input : new URLImpl(input, _obscuraWorkerBaseURL(workerUrl)).href;",
+        ),
+        (
+            js_path,
+            "blob worker Request base",
+            "        super(input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href, init);",
+            "        super(input instanceof RequestImpl ? input : new URLImpl(input, _obscuraWorkerBaseURL(workerUrl)).href, init);",
+        ),
+        (
+            js_path,
+            "blob worker nested Worker base",
+            "        super(new URLImpl(url, workerUrl).href, ...options);",
+            "        super(new URLImpl(url, _obscuraWorkerBaseURL(workerUrl)).href, ...options);",
+        ),
+        (
+            js_path,
+            "blob worker importScripts base",
+            "          const url = _urlResolveOp(`${value}`, workerUrl);",
+            "          const url = _urlResolveOp(`${value}`, _obscuraWorkerBaseURL(workerUrl));",
+        ),
+        (
+            js_path,
+            "blob createObjectURL registry",
+            "    if (blob._bytes) {\n"
+            "      let text = '';\n"
+            "      try { text = new TextDecoder().decode(blob._bytes); } catch (e) {}\n"
+            "      globalThis.__blobStore[id] = text;\n"
+            "    } else if (typeof blob.text === 'function') {\n"
+            "      blob.text().then(text => { globalThis.__blobStore[id] = text; });\n"
+            "    } else {\n"
+            "      globalThis.__blobStore[id] = '';\n"
+            "    }\n"
+            "    return id;",
+            "    const _blobMime = (blob && typeof blob.type === 'string' && blob.type) || 'application/octet-stream';\n"
+            "    const _blobRegister = (text) => {\n"
+            "      try { globalThis.__blobStore[id] = text; } catch (e) {}\n"
+            "      try {\n"
+            "        if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && __obscuraCore.ops.op_blob_put) {\n"
+            "          __obscuraCore.ops.op_blob_put(id, String(text), String(_blobMime));\n"
+            "        }\n"
+            "      } catch (e) {}\n"
+            "    };\n"
+            "    if (blob._bytes) {\n"
+            "      let text = '';\n"
+            "      try { text = new TextDecoder().decode(blob._bytes); } catch (e) {}\n"
+            "      _blobRegister(text);\n"
+            "    } else if (typeof blob.text === 'function') {\n"
+            "      blob.text().then(text => _blobRegister(text));\n"
+            "    } else {\n"
+            "      _blobRegister('');\n"
+            "    }\n"
+            "    return id;",
+        ),
+        (
+            js_path,
+            "blob revoke registry",
+            "URL.revokeObjectURL = function(url) {\n  delete globalThis.__blobStore[url];\n};",
+            "URL.revokeObjectURL = function(url) {\n"
+            "  delete globalThis.__blobStore[url];\n"
+            "  try {\n"
+            "    if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && __obscuraCore.ops.op_blob_revoke) {\n"
+            "      __obscuraCore.ops.op_blob_revoke(url);\n"
+            "    }\n"
+            "  } catch (e) {}\n"
+            "};",
+        ),
+        (
+            js_path,
+            "blob sync XHR",
+            "  #sendSync() {\n    _obscuraSetFetchMeta();\n    const raw = __obscuraCore.ops.op_fetch_url_sync(this.#url, this.#method,",
+            "  #sendSync() {\n"
+            "    _obscuraSetFetchMeta();\n"
+            "    if (String(this.#url).startsWith('blob:')) {\n"
+            "      const _blobLocal = _obscuraBlobLookupURL(this.#url);\n"
+            "      if (!_blobLocal) { this.#readyState = 4; throw new DOMException(\"Failed to load the requested resource\", \"NetworkError\"); }\n"
+            "      this.#status = 200; this.#statusText = 'OK'; this.#responseURL = this.#url;\n"
+            "      this.#responseText = this.#response = _blobLocal.text;\n"
+            "      this._setReadyState(4); this._fireEvent('load'); this._fireEvent('loadend'); return;\n"
+            "    }\n"
+            "    const raw = __obscuraCore.ops.op_fetch_url_sync(this.#url, this.#method,",
+        ),
+        (
+            ops_path,
+            "blob registry",
+            "pub fn build_extension() -> Extension {",
+            BLOB_REGISTRY_RS + "pub fn build_extension() -> Extension {",
+        ),
+        (
+            ops_path,
+            "blob ops registration",
+            "        op_fetch_url(),",
+            "        op_fetch_url(),\n        op_blob_put(),\n        op_blob_get(),\n        op_blob_revoke(),",
+        ),
+        (
+            page_path,
+            "blob script src",
+            "                    if parsed.scheme() == \"data\" {",
+            BLOB_SCRIPT_BRANCH_RS + "                    if parsed.scheme() == \"data\" {",
+        ),
+    ]
+    for path, name, anchor, replacement in steps:
         if not _patch_once(path, name, anchor, replacement):
             return 1
     return 0

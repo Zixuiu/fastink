@@ -1,0 +1,20 @@
+{
+  "schema_version": "1",
+  "seed": "1b017078d2fee429967cd3ce39a8014976402ef3d1143b66f74e672a795fd85a",
+  "policy": "economy",
+  "site": "amiunique",
+  "url": "https://amiunique.org/fingerprint",
+  "captured_at": "2027-01-02T08:10:11Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "error",
+  "red_items": [],
+  "metrics": {
+    "unique": null
+  },
+  "artifact": null,
+  "error": "AmIUnique 指纹属性表只有 0 行，页面没算完",
+  "notes": "AmIUnique 指纹属性表只有 0 行，页面没算完"
+}

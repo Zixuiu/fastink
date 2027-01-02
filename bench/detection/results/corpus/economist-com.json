@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "economist-com",
+  "domain": "economist.com",
+  "url": "https://www.economist.com/",
+  "category": "news",
+  "captured_at": "2027-01-02T08:25:27Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 409,
+      "challenge_detected": true,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 459.6,
+      "identity_hash": null,
+      "reason": "challenge_detected=true"
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 409,
+      "challenge_detected": true,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 284.6,
+      "identity_hash": null,
+      "reason": "challenge_detected=true"
+    }
+  },
+  "best_policy": null,
+  "passed": false
+}

@@ -629,6 +629,18 @@ impl TargetPage {
         self.page.click_turnstile().await
     }
 
+    pub async fn human_click(&self, x: f64, y: f64, width: f64, height: f64, seed: u64) -> bool {
+        self.page.human_click(x, y, width, height, seed).await
+    }
+
+    pub async fn human_type(&self, text: &str, seed: u64) -> bool {
+        self.page.human_type(text, seed).await
+    }
+
+    pub async fn human_scroll(&self, delta: i64, seed: u64) -> bool {
+        self.page.human_scroll(delta, seed).await
+    }
+
     pub async fn close(&self) {
         self.page.close().await
     }
@@ -829,8 +841,12 @@ async fn run_actions(
     page: &TargetPage,
     actions: &[crate::targets::Action],
 ) -> Result<(), WorkerError> {
-    for action in actions {
+    for (index, action) in actions.iter().enumerate() {
         let timeout = Duration::from_millis(action.timeout_ms.unwrap_or(5_000));
+        let seed = action
+            .humanize_seed
+            .unwrap_or(0xFA57_1A7E_5EED_0000u64 ^ index as u64);
+        let humanize = action.humanize.unwrap_or(false);
         if let Some(selector) = &action.fill {
             let value = match (&action.value, &action.value_env) {
                 (Some(value), _) => value.clone(),
@@ -840,20 +856,61 @@ async fn run_actions(
                 (None, None) => String::new(),
             };
             wait_selector(page, selector, timeout).await?;
-            let filled = page
-                .evaluate(&js::fill(selector, &value))
-                .await
-                .map_err(|_| WorkerError::Failure("Error".into()))?;
-            if filled != Value::Bool(true) {
-                return Err(WorkerError::Failure("Error".into()));
+            if humanize {
+                let focused = page
+                    .evaluate(&js::focus_for_typing(selector))
+                    .await
+                    .map_err(|_| WorkerError::Failure("Error".into()))?;
+                if focused != Value::Bool(true) || !page.human_type(&value, seed).await {
+                    return Err(WorkerError::Failure("Error".into()));
+                }
+            } else {
+                let filled = page
+                    .evaluate(&js::fill(selector, &value))
+                    .await
+                    .map_err(|_| WorkerError::Failure("Error".into()))?;
+                if filled != Value::Bool(true) {
+                    return Err(WorkerError::Failure("Error".into()));
+                }
             }
         } else if let Some(selector) = &action.click {
             wait_selector(page, selector, timeout).await?;
-            let clicked = page
-                .evaluate(&js::click(selector))
-                .await
-                .map_err(|_| WorkerError::Failure("Error".into()))?;
-            if clicked != Value::Bool(true) {
+            if humanize {
+                let center = page
+                    .evaluate(&js::center(selector))
+                    .await
+                    .map_err(|_| WorkerError::Failure("Error".into()))?;
+                let x = center.get("x").and_then(Value::as_f64);
+                let y = center.get("y").and_then(Value::as_f64);
+                let width = center
+                    .get("width")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(24.0);
+                let height = center
+                    .get("height")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(18.0);
+                let (Some(x), Some(y)) = (x, y) else {
+                    return Err(WorkerError::Failure("Error".into()));
+                };
+                if !page.human_click(x, y, width, height, seed).await {
+                    return Err(WorkerError::Failure("Error".into()));
+                }
+            } else {
+                let clicked = page
+                    .evaluate(&js::click(selector))
+                    .await
+                    .map_err(|_| WorkerError::Failure("Error".into()))?;
+                if clicked != Value::Bool(true) {
+                    return Err(WorkerError::Failure("Error".into()));
+                }
+            }
+        } else if let Some(text) = &action.type_text {
+            if !page.human_type(text, seed).await {
+                return Err(WorkerError::Failure("Error".into()));
+            }
+        } else if let Some(delta) = action.scroll {
+            if !page.human_scroll(delta, seed).await {
                 return Err(WorkerError::Failure("Error".into()));
             }
         } else if let Some(selector) = &action.wait_selector {

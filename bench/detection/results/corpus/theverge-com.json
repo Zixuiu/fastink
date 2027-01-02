@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "theverge-com",
+  "domain": "theverge.com",
+  "url": "https://www.theverge.com/",
+  "category": "news",
+  "captured_at": "2027-01-02T08:26:23Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 43712,
+      "passed": true,
+      "elapsed_ms": 20012.9,
+      "identity_hash": "0fc13b0a38465ae81ef72aae8a70f885f71d1419b201a20c1c1031cd500477f9",
+      "reason": null
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 43667,
+      "passed": true,
+      "elapsed_ms": 19132.4,
+      "identity_hash": "d063c3da34331cfb9cec4d061a1f9f171e190cbdb72279880761c473849940c5",
+      "reason": null
+    }
+  },
+  "best_policy": "economy",
+  "passed": true
+}

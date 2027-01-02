@@ -1,0 +1,18 @@
+{
+  "schema_version": "1",
+  "seed": "bb70ca4813166f8dfbe2da92af09cb90d32c13098ef82db489bf5ce6624f5a8b",
+  "policy": "stealth",
+  "site": "creepjs_worker",
+  "url": "https://abrahamjuliot.github.io/creepjs/",
+  "captured_at": "2027-01-02T08:23:53Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "pass",
+  "red_items": [],
+  "metrics": {},
+  "artifact": null,
+  "error": null,
+  "notes": "worker lang/timezone=['en-GB (1 US dollar)', 'Europe/London (0)'], confidence=high, gpu=['Mesa', 'llvmpipe (LLVM 18.1.8, 256 bits)']"
+}
