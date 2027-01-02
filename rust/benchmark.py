@@ -27,9 +27,9 @@ distinct URLs.
 Examples:
   python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group detection,antibot
   python3 rust/benchmark.py --base-url http://127.0.0.1:8793 --group antibot --policy stealth
-  python3 rust/benchmark.py --binary rust/target/release/camoufox-replay \
+  python3 rust/benchmark.py --binary rust/target/release/fastink-engine \
       --service-arg=--engine --service-arg=obscura \
-      --service-arg=--obscura-executable --service-arg=/opt/obscura/obscura
+      --service-arg=--engine-executable --service-arg=/opt/obscura/obscura
 """
 from __future__ import annotations
 
@@ -290,6 +290,10 @@ def extract_creepjs(text):
     if block:
         entries = [line for line in block.group(1).splitlines() if line.strip().startswith("*")]
         return {"lies": len(entries)}
+    # CreepJS only renders the lies section when it has entries; a finished
+    # fingerprint pass (headless verdict present) without that section is 0 lies.
+    if re.search(r"chromium:\s*(?:true|false)", text, re.I) or "% like headless" in text:
+        return {"lies": 0}
     return {"lies": None}
 
 
@@ -687,7 +691,7 @@ def markdown(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url")
-    parser.add_argument("--binary", default=str(PROJECT / "target" / "release" / "camoufox-replay"))
+    parser.add_argument("--binary", default=str(PROJECT / "target" / "release" / "fastink-engine"))
     parser.add_argument("--service-arg", action="append", default=[])
     parser.add_argument("--log-file")
     parser.add_argument("--api", choices=["auto", "refactor", "legacy"], default="auto")

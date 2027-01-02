@@ -109,7 +109,7 @@ impl BrowserStats {
 #[derive(Clone)]
 pub struct Config {
     pub fixture_port: u16,
-    pub obscura_executable: Option<PathBuf>,
+    pub engine_executable: Option<PathBuf>,
     pub contexts: usize,
     pub idle_seconds: u64,
     pub worker_idle_seconds: u64,
@@ -117,7 +117,10 @@ pub struct Config {
     pub restart_contexts: usize,
     pub restart_seconds: u64,
     pub reference: bool,
-    pub obscura_stealth: bool,
+    pub engine_stealth: bool,
+    /// Profile difficulty tier handed to the worker; the lightweight
+    /// Turnstile self-solve runs only on the stealth tier.
+    pub policy: crate::session::Policy,
     pub spoof: Option<String>,
     pub cgroup: Option<Limit>,
     pub chromium_executable: Option<PathBuf>,
@@ -182,7 +185,7 @@ enum Message {
 impl Browser {
     pub fn new(config: Config) -> Self {
         // "chromium" here is the benchmark/recording reference only.
-        let engine = if config.obscura_executable.is_some() {
+        let engine = if config.engine_executable.is_some() {
             "fastink-engine"
         } else {
             "chromium-bench-reference"
@@ -203,7 +206,7 @@ impl Browser {
     }
 
     pub fn obscura(&self) -> bool {
-        self.config.obscura_executable.is_some()
+        self.config.engine_executable.is_some()
     }
 
     pub fn stats(&self) -> BrowserStats {
@@ -309,15 +312,16 @@ impl Browser {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
-        if let Some(executable) = &config.obscura_executable {
-            command.arg("--obscura-executable").arg(executable);
+        if let Some(executable) = &config.engine_executable {
+            command.arg("--engine-executable").arg(executable);
         }
         if let Some(executable) = &config.chromium_executable {
             command.arg("--chromium-executable").arg(executable);
         }
-        if config.obscura_stealth {
-            command.arg("--obscura-stealth");
+        if config.engine_stealth {
+            command.arg("--engine-stealth");
         }
+        command.arg("--policy").arg(config.policy.as_str());
         if let Some(spoof) = &config.spoof {
             command.arg("--spoof").arg(spoof);
         }
@@ -326,6 +330,11 @@ impl Browser {
             command.env("FASTINK_IDENTITY", override_json);
             command.env("FASTINK_IDENTITY_SEED", identity.seed.to_string());
             command.env("OBSCURA_FINGERPRINT_SEED", identity.seed.to_string());
+            // The engine installs the same profile as native V8 getters
+            // (navigator / screen / window / Intl), so the page reads one
+            // device description instead of a JS spoof layer.
+            command.env("FASTINK_DEVICE_PROFILE", identity.device_profile_json());
+            command.env("TZ", &identity.timezone);
         }
         if let Some(proxy) = &config.proxy {
             command.env("FASTINK_PROXY", proxy);

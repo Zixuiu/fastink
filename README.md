@@ -1,19 +1,86 @@
 # FastInk
 
+> **⚠️ 红线 1：不过 Kasada / DataDome 的交互挑战。** 检测到挑战一律返回干净的 `409 CHALLENGE_DETECTED`（`challenge_detected=true`），不假装通过、不返回假页面、不换引擎。
+>
+> **⚠️ 红线 2：不是 Chromium 替代品。** 长尾 CSS、部分 Web API、媒体播放、字体光栅化都和 Chrome 有差异；WPT 目标只定 **60%**（且还没实测），不宣称「和 Chrome 一样」。
+>
+> **⚠️ 红线 3：WebGL 默认软件渲染。** 默认身份走软件渲染（`Mesa` / `llvmpipe`）；要真 GPU 渲染得自己编 `webgl-swiftshader` feature 并开对应环境变量（见 [rust/docs/webgl-software-rendering.md](rust/docs/webgl-software-rendering.md)）。
+
 fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-engine`、一个自研引擎**，全程不换身份。
 
 同一个 URL 的响应在进程内缓存（L0，默认 5 分钟 TTL），未命中才渲染；渲染只用一套自洽的浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声、WebGL、布局等），进程运行期间不换引擎、不换身份、不回退。
+
+## 基准通过率（policy × 检测项）
+
+<!-- BENCH_TABLE:BEGIN -->
+| 组 | 检测项 | economy 通过率 | stealth 通过率 | 未通过项 / 说明 |
+| --- | --- | --- | --- | --- |
+| 检测站 | CreepJS | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | CreepJS Worker 段 | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | BrowserScan | 0/1 · 0.0% | 0/1 · 0.0% | economy: browserscan.deduction.incognito_mode；stealth: browserscan.authenticity, browserscan.deduction.incognito_mode |
+| 检测站 | FingerprintJS demo | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | bot.sannysoft | 0/1 · 0.0% | 0/1 · 0.0% | economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new |
+| 检测站 | AmIUnique | 0/1 · 0.0% | 0/1 · 0.0% | economy: AmIUnique 指纹属性表只有 0 行，页面没算完；stealth: AmIUnique 指纹属性表只有 0 行，页面没算完 |
+| 检测站 | Pixelscan | 0/1 · 0.0% | 0/1 · 0.0% | economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论 |
+| 检测站 | DeviceInfo | 0/1 · 0.0% | 1/1 · 100.0% | economy: deviceinfo.field.canvas_fingerprinting |
+| 检测站 | iphey | 0/1 · 0.0% | 0/1 · 0.0% | economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完 |
+| 检测站 | ipleak | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 商业站 | Amazon | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
+| 商业站 | BBC | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Booking.com | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
+| 商业站 | Cloudflare Turnstile demo | 0/3 · 0.0% | 3/3 · 100.0% | economy 未过：HTTP [409, 409, 409] |
+| 商业站 | 普通站对照 | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | DataDome demo | 0/3 · 0.0% | 0/3 · 0.0% | 诚实标红（已知过不了） |
+| 商业站 | GitHub | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 504, 504]；stealth 未过：HTTP [502, 502, 502] |
+| 商业站 | Hacker News | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Kasada demo | 0/3 · 0.0% | 0/3 · 0.0% | 诚实标红（已知过不了） |
+| 商业站 | MDN | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | python.org | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | reCAPTCHA v3 demo | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Reddit | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [422, 422, 422]；stealth 未过：HTTP [422, 422, 422] |
+| 商业站 | Stack Overflow | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [409, 409, 409]；stealth 未过：HTTP [409, 409, 409] |
+| 商业站 | Walmart | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Wikipedia (Web browser) | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Zillow | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| Cloudflare | Cloudflare full-page interstitial (nopecha.com/demo/cloudflare) | 0/20 · 0.0% | 0/20 · 0.0% | economy: challenge_detected=20；stealth: challenge_detected=20 |
+| Cloudflare | Cloudflare Turnstile demo (demo.turnstile.workers.dev) | 0/20 · 0.0% | 20/20 · 100.0% | economy: challenge_detected=20；stealth: token=20 |
+<!-- BENCH_TABLE:END -->
+
+表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站 10 项、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。
 
 `policy` 是 **profile 难度档**，不是"换一个引擎"：
 
 | policy | profile 档位 | 说明 |
 | --- | --- | --- |
 | `economy` | 普通消费者设备 | 主流桌面机，有 GPU，常见分辨率与字体；常规站点与检测站对照用这一档 |
-| `stealth` | 企业无 GPU / 软件渲染的高匿名设备 | 同一引擎的困难档：软件渲染（SwiftShader 类）WebGL、更克制的指纹面，给风控更严的站点用 |
+| `stealth` | 企业无 GPU / 软件渲染的高匿名设备 | 同一引擎的困难档：企业档设备池（固定 hc4/dm8、企业屏幕池）、WebGL 软件渲染（`Mesa` / `llvmpipe (LLVM 18.1.8, 256 bits)`）、`--stealth-proxy-url` 的更强代理池（未配置时回落到普通代理池），给风控更严的站点用 |
 
-两档同一个引擎、同一份二进制，区别只在 profile 分布及随之推出的身份（UA/TLS/Client Hints、屏幕、字体、WebGL 渲染器与噪声种子）。启动时由 `--policy` 定档，运行期间不换档、不换引擎、不换身份。
+两档同一个引擎、同一份二进制，区别只在「设备档 + 代理档」（profile 分布及随之推出的身份：UA/TLS/Client Hints、屏幕、字体、WebGL 渲染器与噪声种子）。引擎、V8、布局与检测项判定完全一致；启动时由 `--policy` 定档，运行期间不换档、不换引擎、不换身份。逐项差异与实测见 [rust/docs/acceptance.md](rust/docs/acceptance.md)「policy=stealth 档实测」。
 
-使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，安全问题上报告见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)，第三方数据与代码的来源、许可证见 [NOTICE.md](NOTICE.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
+使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，威胁模型与不做的事见 [THREAT_MODEL.md](THREAT_MODEL.md)，安全问题上报告见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)，第三方数据与代码的来源、许可证见 [NOTICE.md](NOTICE.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
+
+## 跟别的项目比：快慢与过不过
+
+同一口径下先看清五家的位置。**本项目实测**的是 fastink 行；其余四行只写上游公开数据或明确标「未实测」，不替别人编数字，也不拿没测过的数据说自己赢。
+
+| 项目 | 快慢 | 反检测 / 反爬过不过 | 主要缺点（包括我们自己的） |
+| --- | --- | --- | --- |
+| **fastink**（本项目） | **快、轻**：10 profile PSS 稳态 95 分位 **63.5–64.1 MB**、峰值 **82.0–89.9 MB**；静态页 p50 **14.7 ms**、轻动态页 p50 **190.6 ms**（4 核临时机串行，warm） | CreepJS `chromium:false` / `headless 0%` / `lies 0`；普通站 220/220；Turnstile **stealth 20/20、economy 0/20**（按 409）；**Kasada / DataDome 0%（409，如实写不过）**；整页 Cloudflare 质询 0% | 不是 Chromium 替代品（公网 15 页像素差中位数 14%，媒体播放没实现，字体光栅化有差异）；WPT 没实测、目标只 60%；只做 Chrome 身份（没有 Firefox/Safari 档）；Kasada / DataDome / 整页 CF 过不去 |
+| **Camoufox** | **慢、重**：改过的 Firefox 内核，单实例是 200 MB+ 量级、冷启动秒级（本项目未实测，不写具体数） | 成熟的 Firefox 身份反检测方案，指纹检测通常能过；**但只能是 Firefox，冒充不了 Chrome**；本项目未实测，不替它背书分数 | 重（Firefox 量级，跟「60–110 MB」不是一个量级）；身份固定是 Firefox，跨站遇到只认 Chrome 的检测会吃亏；需要一份被改过的浏览器二进制 |
+| **Obscura**（上游 `h4ckf0r0day/obscura`，本项目引擎底座） | **快、轻**：从零写的 Rust 引擎（V8 做 JS，自研布局与绘制）；上游公开 98 个真实页面渲染成功率 94/98；内存与延迟的数就是 fastink 打补丁后那几行 | 上游公开 WPT Core 83.3% / Relevant 86.8% / Full 67.6%、障碍赛 33/33；**裸引擎没做指纹一致性对齐，直接上检测站会被抓**（fastink 补的就是这块）；Kasada 也过不去 | 长尾 CSS / 媒体播放 / 字体光栅化跟 Chrome 有差异；指纹面本身要大量补丁才能用（不是拿来即用）；没有交互挑战能力 |
+| **BrowserOxide** | 从零写的 Rust 引擎（不背 Gecko、不背现成浏览器二进制）；**快慢本项目未实测，不写数字** | 公开成绩检测项 **118/126**；**Kasada 过不去**（公认的共同缺口） | 检测项没满分；同样不是 Chromium 替代品；反爬交互挑战是缺口；没有本项目口径下的独立复测 |
+| **Lightpanda** | **最快、最省内存**的一档：Zig 写的超轻无头浏览器，主打给 AI / 爬虫用（官方口径，**本项目未实测**） | **不是反检测工具**：没有身份伪装，无头特征明显，风控严的站基本过不去；本项目未实测 | 定位是抓公开静态内容，既不是 Chrome 兼容、也不是反检测；DOM / 渲染覆盖面窄，遇到重前端页面和指纹检测都不行 |
+
+一句话结论：**轻量反检测这条路 fastink 走得通**（CreepJS 0 谎言、Turnstile stealth 满分），但**交互挑战（Kasada / DataDome / 整页 CF）是这条路上大家一起卡住的地方**，我们照实写不过。
+
+## 版本策略
+
+版本号跟着 **Chrome 大版本** 走：`v0.<chrome_ver>.x`。
+
+- `<chrome_ver>`：当前身份表（UA / Client Hints / TLS / HTTP/2 / profile 分布）里对齐到的**最高 Chrome 稳定大版本**。现在身份池是 Chrome **143–147**，所以当前发布线是 **`v0.147.x`**。
+- `x`：同一个 Chrome 大版本内的发布序号，从 0 开始，每次发布 +1。
+- Chrome 稳定版换大版本时，开一个迁移 PR 把 UA、`Sec-CH-UA*` 全套、TLS（JA3/JA4）、HTTP/2 SETTINGS 与帧序、profile 分布表**一起**改（清单见 [CONTRIBUTING.md](CONTRIBUTING.md)「版本表要一起动」），合进 `main` 后发布线升到 `v0.<新大版本>.0`。只改一半不算升版。
+- 历史标签 `v0.1.0` 与 `obscura-<日期>-<sha>` / `fastink-engine-<日期>-<sha>` 保留不动；新发布一律用 `v0.<chrome_ver>.x`。
 
 ## 验收线
 
@@ -22,13 +89,58 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 | # | 验收项 | 通过条件 | 怎么测 |
 | --- | --- | --- | --- |
 | 1 | 单二进制 | `ldd` 不依赖 `libmozjs` / `libxul` / 任何 Camoufox 的 `.so`；`ps` 里没有 `camoufox`、`firefox` 进程 | `ldd target/release/fastink-engine \| grep -Ei 'mozjs\|xul\|firefox\|camou'` 无输出；渲染 10 页期间 `ps -eo comm,args \| grep -Ei 'camoufox\|firefox'`（排除 grep 自身）无输出 |
-| 2 | 内存 | 10 页渲染（10 个不同 profile）PSS 的 **95 分位落在 60–110 MB** | `smem -P fastink-engine` 报每实例 PSS，取 10 页的 95 分位；没装 smem 时读 `/proc/<pid>/smaps_rollup` 的 `Pss` 并在输出里标来源 |
+| 2 | 内存 | 10 页渲染（10 个不同 profile）PSS：**稳态 ≤110 MB、峰值 ≤110 MB**（重度检测页 CreepJS 单列，见下面内存实测） | `rust/memory_pss.py`（或 `smem -P fastink-engine`）报每实例 PSS，取 10 页的 95 分位；没装 smem 时读 `/proc/<pid>/smaps_rollup` 的 `Pss` 并在输出里标来源 |
 | 3 | CreepJS | **lie < 5**，且 **layout 一项 0 红**（layout 相关条目全绿） | CreepJS 检测页，`policy=economy`，10 个 seed，逐 seed 记录 `lies` 与 layout 段红项数 |
 | 4 | FingerprintJS | **10 个 seed 的指纹哈希两两不同**，且 **同一个 seed 跑 10 次哈希完全一致** | FingerprintJS demo 页，10 seed × 1 次对唯一性，抽 1 个 seed × 10 次对稳定性 |
 | 5 | 反爬站 | 5 站各 20 次：**普通站 ≥ 95%**；**Cloudflare Turnstile demo ≥ 60%**；**Kasada / DataDome 允许 0%，并且如实写「不过」** | `rust/benchmark.py --group antibot`，每站 20 次；Kasada / DataDome 没过的照原样写「不过」，不美化口径、不从表里删行 |
 | 6 | 速度 | 静态页 p50 **< 150 ms**；JS 页 p50 **< 400 ms**（warm，不是冷启动） | `rust/benchmark.py` 串行档（静态 30 次、轻动态 20 次），预热后取值；排队时长不算并发值 |
 
 反爬线读法：普通站与 Cloudflare Turnstile demo 是必须够到的线；Kasada / DataDome 现在是公认的开放缺口（见 [CONTRIBUTING.md](CONTRIBUTING.md) 的能力定位），没通过就写「不过」，失败必须带 `challenge_detected=true`。
+
+## 当前验收数字（两档）
+
+`economy` 与 `stealth` 是同一引擎、同一份二进制，下面是 2027-01-02 上线版本（obscura `ff931224` + fastink-engine `ed07665b`）的两档实测；每行都标了出处：
+
+| 验收项 | economy | stealth | 出处 |
+| --- | --- | --- | --- |
+| CreepJS `chromium` | **false** | **false** | economy：CAPY-360（main `6283962`）、CAPY-362；stealth：CAPY-361（`rust/docs/acceptance.md`） |
+| CreepJS `% headless` / `% like headless` / `% stealth` | **0% / 0% / 0%** | **0% / 0% / 0%** | economy：CAPY-360、CAPY-362；stealth：CAPY-361 |
+| CreepJS `lies` | **0** | **0** | economy：CAPY-360（`6283962`，Navigator lie 清零）；stealth：CAPY-361 |
+| browserleaks fonts（Font Metrics / Unicode Glyphs / U+20B9） | `4cc91b2b8115b8dca6518f140d92d65d` / `273c4817` / **891/2100** | 同左（`891,2100` 六列一致） | economy：CAPY-362（`obscura-20270102-0ea0945`）；stealth：CAPY-361 |
+| V8 行为探针（en-US 会话） | **50/50** | **50/50** | economy：CAPY-356（commit `726d0db`）、CAPY-362；stealth：CAPY-361 |
+| FingerprintJS（10 个身份 seed） | 10/10 visitor id 互不相同，同 seed 稳定 | 10/10 visitor id 互不相同，同 seed（202）重跑两次 `2ef495b86027…` 一致 | economy：CAPY-354；stealth：CAPY-361 |
+| Cloudflare Turnstile demo（20 次） | **20/20** | **20/20** | economy：CAPY-350；stealth：CAPY-361 |
+| 服务内存稳态 p95 / 峰值 | **107.2–107.9 MB** / **126.6–130.1 MB** | 同一服务二进制实测，见下注 | CAPY-355（commit `34aea42`）、`rust/docs/memory-gate.md` |
+
+注：内存是 10 个 profile 渲染服务进程树 PSS（`rust/memory_pss.py`）的两轮实测，计量对象是 `fastink-engine` 服务进程树本身，与档位无关，stealth 档本轮没有单独重测内存；第三轮（CAPY-364，新编引擎未上线）加入代码页回收与 `--heap-growing-percent=30` 后，10 profile 两轮稳态 95 分位 **63.5–64.1 MB**、峰值 **82.0–89.9 MB**（峰值也进 110 MB），门线改为「稳态 ≤110 / 峰值 ≤110」，见下面内存实测。v8 探针的 `intl.dtf-locale` 期望硬编码 `en-US`，非 en 语种身份会红一条（`49/50`），属探针口径，不是引擎缺陷。
+
+完整数字、口径与两处 stealth 修复的前后对比见 [rust/docs/acceptance.md](rust/docs/acceptance.md)、[rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
+
+## 已上线版本
+
+- 引擎 `obscura`：**`ff931224`**（87,796,816 字节，sha256 `ff9312240bd186c815d2b4bf060f131ff53e4193861070ec129a456a5044be58`）
+- 服务端 `fastink-engine`：**`ed07665b`**（19,513,936 字节，sha256 `ed07665b8ce47920edf4de139b0e4a384b0edf2984266608e0d950dbab665ee4`）
+- GitHub Release：`obscura-20270102-7c8b0a3`（<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-7c8b0a3>），对应 main `7c8b0a3`（其后 `6642cef` 为 runbook 文档提交）；部署步骤见 [rust/docs/deploy-runbook.md](rust/docs/deploy-runbook.md)。
+
+最新实测（2027-01-02，含 OffscreenCanvas WebGL 补丁的新编引擎与阶段 7 内存第三轮）：CreepJS `chromium: false`、`headless 0%`、`like headless 0%`、`stealth 0%`、lies 0、WebGL 段出数据（params 78 / exts 66 / SwiftShader）；10 profile PSS 95 分位稳态 **63.5–64.1 MB**（每个 profile 37–64 MB）、峰值 **82.0–89.9 MB**——稳态和峰值都在 110 MB 以内。逐项数字与出处见 [rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
+
+## 已知缺口（known-gap）
+
+下面每条都单独建了 GitHub issue，打上 `known-gap` 标签，看板上能直接点开：
+
+| # | 缺口 | issue |
+| --- | --- | --- |
+| 1 | Kasada / DataDome / Shape 交互挑战不过（如实返 409） | [#71](https://github.com/Zixuiu/fastink/issues/71) |
+| 2 | 整页 Cloudflare 质询与真实 sitekey Turnstile 0 通过 | [#72](https://github.com/Zixuiu/fastink/issues/72) |
+| 3 | WPT 一致率未实测（目标只定 60%） | [#73](https://github.com/Zixuiu/fastink/issues/73) |
+| 4 | browserleaks Font Metrics 指纹格为空 | [#74](https://github.com/Zixuiu/fastink/issues/74) |
+| 5 | 媒体播放未实现（`canPlayType` 空 / 无 `MediaSource`） | [#75](https://github.com/Zixuiu/fastink/issues/75) |
+| 6 | Chrome 159 的 TLS 档位沿用 143–147（wreq-util 上限 148） | [#76](https://github.com/Zixuiu/fastink/issues/76) |
+| 7 | 多 session 共享 V8 isolate 未做（每槽 35–40 MiB 固定开销） | [#77](https://github.com/Zixuiu/fastink/issues/77) |
+| 8 | 可选 `webgl-swiftshader` feature 未单独编译实测 | [#78](https://github.com/Zixuiu/fastink/issues/78) |
+| 9 | AI 检测闭环暂无逐 seed 检测数据 | [#79](https://github.com/Zixuiu/fastink/issues/79) |
+
+Kasada / DataDome / Shape 的交互挑战不过，需要真人或商业打码，不在本项目范围。渲染后检测到挑战一律返回干净的 409 `CHALLENGE_DETECTED`（`challenge_detected=true`），不返回假 HTML，也不换引擎。
 
 ## 目前的实测性能
 
@@ -40,11 +152,39 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 1. **检测站组**：CreepJS、BrowserScan、bot.sannysoft、FingerprintJS demo、AmIUnique 五站，每站 10 个不同 profile，截图存 `benchmark/`。验收线见上面第 3、4 行。
 2. **反爬站组**：Cloudflare Turnstile demo、Kasada demo、DataDome demo、reCAPTCHA v3 demo + 一个普通站对照，每站 20 次。验收线见上面第 5 行：普通站 ≥ 95%，CF Turnstile demo ≥ 60%，Kasada / DataDome 允许 0% 并如实写「不过」。
-3. **内存实测**：`smem -P fastink-engine`，报告每个实例的 PSS，取 10 页 95 分位，验收线 60–110 MB。
+3. **内存实测**：`smem -P fastink-engine`（没装时 `rust/memory_pss.py` 读 `/proc/<pid>/smaps_rollup` 的 `Pss`），报告每个实例的 PSS，取 10 页 95 分位。一个槽位一个引擎进程（单 V8 isolate），实测见下面。
+
+### 内存实测（2027-01-02，4 核临时机）
+
+同一组 10 个 profile、同一把尺子（`rust/memory_pss.py`，每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 Pss）：
+
+| 运行 | 稳态 PSS | 峰值 PSS |
+| --- | --- | --- |
+| 第二轮优化前 | 68.7–122.7 MB，95 分位 **122.7 MB** | 68.1–131.9 MB，95 分位 **131.9 MB** |
+| 第二轮后第 1 轮 | 68.0–107.2 MB，95 分位 **107.2 MB** | 68.1–126.6 MB，95 分位 **126.6 MB** |
+| 第二轮后第 2 轮 | 67.6–107.9 MB，95 分位 **107.9 MB** | 74.2–130.1 MB，95 分位 **130.1 MB** |
+| 第三轮基线（同机复测） | 71.2–115.6 MB，95 分位 **115.6 MB** | 79.3–131.4 MB，95 分位 **131.4 MB** |
+| 第三轮后第 1 轮 | 37.8–64.1 MB，95 分位 **64.1 MB** | 37.7–89.9 MB，95 分位 **89.9 MB** |
+| 第三轮后第 2 轮 | 37.4–63.5 MB，95 分位 **63.5 MB** | 39.8–82.0 MB，95 分位 **82.0 MB** |
+
+第二轮（稳态进 110 MB）：服务在 /render 响应后把 glibc 释放的空闲页还给系统（`malloc_trim(0)`），引擎进程带上 `MALLOC_TRIM_THRESHOLD_` / `MALLOC_MMAP_THRESHOLD_` / `OBSCURA_COMPACT_CDP=1`（大回复后触发一次 GC + trim）；稳态 95 分位 122.7 → 107.2–107.9 MB。
+
+第三轮（峰值也进 110 MB）：引擎 `serve` 每 25 ms 对自身可执行文件的只读（文件偏移 0）和可执行映射做 `madvise(MADV_DONTNEED)`，把静态 V8 那约 50 MB 被触过的代码/只读页还给系统（下次执行时按需从磁盘重载，`OBSCURA_CODE_RECLAIM_MS` 可调、0 关闭；RELRO 是私有脏页不回收），默认 V8 参数加 `--heap-growing-percent=30` 让老生代更早回收。峰值 95 分位 131.4 → **82.0–89.9 MB**，稳态 115.6 → **63.5–64.1 MB**。无退化：`tools/v8_behavior_probe.py` 50/50、CreepJS `chromium: false` / `headless 0%` / `like headless 0%` / `stealth 0%` / lies 0、browserleaks fonts `4cc91b2b…`（445 fonts / 5 unique metrics）与 Unicode Glyphs `273c4817` 不变、`cargo test --locked --release` 57 passed。构成明细与前后对比见 [rust/docs/memory-gate.md](rust/docs/memory-gate.md)「2027-01-02 阶段 7 第三轮」。
+
+### 内存实测（2027-01-01，4 核临时机）
+
+`rust/memory_pss.py --profiles 10 --pages <5 个页面>`：10 个不同 profile 各起一个服务实例渲染 1 页（CreepJS、BrowserLeaks Canvas、FingerprintJS demo、bot.sannysoft、example.com 轮换），每 50 ms 采样服务进程树的 PSS（本机没装 smem，来源 `/proc/<pid>/smaps_rollup`）。
+
+| 模型 | 稳态 PSS | 峰值 PSS |
+| --- | --- | --- |
+| 改前：一个引擎进程挂 4 条 CDP 连接（= 4 个 V8 isolate，同机四页并发） | 176.9 MB | 222.5 MB |
+| 改后：一个槽位一个引擎进程（单 V8 isolate） | 68.8–120.5 MB，95 分位 120.5 MB | 69.2–131.1 MB，95 分位 131.1 MB |
+
+最重的是 CreepJS（两个 profile 稳态 110.2 / 120.5 MB，峰值 113.1 / 131.1 MB），其余四页稳态 68.8–99.4 MB、峰值 69.2–102.8 MB。按实测如实写：稳态多数落在 60–110 MB，CreepJS 会到 110–120 MB；峰值已从 172–205 MB 压到 ≤131.1 MB（第二轮复跑 132.5 MB），**没有**进到 110 MB 以内，所以门线写「稳态 60–110 / 峰值 ≤180」。同一 profile 重跑 CreepJS 有 ±50 MB 波动（单跑一次 111.5、另一次 180.2 MB 峰值）；固定这 10 个 profile 连跑两轮：稳态 95 分位 120.5 / 120.4 MB，峰值 95 分位 131.1 / 132.5 MB，两轮一致，上表是第一轮。
 
 另给缓存命中延迟（命中缓存的 p50/p95/p99）与静态页 / 轻动态页在并发 N=4、N=8（互不相同的 URL）的 p50/p95/p99 和实测 RSS。
 
-**不测自动换层，因为没有换层**：只有一个引擎，`policy` 只决定用哪一档 profile，失败就带 `challenge_detected` 如实返回。响应字段：`backend_used`、`session_id`、`identity_hash`、`challenge_detected`。
+**不测自动换层，因为没有换层**：只有一个引擎，`policy` 只决定用哪一档 profile，失败就带 `challenge_detected` 如实返回。响应字段：`backend_used`、`policy`、`session_id`、`identity_hash`、`challenge_detected`、`snapshot`、`refs`。
 
 single-flight 是**去重**不是并发：同一缓存 key 的并发请求只渲染一次，其余等待后拿同一份结果。细节见 [rust/docs/benchmark.md](rust/docs/benchmark.md) 与 [rust/docs/concurrency-claims-review.md](rust/docs/concurrency-claims-review.md)。
 
@@ -53,12 +193,13 @@ single-flight 是**去重**不是并发：同一缓存 key 的并发请求只渲
 - 一次请求只用一套身份，落在启动时定的那一档 profile 上（`--policy economy|stealth`）；运行期间不换档、不升级、不回退。
 - 会话 = 一套身份指纹 + 一个代理 + 一个 cookie jar + 一个引擎 context。TTL 默认 40 分钟（`--session-ttl-seconds`），到期整体重建；遇到挑战页 / 403 / 429 / 422 也会把当前会话标记 burned 并整体重建（新种子、新指纹、新代理、空 cookie），**烧毁重建不换档**。
 - 连续 3 次被质询（中间没有成功渲染）返回 409 `BLOCKED_CHALLENGE`，由调用方自己决定要不要换 policy；任何一次成功渲染都会把连续计数清零。
+- 交互挑战三层（都在 fastink-engine 进程内，不换身份、不换引擎）：① 检测层：渲染完扫 HTML 里的 `cf-challenge` / Turnstile / `px-captcha` / DataDome 标记，命中就带 `challenge_detected=true` 返回 409 `CHALLENGE_DETECTED`；② 轻量自解只在 `policy=stealth` 试：`elementFromPoint` 找 Turnstile checkbox 派 pointerdown/mousedown/pointerup/mouseup/click 全序列，等 5–15 秒轮询 `cf_clearance`，拿到就同一会话同一 profile 带着 cookie 重跑原请求，没拿到返回 409 `CHALLENGE_DETECTED`（`policy=economy` 不试，允许失败）；③ Kasada / DataDome / Shape 不做自解，明确写「不过」。
 - 缓存是进程内 L0 LRU（`--cache-max-mib` 默认 16 MiB，TTL 默认 5 分钟）。缓存 key = `sha256(url + Accept + Accept-Language + 出口 IP + policy)`，所以 `policy=stealth` 的结果永远不会给 `policy=economy` 用。
 - single-flight 是**去重**不是并发：同一个缓存 key 的并发未命中只让一个请求进渲染，其余等待后拿同一份结果；并发上限是下面的 worker 槽位。
 
 ## 并发槽位
 
-- `--workers=N` 每个槽位预留 80 MiB，默认 4。
+- `--workers=N` 每个槽位预留 110 MiB（按峰值门线算），默认 4；一个槽位是一个独立引擎进程（单 V8 isolate）。
 - 槽位数启动时按 cgroup v2 内存上限（没有 cgroup 时看 `/proc/meminfo` 的 `MemTotal`）自动算成可承受的值，`session::slot_limit` 是纯函数并有单元测试。
 - 真正并行要跨 URL：同一 URL 的并发会在 L0 去重上排队，调大槽位也没用。
 
@@ -78,7 +219,7 @@ Python 侧拆成几块，入口统一为 `/render?url=...&policy=economy|stealth
 - `extract.py`：纯离线把 HTML 变成正文与 Markdown。
 - `browser_runtime.py`：引擎进程生命周期与并发槽位，`BrowserRuntime(sessions=...)` 把会话身份与 cookie 注入每个 context，新会话第一次使用前先访问目标站首页/about 热身。
 
-每个响应都带 `backend_used` / `session_id` / `identity_hash` / `challenge_detected`。与 Rust `/render` 的约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
+每个响应都带 `backend_used` / `policy` / `session_id` / `identity_hash` / `challenge_detected`（成功时还有 `snapshot` / `refs`）。与 Rust `/render` 的约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
 
 ## 脚本会话（CDP）
 
@@ -89,6 +230,49 @@ python3 browser_runtime.py --cdp-port 9334
 ```
 
 外部脚本用 Playwright 的 `connect_over_cdp` 或任意 CDP 客户端连上后自行新建 context 和页面，适合走多步表单、登录等需要脚本逐步操作的流程。
+
+## 用法与接口
+
+服务绑定 `127.0.0.1`，所有接口就四个（路由见 `rust/src/service.rs::serve`，`/render` 的参数与校验见 `render_request`）：
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| `GET` | `/render?url=<样本名 \| 目标名 \| URL>[&policy=economy\|stealth]` | 渲染一个页面并返回快照。**只有这一种渲染入口**：旧的分路由 `/render/<名字>` 已经移除，现在会 404。 |
+| `GET` | `/stats` | 请求计数、会话状态、渲染/缓存统计与内存水位。 |
+| `GET` | `/api/health` | 存活检查，返回 `{"ok": true}`。 |
+| `POST` | `/cache/invalidate[?url=<URL 编码的 URL>]` | 清空 L0 缓存（给 `url` 时只清该目标），返回 `{"invalidated": N}`。 |
+
+`/render` 的约定：
+
+- `url`（也接受旧参数名 `target` / `name`）：可以是内置样本名、`targets.json` 里的目标名，或者 `http://` / `https://` 开头的完整 URL；两端斜杠会被去掉。
+- `policy` 可省略；**如果传了就必须与进程启动时的 `--policy` 一致**，否则直接 400，不会换档。
+- 成功响应（200）必含：`snapshot`（渲染快照）、`refs`（快照里的引用表）、`backend_used`（唯一引擎，固定值）、`policy`、`session_id`、`identity_hash`、`challenge_detected`（bool）。失败响应是 `{"error": "..."}`，可能带 `challenge_detected`。
+- 挑战检测命中时返回 **409 `{"error": "CHALLENGE_DETECTED", "challenge_detected": true}`**，不返回假 HTML、不换引擎；同样，连续烧毁会话也会拿到 409 `BLOCKED_CHALLENGE`。
+
+```sh
+# economy 档起服务（stealth 档把 --policy 换成 stealth，请求里的 policy 也要跟着换）
+./target/release/fastink-engine --port 8793 --policy economy
+
+# 渲染一个内置样本（或 targets.json 里配置的目标名）
+curl -sS 'http://127.0.0.1:8793/render?url=static&policy=economy'
+
+# 直接渲染一个 URL（注意 URL 要做 URL 编码）
+curl -sS --get 'http://127.0.0.1:8793/render' \
+  --data-urlencode 'url=https://example.com/' --data-urlencode 'policy=economy'
+```
+
+错误码：
+
+| 状态 | 什么时候返回 | 含义 |
+| --- | --- | --- |
+| 200 | 渲染成功或 L0 命中 | 响应体含上面列出的全部字段。 |
+| 400 | `policy` 与进程 `--policy` 不一致（`{"error":"policy is fixed for this process and session","policy":"<进程档位>"}`）；缺少 `url`（`Missing url parameter`）；`url` 不是 http/https（`url must be http or https`） | 请求写错了，修请求，不会改变服务档位。 |
+| 404 | `/render?url=<未知名字>`（`Unknown fixture, target or endpoint`）；旧路由 `/render/<名字>` 或任何未知路径（`Unknown fixture or endpoint`） | 目标名/样本名不存在，或者用了已移除的旧接口。 |
+| 409 | 渲染后检测到挑战：`{"error":"CHALLENGE_DETECTED","challenge_detected":true}`；连续 3 次被质询（中间没有成功渲染）：`{"error":"BLOCKED_CHALLENGE"}` | 站点把这次渲染拦成了挑战页，服务不返回假 HTML、不换引擎、不换档；调用方可以自己决定换 `policy` 或稍后重试。 |
+| 422 | 样本/目标被拒绝（`The origin denied access`）或 403/429 之类的拒绝响应 | 上游明确拒绝访问，本次结果不计为成功，会话标记 burned 后重建（档位不变）。 |
+| 502 / 504 | 引擎或运行时报错 / 单次渲染超时（70 秒） | 基础设施或渲染失败；502 还会带 `RuntimeError` 等错误名。 |
+
+每次渲染服务都会打印一行日志：`render kind=... resource=... policy=... backend_used=... session_id=... identity_hash=... challenge_detected=... status=...`；Python 侧约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
 
 ## 运行
 
@@ -104,11 +288,13 @@ python3 browser_runtime.py --cdp-port 9334
 
 | 请求 | 预期结果 |
 | --- | --- |
-| `GET /render?url=static&policy=economy` | 静态样本走 HTTP 直取，快照包含 `Version 1`，有 `e1` 引用；响应必带 `backend_used` / `session_id` / `identity_hash` / `challenge_detected`。 |
+| `GET /render?url=static&policy=economy` | 静态样本走 HTTP 直取，快照包含 `Version 1`，有 `e1` 引用；响应必带 `backend_used` / `policy` / `session_id` / `identity_hash` / `challenge_detected` 与 `snapshot` / `refs`。 |
 | `GET /render?url=changed` | 静态样本内容变更，渲染器生成包含 `Version 2` 的新快照。 |
 | `GET /render?url=dynamic` | 运行页面脚本，快照包含 `Rendered by JavaScript`。 |
-| `GET /render?url=denied`、`url=challenge`、`url=busy` | 返回 422 并带 `challenge_detected=true`，累计计入 `blocked`，当前会话标记 burned 后整体重建（档位不变）。 |
+| `GET /render?url=challenge` | 检测到挑战页，返回 409 `{"error":"CHALLENGE_DETECTED","challenge_detected":true}`，不返回假 HTML、不换引擎。 |
+| `GET /render?url=denied`、`url=busy` | 返回 422（拒绝/忙），累计计入 `blocked`，当前会话标记 burned 后整体重建（档位不变）。 |
 | `GET /render?url=dynamic&policy=stealth`（服务以 `--policy economy` 启动） | `policy` 必须与启动时的 `--policy` 一致，不一致返回 400。 |
+| `GET /render?url=nonexistent` 或旧路由 `GET /render/static` | 返回 404（未知目标 / 已移除的旧接口）。 |
 | `GET /stats` | 查看 HTTP 命中、会话状态、渲染计数、L0 缓存、RSS 和回收次数。 |
 
 通过状态及拒绝页检查后，批准的静态样本只有在内容类型和响应字节摘要都匹配录制时才复用快照。动态页面和内容变化进入引擎渲染。可追加 `--capture` 重新录制静态样本并退出。

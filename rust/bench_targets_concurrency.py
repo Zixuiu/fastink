@@ -9,7 +9,7 @@ parallelism.
 
 Example:
   python3 -B bench_targets_concurrency.py ./target/release/camoufox-replay \
-    --obscura-executable /path/to/obscura --contexts 1,4 \
+    --engine-executable /path/to/obscura --contexts 1,4 \
     --concurrency 1,2,4,8 --kind sleep
 """
 from __future__ import annotations
@@ -76,9 +76,9 @@ def start_service(binary, args, targets_path):
         "--l3-contexts", str(args.contexts),
     ]
     if args.obscura_executable:
-        cmd += ["--obscura-executable", args.obscura_executable]
+        cmd += ["--engine-executable", args.obscura_executable]
     if args.obscura_stealth:
-        cmd += ["--obscura-stealth"]
+        cmd += ["--engine-stealth"]
     if args.spoof:
         cmd += ["--spoof", args.spoof]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)

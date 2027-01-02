@@ -492,7 +492,7 @@ pub fn render_home_page(port: u16) -> String {
         escape_html(&crate::chrome_path().unwrap_or_else(|| "未找到".into()))
     ));
     body.push_str("<ul>");
-    for (svc_port, svc_name) in [(8793u16, "camoufox-replay"), (8792u16, "mvp")] {
+    for (svc_port, svc_name) in [(8793u16, "fastink-engine"), (8792u16, "mvp")] {
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], svc_port));
         let alive = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok();
         body.push_str(&format!(

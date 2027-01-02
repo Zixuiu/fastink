@@ -70,7 +70,7 @@
       "label": "reCAPTCHA v3 demo",
       "url": "https://www.google.com/recaptcha/api2/demo",
       "pass_markers": [
-        "reCAPTCHA"
+        "ReCAPTCHA"
       ],
       "fail_markers": [
         "Access denied",
@@ -81,9 +81,95 @@
       "label": "普通站对照",
       "url": "https://example.com/",
       "pass_markers": [
-        "Example Domain"
+        "documentation examples"
       ],
       "fail_markers": []
+    }
+  },
+  "commercial": {
+    "wikipedia": {
+      "label": "Wikipedia (Web browser)",
+      "url": "https://en.wikipedia.org/wiki/Web_browser",
+      "commercial_markers": [
+        "From Wikipedia"
+      ]
+    },
+    "hackernews": {
+      "label": "Hacker News",
+      "url": "https://news.ycombinator.com/",
+      "commercial_markers": [
+        "Hacker News"
+      ]
+    },
+    "github": {
+      "label": "GitHub",
+      "url": "https://github.com/",
+      "commercial_markers": [
+        "GitHub"
+      ]
+    },
+    "mdn": {
+      "label": "MDN",
+      "url": "https://developer.mozilla.org/en-US/",
+      "commercial_markers": [
+        "MDN"
+      ]
+    },
+    "python_org": {
+      "label": "python.org",
+      "url": "https://www.python.org/",
+      "commercial_markers": [
+        "Python"
+      ]
+    },
+    "stackoverflow": {
+      "label": "Stack Overflow",
+      "url": "https://stackoverflow.com/questions",
+      "commercial_markers": [
+        "Stack Overflow"
+      ]
+    },
+    "bbc": {
+      "label": "BBC",
+      "url": "https://www.bbc.com/",
+      "commercial_markers": [
+        "BBC"
+      ]
+    },
+    "booking": {
+      "label": "Booking.com",
+      "url": "https://www.booking.com/",
+      "commercial_markers": [
+        "Booking.com"
+      ]
+    },
+    "amazon": {
+      "label": "Amazon",
+      "url": "https://www.amazon.com/",
+      "commercial_markers": [
+        "Amazon"
+      ]
+    },
+    "reddit": {
+      "label": "Reddit",
+      "url": "https://www.reddit.com/",
+      "commercial_markers": [
+        "Reddit"
+      ]
+    },
+    "walmart": {
+      "label": "Walmart",
+      "url": "https://www.walmart.com/",
+      "commercial_markers": [
+        "Walmart"
+      ]
+    },
+    "zillow": {
+      "label": "Zillow",
+      "url": "https://www.zillow.com/",
+      "commercial_markers": [
+        "Zillow"
+      ]
     }
   }
 }

@@ -19,7 +19,7 @@ observed in seconds instead of 45 minutes.
 Examples:
   python3 rust/accept_session.py --base-url http://127.0.0.1:8793 --policy stealth \
       --session-ttl-seconds 2700 --ttl-wait 0
-  python3 rust/accept_session.py --binary rust/target/release/camoufox-replay \
+  python3 rust/accept_session.py --binary rust/target/release/fastink-engine \
       --service-arg --engine --service-arg camoufox \
       --policy stealth --session-ttl-seconds 20 --ttl-wait 26
 """
@@ -245,7 +245,7 @@ def check_log_backend_used(log_path, expected=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url")
-    parser.add_argument("--binary", default=str(PROJECT / "target" / "release" / "camoufox-replay"))
+    parser.add_argument("--binary", default=str(PROJECT / "target" / "release" / "fastink-engine"))
     parser.add_argument("--service-arg", action="append", default=[])
     parser.add_argument("--log-file", default="/tmp/accept-session-service.log")
     parser.add_argument("--policy", choices=["economy", "stealth"], default="economy")

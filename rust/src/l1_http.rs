@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 
 pub const CONTENT_TYPE: &str = "text/html; charset=utf-8";
 const MAX_HTML_BYTES: usize = 1_048_576;
+const DENIED_BODY_LIMIT: usize = 65_536;
 const DENIED_STATUSES: [u16; 5] = [401, 403, 407, 429, 451];
 const CHALLENGE_MARKERS: [&[u8]; 11] = [
     b"cf-browser-verification",
@@ -21,6 +22,18 @@ const CHALLENGE_MARKERS: [&[u8]; 11] = [
     b"perimeterx",
     b"px-captcha",
     b"access denied",
+];
+
+// Anti-bot signatures on a denial status (401/403/407/429/451) whose body is
+// not one of the challenge pages above: the Kasada script/kpsdk family and a
+// literal refusal from an edge in front of the origin. They are only read on
+// denied replies so a normal page that merely mentions the vendor is not
+// mistaken for a refusal.
+const DENIED_MARKERS: [&[u8]; 4] = [
+    b"kpsdk",
+    b"x-kpsdk",
+    b"kasada",
+    b"the origin denied access",
 ];
 
 const CLOUDFLARE_MARKERS: [&[u8]; 5] = [
@@ -153,6 +166,40 @@ impl Reply {
             .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
     }
 
+    /// True when the HTTP reply is a challenge page that should stop the
+    /// request before rendering: a denial status, a `cf-mitigated: challenge`
+    /// header, or a vendor challenge marker in the body. A 200 page that only
+    /// embeds a Turnstile widget is not a block: it reaches the renderer,
+    /// which judges the widget from its live token field.
+    pub fn blocked_page(&self) -> bool {
+        if self.challenge || DENIED_STATUSES.contains(&self.status.as_u16()) {
+            return true;
+        }
+        self.challenge_page()
+    }
+
+    /// True when the raw body carries a hard challenge marker (Cloudflare
+    /// interstitial, PerimeterX, DataDome, Vercel checkpoint).
+    pub fn challenge_page(&self) -> bool {
+        !crate::challenge::hard_markers(&String::from_utf8_lossy(&self.body)).is_empty()
+    }
+
+    /// True when a denial status carries an anti-bot refusal body: a vendor
+    /// challenge page (Cloudflare, DataDome, Vercel checkpoint) or a Kasada
+    /// signature. A plain "access denied" with none of those stays a 422.
+    pub fn denied_challenge(&self) -> bool {
+        if !DENIED_STATUSES.contains(&self.status.as_u16()) {
+            return false;
+        }
+        if self.challenge_page() {
+            return true;
+        }
+        let body = self.body.to_ascii_lowercase();
+        DENIED_MARKERS
+            .iter()
+            .any(|marker| body.windows(marker.len()).any(|window| window == *marker))
+    }
+
     /// True when the body embeds a Turnstile or reCAPTCHA widget that a
     /// token from L2 can be injected into.
     pub fn captcha_challenge(&self) -> bool {
@@ -226,23 +273,36 @@ pub async fn fetch_with(
         .get("cf-mitigated")
         .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"challenge"));
     let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
+    let encoding = response
+        .headers()
+        .get(header::CONTENT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_ascii_lowercase());
     let validators = Validators {
         etag: response.headers().get(header::ETAG).cloned(),
         last_modified: response.headers().get(header::LAST_MODIFIED).cloned(),
     };
 
-    // Denial is terminal even when the response body exceeds the HTML budget.
+    // Denial is terminal even when the response body exceeds the HTML budget;
+    // a denied page still gets a bounded read so its vendor challenge markers
+    // (a DataDome 403 interstitial) can be told apart from a plain denial.
+    let denied = DENIED_STATUSES.contains(&status.as_u16());
     let mut body = Vec::new();
-    if !challenge && !DENIED_STATUSES.contains(&status.as_u16()) {
+    if !challenge {
+        let limit = if denied { DENIED_BODY_LIMIT } else { MAX_HTML_BYTES };
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| FetchError::Transport)?;
-            if chunk.len() > MAX_HTML_BYTES - body.len() {
+            if chunk.len() > limit - body.len() {
+                if denied {
+                    break;
+                }
                 return Err(FetchError::TooLarge);
             }
             body.extend_from_slice(&chunk);
         }
     }
+    let body = decode_body(body, encoding.as_deref());
     Ok(Reply {
         status,
         validators,
@@ -250,6 +310,38 @@ pub async fn fetch_with(
         content_type,
         challenge,
     })
+}
+
+/// Decompress a bounded raw body so vendor markers inside a compressed denial
+/// page (a gzip/brotli Vercel checkpoint) are still readable. Falls back to
+/// the raw bytes on an unknown encoding or a decode error.
+fn decode_body(body: Vec<u8>, encoding: Option<&str>) -> Vec<u8> {
+    use std::io::Read;
+
+    let limit = (MAX_HTML_BYTES + 1) as u64;
+    let decoded = match encoding.map(str::trim) {
+        Some("gzip" | "x-gzip") if body.starts_with(&[0x1f, 0x8b]) => {
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(&body[..])
+                .take(limit)
+                .read_to_end(&mut out)
+                .ok()
+                .map(|_| out)
+        }
+        Some("br") => {
+            let mut out = Vec::new();
+            brotli::Decompressor::new(&body[..], 4096)
+                .take(limit)
+                .read_to_end(&mut out)
+                .ok()
+                .map(|_| out)
+        }
+        _ => None,
+    };
+    match decoded {
+        Some(out) if !out.is_empty() => out,
+        _ => body,
+    }
 }
 
 
@@ -285,5 +377,103 @@ mod tests {
         let plain = reply(b"<main><h1>Release notes</h1></main>");
         assert!(!plain.captcha_challenge());
         assert!(!plain.blocked());
+    }
+
+    #[test]
+    fn embedded_widget_page_is_not_blocked_but_challenge_pages_are() {
+        let widget = reply(
+            b"<html><head><script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script></head><body><div class=\"cf-turnstile\"></div></body></html>",
+        );
+        assert!(widget.captcha_challenge());
+        assert!(!widget.challenge_page());
+        assert!(!widget.blocked_page());
+
+        let cloudflare = reply(b"<html><head><title>Just a moment...</title></head></html>");
+        assert!(cloudflare.challenge_page());
+        assert!(cloudflare.blocked_page());
+
+        let datadome = reply(
+            b"<script src=\"https://ct.captcha-delivery.com/c.js\"></script>",
+        );
+        assert!(datadome.challenge_page());
+        assert!(datadome.blocked_page());
+
+        let denied = Reply {
+            status: StatusCode::FORBIDDEN,
+            validators: Validators::default(),
+            body: b"<h1>Access denied</h1>".to_vec(),
+            content_type: Some(HeaderValue::from_static(CONTENT_TYPE)),
+            challenge: false,
+        };
+        assert!(denied.blocked_page());
+        assert!(!denied.challenge_page());
+        assert!(!denied.denied_challenge());
+    }
+
+    fn denied(body: &[u8]) -> Reply {
+        Reply {
+            status: StatusCode::FORBIDDEN,
+            validators: Validators::default(),
+            body: body.to_vec(),
+            content_type: Some(HeaderValue::from_static(CONTENT_TYPE)),
+            challenge: false,
+        }
+    }
+
+    #[test]
+    fn denied_vendor_checkpoints_are_challenges_but_plain_denials_are_not() {
+        let checkpoint = denied(b"<title>Vercel Security Checkpoint</title>");
+        assert!(checkpoint.challenge_page());
+        assert!(checkpoint.denied_challenge());
+
+        let kasada = denied(b"<script src=\"/kpsdk/v1/init.js\"></script>");
+        assert!(!kasada.challenge_page());
+        assert!(kasada.denied_challenge());
+
+        let refusal = denied(b"The origin denied access");
+        assert!(refusal.denied_challenge());
+
+        assert!(!denied(b"<h1>Access denied</h1>").denied_challenge());
+    }
+
+    #[test]
+    fn kasada_markers_only_count_on_a_denial_status() {
+        let ok = Reply {
+            status: StatusCode::OK,
+            validators: Validators::default(),
+            body: b"<h1>Kasada</h1>".to_vec(),
+            content_type: Some(HeaderValue::from_static(CONTENT_TYPE)),
+            challenge: false,
+        };
+        assert!(!ok.denied_challenge());
+        assert!(!ok.challenge_page());
+    }
+
+    #[test]
+    fn compressed_denial_body_is_decoded_for_markers() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder
+            .write_all(b"<title>Vercel Security Checkpoint</title>")
+            .unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        let decoded = decode_body(compressed.clone(), Some("gzip"));
+        let page = Reply {
+            status: StatusCode::FORBIDDEN,
+            validators: Validators::default(),
+            body: decoded,
+            content_type: Some(HeaderValue::from_static(CONTENT_TYPE)),
+            challenge: false,
+        };
+        assert!(page.denied_challenge());
+
+        let unknown = decode_body(compressed.clone(), Some("identity"));
+        assert_eq!(unknown, compressed);
+        let garbage = decode_body(b"not compressed".to_vec(), Some("gzip"));
+        assert_eq!(garbage, b"not compressed");
     }
 }

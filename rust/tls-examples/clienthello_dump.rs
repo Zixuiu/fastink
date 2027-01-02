@@ -27,8 +27,7 @@ async fn main() {
     let url = arg(&args, "--url").unwrap_or_else(|| "https://localhost:443/".to_string());
     let ua = arg(&args, "--ua");
 
-    let client = StealthHttpClient::new(Arc::new(CookieJar::new()))
-        .with_proxy(Arc::new(CookieJar::new()), None, true)
+    let client = StealthHttpClient::with_proxy(Arc::new(CookieJar::new()), None, true)
         .with_user_agent(ua);
     let parsed = url::Url::parse(&url).expect("valid url");
     // The listener closes the socket right after reading the ClientHello, so

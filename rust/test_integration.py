@@ -310,7 +310,7 @@ if __name__ == "__main__":
         check_prewarm(binary, "camoufox", ["--engine", "camoufox", "--camoufox-executable", executable])
         check_l4_route(binary, executable)
     elif args.obscura_executable is not None:
-        engine_args = ["--obscura-executable", str(args.obscura_executable.resolve())]
+        engine_args = ["--engine-executable", str(args.obscura_executable.resolve())]
         check(binary, "obscura", engine_args)
         check_prewarm(binary, "obscura", engine_args)
         check_targets(binary, engine_args)

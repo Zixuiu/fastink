@@ -11,7 +11,10 @@ use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use crate::browser::Reply;
-use crate::dispatch::{after_fetch, burns_session, is_blocked_challenge, HttpStep, BLOCKED_CHALLENGE};
+use crate::dispatch::{
+    after_fetch, burns_session, is_blocked_challenge, is_challenge_detected, HttpStep,
+    BLOCKED_CHALLENGE,
+};
 use crate::extract::{valid_output, StaticExtractor};
 use crate::fixtures::Fixtures;
 use crate::l0_cache::{Cache, Entry, Flight, Key as CacheKey};
@@ -21,7 +24,7 @@ use crate::l1_http::{
 use crate::l2_cfsolve::{Outcome, Solver};
 use crate::session::{Backend, Policy, Session, SessionManager};
 use crate::stats::{Event, Stats};
-use crate::targets::{Target, Targets};
+use crate::targets::{Action, Target, Targets};
 
 #[derive(Deserialize)]
 pub struct Sample {
@@ -190,7 +193,7 @@ impl Service {
                     json!({"error": "Render timed out"}),
                 )
             });
-        if status == StatusCode::UNPROCESSABLE_ENTITY {
+        if status == StatusCode::UNPROCESSABLE_ENTITY || status == StatusCode::CONFLICT {
             self.stats.count(Event::Blocked);
         } else if status.is_server_error() {
             self.stats.count(Event::Failed);
@@ -208,13 +211,16 @@ impl Service {
         })
     }
 
-    /// Attach the four contract fields, keeping values the renderer already
+    /// Attach the contract fields, keeping values the renderer already
     /// reported (for example a worker-side BLOCKED_CHALLENGE reply).
     fn stamp(&self, body: &mut Value, session: &Session, challenge_detected: bool) {
         if let Some(fields) = body.as_object_mut() {
             fields
                 .entry("backend_used".to_owned())
                 .or_insert_with(|| json!(session.backend.as_str()));
+            fields
+                .entry("policy".to_owned())
+                .or_insert_with(|| json!(self.policy().as_str()));
             fields
                 .entry("session_id".to_owned())
                 .or_insert_with(|| json!(session.id));
@@ -314,7 +320,7 @@ impl Service {
                             Err(error) => return Probe::Reply(fetch_error(error)),
                         };
                     challenge = fetched.cloudflare_challenge() || fetched.captcha_challenge();
-                    step = after_fetch(fetched.blocked(), challenge, solver);
+                    step = after_fetch(fetched.blocked_page(), challenge, solver);
                     reply = Some(fetched);
                 }
                 HttpStep::Solve => {
@@ -369,14 +375,24 @@ impl Service {
                 }
                 HttpStep::Classify => {
                     let reply = reply.as_ref().expect("fetched before classification");
-                    if reply.blocked() {
+                    if reply.blocked_page() {
                         if token.is_none() {
                             if solved {
                                 self.stats.count(Event::L2Unsolved);
                             }
                             // A challenge that the solver could not answer goes
-                            // to the renderer; other denials are terminal.
+                            // to the renderer; a challenge page is reported as a
+                            // clean 409, other denials stay 422.
                             if !(challenge && solver) {
+                                if reply.challenge_page() || reply.denied_challenge() || challenge {
+                                    return Probe::Reply((
+                                        StatusCode::CONFLICT,
+                                        json!({
+                                            "error": crate::challenge::CHALLENGE_DETECTED,
+                                            "challenge_detected": true,
+                                        }),
+                                    ));
+                                }
                                 return Probe::Reply((
                                     StatusCode::UNPROCESSABLE_ENTITY,
                                     json!({"error": "The origin denied access"}),
@@ -465,7 +481,8 @@ impl Service {
         }
         let mut result = session.engine.render_target(target, token).await;
         let challenge_detected = burns_session(result.0, &result.1);
-        let worker_blocked = is_blocked_challenge(result.0, &result.1);
+        let worker_blocked =
+            is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
         if challenge_detected {
             let streak = self.sessions.burn(&session).await;
             if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
@@ -552,7 +569,8 @@ impl Service {
         session.count_render();
         let mut result = session.engine.render(fixture).await;
         let challenge_detected = burns_session(result.0, &result.1);
-        let worker_blocked = is_blocked_challenge(result.0, &result.1);
+        let worker_blocked =
+            is_blocked_challenge(result.0, &result.1) || is_challenge_detected(result.0, &result.1);
         if challenge_detected {
             let streak = self.sessions.burn(&session).await;
             if streak >= BLOCKED_CHALLENGE_STREAK && !worker_blocked {
@@ -691,12 +709,26 @@ async fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> 
             )
                 .into_response();
         }
+        let settle = query_param(query, "settle_ms")
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(|ms| ms.min(30_000))
+            .filter(|ms| *ms > 0);
         let target = Target {
             url,
             main_selector: "main".to_owned(),
             approved: None,
             transform: None,
-            actions: None,
+            actions: settle.map(|ms| {
+                vec![Action {
+                    fill: None,
+                    value: None,
+                    value_env: None,
+                    click: None,
+                    wait_ms: Some(ms),
+                    wait_selector: None,
+                    timeout_ms: None,
+                }]
+            }),
             allow_images: false,
             ttl_seconds: None,
         };
@@ -710,7 +742,14 @@ async fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> 
         )
     };
     let (status, body) = reply;
-    (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+    let response = (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response();
+    // A render churns through the JSON/Cdp buffers and leaves glibc arenas
+    // holding several MiB of free pages; hand them back so the steady PSS of
+    // the service drops right after the response is built.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    response
 }
 
 pub async fn serve(
@@ -1078,8 +1117,87 @@ mod tests {
         assert_eq!(report(&service, None).await["blocked"], 1);
     }
 
+    async fn datadome_page() -> impl IntoResponse {
+        (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, CONTENT_TYPE)],
+            "<script src=\"https://ct.captcha-delivery.com/c.js\"></script><p>Please enable JS</p>",
+        )
+    }
+
     #[tokio::test]
-    async fn challenge_without_solver_is_denied() {
+    async fn datadome_denied_page_is_a_clean_409_not_a_422() {
+        let origin = spawn(Router::new().route("/dd", get(datadome_page))).await;
+        let engine = MockEngine::new(None, None);
+        let service = shared_service(&origin, &engine, Policy::Stealth, Duration::from_secs(2400), None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/dd")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::CONFLICT);
+        assert_eq!(reply.1["error"], "CHALLENGE_DETECTED");
+        assert_eq!(reply.1["challenge_detected"], true);
+        assert!(engine.calls().is_empty());
+    }
+
+    async fn kasada_checkpoint_page() -> impl IntoResponse {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let html = "<!DOCTYPE html><html><head><title>Vercel Security Checkpoint</title></head><body><div class=\"spinner\"></div></body></html>";
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(html.as_bytes()).unwrap();
+        (
+            StatusCode::FORBIDDEN,
+            [
+                (header::CONTENT_TYPE, CONTENT_TYPE),
+                (header::CONTENT_ENCODING, "gzip"),
+            ],
+            encoder.finish().unwrap(),
+        )
+    }
+
+    async fn kasada_kpsdk_page() -> impl IntoResponse {
+        (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, CONTENT_TYPE)],
+            "<script src=\"/kpsdk/v1/init.js\"></script>",
+        )
+    }
+
+    #[tokio::test]
+    async fn kasada_denials_are_a_clean_409_not_a_422() {
+        for path in ["/kasada-checkpoint", "/kasada-kpsdk"] {
+            let router = Router::new()
+                .route("/kasada-checkpoint", get(kasada_checkpoint_page))
+                .route("/kasada-kpsdk", get(kasada_kpsdk_page));
+            let origin = spawn(router).await;
+            let engine = MockEngine::new(None, None);
+            let service = shared_service(
+                &origin,
+                &engine,
+                Policy::Economy,
+                Duration::from_secs(2400),
+                None,
+            );
+            let reply = service
+                .tracked(
+                    service.render_target(&target(&format!("{origin}{path}")), None),
+                    5,
+                )
+                .await;
+            assert_eq!(reply.0, StatusCode::CONFLICT, "{path}");
+            assert_eq!(reply.1["error"], "CHALLENGE_DETECTED", "{path}");
+            assert_eq!(reply.1["challenge_detected"], true, "{path}");
+            assert!(engine.calls().is_empty(), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn challenge_without_solver_returns_409_without_fake_html() {
         let origin = spawn(Router::new().route("/challenge", get(challenge_page))).await;
         let engine = MockEngine::new(None, None);
         let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
@@ -1089,8 +1207,59 @@ mod tests {
                 5,
             )
             .await;
-        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(reply.0, StatusCode::CONFLICT);
+        assert_eq!(reply.1["error"], "CHALLENGE_DETECTED");
+        assert_eq!(reply.1["challenge_detected"], true);
+        assert!(reply.1.get("snapshot").is_none());
         assert!(engine.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn page_with_embedded_turnstile_widget_reaches_the_renderer() {
+        let origin = spawn(Router::new().route(
+            "/widget",
+            get(|| async {
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, CONTENT_TYPE)],
+                    "<html><head><script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script></head><body><div class=\"cf-turnstile\"></div></body></html>",
+                )
+            }),
+        ))
+        .await;
+        let engine = MockEngine::new(None, None);
+        engine.reply(StatusCode::OK, json!({"snapshot": "solved widget", "refs": {}}));
+        engine.reply(
+            StatusCode::CONFLICT,
+            json!({"error": "CHALLENGE_DETECTED", "challenge_detected": true}),
+        );
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Stealth,
+            Duration::from_secs(2400),
+            None,
+        );
+        let mut bypass = HeaderMap::new();
+        bypass.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+        let passed = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/widget")), Some(&bypass)),
+                5,
+            )
+            .await;
+        assert_eq!(passed.0, StatusCode::OK);
+        assert_eq!(passed.1["snapshot"], "solved widget");
+        let challenged = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/widget")), Some(&bypass)),
+                5,
+            )
+            .await;
+        assert_eq!(challenged.0, StatusCode::CONFLICT);
+        assert_eq!(challenged.1["error"], "CHALLENGE_DETECTED");
+        assert_eq!(challenged.1["challenge_detected"], true);
+        assert_eq!(engine.calls().len(), 2);
     }
 
     #[tokio::test]
@@ -1507,6 +1676,35 @@ mod tests {
         assert_eq!(clean.0, StatusCode::OK);
         assert_eq!(clean.1["challenge_detected"], false);
         assert_eq!(service.sessions.consecutive_burns(), 0);
+    }
+
+    #[tokio::test]
+    async fn worker_challenge_detected_returns_409_without_fake_html() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let engine = MockEngine::new(None, None);
+        engine.reply(
+            StatusCode::CONFLICT,
+            json!({"error": "CHALLENGE_DETECTED", "challenge_detected": true}),
+        );
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Stealth,
+            Duration::from_secs(2400),
+            None,
+        );
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/page")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::CONFLICT);
+        assert_eq!(reply.1["error"], "CHALLENGE_DETECTED");
+        assert_eq!(reply.1["challenge_detected"], true);
+        assert_eq!(reply.1["backend_used"], "fastink-engine");
+        assert!(reply.1.get("snapshot").is_none());
+        assert_eq!(service.sessions.consecutive_burns(), 1);
     }
 
     #[tokio::test]

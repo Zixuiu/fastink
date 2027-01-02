@@ -114,29 +114,27 @@ CHROME_WIRE_HTTP2 = {
     "headers_priority_weight": 256,
 }
 
-# Chrome desktop WebGL extensions are identical per engine build on all three
-# desktop platforms (ANGLE ships the same feature set).
+# WebGL surface reported by Chrome 156 on the SwiftShader (software) backend,
+# measured on Linux with `chromium --headless=new --use-angle=swiftshader
+# --enable-unsafe-swiftshader` (probe: rust/obscura-kernel/webgl_identity_probe.py).
+# Every desktop platform ships the same ANGLE feature set, so the extension
+# lists and limits do not vary per OS.
 WEBGL_EXTENSIONS = [
     "ANGLE_instanced_arrays",
     "EXT_blend_minmax",
     "EXT_clip_control",
-    "EXT_color_buffer_float",
     "EXT_color_buffer_half_float",
-    "EXT_conservative_depth",
     "EXT_depth_clamp",
     "EXT_disjoint_timer_query",
     "EXT_float_blend",
     "EXT_frag_depth",
     "EXT_polygon_offset_clamp",
-    "EXT_render_snorm",
-    "EXT_sRGB",
     "EXT_shader_texture_lod",
     "EXT_texture_compression_bptc",
     "EXT_texture_compression_rgtc",
     "EXT_texture_filter_anisotropic",
     "EXT_texture_mirror_clamp_to_edge",
-    "EXT_texture_norm16",
-    "KHR_parallel_shader_compile",
+    "EXT_sRGB",
     "OES_element_index_uint",
     "OES_fbo_render_mipmap",
     "OES_standard_derivatives",
@@ -145,8 +143,10 @@ WEBGL_EXTENSIONS = [
     "OES_texture_half_float",
     "OES_texture_half_float_linear",
     "OES_vertex_array_object",
-    "WEBGL_blend_func_extended",
     "WEBGL_color_buffer_float",
+    "WEBGL_compressed_texture_astc",
+    "WEBGL_compressed_texture_etc",
+    "WEBGL_compressed_texture_etc1",
     "WEBGL_compressed_texture_s3tc",
     "WEBGL_compressed_texture_s3tc_srgb",
     "WEBGL_debug_renderer_info",
@@ -156,8 +156,124 @@ WEBGL_EXTENSIONS = [
     "WEBGL_lose_context",
     "WEBGL_multi_draw",
     "WEBGL_polygon_mode",
-    "WEBGL_provoking_vertex",
 ]
+
+WEBGL2_EXTENSIONS = [
+    "EXT_clip_control",
+    "EXT_color_buffer_float",
+    "EXT_color_buffer_half_float",
+    "EXT_conservative_depth",
+    "EXT_depth_clamp",
+    "EXT_disjoint_timer_query_webgl2",
+    "EXT_float_blend",
+    "EXT_polygon_offset_clamp",
+    "EXT_texture_compression_bptc",
+    "EXT_texture_compression_rgtc",
+    "EXT_texture_filter_anisotropic",
+    "EXT_texture_mirror_clamp_to_edge",
+    "NV_shader_noperspective_interpolation",
+    "OES_draw_buffers_indexed",
+    "OES_sample_variables",
+    "OES_shader_multisample_interpolation",
+    "OES_texture_float_linear",
+    "OVR_multiview2",
+    "WEBGL_clip_cull_distance",
+    "WEBGL_compressed_texture_astc",
+    "WEBGL_compressed_texture_etc",
+    "WEBGL_compressed_texture_etc1",
+    "WEBGL_compressed_texture_s3tc",
+    "WEBGL_compressed_texture_s3tc_srgb",
+    "WEBGL_debug_renderer_info",
+    "WEBGL_debug_shaders",
+    "WEBGL_lose_context",
+    "WEBGL_multi_draw",
+    "WEBGL_polygon_mode",
+    "WEBGL_stencil_texturing",
+]
+
+WEBGL_VERSION = "WebGL 1.0 (OpenGL ES 2.0 Chromium)"
+WEBGL_VERSION2 = "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+WEBGL_GLSL_VERSION = "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)"
+WEBGL_GLSL_VERSION2 = "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)"
+
+# getParameter() values of the SwiftShader backend (same probe, Chrome 156).
+WEBGL_SOFTWARE_PARAMS = {
+    "MAX_TEXTURE_SIZE": 8192,
+    "MAX_CUBE_MAP_TEXTURE_SIZE": 16384,
+    "MAX_RENDERBUFFER_SIZE": 8192,
+    "MAX_VIEWPORT_DIMS": [8192, 8192],
+    "MAX_TEXTURE_IMAGE_UNITS": 32,
+    "MAX_VERTEX_TEXTURE_IMAGE_UNITS": 32,
+    "MAX_COMBINED_TEXTURE_IMAGE_UNITS": 64,
+    "MAX_VERTEX_ATTRIBS": 16,
+    "MAX_VERTEX_UNIFORM_VECTORS": 4096,
+    "MAX_FRAGMENT_UNIFORM_VECTORS": 4096,
+    "MAX_VARYING_VECTORS": 31,
+    "ALIASED_LINE_WIDTH_RANGE": [1, 1],
+    "ALIASED_POINT_SIZE_RANGE": [1, 1023],
+    "MAX_SAMPLES": 4,
+    "MAX_COLOR_ATTACHMENTS": 8,
+    "MAX_DRAW_BUFFERS": 8,
+    "MAX_3D_TEXTURE_SIZE": 2048,
+    "MAX_ARRAY_TEXTURE_LAYERS": 2048,
+    "MAX_ELEMENT_INDEX": 1073741823,
+    "MAX_FRAGMENT_UNIFORM_COMPONENTS": 16384,
+    "MAX_VERTEX_UNIFORM_COMPONENTS": 16384,
+    "MAX_VARYING_COMPONENTS": 124,
+    "MAX_VERTEX_UNIFORM_BLOCKS": 14,
+    "MAX_FRAGMENT_UNIFORM_BLOCKS": 14,
+    "MAX_COMBINED_UNIFORM_BLOCKS": 60,
+    "MAX_UNIFORM_BUFFER_BINDINGS": 72,
+    "MAX_UNIFORM_BLOCK_SIZE": 65536,
+    "UNIFORM_BUFFER_OFFSET_ALIGNMENT": 256,
+    "SUBPIXEL_BITS": 4,
+    "STENCIL_VALUE_MASK": 4294967295,
+    "STENCIL_BACK_VALUE_MASK": 4294967295,
+    "STENCIL_BACK_WRITEMASK": 4294967295,
+    "MAX_CLIENT_WAIT_TIMEOUT_WEBGL": 0,
+    "MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS": 245760,
+    "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS": 245760,
+    "MAX_ELEMENTS_VERTICES": 2147483647,
+    "MAX_ELEMENTS_INDICES": 2147483647,
+    "MAX_VERTEX_OUTPUT_COMPONENTS": 128,
+    "MAX_FRAGMENT_INPUT_COMPONENTS": 128,
+    "MAX_TEXTURE_LOD_BIAS": 15,
+    "MAX_PROGRAM_TEXEL_OFFSET": 7,
+    "MAX_SERVER_WAIT_TIMEOUT": 0,
+    "MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS": 4,
+    "MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS": 128,
+    "MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS": 4,
+}
+
+SOFTWARE_WEBGL_VENDOR = "Google Inc. (Google)"
+SOFTWARE_WEBGL_RENDERER = (
+    "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), "
+    "SwiftShader driver)"
+)
+
+# Two WebGL identity modes. `software` is the default: the page gets a real
+# WebGL context backed by the engine's software renderer and reports the
+# software renderer of the profile (SwiftShader/llvmpipe) or, for consumer
+# profiles, the SwiftShader fallback a blacklisted GPU really reports.
+# `swiftshader` is the opt-in build feature (`--features webgl-swiftshader`):
+# the engine runs the SwiftShader helper and masks it as the profile's
+# low-power integrated GPU, never as a high-end discrete card.
+WEBGL_MODES = ("software", "swiftshader")
+LOW_POWER_GPU_KEYS = {
+    "windows": (
+        "Intel(R) UHD Graphics 630",
+        "Intel(R) Iris(R) Xe Graphics",
+        "Intel(R) UHD Graphics 770",
+        "Intel(R) HD Graphics 620",
+        "Intel(R) HD Graphics 530",
+    ),
+    "macos": ("Intel(R) Iris(TM) Plus Graphics",),
+    "linux": (
+        "Mesa Intel(R) UHD Graphics 630",
+        "Mesa Intel(R) Iris(R) Xe Graphics",
+        "Mesa Intel(R) UHD Graphics 770",
+    ),
+}
 
 # Locale -> (weight, timezones, languages). Timezone must be one of the
 # locale's real zones; languages follow Accept-Language order for that locale.
@@ -328,6 +444,14 @@ GPU_FAMILY = {
     "Mesa": "Mesa",
 }
 
+LOW_POWER_GPUS = {
+    os_name: tuple(
+        gpu for gpu in OS_SPECS[os_name]["gpus"]
+        if any(key in gpu[1] for key in keys)
+    )
+    for os_name, keys in LOW_POWER_GPU_KEYS.items()
+}
+
 SWIFTSHADER_GPU = (
     "Google Inc. (Google)",
     "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
@@ -354,7 +478,7 @@ PROXY_TIERS = {"economy": "standard", "stealth": "strong"}
 
 REQUIRED_KEYS = {
     "os", "ua", "ua_client_hints", "platform", "hardware_concurrency", "device_memory",
-    "screen", "timezone", "locale", "languages", "fonts", "webgl_vendor",
+    "screen", "timezone", "locale", "languages", "fonts", "webgl", "webgl_vendor",
     "webgl_renderer", "webgl_extensions", "canvas_noise_seed", "audio_noise_seed",
     "do_not_track", "device_type", "plugins", "mime_types", "battery", "media_devices",
     "policy", "proxy_tier",
@@ -498,10 +622,45 @@ def reclaim_chrome_major(profile, major):
     return out
 
 
-def generate_profile(seed=None, os_name=None, policy="economy"):
+def webgl_identity(mode, vendor, renderer):
+    """The WebGL identity a profile exposes for one mode.
+
+    ``software`` reports the software renderer (SwiftShader/llvmpipe) the
+    profile already describes, or the SwiftShader fallback Chrome reports on a
+    consumer machine whose GPU is blocklisted. ``swiftshader`` masks the real
+    SwiftShader helper as the profile's low-power integrated GPU.
+    """
+    if mode not in WEBGL_MODES:
+        raise ValueError(f"Unknown WebGL mode {mode!r}; expected one of {list(WEBGL_MODES)}")
+    if mode == "software":
+        if "SwiftShader" in renderer or "llvmpipe" in renderer:
+            vendor, renderer = vendor, renderer
+        else:
+            vendor, renderer = SOFTWARE_WEBGL_VENDOR, SOFTWARE_WEBGL_RENDERER
+    return {
+        "mode": mode,
+        "vendor": vendor,
+        "renderer": renderer,
+        "version": WEBGL_VERSION,
+        "version2": WEBGL_VERSION2,
+        "shading_language_version": WEBGL_GLSL_VERSION,
+        "shading_language_version2": WEBGL_GLSL_VERSION2,
+        "extensions": list(WEBGL_EXTENSIONS),
+        "extensions2": list(WEBGL2_EXTENSIONS),
+        "params": {key: list(value) if isinstance(value, list) else value
+                   for key, value in WEBGL_SOFTWARE_PARAMS.items()},
+    }
+
+
+def generate_profile(seed=None, os_name=None, policy="economy", webgl=None):
     """Draw one complete, self-consistent device profile for a policy tier."""
     if policy not in POLICIES:
         raise ValueError(f"Unknown policy {policy!r}; expected one of {POLICIES}")
+    if webgl is None:
+        webgl = "software"
+    if webgl not in WEBGL_MODES:
+        raise ValueError(f"Unknown WebGL mode {webgl!r}; expected one of {list(WEBGL_MODES)}")
+
     rng = random.Random(seed if seed is not None else secrets.randbits(64))
     enterprise = policy == "stealth"
     if os_name is None:
@@ -525,7 +684,10 @@ def generate_profile(seed=None, os_name=None, policy="economy"):
     languages = list(LOCALES[locale][2])
 
     device_type = _pick(rng, DEVICE_TIERS[os_name])
-    if enterprise:
+    if webgl == "swiftshader":
+        gpu = _pick_row(rng, LOW_POWER_GPUS[os_name])
+        webgl_vendor, webgl_renderer, arch, bitness, gpu_cores = gpu[:5]
+    elif enterprise:
         vendor, renderer = rng.choice(ENTERPRISE_GPUS[os_name])
         webgl_vendor, webgl_renderer = vendor, renderer
         arch, bitness, gpu_cores = "x86", "64", 4
@@ -584,6 +746,7 @@ def generate_profile(seed=None, os_name=None, policy="economy"):
         "locale": locale,
         "languages": languages,
         "fonts": _fonts_for(os_name, locale),
+        "webgl": webgl_identity(webgl, webgl_vendor, webgl_renderer),
         "webgl_vendor": webgl_vendor,
         "webgl_renderer": webgl_renderer,
         "webgl_extensions": list(WEBGL_EXTENSIONS),
@@ -697,6 +860,21 @@ def validate_profile(profile):
 
     if profile.get("webgl_extensions") != WEBGL_EXTENSIONS:
         problems.append("webgl_extensions do not match the engine extension set")
+
+    webgl = profile.get("webgl")
+    if not isinstance(webgl, dict) or webgl.get("mode") not in WEBGL_MODES:
+        problems.append(f"webgl must be an object with mode in {list(WEBGL_MODES)}")
+    else:
+        expected_webgl = webgl_identity(
+            webgl["mode"], profile.get("webgl_vendor"), profile.get("webgl_renderer"),
+        )
+        for key, value in expected_webgl.items():
+            if webgl.get(key) != value:
+                problems.append(f"webgl.{key} does not match the profile WebGL identity")
+        if webgl["mode"] == "swiftshader":
+            low_power = [(row[0], row[1]) for row in LOW_POWER_GPUS.get(os_name, ())]
+            if (profile.get("webgl_vendor"), profile.get("webgl_renderer")) not in low_power:
+                problems.append("swiftshader WebGL identity requires a low-power integrated GPU")
 
     hints = profile.get("ua_client_hints")
     expected_hint_keys = HINT_KEYS_WINDOWS if os_name == "windows" else HINT_KEYS_BASE
@@ -1000,15 +1178,7 @@ def profile_to_identity(profile):
             "dpr": screen["dpr"],
         },
         "window": _window_for_profile(profile),
-        "webgl": {
-            "vendor": profile["webgl_vendor"],
-            "renderer": profile["webgl_renderer"],
-            "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
-            "shading_language_version": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.00 Chromium)",
-            "version2": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
-            "shading_language_version2": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.00 Chromium)",
-            "extensions": list(profile["webgl_extensions"]),
-        },
+        "webgl": json.loads(json.dumps(profile["webgl"])),
         "fonts": list(profile["fonts"]),
         "voices": VOICES[os_name],
         "device_type": profile["device_type"],
@@ -1076,10 +1246,10 @@ def select_proxy(policy, entries):
     return entries[0]
 
 
-def load_profile(spec, seed=None, os_name=None, policy="economy"):
+def load_profile(spec, seed=None, os_name=None, policy="economy", webgl=None):
     """Resolve ``random`` or ``fixed=/path/to/profile.json`` into a profile."""
     if spec is None or spec == "random":
-        return generate_profile(seed=seed, os_name=os_name, policy=policy)
+        return generate_profile(seed=seed, os_name=os_name, policy=policy, webgl=webgl)
     if spec.startswith("fixed="):
         return load_profile_file(spec[len("fixed="):])
     raise ValueError("--profile must be 'random' or 'fixed=<path to profile.json>'")
@@ -1098,11 +1268,14 @@ def main(argv=None):
     parser.add_argument("--os", dest="os_name", default=None, choices=sorted(OS_SPECS), help="pin the OS")
     parser.add_argument("--policy", default="economy", choices=POLICIES,
                         help="economy = consumer device, stealth = enterprise no-GPU software renderer")
+    parser.add_argument("--webgl", default=None, choices=WEBGL_MODES,
+                        help="WebGL identity mode (default software)")
     parser.add_argument("--out", default=None, help="write the profile JSON to this path instead of stdout")
     parser.add_argument("--json", action="store_true",
                         help="print the profile JSON to stdout (also when --out is given)")
     args = parser.parse_args(argv)
-    profile = load_profile(args.profile, seed=args.seed, os_name=args.os_name, policy=args.policy)
+    profile = load_profile(args.profile, seed=args.seed, os_name=args.os_name, policy=args.policy,
+                           webgl=args.webgl)
     payload = json.dumps(profile, indent=2, ensure_ascii=False) + "\n"
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:

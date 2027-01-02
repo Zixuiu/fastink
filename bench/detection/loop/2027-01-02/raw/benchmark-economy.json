@@ -1,0 +1,370 @@
+{
+  "base_url": "http://127.0.0.1:18891",
+  "api": "refactor",
+  "policy": "economy",
+  "timestamp": "2027-01-02T06:05:39Z",
+  "rss_before": {
+    "avg_rss_mb": 7.5,
+    "peak_rss_mb": 33.6,
+    "context_limit": 1,
+    "engine": "fastink-engine"
+  },
+  "detection": {
+    "profiles": 2,
+    "repeats": 1,
+    "policy": "economy",
+    "directory": "/tmp/benchmark-economy-capy386",
+    "sites": {
+      "creepjs": {
+        "label": "CreepJS",
+        "url": "https://abrahamjuliot.github.io/creepjs/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "b097caa3-b2b8-48b8-bbb6-60fe4f0a977b",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 23629.0,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {
+                  "lies": 0
+                },
+                "artifact": "creepjs-profile0-run0.txt"
+              }
+            ]
+          },
+          {
+            "profile": 1,
+            "session_id": "9594b289-f985-4406-bfd5-68e6d86d46d4",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 21635.7,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {
+                  "lies": 0
+                },
+                "artifact": "creepjs-profile1-run0.txt"
+              }
+            ]
+          }
+        ]
+      },
+      "browserscan": {
+        "label": "BrowserScan",
+        "url": "https://www.browserscan.net/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "6172da17-6471-4ae7-acd6-f9396f7fa08b",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 15635.2,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {},
+                "artifact": "browserscan-profile0-run0.txt"
+              }
+            ]
+          },
+          {
+            "profile": 1,
+            "session_id": "16f2e7cc-ddd4-42dc-b2c7-fa842d7d6c52",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 9043.2,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {},
+                "artifact": "browserscan-profile1-run0.txt"
+              }
+            ]
+          }
+        ]
+      },
+      "sannysoft": {
+        "label": "bot.sannysoft",
+        "url": "https://bot.sannysoft.com/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "8f09aed5-04b8-4848-bf1e-a296976a121c",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 7518.9,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {},
+                "artifact": "sannysoft-profile0-run0.txt"
+              }
+            ]
+          },
+          {
+            "profile": 1,
+            "session_id": "1df6c857-ebba-4c30-94f5-2ca3d2d77bf1",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 8764.4,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {},
+                "artifact": "sannysoft-profile1-run0.txt"
+              }
+            ]
+          }
+        ]
+      },
+      "fingerprintjs": {
+        "label": "FingerprintJS demo",
+        "url": "https://fingerprintjs.github.io/fingerprintjs/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "e97ea0ff-0671-422b-96e5-ba39e4a4acaa",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 9072.1,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {
+                  "visitor_id": "cd0cffc29f788babde7637940f79de97"
+                },
+                "artifact": "fingerprintjs-profile0-run0.txt"
+              }
+            ]
+          },
+          {
+            "profile": 1,
+            "session_id": "38816688-c7a9-44b1-abc4-2f9638866816",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 7633.9,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {
+                  "visitor_id": "cd0cffc29f788babde7637940f79de97"
+                },
+                "artifact": "fingerprintjs-profile1-run0.txt"
+              }
+            ]
+          }
+        ]
+      },
+      "amiunique": {
+        "label": "AmIUnique",
+        "url": "https://amiunique.org/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "a2cf6059-465e-4d19-a2ff-46c2c001cc18",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 10923.8,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {},
+                "artifact": "amiunique-profile0-run0.txt"
+              }
+            ]
+          },
+          {
+            "profile": 1,
+            "session_id": "6389d990-a074-4651-afd8-5c1ea20bd2f0",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 11580.7,
+                "backend_used": "fastink-engine",
+                "session_id": "s-c2519e9868a8f2dd",
+                "identity_hash": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+                "challenge_detected": false,
+                "extracted": {},
+                "artifact": "amiunique-profile1-run0.txt"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "creepjs_lies": {
+      "values": [
+        0,
+        0
+      ],
+      "max": 0,
+      "below_5": true
+    },
+    "fingerprintjs": {
+      "hashes": [
+        "cd0cffc29f788babde7637940f79de97",
+        "cd0cffc29f788babde7637940f79de97"
+      ],
+      "distinct": 1,
+      "profiles": 2,
+      "stable_per_profile": true,
+      "all_distinct": false
+    },
+    "rss": {
+      "avg_rss_mb": 8.0,
+      "peak_rss_mb": 33.6,
+      "context_limit": 1,
+      "engine": "fastink-engine"
+    }
+  },
+  "antibot": {
+    "runs_per_site": 3,
+    "policy": "economy",
+    "sites": {
+      "cloudflare_turnstile": {
+        "label": "Cloudflare Turnstile demo",
+        "url": "https://demo.turnstile.workers.dev/",
+        "runs": 3,
+        "passed": 0,
+        "pass_rate_pct": 0.0,
+        "ci95_pct": [
+          0.0,
+          56.1
+        ],
+        "challenge_detected": 3,
+        "failures_without_challenge_detected": 0,
+        "latency": {
+          "samples": 0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "p99_ms": 0.0,
+          "min_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "samples": null
+      },
+      "kasada": {
+        "label": "Kasada demo",
+        "url": "https://www.kasada.io/",
+        "runs": 3,
+        "passed": 3,
+        "pass_rate_pct": 100.0,
+        "ci95_pct": [
+          43.9,
+          100.0
+        ],
+        "challenge_detected": 0,
+        "failures_without_challenge_detected": 0,
+        "latency": {
+          "samples": 3,
+          "p50_ms": 6588.8,
+          "p95_ms": 13531.5,
+          "p99_ms": 13531.5,
+          "min_ms": 5171.1,
+          "max_ms": 13531.5,
+          "mean_ms": 8430.5
+        },
+        "samples": null
+      },
+      "datadome": {
+        "label": "DataDome demo",
+        "url": "https://datadome.co/bot-management/",
+        "runs": 3,
+        "passed": 0,
+        "pass_rate_pct": 0.0,
+        "ci95_pct": [
+          0.0,
+          56.1
+        ],
+        "challenge_detected": 3,
+        "failures_without_challenge_detected": 0,
+        "latency": {
+          "samples": 0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "p99_ms": 0.0,
+          "min_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "samples": null
+      },
+      "recaptcha_v3": {
+        "label": "reCAPTCHA v3 demo",
+        "url": "https://www.google.com/recaptcha/api2/demo",
+        "runs": 3,
+        "passed": 3,
+        "pass_rate_pct": 100.0,
+        "ci95_pct": [
+          43.9,
+          100.0
+        ],
+        "challenge_detected": 0,
+        "failures_without_challenge_detected": 0,
+        "latency": {
+          "samples": 3,
+          "p50_ms": 1704.9,
+          "p95_ms": 1980.1,
+          "p99_ms": 1980.1,
+          "min_ms": 1619.3,
+          "max_ms": 1980.1,
+          "mean_ms": 1768.1
+        },
+        "samples": null
+      },
+      "control": {
+        "label": "普通站对照",
+        "url": "https://example.com/",
+        "runs": 3,
+        "passed": 3,
+        "pass_rate_pct": 100.0,
+        "ci95_pct": [
+          43.9,
+          100.0
+        ],
+        "challenge_detected": 0,
+        "failures_without_challenge_detected": 0,
+        "latency": {
+          "samples": 3,
+          "p50_ms": 1387.1,
+          "p95_ms": 1583.8,
+          "p99_ms": 1583.8,
+          "min_ms": 1193.5,
+          "max_ms": 1583.8,
+          "mean_ms": 1388.1
+        },
+        "samples": null
+      }
+    },
+    "note": "不测自动降级，因为没有降级"
+  },
+  "rss_after": {
+    "avg_rss_mb": 8.3,
+    "peak_rss_mb": 64.2,
+    "context_limit": 1,
+    "engine": "fastink-engine"
+  }
+}

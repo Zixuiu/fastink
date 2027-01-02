@@ -65,7 +65,7 @@ impl Backend {
     /// derived from the cgroup v2 (or system) memory limit.
     pub fn slot_bytes(self) -> u64 {
         match self {
-            Backend::Fastink => 90 * 1024 * 1024,
+            Backend::Fastink => 110 * 1024 * 1024,
         }
     }
 }
@@ -79,6 +79,12 @@ pub fn slot_limit(requested: Option<usize>, memory_bytes: Option<u64>) -> usize 
     let affordable = (memory_bytes / Backend::Fastink.slot_bytes()).max(1) as usize;
     requested.min(affordable)
 }
+
+/// TLS/HTTP2 client profile every session uses for its egress (see
+/// `l1_http.rs`: `wreq_util::Emulation::Chrome147`). Part of the session
+/// identity group; a burned session is rebuilt with the same engine and TLS
+/// stack but a new seed / proxy exit / cookie jar / canvas+audio seed.
+pub const SESSION_TLS_PROFILE: &str = "chrome-147";
 
 struct Rng(u64);
 
@@ -258,19 +264,23 @@ pub struct Identity {
     pub dpr: f64,
     pub hardware_concurrency: u32,
     pub device_memory: u32,
+    #[serde(default)]
+    pub fonts: Vec<String>,
+    /// The complete device profile (WebGL/AudioContext/font tables, client
+    /// hints, connection, permissions, mediaDevices, storage, Intl, plugins,
+    /// battery, speech voices, coherence score). Every browser fingerprint
+    /// field of the session is part of this struct, so `identity_hash` covers
+    /// all of them.
+    pub device: device_profile::DeviceProfile,
 }
 
 /// Enterprise fleet machines render with a software rasteriser and no GPU.
-const ENTERPRISE_GPUS: [(&str, &str); 2] = [
-    (
-        "Google Inc. (Google)",
-        "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
-    ),
-    (
-        "Mesa",
-        "llvmpipe (LLVM 18.1.8, 256 bits)",
-    ),
-];
+/// SwiftShader is left out on purpose: CreepJS flags it as `hasSwiftShader`
+/// (`like headless` 6%), while llvmpipe stays at 0%.
+const ENTERPRISE_GPUS: [(&str, &str); 1] = [(
+    "Mesa",
+    "llvmpipe (LLVM 18.1.8, 256 bits)",
+)];
 
 const ENTERPRISE_SCREENS: &[(u32, u32, f64)] = &[
     (1366, 768, 1.0),
@@ -281,54 +291,49 @@ const ENTERPRISE_SCREENS: &[(u32, u32, f64)] = &[
 
 impl Identity {
     /// Generate one coherent identity for the given policy profile tier.
-    /// Both tiers run the same engine; only the device profile differs.
+    /// Both tiers run the same engine; only the device profile differs: the
+    /// enterprise tier is the software-rendering machine the device-profile
+    /// sampler produces for `Policy::Stealth`.
     pub fn generate(seed: u64, policy: Policy) -> Self {
-        let mut rng = Rng::new(seed);
-        let profile = if policy.enterprise() {
-            &OS_PROFILES[rng.below(2)]
+        let device = if policy.enterprise() {
+            device_profile::DeviceProfile::enterprise(seed)
         } else {
-            &OS_PROFILES[rng.below(OS_PROFILES.len())]
-        };
-        let chrome_major = *rng.pick(&CHROME_VERSIONS);
-        let screen = if policy.enterprise() {
-            rng.pick(ENTERPRISE_SCREENS)
-        } else {
-            rng.pick(profile.screens)
-        };
-        let locale = rng.pick(&LOCALES);
-        let gpu = if policy.enterprise() {
-            rng.pick(&ENTERPRISE_GPUS)
-        } else {
-            rng.pick(profile.gpus)
-        };
+            device_profile::DeviceProfile::from_seed(seed, None)
+        }
+        .unwrap_or_else(|_| {
+            device_profile::DeviceProfile::from_seed(seed, Some("windows"))
+                .expect("windows profile is always coherent")
+        });
+        let unquote = |value: &str| value.trim_matches('"').to_string();
+        let mut languages = device.languages.clone();
+        if !languages.iter().any(|lang| lang == &device.locale) {
+            languages.insert(0, device.locale.clone());
+        }
+        let os = device.os.clone();
+        let ua_platform = unquote(&device.sec_ch_ua_platform);
+        let ua_platform_version = unquote(&device.sec_ch_ua_platform_version);
         Self {
             seed,
-            os: profile.name.to_owned(),
-            chrome_major,
-            user_agent: profile.ua.replace("{version}", &chrome_major.to_string()),
-            platform: profile.platform.to_owned(),
-            ua_platform: profile.ua_platform.to_owned(),
-            ua_platform_version: profile.ua_platform_version.to_owned(),
-            locale: locale.0.to_owned(),
-            timezone: locale.1.to_owned(),
-            languages: locale.2.iter().map(|value| (*value).to_owned()).collect(),
-            webgl_vendor: gpu.0.to_owned(),
-            webgl_renderer: gpu.1.to_owned(),
-            canvas_seed: rng.range(1, 2_147_483_647) as u32,
-            audio_seed: rng.range(1, 2_147_483_647) as u32,
-            screen_width: screen.0,
-            screen_height: screen.1,
-            dpr: screen.2,
-            hardware_concurrency: if policy.enterprise() {
-                4
-            } else {
-                *rng.pick(&HARDWARE_CONCURRENCY)
-            },
-            device_memory: if policy.enterprise() {
-                8
-            } else {
-                *rng.pick(&DEVICE_MEMORY)
-            },
+            os,
+            chrome_major: device.chrome_major,
+            user_agent: device.ua.clone(),
+            platform: device.platform.clone(),
+            ua_platform,
+            ua_platform_version,
+            locale: device.locale.clone(),
+            timezone: device.timezone.clone(),
+            languages,
+            webgl_vendor: device.webgl.vendor.clone(),
+            webgl_renderer: device.webgl.renderer.clone(),
+            canvas_seed: device.canvas_seed,
+            audio_seed: device.audio_seed,
+            screen_width: device.screen.w,
+            screen_height: device.screen.h,
+            dpr: device.screen.dpr,
+            hardware_concurrency: device.hw_concurrency,
+            device_memory: device.device_memory,
+            fonts: device.fonts.clone(),
+            device,
         }
     }
 
@@ -340,6 +345,87 @@ impl Identity {
         }))
         .expect("identity serializes");
         format!("{:x}", Sha256::digest(serialized))
+    }
+
+    /// Device profile JSON the engine reads from `FASTINK_DEVICE_PROFILE`: the
+    /// same identity, shaped as the native navigator / screen / window / Intl
+    /// getters (see `kernel_patch.apply_device_profile`).
+    pub fn device_profile_json(&self) -> String {
+        let app_version = self
+            .user_agent
+            .strip_prefix("Mozilla/")
+            .unwrap_or(&self.user_agent)
+            .to_string();
+        let platform_id = match self.os.as_str() {
+            "macos" => "MacIntel",
+            "linux" => "Linux x86_64",
+            _ => "Win32",
+        };
+        let device = &self.device;
+        let screen = json!({
+            "width": device.screen.w,
+            "height": device.screen.h,
+            "availWidth": device.screen.avail_w,
+            "availHeight": device.screen.avail_h,
+            "availLeft": device.screen.avail_left,
+            "availTop": device.screen.avail_top,
+            "left": device.screen.left,
+            "top": device.screen.top,
+            "outerWidth": device.screen.w,
+            "outerHeight": device.screen.avail_h,
+            "colorDepth": device.screen.depth,
+            "pixelDepth": device.screen.pixel_depth,
+            "dpr": device.screen.dpr,
+        });
+        let mut map = serde_json::Map::new();
+        let mut put = |key: &str, value: Value| {
+            map.insert(key.to_string(), value);
+        };
+        put("userAgent", json!(self.user_agent));
+        put("appVersion", json!(app_version));
+        put("appName", json!("Netscape"));
+        put("appCodeName", json!("Mozilla"));
+        put("platform", json!(platform_id));
+        put("product", json!("Gecko"));
+        put("productSub", json!("20030107"));
+        put("vendor", json!("Google Inc."));
+        put("vendorSub", json!(""));
+        put("language", json!(self.locale));
+        put("languages", json!(self.languages));
+        put("hardwareConcurrency", json!(self.hardware_concurrency));
+        put("deviceMemory", json!(self.device_memory));
+        put("webglVendor", json!(self.webgl_vendor));
+        put("webglRenderer", json!(self.webgl_renderer));
+        put("webglExtensions", json!(device.webgl.extensions));
+        put("webglParams", json!(device.webgl.params));
+        put("maxTouchPoints", json!(0));
+        put("webdriver", json!(false));
+        put("cookieEnabled", json!(true));
+        put("onLine", json!(true));
+        put("pdfViewerEnabled", json!(true));
+        put("doNotTrack", Value::Null);
+        put("uaPlatform", json!(self.ua_platform));
+        put("uaPlatformVersion", json!(self.ua_platform_version));
+        put("locale", json!(self.locale));
+        put("timezone", json!(self.timezone));
+        put("screen", screen);
+        put("fingerprintSeed", json!(self.seed as f64));
+        put("fonts", json!(self.fonts));
+        put("audio_noise_seed", json!(self.audio_seed));
+        put("canvas_noise_seed", json!(self.canvas_seed));
+        put("audioFingerprint", json!(device.audio_fingerprint));
+        put("connection", json!(device.connection));
+        put("permissions", json!(device.permissions));
+        put("mediaDevices", json!(device.media_devices));
+        put("storage", json!(device.storage));
+        put("intl", json!(device.intl));
+        put("plugins", json!(device.plugins));
+        put("mimeTypes", json!(device.mime_types));
+        put("battery", json!(device.battery));
+        put("speechVoices", json!(device.speech_voices));
+        put("coherenceScore", json!(device.coherence_score));
+        drop(put);
+        Value::Object(map).to_string()
     }
 
     /// Identity values handed to the worker so the page reads them verbatim.
@@ -358,8 +444,10 @@ impl Identity {
             "webgl_renderer": self.webgl_renderer,
             "canvas_seed": self.canvas_seed,
             "audio_seed": self.audio_seed,
+            "fonts": self.fonts,
             "screen_width": self.screen_width,
             "screen_height": self.screen_height,
+            "screen_avail_height": self.screen_height.saturating_sub(40),
             "dpr": self.dpr,
             "hardware_concurrency": self.hardware_concurrency,
             "device_memory": self.device_memory,
@@ -445,6 +533,19 @@ impl Session {
         self.expires.saturating_duration_since(Instant::now()).as_secs()
     }
 
+    /// The five components that make up one session identity. A session is a
+    /// whole group; burning or expiring rebuilds every one of them together.
+    pub fn components(&self) -> Value {
+        json!({
+            "seed": self.identity.seed,
+            "proxy_exit": self.proxy,
+            "cookie_jar": self.cookies.lock().unwrap().clone(),
+            "tls_profile": SESSION_TLS_PROFILE,
+            "canvas_seed": self.identity.canvas_seed,
+            "audio_seed": self.identity.audio_seed,
+        })
+    }
+
     pub fn report(&self) -> Value {
         json!({
             "id": self.id,
@@ -456,6 +557,10 @@ impl Session {
             "expires_in_seconds": self.expires_in_seconds(),
             "renders": self.renders.load(Ordering::Relaxed),
             "burned": self.is_burned(),
+            "tls_profile": SESSION_TLS_PROFILE,
+            "coherence_score": self.identity.device.coherence_score,
+            "coherence_ok": self.identity.device.coherence_score >= device_profile::MIN_COHERENCE_SCORE,
+            "components": self.components(),
         })
     }
 }
@@ -713,13 +818,14 @@ mod tests {
 
     #[test]
     fn slot_limit_caps_by_memory() {
-        // 90 MiB per instance.
+        // 110 MiB per instance: the README peak gate, so a slot never
+        // oversubscribes the cgroup budget.
         assert_eq!(slot_limit(None, None), 4);
         assert_eq!(slot_limit(Some(8), None), 8);
-        // 1 GiB / 90 MiB fits eleven instances.
+        // 1 GiB / 110 MiB fits nine instances.
         assert_eq!(slot_limit(Some(8), Some(1024 * 1024 * 1024)), 8);
-        assert_eq!(slot_limit(Some(32), Some(1024 * 1024 * 1024)), 11);
-        assert_eq!(slot_limit(Some(32), Some(600 * 1024 * 1024)), 6);
+        assert_eq!(slot_limit(Some(32), Some(1024 * 1024 * 1024)), 9);
+        assert_eq!(slot_limit(Some(32), Some(600 * 1024 * 1024)), 5);
         // Never zero slots.
         assert_eq!(slot_limit(Some(4), Some(1024)), 1);
     }
@@ -735,6 +841,65 @@ mod tests {
         }
         assert!(seen.windows(2).all(|pair| pair[0] == pair[1]));
         assert_eq!(seen[0].0, seen[9].0);
+    }
+
+    #[tokio::test]
+    async fn hundred_requests_share_one_fingerprint_hash() {
+        let manager = manager(Policy::Economy, Duration::from_secs(2400));
+        let first = manager.acquire().await.unwrap();
+        let id = first.id.clone();
+        let hash = first.identity_hash.clone();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..100 {
+            let session = manager.acquire().await.unwrap();
+            session.count_render();
+            assert_eq!(session.id, id, "same session for 100 requests");
+            assert_eq!(session.identity_hash, hash, "fingerprint hash drifted");
+            seen.insert(session.identity_hash.clone());
+        }
+        assert_eq!(seen.len(), 1);
+        assert!(first.identity.device.coherence_score >= device_profile::MIN_COHERENCE_SCORE);
+        let components = first.components();
+        for key in ["seed", "proxy_exit", "cookie_jar", "tls_profile", "canvas_seed", "audio_seed"] {
+            assert!(components.get(key).is_some(), "session component {key} missing");
+        }
+        // Burning swaps the whole group: new seed and new canvas/audio seeds.
+        manager.burn(&first).await;
+        let second = manager.acquire().await.unwrap();
+        assert_ne!(second.identity.seed, first.identity.seed);
+        assert_ne!(second.identity.canvas_seed, first.identity.canvas_seed);
+        assert_ne!(second.identity.audio_seed, first.identity.audio_seed);
+        assert_ne!(second.identity_hash, hash);
+    }
+
+    #[test]
+    fn identity_carries_the_device_profile_api_surface() {
+        let identity = Identity::generate(1234, Policy::Economy);
+        let value: Value = serde_json::from_str(&identity.device_profile_json()).unwrap();
+        for key in [
+            "connection",
+            "permissions",
+            "mediaDevices",
+            "storage",
+            "intl",
+            "plugins",
+            "mimeTypes",
+            "battery",
+            "speechVoices",
+            "coherenceScore",
+        ] {
+            assert!(value.get(key).is_some(), "device profile json missing {key}");
+        }
+        assert_eq!(value["plugins"].as_array().unwrap().len(), 5);
+        assert_eq!(value["mimeTypes"].as_array().unwrap().len(), 2);
+        let screen = &value["screen"];
+        for key in ["availLeft", "availTop", "left", "top"] {
+            assert!(screen.get(key).is_some(), "screen missing {key}");
+        }
+        assert_eq!(value["battery"]["charging"], true);
+        let device: device_profile::DeviceProfile =
+            serde_json::from_value(serde_json::to_value(&identity.device).unwrap()).unwrap();
+        assert!(device.coherence_score >= device_profile::MIN_COHERENCE_SCORE);
     }
 
     #[tokio::test]

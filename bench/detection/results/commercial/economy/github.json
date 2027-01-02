@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "kind": "commercial",
+  "group": "commercial",
+  "policy": "economy",
+  "site": "github",
+  "label": "GitHub",
+  "url": "https://github.com/",
+  "captured_at": "2027-01-02T06:13:46Z",
+  "runs": 3,
+  "passed": 0,
+  "pass_rate_pct": 0.0,
+  "threshold_bytes": 15360,
+  "criterion": "200 且无 challenge 且（快照 ≥15KB 真内容 或 命中业务关键词）",
+  "honest_red": false,
+  "samples": [
+    {
+      "status": 502,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 41564.0,
+      "error": "TimeoutError"
+    },
+    {
+      "status": 504,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 51636.1,
+      "error": "Render timed out"
+    },
+    {
+      "status": 504,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 51909.0,
+      "error": "Render timed out"
+    }
+  ]
+}

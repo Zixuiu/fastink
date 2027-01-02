@@ -1,7 +1,13 @@
 [package]
-name = "camoufox-replay"
+name = "fastink-engine"
 version = "0.1.0"
 edition = "2021"
+
+[features]
+default = []
+# Experimental: run the operator transform sandbox on V8 through deno_core
+# instead of QuickJS (see docs/engine-js-evaluation.md). Off by default.
+engine-js-v8 = ["dep:deno_core"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
@@ -11,7 +17,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 wreq = { version = "0.16", features = ["tokio-rt", "stream"] }
 wreq-util = { version = "0.2", features = ["tokio-rt", "emulation-compression"] }
 futures-util = "0.3"
+flate2 = "1"
+brotli = "8"
 rquickjs = "0.11"
+deno_core = { version = "0.412", optional = true }
 scraper = { version = "0.24", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -20,5 +29,6 @@ tokio-tungstenite = "0.29"
 base64 = "0.22"
 url = "2"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+device-profile = { path = "device-profile" }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp"] }

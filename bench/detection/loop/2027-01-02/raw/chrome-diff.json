@@ -1,0 +1,1270 @@
+{
+  "schema_version": 1,
+  "kind": "chrome-version-diff",
+  "generated_at": "2027-01-02T05:51:42Z",
+  "from": {
+    "version": "159.0.8154.112",
+    "major": 159,
+    "channel": "stable"
+  },
+  "to": {
+    "version": "161.0.8219.4",
+    "major": 161,
+    "channel": "Beta"
+  },
+  "v8": {
+    "from": "15.9",
+    "to": "16.1",
+    "changed": true,
+    "from_revision": "ac27cdef9f6b34eb0df0842974001cc4fcca4dbc",
+    "to_revision": "f24caf2b208024b2e2c6b5beb47d7bdb18803832"
+  },
+  "changed_files": [
+    {
+      "path": "chrome/VERSION",
+      "changed": true,
+      "changed_lines": 6,
+      "lines": [
+        "-MAJOR=159",
+        "+MAJOR=161",
+        "-BUILD=8154",
+        "-PATCH=112",
+        "+BUILD=8219",
+        "+PATCH=4"
+      ]
+    },
+    {
+      "path": "components/embedder_support/user_agent_utils.cc",
+      "changed": true,
+      "changed_lines": 5,
+      "lines": [
+        "-#include \"base/android/device_info.h\"",
+        "+#endif",
+        "+",
+        "+#if BUILDFLAG(IS_ANDROID)",
+        "+#include \"base/android/device_info.h\""
+      ]
+    },
+    {
+      "path": "components/embedder_support/user_agent_utils.h",
+      "changed": false,
+      "changed_lines": 0,
+      "lines": []
+    },
+    {
+      "path": "content/browser/client_hints/client_hints.cc",
+      "changed": true,
+      "changed_lines": 9,
+      "lines": [
+        "-      network::GetClientHintToPolicyFeatureMap().at(type),",
+        "-      data.resource_origin));",
+        "+      network::kClientHintToPolicyFeatureMap.at(type), data.resource_origin));",
+        "-    const auto& it = network::GetPolicyFeatureToClientHintMap().find(",
+        "+    const auto it = network::kPolicyFeatureToClientHintMap.find(",
+        "-    if (it != network::GetPolicyFeatureToClientHintMap().end()) {",
+        "+    if (it != network::kPolicyFeatureToClientHintMap.end()) {",
+        "-          for (const auto& hint : it->second) {",
+        "+          for (WebClientHintsType hint : it->second) {"
+      ]
+    },
+    {
+      "path": "third_party/blink/public/common/user_agent/user_agent_metadata.cc",
+      "changed": false,
+      "changed_lines": 0,
+      "lines": []
+    },
+    {
+      "path": "third_party/blink/renderer/core/frame/navigator.idl",
+      "changed": false,
+      "changed_lines": 0,
+      "lines": []
+    },
+    {
+      "path": "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.idl",
+      "changed": false,
+      "changed_lines": 0,
+      "lines": []
+    },
+    {
+      "path": "third_party/blink/renderer/core/frame/navigator_language.idl",
+      "changed": false,
+      "changed_lines": 0,
+      "lines": []
+    },
+    {
+      "path": "third_party/blink/renderer/core/frame/screen.idl",
+      "changed": false,
+      "changed_lines": 0,
+      "lines": []
+    }
+  ],
+  "blink_features": {
+    "added": [
+      {
+        "name": "AIPageContentAvoidColdFontLoadForLineHeight",
+        "status": "stable"
+      },
+      {
+        "name": "AIPageContentEmitInterestingAria",
+        "status": "stable"
+      },
+      {
+        "name": "AIPageContentIncludeLabel",
+        "status": "stable"
+      },
+      {
+        "name": "AIPageContentRequirePrePaintCleanForGeometryMapper",
+        "status": "stable"
+      },
+      {
+        "name": "AIPromptAPIThinkingMode",
+        "status": "default"
+      },
+      {
+        "name": "AccessibilityLinearUnignoredChildren",
+        "status": "stable"
+      },
+      {
+        "name": "AccessibilityWhitespaceOnlyAltIsEmpty",
+        "status": "stable"
+      },
+      {
+        "name": "AlignAttributeOnlyForSpecListedElements",
+        "status": "default"
+      },
+      {
+        "name": "AllowUserAgentHeaderFromScript",
+        "status": "default"
+      },
+      {
+        "name": "AudioWorkletPerformance",
+        "status": "test"
+      },
+      {
+        "name": "AudioWorkletPerformanceTimeOrigin",
+        "status": "default"
+      },
+      {
+        "name": "CSSCQHiddenScrollableFix",
+        "status": "stable"
+      },
+      {
+        "name": "CSSColorMixVariadic",
+        "status": "experimental"
+      },
+      {
+        "name": "CSSComputeValueCHECK",
+        "status": "stable"
+      },
+      {
+        "name": "CSSGridLanesCrossTrackReadingFlow",
+        "status": "experimental"
+      },
+      {
+        "name": "CSSPropertyDescriptorsOptional",
+        "status": "experimental"
+      },
+      {
+        "name": "CSSPropertyRuleShorthand",
+        "status": "experimental"
+      },
+      {
+        "name": "CSSRandomItemFunction",
+        "status": "experimental"
+      },
+      {
+        "name": "Canvas2dPathOpsWithoutBitmap",
+        "status": "stable"
+      },
+      {
+        "name": "Canvas2dShrinkRecordingWhenHidden",
+        "status": "stable"
+      },
+      {
+        "name": "CaptureSourceLocationSameOriginCheck",
+        "status": "stable"
+      },
+      {
+        "name": "CaseSensitiveAnchorMatching",
+        "status": "stable"
+      },
+      {
+        "name": "CharacterBreakIteratorFastPath",
+        "status": "stable"
+      },
+      {
+        "name": "ClearCrossDocumentRelatedTarget",
+        "status": "stable"
+      },
+      {
+        "name": "CompositeBackgroundColorAsDeferredProperty",
+        "status": "default"
+      },
+      {
+        "name": "CompositeZoomedSVGTransformAnimations",
+        "status": "stable"
+      },
+      {
+        "name": "ContentVisibilityMediaPlayback",
+        "status": "experimental"
+      },
+      {
+        "name": "CookieStoreAPINoTrailingSlashInPath",
+        "status": "stable"
+      },
+      {
+        "name": "CssSizeShrinkContent",
+        "status": "test"
+      },
+      {
+        "name": "CulledInlineDescendantsTraversal",
+        "status": "stable"
+      },
+      {
+        "name": "DataUrlSubframeSecureContext",
+        "status": "stable"
+      },
+      {
+        "name": "DisallowSpecialSchemeOnNonSpecialUrl",
+        "status": "stable"
+      },
+      {
+        "name": "DisallowThrottlingDuringLifecycleScript",
+        "status": "stable"
+      },
+      {
+        "name": "DisplayLockLayoutObjectEligibility",
+        "status": "stable"
+      },
+      {
+        "name": "DisplayLockPropagateDirtyBitsWhenAllowed",
+        "status": "stable"
+      },
+      {
+        "name": "DisplayModeApplication",
+        "status": "experimental"
+      },
+      {
+        "name": "DocumentAppletsAlwaysEmpty",
+        "status": "experimental"
+      },
+      {
+        "name": "EditContextBeforeInputForIme",
+        "status": "stable"
+      },
+      {
+        "name": "EditContextBeforeInputForUndoRedo",
+        "status": "stable"
+      },
+      {
+        "name": "EditContextOnDemand",
+        "status": "experimental"
+      },
+      {
+        "name": "EditingApplyStyleSkipUserAgentShadow",
+        "status": "stable"
+      },
+      {
+        "name": "EditingParagraphInFlatTreeAvoidShadowBoundaries",
+        "status": "stable"
+      },
+      {
+        "name": "EditingPasteListIntoRootListItem",
+        "status": "stable"
+      },
+      {
+        "name": "EnforceSlotAssignmentInvariants",
+        "status": "stable"
+      },
+      {
+        "name": "EvaluateLcpCandidatesAtPaintTime",
+        "status": "experimental"
+      },
+      {
+        "name": "ExtendSelectionAndDeleteInCodeUnits",
+        "status": "stable"
+      },
+      {
+        "name": "ExtensionDynamicScriptMonitoring",
+        "status": "default"
+      },
+      {
+        "name": "FileInputDropUsesDisplayName",
+        "status": "stable"
+      },
+      {
+        "name": "FirstLineBoxDecorationInkOverflow",
+        "status": "stable"
+      },
+      {
+        "name": "FirstLineBreakTokenOffsetMapping",
+        "status": "stable"
+      },
+      {
+        "name": "FocusRingOffsetAdjustedOuterRadius",
+        "status": "stable"
+      },
+      {
+        "name": "FontFaceCacheStoredKeys",
+        "status": "stable"
+      },
+      {
+        "name": "FontFaceContainerMutationChecks",
+        "status": "stable"
+      },
+      {
+        "name": "FontNonNullPrimaryFont",
+        "status": "stable"
+      },
+      {
+        "name": "ForbidFrameOwnerInUserAgentShadowTree",
+        "status": "stable"
+      },
+      {
+        "name": "FormSubmissionSandboxCheckBeforeFormData",
+        "status": "stable"
+      },
+      {
+        "name": "ForwardBlurEventBehaviorInTemporalInputs",
+        "status": "stable"
+      },
+      {
+        "name": "FragmentedBoxVisualOverflow",
+        "status": "stable"
+      },
+      {
+        "name": "FreezeOfflineAudioContextInBFCache",
+        "status": "stable"
+      },
+      {
+        "name": "FreezeWorkletsInBFCache",
+        "status": "stable"
+      },
+      {
+        "name": "HTMLInputHspaceVspaceImageOnly",
+        "status": "stable"
+      },
+      {
+        "name": "HTMLParserOptimizeRenderBlockingParsing",
+        "status": "experimental"
+      },
+      {
+        "name": "HTMLParserTrackOpenElements",
+        "status": "stable"
+      },
+      {
+        "name": "HTMLPatchingMarkerMap",
+        "status": "stable"
+      },
+      {
+        "name": "HTMLPatchingOnlyHTMLTarget",
+        "status": "stable"
+      },
+      {
+        "name": "HarfBuzzSharedFontTables",
+        "status": "stable"
+      },
+      {
+        "name": "HighlightGlyphOverhang",
+        "status": "stable"
+      },
+      {
+        "name": "HiliteColorQueryCommandValue",
+        "status": "stable"
+      },
+      {
+        "name": "HitTestSkipChildFrameLifecycle",
+        "status": "stable"
+      },
+      {
+        "name": "IgnoreCrossOriginViewInMouseEvent",
+        "status": "stable"
+      },
+      {
+        "name": "IgnoreSchemeExemptionForImportScriptsMimeTypeCheck",
+        "status": "experimental"
+      },
+      {
+        "name": "ImageDecodeSettleInTask",
+        "status": "stable"
+      },
+      {
+        "name": "InitialLetterChildCollectInlines",
+        "status": "stable"
+      },
+      {
+        "name": "InlineNodeSetTextSkipSvg",
+        "status": "stable"
+      },
+      {
+        "name": "InputDefaultIndeterminateAttribute",
+        "status": "test"
+      },
+      {
+        "name": "InsertParagraphInEditingHostCannotHaveDiv",
+        "status": "stable"
+      },
+      {
+        "name": "InterestForSpecAlignment",
+        "status": "stable"
+      },
+      {
+        "name": "LayoutClearCollapsedTextInFinishLayout",
+        "status": "stable"
+      },
+      {
+        "name": "LayoutInsertChildCollectInlinesFix",
+        "status": "stable"
+      },
+      {
+        "name": "LayoutSelectionRecalcSlotAssignment",
+        "status": "stable"
+      },
+      {
+        "name": "LayoutTextGetTextBoxInfoFirstLineOffsetMap",
+        "status": "stable"
+      },
+      {
+        "name": "LayoutTransitions",
+        "status": "test"
+      },
+      {
+        "name": "LcpImageUpscaling",
+        "status": "experimental"
+      },
+      {
+        "name": "LinkPrefetchLoadEventsOnHttpError",
+        "status": "stable"
+      },
+      {
+        "name": "LocationProtocolSetterHttpOnly",
+        "status": "stable"
+      },
+      {
+        "name": "MacFontFallbackPreferContentLocale",
+        "status": "stable"
+      },
+      {
+        "name": "ModuleMapMatchIntegrity",
+        "status": "stable"
+      },
+      {
+        "name": "MoveBeforeEagerDetachLayoutTree",
+        "status": "stable"
+      },
+      {
+        "name": "MutationObserverActiveTemplate",
+        "status": "experimental"
+      },
+      {
+        "name": "MutationObserverSkipUnusedTransientRegistrations",
+        "status": "stable"
+      },
+      {
+        "name": "OmitBlurEventOnUserAgentShadowElementRemoval",
+        "status": "stable"
+      },
+      {
+        "name": "PageAnimatorSkipWhenPaused",
+        "status": "stable"
+      },
+      {
+        "name": "PasteMultilineTextIntoTableCellAsBlocks",
+        "status": "stable"
+      },
+      {
+        "name": "PermissionsPolicyForDedicatedWorkers",
+        "status": "experimental"
+      },
+      {
+        "name": "PermissionsPolicyForWorkers",
+        "status": "default"
+      },
+      {
+        "name": "PopoverInvokerDocumentConfinement",
+        "status": "stable"
+      },
+      {
+        "name": "PrefersBoldText",
+        "status": "experimental"
+      },
+      {
+        "name": "PreserveSelectionAcrossNonEditableIsland",
+        "status": "stable"
+      },
+      {
+        "name": "ProcessingInstructionXmlValidation",
+        "status": "default"
+      },
+      {
+        "name": "RTCEncodingComplexity",
+        "status": "experimental"
+      },
+      {
+        "name": "RTCPeerConnectionCreateDTMFSender",
+        "status": "default"
+      },
+      {
+        "name": "RTCRequireSessionDescriptionType",
+        "status": "experimental"
+      },
+      {
+        "name": "RTCRtpScriptTransformerGenerateKeyFrame",
+        "status": "experimental"
+      },
+      {
+        "name": "RangeInputReversedRangeOverflow",
+        "status": "stable"
+      },
+      {
+        "name": "RequireTrustedClickForDoubleClick",
+        "status": "stable"
+      },
+      {
+        "name": "ResizeObserverUnroundedZoomAdjustedSizes",
+        "status": "stable"
+      },
+      {
+        "name": "ResponsiveIframesUnscaledNaturalSize",
+        "status": "stable"
+      },
+      {
+        "name": "RetargetBoundaryEventTargets",
+        "status": "stable"
+      },
+      {
+        "name": "RetargetEventTargetInDefaultEventHandlers",
+        "status": "stable"
+      },
+      {
+        "name": "RubyOverflowWrapDeferToOuterLine",
+        "status": "stable"
+      },
+      {
+        "name": "RubySubLineUsesRubyStyle",
+        "status": "stable"
+      },
+      {
+        "name": "SelectAutofillPreviewAlwaysHide",
+        "status": "stable"
+      },
+      {
+        "name": "SelectedcontentOmitScriptsAndFrames",
+        "status": "stable"
+      },
+      {
+        "name": "SelectedcontentSpec3",
+        "status": "stable"
+      },
+      {
+        "name": "SelectionLineBoundaryUsesLineDirection",
+        "status": "stable"
+      },
+      {
+        "name": "SelectionSkipPseudoElement",
+        "status": "stable"
+      },
+      {
+        "name": "SharedWorkerConnectEventEmptyStringData",
+        "status": "stable"
+      },
+      {
+        "name": "SkipDOMActivateWithoutListeners",
+        "status": "stable"
+      },
+      {
+        "name": "SkipImageBeforeAfterForPrimaryContent",
+        "status": "stable"
+      },
+      {
+        "name": "SkipSerializingUnselectedTablePartElements",
+        "status": "stable"
+      },
+      {
+        "name": "SmilBackwardsSeekClearsInstanceTimes",
+        "status": "stable"
+      },
+      {
+        "name": "SpellCheckSupported",
+        "status": "test"
+      },
+      {
+        "name": "SpellcheckIDLDefaultBehavior",
+        "status": "stable"
+      },
+      {
+        "name": "StandaloneSVGImageActions",
+        "status": "stable"
+      },
+      {
+        "name": "SvgAnimateMotionRotateAngle",
+        "status": "stable"
+      },
+      {
+        "name": "SvgAnimationIgnoreAttributeType",
+        "status": "stable"
+      },
+      {
+        "name": "SvgEmptyBBoxForNonRendered",
+        "status": "stable"
+      },
+      {
+        "name": "SvgImageDeferRelease",
+        "status": "stable"
+      },
+      {
+        "name": "SvgLengthNegativeValueHandling",
+        "status": "stable"
+      },
+      {
+        "name": "SvgNaturalSizeOnlyAbsoluteNumeric",
+        "status": "experimental"
+      },
+      {
+        "name": "SvgOverflowAutoClipsViewport",
+        "status": "stable"
+      },
+      {
+        "name": "SvgPathArcFlagZeroThreshold",
+        "status": "experimental"
+      },
+      {
+        "name": "SvgResourceSubtreePreventSvgFilterPaint",
+        "status": "stable"
+      },
+      {
+        "name": "TabStopThresholdCh",
+        "status": "stable"
+      },
+      {
+        "name": "TableWhitespaceAfterInline",
+        "status": "stable"
+      },
+      {
+        "name": "TestFeatureEnterprisePolicy",
+        "status": "default"
+      },
+      {
+        "name": "TextEncodingDetectorTldHintStripTrailingDot",
+        "status": "stable"
+      },
+      {
+        "name": "TouchResizerDragScopedToPointer",
+        "status": "stable"
+      },
+      {
+        "name": "ViewTransitionShadowRoots",
+        "status": "experimental"
+      },
+      {
+        "name": "WebBluetoothMaxWriteWithoutResponseSize",
+        "status": "stable"
+      },
+      {
+        "name": "WebMCPv2",
+        "status": "experimental"
+      },
+      {
+        "name": "WorkerRafRunsInBeginFrameTask",
+        "status": "stable"
+      }
+    ],
+    "removed": [
+      {
+        "name": "AccessibilityUseAXPositionForDocumentMarkers",
+        "status": "default"
+      },
+      {
+        "name": "AllowContentInitiatedDataUrlNavigations",
+        "status": "default"
+      },
+      {
+        "name": "AllowSvgUseToReferenceExternalDocumentRoot",
+        "status": "stable"
+      },
+      {
+        "name": "AnnotationSpaceOnStart",
+        "status": "stable"
+      },
+      {
+        "name": "BackgroundClipTextDecoration",
+        "status": "stable"
+      },
+      {
+        "name": "CSSCalcEarlyNaNAndInfFolding",
+        "status": "default"
+      },
+      {
+        "name": "CSSChUnitSpecCompliantFallback",
+        "status": "stable"
+      },
+      {
+        "name": "CSSFontSizeAdjust",
+        "status": "stable"
+      },
+      {
+        "name": "CSSLineClampLineBreakingEllipsis",
+        "status": "experimental"
+      },
+      {
+        "name": "CSSMediaElementPseudos",
+        "status": "stable"
+      },
+      {
+        "name": "CSSShapeOutsidePathAndShapeSupport",
+        "status": "stable"
+      },
+      {
+        "name": "CSSShapeOutsideRectAndXywhSupport",
+        "status": "stable"
+      },
+      {
+        "name": "ClampUnfocusedSelectionCache",
+        "status": "stable"
+      },
+      {
+        "name": "ClearDisplayLockPrePaintFlags",
+        "status": "stable"
+      },
+      {
+        "name": "ControlledFrameWebRequestSecurityInfo",
+        "status": "stable"
+      },
+      {
+        "name": "DisableFormControlChangeEventDuringMutation",
+        "status": "stable"
+      },
+      {
+        "name": "EventTimingInteractionCount",
+        "status": "stable"
+      },
+      {
+        "name": "ExposeCSSFontFeatureValuesRule",
+        "status": "stable"
+      },
+      {
+        "name": "FindIgnoreSuggestionFix",
+        "status": "stable"
+      },
+      {
+        "name": "FontFeatureSettingsDescriptor",
+        "status": "stable"
+      },
+      {
+        "name": "FontLanguageOverride",
+        "status": "stable"
+      },
+      {
+        "name": "FontMatchAliasesAsLastResort",
+        "status": "stable"
+      },
+      {
+        "name": "FontStyleObliqueZeroDegreeAsNormal",
+        "status": "stable"
+      },
+      {
+        "name": "FontVariationSettingsDescriptor",
+        "status": "stable"
+      },
+      {
+        "name": "GenerateDragOverlayBeforeDragStart",
+        "status": "stable"
+      },
+      {
+        "name": "HyphenVerticalOrientationFix",
+        "status": "stable"
+      },
+      {
+        "name": "IgnoreLetterSpacingInCursiveScripts",
+        "status": "stable"
+      },
+      {
+        "name": "MacCharacterFallbackCache",
+        "status": "stable"
+      },
+      {
+        "name": "MathMLOperatorRTLMirroring",
+        "status": "stable"
+      },
+      {
+        "name": "PrerenderActivationByFormSubmission",
+        "status": "stable"
+      },
+      {
+        "name": "PreserveHtmlEquivalentTagsInTypingStyle",
+        "status": "stable"
+      },
+      {
+        "name": "ProgrammaticScrollPromise",
+        "status": "stable"
+      },
+      {
+        "name": "ReadClipboardDataOnClipboardItemGetType",
+        "status": "stable"
+      },
+      {
+        "name": "ReleasePaintHoldingWithoutContentfulPaint",
+        "status": "stable"
+      },
+      {
+        "name": "ScriptBasedOnUnicodeBlock",
+        "status": "stable"
+      },
+      {
+        "name": "SearchTextHighlightPseudo",
+        "status": "stable"
+      },
+      {
+        "name": "SendBeaconThrowForBlobWithNonSimpleType",
+        "status": "stable"
+      },
+      {
+        "name": "StaleIntersectionGeometryForThrottledFrames",
+        "status": "stable"
+      },
+      {
+        "name": "SvgEmptyAttributeStringParsingFix",
+        "status": "stable"
+      },
+      {
+        "name": "SvgFilterUserSpaceViewportForSvg",
+        "status": "stable"
+      },
+      {
+        "name": "SvgScriptElementAsyncAttribute",
+        "status": "stable"
+      },
+      {
+        "name": "SvgStyleElementReflectTypeAndMedia",
+        "status": "stable"
+      },
+      {
+        "name": "SvgUseNestedResourceDocuments",
+        "status": "stable"
+      },
+      {
+        "name": "SvgUseNestedResourceDocumentsDelayLoad",
+        "status": "stable"
+      },
+      {
+        "name": "TextIteratorExcludeAutofilledSelectFix",
+        "status": "stable"
+      },
+      {
+        "name": "TextSpacingTrimFallback",
+        "status": "stable"
+      },
+      {
+        "name": "WebMCPWaitForToolsUntil",
+        "status": "experimental"
+      },
+      {
+        "name": "WebOTPAssertionFeaturePolicy",
+        "status": "stable"
+      }
+    ],
+    "status_changed": [
+      {
+        "name": "AnnotationSpaceForMultiCol",
+        "from": "experimental",
+        "to": "stable"
+      },
+      {
+        "name": "AudioWorkletSharedPort",
+        "from": "experimental",
+        "to": "stable"
+      },
+      {
+        "name": "CSSCornersShorthand",
+        "from": "experimental",
+        "to": "stable"
+      },
+      {
+        "name": "CSSIdentFunction",
+        "from": "test",
+        "to": "experimental"
+      },
+      {
+        "name": "CSSParserIgnoreCharsetForURLs",
+        "from": "default",
+        "to": "stable"
+      },
+      {
+        "name": "CSSPseudoElementSelectorText",
+        "from": "experimental",
+        "to": "stable"
+      },
+      {
+        "name": "CapabilityElementIconOnlyMode",
+        "from": "default",
+        "to": "stable"
+      },
+      {
+        "name": "DragThresholdRequiresMouseMovement",
+        "from": "test",
+        "to": "stable"
+      },
+      {
+        "name": "FedCmActiveModeMultipleIdentityProviders",
+        "from": "experimental",
+        "to": "test"
+      },
+      {
+        "name": "FencedFrames",
+        "from": "stable",
+        "to": "default"
+      },
+      {
+        "name": "FencedFramesAPIChanges",
+        "from": "enabled",
+        "to": "disabled"
+      },
+      {
+        "name": "FindInPageAsymmetricDiacriticSearch",
+        "from": "test",
+        "to": "stable"
+      },
+      {
+        "name": "GeometryUtils",
+        "from": "experimental",
+        "to": "stable"
+      },
+      {
+        "name": "GlobalPrivacyControlApi",
+        "from": "experimental",
+        "to": "stable"
+      },
+      {
+        "name": "InlineContainingBlockSkipOpaque",
+        "from": "stable",
+        "to": "test"
+      },
+      {
+        "name": "OmitSubframeDetachmentEventsOnRemoval",
+        "from": "default",
+        "to": "test"
+      },
+      {
+        "name": "RangeGroup",
+        "from": "default",
+        "to": "experimental"
+      },
+      {
+        "name": "SpecCompliantXmlMimeTypes",
+        "from": "experimental",
+        "to": "stable"
+      },
+      {
+        "name": "WebTransportStats",
+        "from": "experimental",
+        "to": "stable"
+      },
+      {
+        "name": "WindowOpenAlwaysOnTop",
+        "from": "test",
+        "to": "default"
+      }
+    ]
+  },
+  "checklist": [
+    {
+      "id": "chrome.version",
+      "severity": "fail",
+      "what": "Chrome 159.0.8154.112 → 161.0.8219.4（major 159 → 161）",
+      "action": "更新 Chrome 身份 fixture 的 version / major / UA / sec-ch-ua*，然后重跑 Chrome identity 探针确认实测 JA4。",
+      "files": [
+        "bench/detection/fixtures/chrome-stable.json",
+        "tools/ai-loop/chrome_fixture.py",
+        "rust/src/platform (headers)"
+      ]
+    },
+    {
+      "id": "chrome.ua-client-hints",
+      "severity": "warn",
+      "what": "UA / Client Hints 模板或 brand 列表源码有改动",
+      "action": "对照改动行更新 User-Agent、sec-ch-ua、sec-ch-ua-full-version-list 与导航请求头顺序；跑一次真实 Chrome identity 探针核对。",
+      "files": [
+        "tools/ai-loop/chrome_fixture.py",
+        "bench/detection/fixtures/chrome-stable.json",
+        "rust/src/"
+      ],
+      "evidence": {
+        "components/embedder_support/user_agent_utils.cc": [
+          "-#include \"base/android/device_info.h\"",
+          "+#endif",
+          "+",
+          "+#if BUILDFLAG(IS_ANDROID)",
+          "+#include \"base/android/device_info.h\""
+        ],
+        "content/browser/client_hints/client_hints.cc": [
+          "-      network::GetClientHintToPolicyFeatureMap().at(type),",
+          "-      data.resource_origin));",
+          "+      network::kClientHintToPolicyFeatureMap.at(type), data.resource_origin));",
+          "-    const auto& it = network::GetPolicyFeatureToClientHintMap().find(",
+          "+    const auto it = network::kPolicyFeatureToClientHintMap.find(",
+          "-    if (it != network::GetPolicyFeatureToClientHintMap().end()) {",
+          "+    if (it != network::kPolicyFeatureToClientHintMap.end()) {",
+          "-          for (const auto& hint : it->second) {",
+          "+          for (WebClientHintsType hint : it->second) {"
+        ]
+      }
+    },
+    {
+      "id": "chrome.v8",
+      "severity": "fail",
+      "what": "V8 15.9 → 16.1",
+      "action": "跑 tools/v8_behavior_probe.py 对齐 50 项；把新版本真值同步到探针的 expect。",
+      "files": [
+        "tools/v8_behavior_probe.py",
+        "rust/"
+      ]
+    },
+    {
+      "id": "chrome.blink-features",
+      "severity": "warn",
+      "what": "Blink runtime features：新增 142 个、状态变化 20 个（其中 stable 新增 104、升为 stable 12）",
+      "action": "重点看升为 stable 的开关是否影响 navigator/screen/canvas/WebGL 行为；逐项在真 Chrome 和引擎上对比。",
+      "files": [
+        "third_party/blink/renderer/platform/runtime_enabled_features.json5"
+      ],
+      "evidence": {
+        "added": [
+          "AIPageContentAvoidColdFontLoadForLineHeight",
+          "AIPageContentEmitInterestingAria",
+          "AIPageContentIncludeLabel",
+          "AIPageContentRequirePrePaintCleanForGeometryMapper",
+          "AIPromptAPIThinkingMode",
+          "AccessibilityLinearUnignoredChildren",
+          "AccessibilityWhitespaceOnlyAltIsEmpty",
+          "AlignAttributeOnlyForSpecListedElements",
+          "AllowUserAgentHeaderFromScript",
+          "AudioWorkletPerformance",
+          "AudioWorkletPerformanceTimeOrigin",
+          "CSSCQHiddenScrollableFix",
+          "CSSColorMixVariadic",
+          "CSSComputeValueCHECK",
+          "CSSGridLanesCrossTrackReadingFlow",
+          "CSSPropertyDescriptorsOptional",
+          "CSSPropertyRuleShorthand",
+          "CSSRandomItemFunction",
+          "Canvas2dPathOpsWithoutBitmap",
+          "Canvas2dShrinkRecordingWhenHidden",
+          "CaptureSourceLocationSameOriginCheck",
+          "CaseSensitiveAnchorMatching",
+          "CharacterBreakIteratorFastPath",
+          "ClearCrossDocumentRelatedTarget",
+          "CompositeBackgroundColorAsDeferredProperty",
+          "CompositeZoomedSVGTransformAnimations",
+          "ContentVisibilityMediaPlayback",
+          "CookieStoreAPINoTrailingSlashInPath",
+          "CssSizeShrinkContent",
+          "CulledInlineDescendantsTraversal",
+          "DataUrlSubframeSecureContext",
+          "DisallowSpecialSchemeOnNonSpecialUrl",
+          "DisallowThrottlingDuringLifecycleScript",
+          "DisplayLockLayoutObjectEligibility",
+          "DisplayLockPropagateDirtyBitsWhenAllowed",
+          "DisplayModeApplication",
+          "DocumentAppletsAlwaysEmpty",
+          "EditContextBeforeInputForIme",
+          "EditContextBeforeInputForUndoRedo",
+          "EditContextOnDemand",
+          "EditingApplyStyleSkipUserAgentShadow",
+          "EditingParagraphInFlatTreeAvoidShadowBoundaries",
+          "EditingPasteListIntoRootListItem",
+          "EnforceSlotAssignmentInvariants",
+          "EvaluateLcpCandidatesAtPaintTime",
+          "ExtendSelectionAndDeleteInCodeUnits",
+          "ExtensionDynamicScriptMonitoring",
+          "FileInputDropUsesDisplayName",
+          "FirstLineBoxDecorationInkOverflow",
+          "FirstLineBreakTokenOffsetMapping",
+          "FocusRingOffsetAdjustedOuterRadius",
+          "FontFaceCacheStoredKeys",
+          "FontFaceContainerMutationChecks",
+          "FontNonNullPrimaryFont",
+          "ForbidFrameOwnerInUserAgentShadowTree",
+          "FormSubmissionSandboxCheckBeforeFormData",
+          "ForwardBlurEventBehaviorInTemporalInputs",
+          "FragmentedBoxVisualOverflow",
+          "FreezeOfflineAudioContextInBFCache",
+          "FreezeWorkletsInBFCache"
+        ],
+        "stable_added": [
+          "AIPageContentAvoidColdFontLoadForLineHeight",
+          "AIPageContentEmitInterestingAria",
+          "AIPageContentIncludeLabel",
+          "AIPageContentRequirePrePaintCleanForGeometryMapper",
+          "AccessibilityLinearUnignoredChildren",
+          "AccessibilityWhitespaceOnlyAltIsEmpty",
+          "CSSCQHiddenScrollableFix",
+          "CSSComputeValueCHECK",
+          "Canvas2dPathOpsWithoutBitmap",
+          "Canvas2dShrinkRecordingWhenHidden",
+          "CaptureSourceLocationSameOriginCheck",
+          "CaseSensitiveAnchorMatching",
+          "CharacterBreakIteratorFastPath",
+          "ClearCrossDocumentRelatedTarget",
+          "CompositeZoomedSVGTransformAnimations",
+          "CookieStoreAPINoTrailingSlashInPath",
+          "CulledInlineDescendantsTraversal",
+          "DataUrlSubframeSecureContext",
+          "DisallowSpecialSchemeOnNonSpecialUrl",
+          "DisallowThrottlingDuringLifecycleScript",
+          "DisplayLockLayoutObjectEligibility",
+          "DisplayLockPropagateDirtyBitsWhenAllowed",
+          "EditContextBeforeInputForIme",
+          "EditContextBeforeInputForUndoRedo",
+          "EditingApplyStyleSkipUserAgentShadow",
+          "EditingParagraphInFlatTreeAvoidShadowBoundaries",
+          "EditingPasteListIntoRootListItem",
+          "EnforceSlotAssignmentInvariants",
+          "ExtendSelectionAndDeleteInCodeUnits",
+          "FileInputDropUsesDisplayName",
+          "FirstLineBoxDecorationInkOverflow",
+          "FirstLineBreakTokenOffsetMapping",
+          "FocusRingOffsetAdjustedOuterRadius",
+          "FontFaceCacheStoredKeys",
+          "FontFaceContainerMutationChecks",
+          "FontNonNullPrimaryFont",
+          "ForbidFrameOwnerInUserAgentShadowTree",
+          "FormSubmissionSandboxCheckBeforeFormData",
+          "ForwardBlurEventBehaviorInTemporalInputs",
+          "FragmentedBoxVisualOverflow",
+          "FreezeOfflineAudioContextInBFCache",
+          "FreezeWorkletsInBFCache",
+          "HTMLInputHspaceVspaceImageOnly",
+          "HTMLParserTrackOpenElements",
+          "HTMLPatchingMarkerMap",
+          "HTMLPatchingOnlyHTMLTarget",
+          "HarfBuzzSharedFontTables",
+          "HighlightGlyphOverhang",
+          "HiliteColorQueryCommandValue",
+          "HitTestSkipChildFrameLifecycle",
+          "IgnoreCrossOriginViewInMouseEvent",
+          "ImageDecodeSettleInTask",
+          "InitialLetterChildCollectInlines",
+          "InlineNodeSetTextSkipSvg",
+          "InsertParagraphInEditingHostCannotHaveDiv",
+          "InterestForSpecAlignment",
+          "LayoutClearCollapsedTextInFinishLayout",
+          "LayoutInsertChildCollectInlinesFix",
+          "LayoutSelectionRecalcSlotAssignment",
+          "LayoutTextGetTextBoxInfoFirstLineOffsetMap"
+        ],
+        "status_changed": [
+          {
+            "name": "AnnotationSpaceForMultiCol",
+            "from": "experimental",
+            "to": "stable"
+          },
+          {
+            "name": "AudioWorkletSharedPort",
+            "from": "experimental",
+            "to": "stable"
+          },
+          {
+            "name": "CSSCornersShorthand",
+            "from": "experimental",
+            "to": "stable"
+          },
+          {
+            "name": "CSSIdentFunction",
+            "from": "test",
+            "to": "experimental"
+          },
+          {
+            "name": "CSSParserIgnoreCharsetForURLs",
+            "from": "default",
+            "to": "stable"
+          },
+          {
+            "name": "CSSPseudoElementSelectorText",
+            "from": "experimental",
+            "to": "stable"
+          },
+          {
+            "name": "CapabilityElementIconOnlyMode",
+            "from": "default",
+            "to": "stable"
+          },
+          {
+            "name": "DragThresholdRequiresMouseMovement",
+            "from": "test",
+            "to": "stable"
+          },
+          {
+            "name": "FedCmActiveModeMultipleIdentityProviders",
+            "from": "experimental",
+            "to": "test"
+          },
+          {
+            "name": "FencedFrames",
+            "from": "stable",
+            "to": "default"
+          },
+          {
+            "name": "FencedFramesAPIChanges",
+            "from": "enabled",
+            "to": "disabled"
+          },
+          {
+            "name": "FindInPageAsymmetricDiacriticSearch",
+            "from": "test",
+            "to": "stable"
+          },
+          {
+            "name": "GeometryUtils",
+            "from": "experimental",
+            "to": "stable"
+          },
+          {
+            "name": "GlobalPrivacyControlApi",
+            "from": "experimental",
+            "to": "stable"
+          },
+          {
+            "name": "InlineContainingBlockSkipOpaque",
+            "from": "stable",
+            "to": "test"
+          },
+          {
+            "name": "OmitSubframeDetachmentEventsOnRemoval",
+            "from": "default",
+            "to": "test"
+          },
+          {
+            "name": "RangeGroup",
+            "from": "default",
+            "to": "experimental"
+          },
+          {
+            "name": "SpecCompliantXmlMimeTypes",
+            "from": "experimental",
+            "to": "stable"
+          },
+          {
+            "name": "WebTransportStats",
+            "from": "experimental",
+            "to": "stable"
+          },
+          {
+            "name": "WindowOpenAlwaysOnTop",
+            "from": "test",
+            "to": "default"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chrome.tls",
+      "severity": "warn",
+      "what": "TLS / HTTP2 指纹要按新大版本重测（源码看不出 ClientHello 字节）",
+      "action": "在能下载 Chrome for Testing 的机器上跑 tools/ai-loop/chrome_identity_probe.py --download，把实测 JA4/CH 写回 fixture。",
+      "files": [
+        "bench/detection/fixtures/chrome-stable.json",
+        "tools/ai-loop/chrome_identity_probe.py"
+      ]
+    }
+  ]
+}

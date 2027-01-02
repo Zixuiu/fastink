@@ -3,6 +3,7 @@
 //! stats snapshots on stdout. No Camoufox, no Firefox, no Playwright.
 
 pub mod cdp;
+pub mod challenge;
 pub mod engine;
 pub mod error;
 pub mod guard;
@@ -10,7 +11,6 @@ pub mod js;
 pub mod page;
 pub mod runtime;
 pub mod snapshot;
-pub mod spoof;
 pub mod turnstile;
 
 use std::path::PathBuf;
@@ -34,10 +34,11 @@ pub struct WorkerConfig {
     pub rss_mib: u64,
     pub restart_contexts: usize,
     pub restart_seconds: u64,
-    pub obscura_executable: Option<PathBuf>,
+    pub engine_executable: Option<PathBuf>,
     pub chromium_executable: Option<PathBuf>,
-    pub obscura_stealth: bool,
+    pub engine_stealth: bool,
     pub spoof: Option<String>,
+    pub policy: crate::session::Policy,
 }
 
 #[derive(Deserialize)]
@@ -75,10 +76,11 @@ pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>>
         rss_mib: config.rss_mib,
         restart_contexts: config.restart_contexts,
         restart_seconds: config.restart_seconds,
-        obscura_executable: config.obscura_executable,
+        engine_executable: config.engine_executable,
         chromium_executable: config.chromium_executable,
-        obscura_stealth: config.obscura_stealth,
+        engine_stealth: config.engine_stealth,
         spoof: config.spoof,
+        policy: config.policy,
     })?;
     let (sender, mut receiver) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
@@ -177,6 +179,16 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
         }
         Err(WorkerError::Access(message)) => {
             json!({"id": id, "status": 422, "body": {"error": message}})
+        }
+        Err(WorkerError::Challenge) => {
+            json!({
+                "id": id,
+                "status": 409,
+                "body": {
+                    "error": crate::challenge::CHALLENGE_DETECTED,
+                    "challenge_detected": true,
+                }
+            })
         }
         Err(WorkerError::Timeout) => {
             json!({"id": id, "status": 504, "body": {"error": "Render timed out"}})

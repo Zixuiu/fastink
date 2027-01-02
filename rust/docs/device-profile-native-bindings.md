@@ -40,6 +40,18 @@ with:
 sections when `__obscura_native_profile` is set, so nothing overrides the
 native getters.
 
+## Second pass: window viewport, NavigatorUAData, Intl zone, Rust noise
+
+| Layer | Change |
+| --- | --- |
+| `device-profile/src/native_bindings.rs` | New V8 accessor module (feature `v8-bindings`). Registers `window.innerWidth/innerHeight/outerWidth/outerHeight/devicePixelRatio` as native read/write accessors over the realm's `__obscura_viewport` state object, and builds `NavigatorUAData` (`brands`/`mobile`/`platform` getters, `getHighEntropyValues` returning a Promise, `toJSON`) with `Object.prototype.toString.call(navigator.userAgentData) === "[object NavigatorUAData]"`. Everything is a `FunctionTemplate` getter; no JavaScript is evaluated. |
+| `device-profile/src/noise.rs` | Canvas alpha ±1 rectangle noise, read-back pixel noise and OfflineAudioContext sample noise as pure functions of `(seed, x, y, channel)`. Same seed → byte-identical output. |
+| `obscura-js/src/ops.rs` | `op_obscura_canvas_noise`, `op_obscura_canvas_pixel_noise`, `op_obscura_audio_noise` — the ops write straight into the JS pixel/sample buffers; the seed comes from the profile (`OBSCURA_FINGERPRINT_SEED` fallback). |
+| `obscura-js/src/runtime.rs` | At isolate creation the profile's zone is exported as `TZ` before ICU resolves the default time zone, so `Intl.DateTimeFormat().resolvedOptions().timeZone` is the profile zone natively. |
+| `obscura-js/js/bootstrap.js` | The JS noise helpers (`_obNoiseSeed`, `_obNoiseUnit`, the alpha loop, the sample loop, the read-back pixel loop) are gone; the paint hooks call the ops. |
+| `rust/src/browser.rs` / `session.rs` | The service hands the engine `FASTINK_DEVICE_PROFILE` (and `TZ`) from the session identity, so the native getters are the only identity on the page. |
+| `rust/src/worker/spoof.rs` + `spoof_identity.js` | Removed. The page-side JS identity init script is gone; `navigator` / `screen` / window / `Intl` come only from the native V8 getters. `--spoof identity` stays accepted as a compatibility no-op. The bootstrap Firefox-only WebGL/navigator JS spoof blocks were dropped too (the engine identity is Chrome-only). |
+
 ## Verification
 
 CreepJS prototype tab (`https://abrahamjuliot.github.io/creepjs/tests/prototype.html`),
@@ -56,3 +68,28 @@ same probe script before / after, Obscura `release-dist` build with
 
 Probe scripts: `progress` notes in the thread report; the probe used by this
 change lives outside the repository (`~/.capy/work/creep_probe.py`).
+
+## Third pass: brand checks + native NetworkInformation (2027-01-02)
+
+Two holes left after the first two passes:
+
+1. **Forged receivers passed the getter.** `check_receiver` only walked the
+   prototype chain, so `Object.getOwnPropertyDescriptor(Navigator.prototype,
+   'userAgent').get.call(Object.create(Navigator.prototype))` returned the UA
+   instead of throwing `TypeError: Illegal invocation` like Chrome's WebIDL
+   brand check. Fixed by branding the realm's real `navigator` / `screen`
+   objects with a `v8::Private` symbol in `device_profile::install`, rejecting
+   `Value::is_proxy()` outright and requiring the brand in `check_receiver`.
+   `native_bindings.rs` does the same for its `NavigatorUAData` instance.
+2. **`navigator.connection` was still a JS class.** `NetworkInformation` lived in
+   `bootstrap.js` (JS getters marked native via the `Function.prototype.toString`
+   override; descriptor `enumerable: false`; `[object Object]` instead of
+   `[object NetworkInformation]`; getter on a forged receiver did not throw).
+   Replaced in profile mode by a V8 constructor + prototype accessors/methods
+   installed from `device_profile.rs`; values are deterministic from the
+   profile seed (`downlink`, `rtt`, `effectiveType: "4g"`, `saveData: false`,
+   `type: "wifi"`, `downlinkMax: Infinity`). The JS class stays in bootstrap
+   only as the non-profile fallback.
+
+Verified with the extended V8 probe (`tools/v8_behavior_probe.py`, 67/67 on
+20270101 `en-US` profile) and CreepJS (`chromium: false`, `lies 0`).

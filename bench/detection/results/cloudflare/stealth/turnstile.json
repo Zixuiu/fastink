@@ -1,0 +1,220 @@
+{
+  "schema_version": "1",
+  "kind": "cloudflare",
+  "policy": "stealth",
+  "target": "turnstile",
+  "label": "Cloudflare Turnstile demo (demo.turnstile.workers.dev)",
+  "url": "https://demo.turnstile.workers.dev/",
+  "captured_at": "2027-01-02T06:30:52Z",
+  "runs": 20,
+  "passed": 20,
+  "pass_rate_pct": 100.0,
+  "token_rate_pct": 100.0,
+  "mean_ms": 6580.9,
+  "median_ms": 6362.4,
+  "stuck_steps": {
+    "token": 20
+  },
+  "samples": [
+    {
+      "run": 1,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 10796.4,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 2,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 7095.0,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 3,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 6327.8,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 4,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 5668.2,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 5,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 6396.9,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 6,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 8798.3,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 7,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 7922.8,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 8,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 8205.1,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 9,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 6191.3,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 10,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 6782.1,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 11,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 6789.9,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 12,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 8066.8,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 13,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 5848.6,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 14,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 6602.5,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 15,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 6180.5,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 16,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 4640.5,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 17,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 3679.1,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 18,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 5205.9,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 19,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 5345.2,
+      "snapshot_bytes": 542,
+      "error": null
+    },
+    {
+      "run": 20,
+      "status": 200,
+      "challenge_detected": false,
+      "ok": true,
+      "stuck_step": "token",
+      "elapsed_ms": 5075.0,
+      "snapshot_bytes": 542,
+      "error": null
+    }
+  ]
+}

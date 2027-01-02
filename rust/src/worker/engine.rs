@@ -80,6 +80,16 @@ impl Launched {
             .arg("--quiet")
             .arg("--ready-file")
             .arg(&ready)
+            // Give freed pages back to the OS as soon as they are trimmed
+            // instead of keeping a multi-MiB arena resident for the lifetime
+            // of the engine process.
+            .env("MALLOC_TRIM_THRESHOLD_", "65536")
+            .env("MALLOC_MMAP_THRESHOLD_", "131072")
+            // After a large CDP reply (the snapshot/evaluate reads) the engine
+            // collects garbage and trims the allocator, so the per-instance
+            // PSS falls back right after the render instead of holding the
+            // peak heap for the life of the worker.
+            .env("OBSCURA_COMPACT_CDP", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
