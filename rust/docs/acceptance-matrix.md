@@ -11,7 +11,7 @@
 | 阶段 | 要求一句话 | 判定 | 主要缺口 |
 | --- | --- | --- | --- |
 | 0 | CI 焊门（anti-regression、source-guard + binary-guard、ps/ldd/grep 三条红线） | **达标** | `main` 未开 required checks；源码 guard 已扩到拦 `Command::new("chromium"/"google-chrome"/"chrome"/"firefox")`（本轮补齐） |
-| 1 | JS 伪装下沉 Rust（native_bindings、getter `[native code]`、bootstrap 无 canvas/audio 噪点注入） | **部分达标** | 本条三条判据已落；bootstrap.js 仍留有 WebGL/canvas 路由等 JS 层、`spoof_identity.js`（1327 行）仍在仓库 |
+| 1 | JS 伪装下沉 Rust（native_bindings、getter `[native code]`、bootstrap 无 canvas/audio 噪点注入） | **达标** | 无（本轮已整份删除 `spoof_identity.js`，并清掉 bootstrap/webgl.js 里 Firefox 专用的 JS WebGL/navigator 伪装；Canvas2D/WebGL 的 DOM 门面仍在 JS，但绘图/噪点/身份值都走 Rust op 或 profile） |
 | 2 | taffy layout + elementFromPoint，layout 20/20 门线 | **达标** | 20/20 结果只记在文档里，仓库内没有提交布局 diff 的 JSON；20/20 后未见在新版本上复跑 |
 | 3 | TLS 字节级 fixture（ClientHello 逐字节 diff）、JA4/CH/HTTP2 | **达标** | 只锁定 Chrome 145–147；最新 Chrome Stable 159 JA4 已变，wreq 最高 148，明确「就近沿用 143–147」 |
 | 4 | canvas(skia+seed 噪点)/WebGL/字体/音频真身 | **达标** | WebGL 软件身份是 profile 值（llvmpipe/SwiftShader 字符串），可选 SwiftShader helper 默认关且未单独实测 |
@@ -43,9 +43,11 @@
 | 原生 getter + `[native code]` | `kernel_patch.py` 的 `apply_device_profile` / `apply_device_profile_js` 装 `Navigator.prototype` / `Screen.prototype` 原生 getter；`63c289f` 修 WebIDL Illegal invocation + native toString；`tools/v8_behavior_probe.py` native-toString 6 项在 `726d0db` 后 50/50（含 `function get userAgent() { [native code] }`） | 达标 |
 | bootstrap.js 无 canvas/audio 注入 | `rust/docs/device-profile-native-bindings.md`「Second pass」：`_obNoiseSeed`、alpha 循环、sample 循环已删，改叫 `op_obscura_canvas_noise` / `op_obscura_audio_noise`；`kernel_patch.py` grep 只剩 `__obscuraCore.ops.op_obscura_audio_noise`（L330）与 `op_obscura_canvas_noise`（L9385）调用，噪点逻辑在 Rust 侧（`rust/device-profile/src/noise.rs`；skia 终稿在 `rust/obscura-kernel/canvas_skia.rs`） | 达标（仅就「噪点注入」） |
 
-缺口：
-- bootstrap.js 仍是大量 JS 伪装/粘合层（WebGL 补丁 `apply_webgl2` / `apply_webgl_identity`、device profile JS、canvas 2D 方法转发到 skia ops），「JS 伪装全部下沉」未完成。
-- `rust/src/worker/spoof_identity.js`（1327 行）仍在仓库，虽然默认路径在 `__obscura_native_profile` 下发时跳过各块，CAPY-322 报告已标注它与「§1.1」冲突、建议整份删（Captain artifacts `reports/CAPY-322.md`）。
+本轮补完（2027-01-02，CAPY-370 残留线程）：
+- `rust/src/worker/spoof_identity.js`（1327 行）与 `rust/src/worker/spoof.rs`（41 行）已整份删除，`runtime.rs` 不再注册页面 init script；`--spoof identity` 保留为兼容空开关。替代路径是引擎原生 getter（`rust/device-profile/src/native_bindings.rs` + `rust/obscura-kernel/kernel_patch.py` 的 `apply_device_profile` / `apply_device_profile_js`）与服务下发的 `FASTINK_DEVICE_PROFILE` / `TZ`。
+- bootstrap.js / webgl.js 里 Firefox 专用的 WebGL/navigator JS 伪装已从 `kernel_patch.py` 源头移除：`_obscuraWebGLFFParams*`、`_obscuraWebGLFirefoxParam`、`_obscuraWebGLPrecision`、`_obscuraWebGLExtensions1FF/2FF`、Firefox WebGL 版本/精度分支、`_obscuraFamilySurface` 的 oscpu/buildID/vendorSub/serial/doNotTrack JS getter。
+- 仍保留在 JS 的是渲染/绑定门面而非身份伪装：Canvas2D 与 WebGL 的 DOM API 类转发到 Rust op（`op_canvas_skia_*`、`op_obscura_canvas_*_noise`、native WebGL helper），WebGL vendor/renderer 读 Rust profile 写入的全局值。
+- 回归（本轮重编 `release-dist`，sha256 `0f62159e72ec863a…`）：V8 行为探针 en-US 会话 **50/50**；CreepJS **chromium false / like headless 0% / headless 0% / stealth 0% / lies 0**；browserleaks fonts 出表（U+20B9 `891,2100` 六列一致）；`cargo test --locked --release` 全过。
 
 ## 阶段 2：taffy layout + elementFromPoint，layout 20/20
 

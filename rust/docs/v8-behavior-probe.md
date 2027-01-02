@@ -155,7 +155,7 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:<真 Chrome 的 CDP �
 2027-01-01 在最新 main（`6b8848f`）+ kernel_patch 上编出服务与引擎，同一台机上跑 `--base-url`，两组只差一个变量：
 
 - **带 profile**：服务把 `FASTINK_DEVICE_PROFILE` + `TZ` 交给引擎，页面里 `globalThis.__obscura_native_profile === true`，`navigator` / `screen` / `Intl` 读引擎的原生 V8 getter。
-- **不带 profile**：启动引擎前 unset 这两个环境变量（引擎仍是同一份二进制），页面走 `spoof_identity.js` 的 JS 伪装层。
+- **不带 profile**：启动引擎前 unset 这两个环境变量（引擎仍是同一份二进制）。注：该轮之后 `spoof_identity.js` 已整份删除（阶段 1 残留清理），「不带 profile」的 JS 伪装层不再存在。
 
 | 运行 | 通过 | 红项 |
 | --- | --- | --- |

@@ -92,7 +92,8 @@ struct Args {
     /// Start Obscura with its stealth feature enabled.
     #[arg(long = "engine-stealth", alias = "obscura-stealth", global = true)]
     engine_stealth: bool,
-    /// Inject the session identity into the page (spoof script).
+    /// Legacy compatibility flag (no-op): the page identity comes from the
+    /// engine's native device-profile getters, not a JS init script.
     #[arg(long, value_enum, default_value = "none", global = true)]
     spoof: Spoof,
     /// L0 result cache TTL in seconds (default 5 minutes); 0 disables the L0 cache.

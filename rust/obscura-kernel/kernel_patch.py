@@ -6769,34 +6769,7 @@ function _obscuraPersona(vw, vh) {
   return _obscuraPersonaCache;
 }
 function _obscuraFamilySurface() {
-  if (!globalThis.__obscura_stealth) return;
-  var nav = globalThis.navigator;
-  var proto = Object.getPrototypeOf(nav);
-  function defGetter(key, fn) {
-    try { _markNative(fn); Object.defineProperty(proto, key, { get: fn, set: undefined, enumerable: true, configurable: true }); } catch (e) {}
-  }
-  if (!globalThis.__obscura_native_profile) defGetter('globalPrivacyControl', function() { return false; });
-  if (!_obscuraIsFirefox()) return;
-  try { delete globalThis.chrome; } catch (e) {}
-  try { delete nav.connection; } catch (e) {}
-  try { delete nav.getBattery; } catch (e) {}
-  try { delete nav.userAgentData; } catch (e) {}
-  defGetter('oscpu', function() {
-    var p = globalThis.__obscura_ua_platform || 'Windows';
-    return p === 'macOS' ? 'Intel Mac OS X 10.15' : p === 'Linux' ? 'Linux x86_64' : p === 'Android' ? undefined : 'Windows NT 10.0; Win64; x64';
-  });
-  defGetter('buildID', function() { return '20181001000000'; });
-  defGetter('vendorSub', function() { return ''; });
-  try { Object.defineProperty(nav, 'doNotTrack', { value: 'unspecified', enumerable: true, configurable: true, writable: false }); } catch (e) {}
-  var serial = {
-    requestPort: _markNative(function requestPort() { return Promise.reject(new DOMException('No port selected.', 'NotFoundError')); }),
-    getPorts: _markNative(function getPorts() { return Promise.resolve([]); }),
-    addEventListener: _markNative(function addEventListener() {}),
-    removeEventListener: _markNative(function removeEventListener() {}),
-    dispatchEvent: _markNative(function dispatchEvent() { return true; }),
-  };
-  try { Object.defineProperty(serial, Symbol.toStringTag, { value: 'Serial', configurable: true }); } catch (e) {}
-  defGetter('serial', function() { return serial; });
+  if (!globalThis.__obscura_stealth || globalThis.__obscura_native_profile) return;
 }
 """
 
@@ -6953,15 +6926,12 @@ function _obscuraWebGLRenderer() { return _fp('gpu'); }"""
 
 IDENTITY_NEW_WEBGL_VENDOR = """function _obscuraWebGLVendor() { return _fp('gpuVendor'); }
 function _obscuraWebGLRenderer() { return _fp('gpu'); }
-function _obscuraWebGLVendorParam() { return _obscuraIsFirefox() ? 'Mozilla' : 'WebKit'; }
-function _obscuraWebGLRendererParam() { return _obscuraIsFirefox() ? 'Mozilla' : 'WebKit WebGL'; }"""
+function _obscuraWebGLVendorParam() { return 'WebKit'; }
+function _obscuraWebGLRendererParam() { return 'WebKit WebGL'; }"""
 
 IDENTITY_ANCHOR_WEBGL_EXT_LIST = "function _obscuraWebGLExtensionList(version) { return version === 2 ? _obscuraWebGLExtensions2 : _obscuraWebGLExtensions1; }"
 
-IDENTITY_NEW_WEBGL_EXT_LIST = """var _obscuraWebGLExtensions1FF = ["ANGLE_instanced_arrays","EXT_blend_minmax","EXT_clip_control","EXT_color_buffer_half_float","EXT_depth_clamp","EXT_float_blend","EXT_frag_depth","EXT_polygon_offset_clamp","EXT_shader_texture_lod","EXT_sRGB","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","OES_element_index_uint","OES_fbo_render_mipmap","OES_standard_derivatives","OES_texture_float","OES_texture_float_linear","OES_texture_half_float","OES_texture_half_float_linear","OES_vertex_array_object","WEBGL_color_buffer_float","WEBGL_compressed_texture_astc","WEBGL_compressed_texture_etc","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_depth_texture","WEBGL_draw_buffers","WEBGL_lose_context"];
-var _obscuraWebGLExtensions2FF = ["EXT_clip_control","EXT_color_buffer_float","EXT_depth_clamp","EXT_float_blend","EXT_polygon_offset_clamp","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","EXT_texture_norm16","OES_draw_buffers_indexed","OES_texture_float_linear","OVR_multiview2","WEBGL_compressed_texture_astc","WEBGL_compressed_texture_etc","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_lose_context"];
-function _obscuraWebGLExtensionList(version) {
-  if (_obscuraIsFirefox()) return version === 2 ? _obscuraWebGLExtensions2FF : _obscuraWebGLExtensions1FF;
+IDENTITY_NEW_WEBGL_EXT_LIST = """function _obscuraWebGLExtensionList(version) {
   return version === 2 ? _obscuraWebGLExtensions2 : _obscuraWebGLExtensions1;
 }"""
 
@@ -6980,8 +6950,8 @@ IDENTITY_NEW_WEBGL_VERSION = """        if (pname === 0x1F00) return _obscuraWeb
         if (pname === 0x84E8) return 16384;
         if (pname === 0x0D3A) return s.owner.intArray([16384, 16384]);
         if (pname === 0x846D) return s.owner.floatArray([1, 256]);
-        if (pname === 0x1F02) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL 2.0' : 'WebGL 1.0') : (s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)');
-        if (pname === 0x8B8C) return _obscuraIsFirefox() ? (s.webgl2 ? 'WebGL GLSL ES 3.00' : 'WebGL GLSL ES 1.0') : (s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)');"""
+        if (pname === 0x1F02) return s.webgl2 ? 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' : 'WebGL 1.0 (OpenGL ES 2.0 Chromium)';
+        if (pname === 0x8B8C) return s.webgl2 ? 'WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)' : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)';"""
 
 IDENTITY_ANCHOR_DEVICES = """function _obscuraDevices() {
   var plat = globalThis.__obscura_ua_platform || 'Windows';
@@ -7050,82 +7020,7 @@ def apply_identity(src_root):
 WEBGL2_HELPER_ANCHOR = "function _obscuraIsFirefox() { return /Firefox\\//.test(globalThis.__obscura_ua || ''); }"
 
 WEBGL2_HELPER_JS = r"""
-var _obscuraWebGLUnset = {};
-var _obscuraWebGLFFParams = {
-  0x0D33: 16384,       // MAX_TEXTURE_SIZE
-  0x84E8: 16384,       // MAX_RENDERBUFFER_SIZE
-  0x851C: 16384,       // MAX_CUBE_MAP_TEXTURE_SIZE
-  0x8B4D: 192,         // MAX_COMBINED_TEXTURE_IMAGE_UNITS
-  0x8B4C: 32,          // MAX_VERTEX_TEXTURE_IMAGE_UNITS
-  0x8872: 32,          // MAX_TEXTURE_IMAGE_UNITS
-  0x8DFC: 32,          // MAX_VARYING_VECTORS
-  0x8DFB: 4096,        // MAX_VERTEX_UNIFORM_VECTORS
-  0x8DFD: 4096,        // MAX_FRAGMENT_UNIFORM_VECTORS
-  0x0D56: 24,          // DEPTH_BITS
-  0x0D50: 8,           // SUBPIXEL_BITS
-  0x80A9: 4,           // SAMPLES
-  0x80A8: 1,           // SAMPLE_BUFFERS
-  0x0B93: 255,         // STENCIL_VALUE_MASK
-  0x0B94: 7680,        // STENCIL_FAIL
-  0x0B98: 255,         // STENCIL_WRITEMASK
-  0x8CA4: 255,         // STENCIL_BACK_VALUE_MASK
-  0x8CA5: 255,         // STENCIL_BACK_WRITEMASK
-  0x8B9B: 6408,        // IMPLEMENTATION_COLOR_READ_FORMAT (RGBA)
-  0x8B9A: 5121,        // IMPLEMENTATION_COLOR_READ_TYPE (UNSIGNED_BYTE)
-  0x84FF: 16           // MAX_TEXTURE_MAX_ANISOTROPY_EXT (EXT_texture_filter_anisotropic)
-};
-var _obscuraWebGLFFParams2 = {
-  0x8073: 2048,        // MAX_3D_TEXTURE_SIZE
-  0x88FF: 2048,        // MAX_ARRAY_TEXTURE_LAYERS
-  0x8824: 8,           // MAX_DRAW_BUFFERS
-  0x8CDF: 8,           // MAX_COLOR_ATTACHMENTS
-  0x8D6B: 4294967295,  // MAX_ELEMENT_INDEX
-  0x9122: 128,         // MAX_VERTEX_OUTPUT_COMPONENTS
-  0x9125: 128,         // MAX_FRAGMENT_INPUT_COMPONENTS
-  0x9111: 9223372034707292159, // MAX_SERVER_WAIT_TIMEOUT
-  0x8A30: 65536,       // MAX_UNIFORM_BLOCK_SIZE
-  0x8A31: 262144,      // MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS
-  0x8A33: 262144,      // MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS
-  0x8B4B: 128,         // MAX_VARYING_COMPONENTS
-  0x8A2E: 90,          // MAX_COMBINED_UNIFORM_BLOCKS
-  0x8A2D: 15,          // MAX_FRAGMENT_UNIFORM_BLOCKS
-  0x8A2B: 15,          // MAX_VERTEX_UNIFORM_BLOCKS
-  0x8A2F: 90,          // MAX_UNIFORM_BUFFER_BINDINGS
-  0x8A34: 16,          // UNIFORM_BUFFER_OFFSET_ALIGNMENT
-  0x8C8A: 64,          // MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS
-  0x8C80: 64,          // MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS
-  0x8C8B: 4,           // MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS
-  0x80E9: 3000,        // MAX_ELEMENTS_INDICES
-  0x80E8: 3000,        // MAX_ELEMENTS_VERTICES
-  0x8905: 31,          // MAX_PROGRAM_TEXEL_OFFSET
-  0x8904: -32,         // MIN_PROGRAM_TEXEL_OFFSET
-  0x84FD: 16,          // MAX_TEXTURE_LOD_BIAS
-  0x0CF2: 0,           // UNPACK_ROW_LENGTH
-  0x806E: 0,           // UNPACK_IMAGE_HEIGHT
-  0x806D: 0,           // UNPACK_SKIP_IMAGES
-  0x0CF4: 0,           // UNPACK_SKIP_PIXELS
-  0x0CF3: 0,           // UNPACK_SKIP_ROWS
-  0x0D02: 0,           // PACK_ROW_LENGTH
-  0x0D04: 0,           // PACK_SKIP_PIXELS
-  0x0D03: 0,           // PACK_SKIP_ROWS
-  0x0C02: 1029,        // READ_BUFFER (BACK)
-  0x882B: 0,           // DRAW_BUFFER6
-  0x882C: 0,           // DRAW_BUFFER7
-  0x9247: 1000000000   // MAX_CLIENT_WAIT_TIMEOUT_WEBGL
-};
-function _obscuraWebGLFirefoxParam(s, pname) {
-  if (!_obscuraIsFirefox()) return _obscuraWebGLUnset;
-  if (Object.prototype.hasOwnProperty.call(_obscuraWebGLFFParams, pname)) return _obscuraWebGLFFParams[pname];
-  if (s.webgl2 && Object.prototype.hasOwnProperty.call(_obscuraWebGLFFParams2, pname)) return _obscuraWebGLFFParams2[pname];
-  return _obscuraWebGLUnset;
-}
-function _obscuraWebGLPrecision(s, shaderType, precisionType) {
-  var isFloat = precisionType === 0x8DF0 || precisionType === 0x8DF1 || precisionType === 0x8DF2;
-  return isFloat ? s.owner.precision(127, 127, 23) : s.owner.precision(24, 24, 0);
-}
 function _obscuraWebGLTagExtension(ext, name) {
-  if (!ext || !_obscuraIsFirefox()) return ext;
-  try { Object.defineProperty(ext, Symbol.toStringTag, { value: name, configurable: true }); } catch (e) {}
   return ext;
 }
 """
@@ -7203,8 +7098,6 @@ WEBGL2_GETPARAM_ANCHOR = """        if (pname === 0x1F03) { error(s, INVALID_ENU
       if (pname === 0x9245 || pname === 0x9246) {"""
 
 WEBGL2_GETPARAM_REPL = """        if (pname === 0x1F03) { error(s, INVALID_ENUM); return null; }
-        const ffParam = _obscuraWebGLFirefoxParam(s, pname);
-        if (ffParam !== _obscuraWebGLUnset) return ffParam;
       }
       if (pname === 0x9245 || pname === 0x9246) {"""
 
@@ -7212,8 +7105,7 @@ WEBGL2_PRECISION_ANCHOR = """      const reply = query(s, command(67, [shaderTyp
       const v = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
       return s.owner.precision(v.getInt32(0, true), v.getInt32(4, true), v.getInt32(8, true));"""
 
-WEBGL2_PRECISION_REPL = """      if (globalThis.__obscura_stealth && _obscuraIsFirefox()) return _obscuraWebGLPrecision(s, shaderType, precisionType);
-      const reply = query(s, command(67, [shaderType, precisionType])); if (reply?.length !== 12) return null;
+WEBGL2_PRECISION_REPL = """      const reply = query(s, command(67, [shaderType, precisionType])); if (reply?.length !== 12) return null;
       const v = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
       return s.owner.precision(v.getInt32(0, true), v.getInt32(4, true), v.getInt32(8, true));"""
 
@@ -7527,20 +7419,13 @@ WEBGL2_BOOTSTRAP_PATCHES = [
     ("webgl2 extension tag", WEBGL2_EXT_TAG_ANCHOR, WEBGL2_EXT_TAG_REPL),
     ("webrtc mdns candidates", RTC_ANCHOR, RTC_REPL),
 ]
-WEBGL2_BOOTSTRAP_MARKERS = ("_obscuraWebGLFirefoxParam",)
+WEBGL2_BOOTSTRAP_MARKERS = ("_obscuraWebGLTagExtension",)
 
 WEBGL2_CONTEXT_ATTRS_ANCHOR = """    getContextAttributes() { const s = context(this); return alive(s) ? { ...s.attributes } : null; }"""
 WEBGL2_CONTEXT_ATTRS_REPL = """    getContextAttributes() {
       const s = context(this);
       if (!alive(s)) return null;
-      const a = { ...s.attributes };
-      if (globalThis.__obscura_stealth && _obscuraIsFirefox()) {
-        return { alpha: a.alpha !== false, antialias: true, depth: a.depth !== false,
-          failIfMajorPerformanceCaveat: !!a.failIfMajorPerformanceCaveat, powerPreference: a.powerPreference || 'default',
-          premultipliedAlpha: a.premultipliedAlpha !== false, preserveDrawingBuffer: !!a.preserveDrawingBuffer,
-          stencil: !!a.stencil };
-      }
-      return a;
+      return { ...s.attributes };
     }"""
 WEBGL2_COLORSPACE_ANCHOR = """  Object.defineProperty(WebGL2RenderingContext.prototype, Symbol.toStringTag, { value: 'WebGL2RenderingContext', configurable: true });"""
 WEBGL2_COLORSPACE_REPL = """  try {
@@ -7567,7 +7452,7 @@ WEBGL2_WEBGL_PATCHES = [
     ("webgl2 constants", WEBGL2_EXTRA_CONSTANTS_ANCHOR, WEBGL2_EXTRA_CONSTANTS_REPL),
     ("webgl2 webgl1 constants", WEBGL2_WEBGL1_CONST_ANCHOR, WEBGL2_WEBGL1_CONST_REPL),
 ]
-WEBGL2_MARKERS = ("_obscuraWebGLFFParams",)
+WEBGL2_MARKERS = ("_obscuraWebGLTagExtension",)
 
 
 def apply_webgl2(src_root):
@@ -8674,11 +8559,6 @@ JS_ENGINE_BOOTSTRAP_PATCHES = [
       Object.defineProperty(globalThis.Navigator.prototype, 'languages', {
         get: _markNative(function () { return Object.freeze(_obscuraIdentityLanguages()); }), configurable: true, enumerable: true
       });""",
-    ),
-    (
-        "navigator.doNotTrack on Navigator.prototype",
-        """  try { Object.defineProperty(nav, 'doNotTrack', { value: 'unspecified', enumerable: true, configurable: true, writable: false }); } catch (e) {}""",
-        """  try { Object.defineProperty(proto, 'doNotTrack', { get: _markNative({ doNotTrack() { return 'unspecified'; } }.doNotTrack), set: undefined, enumerable: true, configurable: true }); } catch (e) {}""",
     ),
     (
         "performance.memory is Blink-only",
