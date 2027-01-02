@@ -1,10 +1,78 @@
 # 引擎升级与回滚 Runbook（永久机）
 
+## 最新：上线包 v3 — obscura + fastink-engine 一起换到 obscura-20270102-818c048（CAPY-364 峰值内存 + 21d19cb spoof 早退）
+
+这一节把**引擎和服务端两个二进制一起换**（`/opt/obscura/obscura` 与 `/root/.capy/work/fastink-bin/fastink-engine`），基线 main 提交 `818c048`。永久机只下载、替换、重启，**不编译**。
+
+- Release：<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-818c048>
+- `obscura-linux-x64-0f19517e`：87,800,912 字节，sha256 `0f19517e03a21fd6be14b7ce10632c5305ae3011526dc1ad1ff6132270e2d539`
+- `fastink-engine-linux-x64-c8661aa1`：19,550,320 字节，sha256 `c8661aa145c168228ec1c44dd4f41a62a9cd36038b3ff49fc207fcba197f9f3c`
+- 说明文件：`obscura-20270102-818c048-notes.md`（同一 Release）
+- 本版内含：CAPY-364 `098c7d3`（代码页回收 + 收紧 V8 堆增长，峰值 PSS 压进 110 MB 以内）、CAPY-365 `21d19cb`（引擎已有原生 profile 时跳过页面侧身份脚本）、CAPY-366/367/368/370 的文档与 Kasada 拒绝页解压 / 干净 409 修复。
+- 验收（临时机 e043b9d7c006，2027-01-02，同一轮）：`cargo test -j4` **61 passed / 0 failed**；V8 探针（固定 en-US 身份）**50/50**；CreepJS stealth 实例 `chromium: false`、like headless / headless / stealth 全 **0%**、lies **0**；browserleaks fonts Unicode Glyphs `273c4817`、Font Metrics `U+20B9 891,2100`；`rust/memory_pss.py`（stealth，10 profile × 5 页）稳态 p95 **68.7 MiB**、峰值 p95 **98.9 MiB**；Release 资产回取 sha256 一致。
+
+### 1. 下载到临时目录
+
+私有仓库的 Release 资产要带 token（从 `/root/.config/ck-git/github.com.token` 读，经 0600 的 curl 配置传，不进命令行、不打印）：
+
+```sh
+umask 077
+CFG=/tmp/gh-curl.cfg
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /root/.config/ck-git/github.com.token)" > "$CFG"
+TMP=$(mktemp -d /tmp/fastink-dl.XXXXXX)
+curl -sSL -K "$CFG" -o "$TMP/obscura-linux-x64-0f19517e" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-818c048/obscura-linux-x64-0f19517e
+curl -sSL -K "$CFG" -o "$TMP/fastink-engine-linux-x64-c8661aa1" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-818c048/fastink-engine-linux-x64-c8661aa1
+rm -f "$CFG"
+ls -l "$TMP"   # 87800912 + 19550320 字节
+```
+
+### 2. 校验 sha256
+
+```sh
+printf '%s  %s\n' \
+  0f19517e03a21fd6be14b7ce10632c5305ae3011526dc1ad1ff6132270e2d539 "$TMP/obscura-linux-x64-0f19517e" \
+  c8661aa145c168228ec1c44dd4f41a62a9cd36038b3ff49fc207fcba197f9f3c "$TMP/fastink-engine-linux-x64-c8661aa1" | sha256sum -c -
+```
+
+两行都是 `OK` 才继续；不匹配就删掉临时目录，别动线上二进制。
+
+### 3. 备份旧二进制并替换两个
+
+```sh
+cp -p /opt/obscura/obscura /opt/obscura/obscura.bak-$(date +%m%d-%H%M)
+install -m 0755 "$TMP/obscura-linux-x64-0f19517e" /opt/obscura/obscura.new
+sync
+mv -f /opt/obscura/obscura.new /opt/obscura/obscura
+sha256sum /opt/obscura/obscura    # 0f19517e...
+
+cp -p /root/.capy/work/fastink-bin/fastink-engine /root/.capy/work/fastink-bin/fastink-engine.bak-$(date +%m%d-%H%M)
+install -m 0755 "$TMP/fastink-engine-linux-x64-c8661aa1" /root/.capy/work/fastink-bin/fastink-engine.new
+sync
+mv -f /root/.capy/work/fastink-bin/fastink-engine.new /root/.capy/work/fastink-bin/fastink-engine
+sha256sum /root/.capy/work/fastink-bin/fastink-engine   # c8661aa1...
+rm -rf "$TMP"
+```
+
+### 4. 重启 8793 并自检
+
+```sh
+pkill -f '/root/.capy/work/fastink-bin/fastink-engine --port 8793' || true
+sleep 2
+bash /root/oc/restart-fastink.sh
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8793/api/health   # 200
+curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -30    # engine=obscura, running=true
+ps -eo args | grep 'fastink-engine --port 8793'
+```
+
+启动参数与上一节相同（`--port 8793 --policy economy --engine-executable /opt/obscura/obscura --engine-stealth --spoof identity --workers 1 --idle-seconds 900 --targets /root/.capy/work/fastink-bin/targets.json`）。10 秒内 `/api/health` 不回 200，就把两个 `.bak-*` 换回去再重启，别留在半升级状态。
+
 永久机 77bafd8cc1db 上的 FastInk 8793 用的是 `/opt/obscura/obscura` 这个 Obscura 引擎二进制。
 升级以前是手工下载 Release 资产、备份、替换、重启、看 `/stats`；现在固定成 `scripts/deploy-engine.sh`。
 本文写清什么时候换、怎么换、怎么确认新引擎生效、以及怎么回滚。
 
-## 最新：只换服务端 fastink-engine 到 fastink-engine-20270102-73f6205（Kasada 403 解压 + 判 409）
+## 上一版：只换服务端 fastink-engine 到 fastink-engine-20270102-73f6205（Kasada 403 解压 + 判 409）
 
 **只换服务端**：只替换 `/root/.capy/work/fastink-bin/fastink-engine`，**引擎 `/opt/obscura/obscura` 不动**（继续沿用 `obscura-20270102-7c8b0a3` 里的 `obscura-linux-x64-ff931224`，sha256 `ff9312240bd186c815d2b4bf060f131ff53e4193861070ec129a456a5044be58`）。永久机只下载、替换、重启，**不编译**。
 
