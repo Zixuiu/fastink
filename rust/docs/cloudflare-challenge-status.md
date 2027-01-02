@@ -129,3 +129,14 @@ obscura fetch --stealth --wait 15 --timeout 30 --dump html "https://nopecha.com/
 
 1. **`cf-chl` 硬标记会把已出 token 的普通页误判成质询**：Turnstile 组件渲染后 token 字段 id 是 `cf-chl-widget-<id>_response`，命中 `cf-chl` 后 `detected()` 永远为真，20 次全变 15 s 后 409（通过率 0%）。修复：硬标记去掉裸 `cf-chl`，只保留 `cf-challenge` / `cf-browser-verification` 等。
 2. **403 页面不读正文，DataDome 被判成 422**：`l1_http.rs` 之前对 401/403/407/429/451 直接不读 body，`challenge_page()` 无从看到 `captcha-delivery`，返回 422 且不带 `challenge_detected`。修复：被拒状态也读最多 64 KiB 正文再分类（超限就停读，仍是拒绝终态），带 DataDome 标记的 403 归 409 `CHALLENGE_DETECTED`。
+
+## 2027-01-02 Kasada 403 改判 409（CAPY-367 门线复测遗留项）
+
+- **现象**：economy 档测 `www.kasada.io` 20 次全是 422 `{"error":"The origin denied access"}`（L1 预检 15–30 ms，无渲染日志），违反「失败必须干净 409 `CHALLENGE_DETECTED`」的验收规则。
+- **根因**：该站 403 回包是 Vercel 边缘的质询页（`<title>Vercel Security Checkpoint</title>`），带 `Content-Encoding: gzip`；L1 探测流式读到的还是压缩字节，`challenge_page()` 在压缩字节里找不到明文标记，就按普通拒绝回 422。回包正文里并没有 `Kasada` / `kpsdk` 字样。
+- **修复**：
+  1. `rust/src/l1_http.rs` 读完正文后按 `Content-Encoding` 解压 gzip / brotli（有界，解码失败回退原字节），压缩的拒绝页也能读出标记。
+  2. `rust/src/challenge.rs` 硬标记加 `vercel security checkpoint`。
+  3. `l1_http.rs` 新增 `Reply::denied_challenge()`：只在 401/403/407/429/451 上再认 `kpsdk` / `x-kpsdk` / `kasada` / `the origin denied access` 这类反爬拒绝特征；不在 200 页面上生效，避免把正文提到 Kasada 的正常页误判成质询。
+  4. `rust/src/service.rs` 分类改为 `challenge_page() || denied_challenge() || cf-mitigated` 归 409；没有任何特征、正文只有 `Access denied` 的普通 403 仍是 422。
+- **复测（economy，每站 20 次）**：Kasada 20×409 `CHALLENGE_DETECTED`（修前 20×422）；DataDome 20×409 不变；Turnstile demo 20×409 不变；example.com 20×200 不变。单测 `cargo test -j4` 61 passed。
