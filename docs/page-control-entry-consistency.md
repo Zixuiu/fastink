@@ -1,6 +1,8 @@
 # 页面控制三入口一致性核对（HTTP / MCP / CLI）
 
-核对基线：`main` b7ebb997。核对范围：`POST /page/*`、MCP `page_*` 工具、CLI `fastink-engine page <op>`。
+核对基线：`main` b7ebb997；2027-01-02 在 `main` d50ab22 复检：PR #135 的版本化 `ElementRef` 与多通道定位链只在
+`browser-core` 库内提供（见 [locator-element-ref.md](../rust/docs/locator-element-ref.md)），未接入三个入口，本文结论不变。
+核对范围：`POST /page/*`、MCP `page_*` 工具、CLI `fastink-engine page <op>`。
 结论：三个入口共用同一条执行链路（CLI 与 MCP 都调 `mcp::post_page` 打到服务的 `/page/<op>`，
 服务端 `Service` 实现 `BrowserPage`，最终由 worker 的 `Runtime::page_op` 在 CDP 上执行），
 动作集合与字段名一致；差异集中在 **入口层的错误封装、参数校验位置、超时上限**，以及
