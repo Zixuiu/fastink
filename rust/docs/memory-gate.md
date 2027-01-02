@@ -132,3 +132,45 @@ python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
 - 峰值 131.9 → 126.6–130.1 MiB：峰值的大头是 CreepJS 计算期间临时涨起来的 V8 堆（GC 前的 130 MB 级尖峰），不是常驻的那部分，门线仍写「峰值 ≤180 MiB」。
 - 优化后 CreepJS 实例的稳态构成：服务主进程 12.0（arena 3.7）、worker 5.8、引擎 90.3 → 合计 108.1 MiB，和 `memory_pss.py` 读数一致。
 - `cargo test --locked --release`：57 passed / 0 failed。
+
+## 2027-01-02 阶段 7 第三轮：峰值压进 110 MiB（代码页回收 + 更紧的 V8 堆增长）
+
+同一把尺子（`python3 rust/memory_pss.py --profiles 10 --pages <CreepJS,BrowserLeaks Canvas,FingerprintJS demo,bot.sannysoft,example.com>`，每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 Pss，临时机 065ae2b054b3）。
+
+### 基线（第三轮改动前，同机复测）
+
+10 profile：稳态 71.2–115.6 MiB（**95 分位 115.6**），峰值 79.3–131.4 MiB（**95 分位 131.4**）。
+
+### 根因
+
+- 引擎 `obscura` 是静态链接 V8 的 87.8 MB 二进制。渲染峰值时按 `/proc/<pid>/smaps` 拆引擎进程：`[anon] rw`（V8 堆 + native 堆）31–36 MiB，可执行文件的只读/可执行映射（`.text` + `.rodata`）又是十几 MiB（稳态回收前共 49.6 MiB）。
+- 第二轮做的 `malloc_trim` / `OBSCURA_COMPACT_CDP` 只还 glibc 空闲页，对文件映射的代码/只读页无效；代码页常驻和 V8 老生代增长是峰值的主要可变项。
+
+### 改了什么（`rust/obscura-kernel/memory_patch.py`，幂等，`build.sh --patch` 自动应用）
+
+1. **`crates/obscura-cdp/src/server.rs`**：`serve` 发布 ready 文件后起后台线程，默认每 25 ms（`OBSCURA_CODE_RECLAIM_MS`，设 0 关闭）解析 `/proc/self/maps`，对自身可执行文件的只读（文件偏移 0，即 ELF 头 + `.rodata`）和可执行（`.text`）映射做 `madvise(MADV_DONTNEED)`。只回收「可执行或 offset 0 且不可写」的映射：RELRO 段虽然是 `r--p`，但被加载器写过 relocation，不能丢。下次执行这些代码时按需从可执行文件重新缺页（文件在 page cache 里，代价是少量 minor fault）。
+2. **`crates/obscura-cli/src/main.rs`**：`serve` 默认 V8 flags 追加 `--heap-growing-percent=30`（保留原来的 `--max-old-space-size=256 --max-semi-space-size=1 --min-semi-space-size=1 --optimize-for-size`），老生代更早触发 GC。
+3. 没关任何 JIT（turbofan / maglev），没动任何指纹代码（指纹探针结果见下）。
+
+### 试过但没采用的（同尺子 / 局部对照）
+
+- 只调 V8 堆上限（`--max-old-space-size=64`）：`demo.fingerprint.com` 单页峰值 107.0 vs 未调时 92–113，无稳定收益。
+- `--gc-interval=500000`：峰值 73–108.4，方差大；`--single-threaded`：峰值 73–115.5，无收益。
+- `--memory-reducer-for-small-heaps` / `--no-sparkplug` / `--no-turbofan --no-maglev`：第二轮已试过，前两个无效或更差，最后一个等价关 JIT，不采用。
+- 只做代码页回收（25 ms，不加 `--heap-growing-percent`）：两轮稳态 71.7 / 77.3 MiB，峰值 115.1 / 111.2 MiB——峰值还压不进 110；加上 `--heap-growing-percent=30` 后两轮峰值 89.9 / 82.0 MiB。
+
+### 优化后（同一组 10 profile、同一把尺子，连跑两轮）
+
+| 轮次 | 稳态 PSS | 峰值 PSS |
+| --- | --- | --- |
+| 第 1 轮 | 37.8–64.1 MiB，95 分位 **64.1** | 37.7–89.9 MiB，95 分位 **89.9** |
+| 第 2 轮 | 37.4–63.5 MiB，95 分位 **63.5** | 39.8–82.0 MiB，95 分位 **82.0** |
+
+- 峰值 95 分位 131.4 → **82.0–89.9 MiB**，稳态 115.6 → **63.5–64.1 MiB**；门线改为「稳态 ≤110 MB、峰值 ≤110 MB」，两轮都有 20 MiB 以上余量。
+- 速度没有可见退化：本地小 JS 页 20 次 `/render`，p50 在回收关闭 / 25 ms 下为 410.6 / 424.1 ms，差异在噪声内。
+- 无退化证据（最终引擎 87,800,912 字节，`sha256 bb2ccfe888cf3d04e993ee56c6530662d7a6e77f6f5023d6bb9c2382db3371f7`）：
+  - `tools/v8_behavior_probe.py --base-url http://127.0.0.1:8901 --policy economy`：**50/50**（en-US 会话；随机到 ru-RU 会话时 `intl.dtf-locale` 因探针写死 en-US 而红 1 条，同 CAPY-361 的记录）。
+  - CreepJS（直连引擎，llvmpipe 身份）：`chromium: false`、`0% like headless`、`0% headless`、`0% stealth`，`.lies` 元素 0。
+  - browserleaks fonts：Font Metrics `4cc91b2b8115b8dca6518f140d92d65d`（445 fonts / 5 unique metrics），Unicode Glyphs `273c4817`（U+20B9 `891,2100`），与上一轮一致。
+  - `cargo test --locked --release`：57 passed / 0 failed。
+- 部署只换引擎二进制（`/opt/obscura/obscura`），`fastink-engine` 不用重编；需要临时关闭代码页回收可设 `OBSCURA_CODE_RECLAIM_MS=0`。

@@ -22,7 +22,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 | # | 验收项 | 通过条件 | 怎么测 |
 | --- | --- | --- | --- |
 | 1 | 单二进制 | `ldd` 不依赖 `libmozjs` / `libxul` / 任何 Camoufox 的 `.so`；`ps` 里没有 `camoufox`、`firefox` 进程 | `ldd target/release/fastink-engine \| grep -Ei 'mozjs\|xul\|firefox\|camou'` 无输出；渲染 10 页期间 `ps -eo comm,args \| grep -Ei 'camoufox\|firefox'`（排除 grep 自身）无输出 |
-| 2 | 内存 | 10 页渲染（10 个不同 profile）PSS：**稳态 60–110 MB、峰值 ≤180 MB**（重度检测页 CreepJS 单列，见下面内存实测） | `rust/memory_pss.py`（或 `smem -P fastink-engine`）报每实例 PSS，取 10 页的 95 分位；没装 smem 时读 `/proc/<pid>/smaps_rollup` 的 `Pss` 并在输出里标来源 |
+| 2 | 内存 | 10 页渲染（10 个不同 profile）PSS：**稳态 ≤110 MB、峰值 ≤110 MB**（重度检测页 CreepJS 单列，见下面内存实测） | `rust/memory_pss.py`（或 `smem -P fastink-engine`）报每实例 PSS，取 10 页的 95 分位；没装 smem 时读 `/proc/<pid>/smaps_rollup` 的 `Pss` 并在输出里标来源 |
 | 3 | CreepJS | **lie < 5**，且 **layout 一项 0 红**（layout 相关条目全绿） | CreepJS 检测页，`policy=economy`，10 个 seed，逐 seed 记录 `lies` 与 layout 段红项数 |
 | 4 | FingerprintJS | **10 个 seed 的指纹哈希两两不同**，且 **同一个 seed 跑 10 次哈希完全一致** | FingerprintJS demo 页，10 seed × 1 次对唯一性，抽 1 个 seed × 10 次对稳定性 |
 | 5 | 反爬站 | 5 站各 20 次：**普通站 ≥ 95%**；**Cloudflare Turnstile demo ≥ 60%**；**Kasada / DataDome 允许 0%，并且如实写「不过」** | `rust/benchmark.py --group antibot`，每站 20 次；Kasada / DataDome 没过的照原样写「不过」，不美化口径、不从表里删行 |
@@ -45,7 +45,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 | Cloudflare Turnstile demo（20 次） | **20/20** | **20/20** | economy：CAPY-350；stealth：CAPY-361 |
 | 服务内存稳态 p95 / 峰值 | **107.2–107.9 MB** / **126.6–130.1 MB** | 同一服务二进制实测，见下注 | CAPY-355（commit `34aea42`）、`rust/docs/memory-gate.md` |
 
-注：内存是 10 个 profile 渲染服务进程树 PSS（`rust/memory_pss.py`）的两轮实测，计量对象是 `fastink-engine` 服务进程树本身，与档位无关，stealth 档本轮没有单独重测内存；峰值门线仍写「≤180 MB」。v8 探针的 `intl.dtf-locale` 期望硬编码 `en-US`，非 en 语种身份会红一条（`49/50`），属探针口径，不是引擎缺陷。
+注：内存是 10 个 profile 渲染服务进程树 PSS（`rust/memory_pss.py`）的两轮实测，计量对象是 `fastink-engine` 服务进程树本身，与档位无关，stealth 档本轮没有单独重测内存；第三轮（CAPY-364，新编引擎未上线）加入代码页回收与 `--heap-growing-percent=30` 后，10 profile 两轮稳态 95 分位 **63.5–64.1 MB**、峰值 **82.0–89.9 MB**（峰值也进 110 MB），门线改为「稳态 ≤110 / 峰值 ≤110」，见下面内存实测。v8 探针的 `intl.dtf-locale` 期望硬编码 `en-US`，非 en 语种身份会红一条（`49/50`），属探针口径，不是引擎缺陷。
 
 完整数字、口径与两处 stealth 修复的前后对比见 [rust/docs/acceptance.md](rust/docs/acceptance.md)、[rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
 
@@ -54,6 +54,8 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 - 引擎 `obscura`：**`ff931224`**（87,796,816 字节，sha256 `ff9312240bd186c815d2b4bf060f131ff53e4193861070ec129a456a5044be58`）
 - 服务端 `fastink-engine`：**`ed07665b`**（19,513,936 字节，sha256 `ed07665b8ce47920edf4de139b0e4a384b0edf2984266608e0d950dbab665ee4`）
 - GitHub Release：`obscura-20270102-7c8b0a3`（<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-7c8b0a3>），对应 main `7c8b0a3`（其后 `6642cef` 为 runbook 文档提交）；部署步骤见 [rust/docs/deploy-runbook.md](rust/docs/deploy-runbook.md)。
+
+最新实测（2027-01-02，含 OffscreenCanvas WebGL 补丁的新编引擎与阶段 7 内存第三轮）：CreepJS `chromium: false`、`headless 0%`、`like headless 0%`、`stealth 0%`、lies 0、WebGL 段出数据（params 78 / exts 66 / SwiftShader）；10 profile PSS 95 分位稳态 **63.5–64.1 MB**（每个 profile 37–64 MB）、峰值 **82.0–89.9 MB**——稳态和峰值都在 110 MB 以内。逐项数字与出处见 [rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
 
 已知缺口：Kasada / DataDome / Shape 的交互挑战不过，需要真人或商业打码，不在本项目范围。渲染后检测到挑战一律返回干净的 409 `CHALLENGE_DETECTED`（`challenge_detected=true`），不返回假 HTML，也不换引擎。
 
@@ -71,15 +73,20 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 ### 内存实测（2027-01-02，4 核临时机）
 
-同一组 10 个 profile、同一把尺子（`rust/memory_pss.py`，每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 Pss），阶段 7 第二轮的优化前 / 优化后：
+同一组 10 个 profile、同一把尺子（`rust/memory_pss.py`，每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 Pss）：
 
 | 运行 | 稳态 PSS | 峰值 PSS |
 | --- | --- | --- |
-| 优化前（2027-01-02 基线） | 68.7–122.7 MB，95 分位 **122.7 MB** | 68.1–131.9 MB，95 分位 **131.9 MB** |
-| 优化后第 1 轮 | 68.0–107.2 MB，95 分位 **107.2 MB** | 68.1–126.6 MB，95 分位 **126.6 MB** |
-| 优化后第 2 轮 | 67.6–107.9 MB，95 分位 **107.9 MB** | 74.2–130.1 MB，95 分位 **130.1 MB** |
+| 第二轮优化前 | 68.7–122.7 MB，95 分位 **122.7 MB** | 68.1–131.9 MB，95 分位 **131.9 MB** |
+| 第二轮后第 1 轮 | 68.0–107.2 MB，95 分位 **107.2 MB** | 68.1–126.6 MB，95 分位 **126.6 MB** |
+| 第二轮后第 2 轮 | 67.6–107.9 MB，95 分位 **107.9 MB** | 74.2–130.1 MB，95 分位 **130.1 MB** |
+| 第三轮基线（同机复测） | 71.2–115.6 MB，95 分位 **115.6 MB** | 79.3–131.4 MB，95 分位 **131.4 MB** |
+| 第三轮后第 1 轮 | 37.8–64.1 MB，95 分位 **64.1 MB** | 37.7–89.9 MB，95 分位 **89.9 MB** |
+| 第三轮后第 2 轮 | 37.4–63.5 MB，95 分位 **63.5 MB** | 39.8–82.0 MB，95 分位 **82.0 MB** |
 
-优化前 CreepJS 两个 profile 稳态 121.6 / 122.7 MB，优化后 107.2 / 105.9–107.9 MB；其余四页稳态 67.6–98.9 MB。改的是：服务在 /render 响应后把 glibc 释放的空闲页还给系统（`malloc_trim(0)`），引擎进程带上 `MALLOC_TRIM_THRESHOLD_` / `MALLOC_MMAP_THRESHOLD_` / `OBSCURA_COMPACT_CDP=1`（大回复后触发一次 GC + trim）。稳态 95 分位从 122.7 MB 降到 107.2–107.9 MB，进了 60–110 MB 区间；峰值 126.6–130.1 MB 仍高于 110 MB（大头是 CreepJS 计算时的临时 V8 堆），改用「峰值 ≤180 MB」这条门线。构成明细与前后对比见 [rust/docs/memory-gate.md](rust/docs/memory-gate.md)「2027-01-02 阶段 7 第二轮」。
+第二轮（稳态进 110 MB）：服务在 /render 响应后把 glibc 释放的空闲页还给系统（`malloc_trim(0)`），引擎进程带上 `MALLOC_TRIM_THRESHOLD_` / `MALLOC_MMAP_THRESHOLD_` / `OBSCURA_COMPACT_CDP=1`（大回复后触发一次 GC + trim）；稳态 95 分位 122.7 → 107.2–107.9 MB。
+
+第三轮（峰值也进 110 MB）：引擎 `serve` 每 25 ms 对自身可执行文件的只读（文件偏移 0）和可执行映射做 `madvise(MADV_DONTNEED)`，把静态 V8 那约 50 MB 被触过的代码/只读页还给系统（下次执行时按需从磁盘重载，`OBSCURA_CODE_RECLAIM_MS` 可调、0 关闭；RELRO 是私有脏页不回收），默认 V8 参数加 `--heap-growing-percent=30` 让老生代更早回收。峰值 95 分位 131.4 → **82.0–89.9 MB**，稳态 115.6 → **63.5–64.1 MB**。无退化：`tools/v8_behavior_probe.py` 50/50、CreepJS `chromium: false` / `headless 0%` / `like headless 0%` / `stealth 0%` / lies 0、browserleaks fonts `4cc91b2b…`（445 fonts / 5 unique metrics）与 Unicode Glyphs `273c4817` 不变、`cargo test --locked --release` 57 passed。构成明细与前后对比见 [rust/docs/memory-gate.md](rust/docs/memory-gate.md)「2027-01-02 阶段 7 第三轮」。
 
 ### 内存实测（2027-01-01，4 核临时机）
 
