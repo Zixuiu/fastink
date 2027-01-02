@@ -499,7 +499,9 @@ pub struct SchedulerOutcome {
     pub legal_blocked: u64,
     pub retries: u64,
     pub proactive_rotations: u64,
+    pub backoff_events: u64,
     pub backoff_total_ms: u64,
+    pub reputation_switches: u64,
     pub distinct_sessions: u64,
     pub distinct_proxies: u64,
 }
@@ -516,6 +518,7 @@ pub struct ChaosReport {
     pub seed: u64,
     pub chaos_rate: f64,
     pub proxies: usize,
+    pub budget: SessionBudget,
     pub scheduler: SchedulerOutcome,
     pub naive: NaiveOutcome,
 }
@@ -556,7 +559,9 @@ pub fn simulate_chaos(config: ChaosConfig) -> ChaosReport {
     let mut legal_blocked = 0u64;
     let mut retries = 0u64;
     let mut proactive_rotations = 0u64;
+    let mut backoff_events = 0u64;
     let mut backoff_total_ms = 0u64;
+    let mut reputation_switches = 0u64;
     let mut sessions = std::collections::BTreeSet::new();
     let mut used_proxies = std::collections::BTreeSet::new();
     sessions.insert(session_seed);
@@ -568,6 +573,7 @@ pub fn simulate_chaos(config: ChaosConfig) -> ChaosReport {
         if wait > 0 {
             now_ms += wait;
             backoff_total_ms += wait;
+            backoff_events += 1;
         }
         // Proactive session budget: rotate the whole group before the origin
         // sees a long-lived identity.
@@ -578,9 +584,13 @@ pub fn simulate_chaos(config: ChaosConfig) -> ChaosReport {
             session_renders = 0;
             session_started_ms = now_ms;
             proactive_rotations += 1;
-            current = survival
+            let next = survival
                 .best_proxy(&proxied, now_ms)
                 .unwrap_or_else(|| proxied[0].clone());
+            if next != current {
+                reputation_switches += 1;
+            }
+            current = next;
             used_proxies.insert(current.clone());
         }
         let block = chaos_draw(&mut rng, config.chaos_rate);
@@ -606,9 +616,13 @@ pub fn simulate_chaos(config: ChaosConfig) -> ChaosReport {
                         sessions.insert(session_seed);
                         session_renders = 0;
                         session_started_ms = now_ms;
-                        current = survival
+                        let next = survival
                             .best_proxy(&proxied, now_ms)
                             .unwrap_or_else(|| proxied[0].clone());
+                        if next != current {
+                            reputation_switches += 1;
+                        }
+                        current = next;
                         used_proxies.insert(current.clone());
                     }
                     BlockClass::LegalBlocked => {
@@ -618,9 +632,13 @@ pub fn simulate_chaos(config: ChaosConfig) -> ChaosReport {
                         sessions.insert(session_seed);
                         session_renders = 0;
                         session_started_ms = now_ms;
-                        current = survival
+                        let next = survival
                             .best_proxy(&proxied, now_ms)
                             .unwrap_or_else(|| proxied[0].clone());
+                        if next != current {
+                            reputation_switches += 1;
+                        }
+                        current = next;
                         used_proxies.insert(current.clone());
                     }
                     _ => {
@@ -648,6 +666,7 @@ pub fn simulate_chaos(config: ChaosConfig) -> ChaosReport {
         seed: config.seed,
         chaos_rate: config.chaos_rate,
         proxies: config.proxies,
+        budget: config.budget,
         scheduler: SchedulerOutcome {
             burned,
             burned_rate: burned as f64 / config.requests.max(1) as f64,
@@ -656,7 +675,9 @@ pub fn simulate_chaos(config: ChaosConfig) -> ChaosReport {
             legal_blocked,
             retries,
             proactive_rotations,
+            backoff_events,
             backoff_total_ms,
+            reputation_switches,
             distinct_sessions: sessions.len() as u64,
             distinct_proxies: used_proxies.len() as u64,
         },
@@ -857,8 +878,11 @@ mod tests {
 
     #[test]
     fn chaos_thousand_requests_burn_under_five_percent() {
+        // Production budget: 200 renders / 1800 s. A session rotates on
+        // budget only if the origin lets it live that long.
         let report = simulate_chaos(ChaosConfig::default());
         assert_eq!(report.requests, 1000);
+        assert_eq!(report.budget.max_renders, 200);
         assert!(
             report.scheduler.burned_rate < 0.05,
             "burned rate {} must stay below 5%",
@@ -868,11 +892,48 @@ mod tests {
         // so the comparison is meaningful instead of trivially zero.
         assert!(report.naive.burned_rate >= report.chaos_rate * 0.9);
         assert!(report.scheduler.rate_limited > 0);
-        assert!(report.scheduler.proactive_rotations > 0);
+        assert!(report.scheduler.backoff_events > 0);
         assert!(report.scheduler.distinct_proxies > 1);
+        assert!(report.scheduler.reputation_switches > 0);
+    }
+
+    #[test]
+    fn tight_render_budget_rotates_the_session_proactively() {
+        // Same chaos stream, but a 25-render budget so the proactive rotation
+        // path is reached deterministically inside 1000 requests.
+        let config = ChaosConfig {
+            budget: SessionBudget {
+                max_renders: 25,
+                max_age_seconds: 1800,
+            },
+            ..ChaosConfig::default()
+        };
+        let report = simulate_chaos(config);
+        assert!(
+            report.scheduler.proactive_rotations > 0,
+            "a 25-render budget must trigger proactive rotations"
+        );
+        assert!(report.scheduler.distinct_sessions > 1);
+        assert!(
+            report.scheduler.burned_rate < 0.05,
+            "burned rate {} must stay below 5%",
+            report.scheduler.burned_rate
+        );
+        assert!(report.scheduler.backoff_events > 0);
+        assert!(report.scheduler.reputation_switches > 0);
+
         if let Ok(path) = std::env::var("FASTINK_RESILIENCE_OUT") {
-            let body = serde_json::to_string_pretty(&report).unwrap();
-            std::fs::write(path, body + "\n").unwrap();
+            let production = simulate_chaos(ChaosConfig::default());
+            let body = json!({
+                "requests": 1000,
+                "seed": config.seed,
+                "chaos_rate": config.chaos_rate,
+                "proxies": config.proxies,
+                "note": "production keeps 200 renders / 1800 s; budget_probe lowers max_renders to 25 so the proactive rotation path is reached inside 1000 requests",
+                "production": production,
+                "budget_probe": report,
+            });
+            std::fs::write(path, serde_json::to_string_pretty(&body).unwrap() + "\n").unwrap();
         }
     }
 }
