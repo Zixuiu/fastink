@@ -11,6 +11,28 @@ use tokio::process::{Child, Command};
 
 use super::cdp::Cdp;
 
+/// Make the engine die with the process that launched it, so a launcher that
+/// is killed outright cannot leave an orphaned browser holding memory and
+/// inherited locks.
+#[cfg(target_os = "linux")]
+fn die_with_parent(command: &mut Command) {
+    let parent = std::process::id() as i32;
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::getppid() != parent {
+                std::process::exit(1);
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn die_with_parent(_command: &mut Command) {}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Obscura,
@@ -86,6 +108,7 @@ impl Launched {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        die_with_parent(&mut command);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         let pid = child.id().ok_or("Obscura has no process id")?;
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -145,6 +168,7 @@ impl Launched {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        die_with_parent(&mut command);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         let pid = child.id().ok_or("Chromium has no process id")?;
         let endpoint = format!("http://127.0.0.1:{port}");

@@ -10,4 +10,7 @@ pub mod state;
 pub mod wait;
 
 #[cfg(test)]
+mod acceptance;
+
+#[cfg(test)]
 mod real_engine;

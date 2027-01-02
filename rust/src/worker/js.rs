@@ -217,10 +217,30 @@ pub const TURNSTILE_WIDGET_POINT: &str = r#"(() => {
     return null;
 })()"#;
 
-pub const REFS: &str = r#"(() => Array.from(document.querySelectorAll('a[href], button')).map(element => ({
-    role: element.tagName === 'A' ? 'link' : 'button',
-    name: (element.innerText || '').trim()
-})))()"#;
+pub const REFS: &str = r#"(() => {
+  const state = window.__fastinkRefs && typeof window.__fastinkRefs === 'object'
+    ? window.__fastinkRefs
+    : (window.__fastinkRefs = { gen: 0, refs: {} });
+  for (const stale of document.querySelectorAll('[data-fastink-ref]')) {
+    stale.removeAttribute('data-fastink-ref');
+  }
+  state.gen = (Number(state.gen) || 0) + 1;
+  state.refs = {};
+  const candidates = 'a[href], button, input, select, textarea, [role="button"], [role="link"]';
+  return Array.from(document.querySelectorAll(candidates)).map((element, index) => {
+    const id = 'e' + (index + 1);
+    element.setAttribute('data-fastink-ref', id);
+    state.refs[id] = { gen: state.gen };
+    const role = element.tagName === 'A'
+      ? 'link'
+      : (element.getAttribute('role') || (element.tagName === 'BUTTON' ? 'button' : element.tagName.toLowerCase()));
+    return {
+      id: id,
+      role: role,
+      name: (element.innerText || element.value || '').trim()
+    };
+  });
+})()"#;
 
 pub const LINK_HREFS: &str = r#"(() => Array.from(document.querySelectorAll('a[href]')).map(element => ({
     name: (element.innerText || '').trim(),

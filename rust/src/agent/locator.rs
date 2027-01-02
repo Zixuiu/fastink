@@ -89,6 +89,8 @@ pub struct Resolved {
     pub value: Option<String>,
     pub checked: Option<bool>,
     pub focused: bool,
+    /// Set when the ref was issued by a snapshot but its element is gone.
+    pub stale: Option<String>,
 }
 
 impl Resolved {
@@ -115,6 +117,7 @@ impl Resolved {
             "value": self.value,
             "checked": self.checked,
             "focused": self.focused,
+            "stale": self.stale,
         })
     }
 
@@ -157,6 +160,7 @@ impl Resolved {
                 .get("focused")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            stale: value.get("stale").and_then(Value::as_str).map(String::from),
         }
     }
 }
@@ -175,6 +179,11 @@ const __fd_visible = (el) => {
   } catch (error) {}
   if (style && (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0')) return false;
   return true;
+};
+const __fd_ref = (id) => {
+  const state = (typeof window !== 'undefined' && window.__fastinkRefs) || null;
+  if (!state || !state.refs || !state.refs[id]) return null;
+  try { return document.querySelector('[data-fastink-ref="' + id + '"]'); } catch (error) { return null; }
 };
 const __fd_describe = (el) => {
   if (!el) return { found: false };
@@ -231,19 +240,19 @@ pub fn element_expression(locator: &Locator) -> Option<String> {
             Value::String(selector.clone())
         )),
         Locator::Ref(id) => {
-            let index = ref_index(id)?;
-            Some(format!(
-                "(Array.from(document.querySelectorAll({candidates}))[{index}] || null)",
-                candidates = Value::String(REF_CANDIDATES.to_string()),
-            ))
+            if !is_ref_id(id) {
+                return None;
+            }
+            Some(format!("__fd_ref({})", Value::String(id.clone())))
         }
         Locator::Point { .. } => None,
     }
 }
 
-fn ref_index(id: &str) -> Option<usize> {
-    let digits = id.strip_prefix('e')?;
-    digits.parse::<usize>().ok().filter(|index| *index >= 1)
+fn is_ref_id(id: &str) -> bool {
+    id.strip_prefix('e')
+        .and_then(|digits| digits.parse::<usize>().ok())
+        .is_some_and(|index| index >= 1)
 }
 
 /// Wrap JS body statements in an IIFE that includes the describe helpers.
@@ -277,6 +286,19 @@ pub fn resolve_script(locator: &Locator) -> String {
     text: el ? String(el.textContent || '').trim().slice(0, 4000) : '',
     value: null, checked: null, focused: false,
   }};"#
+            );
+            wrap(&body)
+        }
+        Locator::Ref(id) => {
+            let id_json = Value::String(id.clone()).to_string();
+            let body = format!(
+                r#"
+  const id = {id_json};
+  const state = (typeof window !== 'undefined' && window.__fastinkRefs) || null;
+  const issued = !!(state && state.refs && state.refs[id]);
+  const el = __fd_ref(id);
+  if (!el) return {{ found: false, stale: issued ? 'removed' : null }};
+  return __fd_describe(el);"#
             );
             wrap(&body)
         }

@@ -520,11 +520,11 @@ fn locator_deserializes_all_three_routes() {
 }
 
 #[test]
-fn ref_locator_maps_to_the_interactive_candidate_index() {
+fn ref_locator_looks_up_the_stamped_ref_token() {
     let expression = locator::element_expression(&Locator::Ref("e2".into())).unwrap();
-    assert!(expression.contains("[2] || null"));
-    assert!(expression.contains("a[href], button, input, select, textarea"));
+    assert_eq!(expression, "__fd_ref(\"e2\")");
     assert!(locator::element_expression(&Locator::Ref("x".into())).is_none());
+    assert!(locator::resolve_script(&Locator::Ref("e2".into())).contains("'removed'"));
 }
 
 #[tokio::test]

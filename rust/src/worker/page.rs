@@ -1102,8 +1102,13 @@ impl Page {
             .map_err(|_| WorkerError::Failure("Error".into()))?;
         let mut map = Map::new();
         for (index, entry) in entries.as_array().into_iter().flatten().enumerate() {
+            let id = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .map(String::from)
+                .unwrap_or_else(|| format!("e{}", index + 1));
             map.insert(
-                format!("e{}", index + 1),
+                id,
                 json!({
                     "role": entry.get("role").cloned().unwrap_or(Value::Null),
                     "name": entry.get("name").cloned().unwrap_or(Value::Null),
