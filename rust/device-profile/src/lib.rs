@@ -1642,3 +1642,43 @@ fn timezone_plausible(timezone: &str, country: &str, _locale: &str) -> bool {
 pub fn generate_json(seed: u64, os: Option<&str>) -> Result<String, String> {
     DeviceProfile::from_seed(seed, os).map(|p| p.to_json())
 }
+
+#[cfg(test)]
+mod wire_claim_tests {
+    use super::*;
+
+    #[test]
+    fn wire_claim_matches_the_profile_fields() {
+        for seed in 1..=10u64 {
+            let profile = DeviceProfile::from_seed(seed, None).expect("coherent profile");
+            let claim = wire_claim(&profile);
+            assert_eq!(claim.user_agent, profile.ua);
+            assert_eq!(claim.chrome_major, profile.chrome_major);
+            assert_eq!(claim.hint("Sec-CH-UA"), profile.sec_ch_ua);
+            assert_eq!(claim.hint("Sec-CH-UA-Platform"), profile.sec_ch_ua_platform);
+            assert_eq!(claim.hint("Sec-CH-Prefers-Color-Scheme"), "\"dark\"");
+            assert_eq!(claim.hint("Sec-CH-Prefers-Reduced-Motion"), "\"no-preference\"");
+            assert!(claim.user_agent.contains(&format!(
+                "Chrome/{}.0.0.0 Safari/537.36",
+                claim.chrome_major
+            )));
+        }
+    }
+
+    #[test]
+    fn wire_claim_covers_every_claimed_chrome_major() {
+        let template = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.0.0 Safari/537.36";
+        for major in 143..=148u32 {
+            let claim = WireClaim::generate(
+                template, "windows", major, 7512, 100, "15.0.0", "x86", "64",
+            );
+            assert!(claim.user_agent.contains(&format!("Chrome/{major}.0.0.0 Safari/537.36")));
+            assert!(claim
+                .hint("Sec-CH-UA")
+                .contains(&format!("\"Google Chrome\";v=\"{major}\"")));
+            assert_eq!(claim.hint("Sec-CH-UA-Platform"), "\"Windows\"");
+            assert_eq!(claim.hint("Sec-CH-UA-WoW64"), "?0");
+            assert_eq!(claim.hint("Sec-CH-Prefers-Color-Scheme"), "\"dark\"");
+        }
+    }
+}
