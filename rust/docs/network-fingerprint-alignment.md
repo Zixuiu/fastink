@@ -309,6 +309,11 @@ python3 tools/tls_acceptance.py \
   引擎 `ua_data()`（`NavigatorUAData`）与 obscura-net 的 `chrome_client_hints` 都先读这份
   map，只有引擎脱离设备档案单独运行时才回落 UA 推导。`getHighEntropyValues` 也返回
   prefers 四项。
+- **端到端实测**：起 `fastink-engine --port 8901 --policy economy --engine-executable <patched obscura>` 渲染
+  本地页面，页面里 `navigator.userAgentData.getHighEntropyValues([...])` 返回
+  `uaFullVersion 145.0.7331.120`、`platformVersion 15.0.0`、`architecture x86`、`bitness 64`、
+  `formFactors ["Desktop"]`、`prefersColorScheme "dark"`、`prefersReducedMotion/Data/Transparency "no-preference"`，
+  与 UA 的 Chrome/145、brands 顺序及 `FASTINK_DEVICE_PROFILE.uaClientHints` 完全一致。
 - **跨语言互校**：`tools/wire_claim_crosscheck.py --device-profile-bin rust/target/release/device-profile --seeds 10 --versions 143,144,145,146,147,148`
   实测结果：****70/70 通过**（Python 10 seed × 6 版本 = 60 条 + Rust 10 条）**（Python 10 seed × 6 版本 = 60 条 + Rust 10 条，每条检查 UA
   大版本、brands、platform、full version、prefers 与 UA/CH 是否自洽）。
@@ -355,4 +360,4 @@ priority `exclusive=true / depends_on=0 / weight=256`），没有独立 `PRIORIT
 | `tls_acceptance`（10 seed × 声称版本） | 30/30（145–147） | 60/60 PASS（10 seed × 143–148） |
 | UA/CH 单一事实源 | Python `_wire_claim` + Rust 分散推导，无 Prefers-*，无跨语言互校 | `wire_claim`/`WireClaim` 唯一生成器 + `uaClientHints` 贯通会话/引擎/HTTP 客户端 + `wire_claim_crosscheck.py` 70/70 |
 | HTTP/2 帧序探针 | 只查 SETTINGS/WINDOW_UPDATE/伪头顺序/低熵 CH | 加查首波帧序、HEADERS flags/priority/无 padding、无 PRIORITY 帧 |
-| 引擎回归 | — | `cargo test --locked` 80 项全过（fastink-engine 63 + device-profile 4 + profile 集成 13）；v8 行为探针 __V8__；CreepJS __CREEP__ |
+| 引擎回归 | — | `cargo test --locked` 80 项全过（fastink-engine 63 + device-profile 4 + profile 集成 13）；v8 行为探针 **67/67 pass**（`tools/v8_behavior_probe.py --base-url … --policy economy`，探针已扩到 67 项）；CreepJS **chromium false / 0% headless / 0% stealth / lies 0**（economy 与 stealth 两档均如此；like headless 6% 来自软件渲染身份，与 CAPY-382 基线一致） |
