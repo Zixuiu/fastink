@@ -175,7 +175,10 @@ async def main():
         if proc is not None:
             proc.terminate()
         if tmp is not None:
-            tmp.cleanup()
+            try:
+                tmp.cleanup()
+            except OSError:
+                pass
 
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=1))
