@@ -952,6 +952,8 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
         PageRequest::PressKey { key } => page_ops::press_key(page, id, &key, seed).await,
         PageRequest::Scroll { delta_px } => page_ops::scroll(page, id, delta_px, seed).await,
         PageRequest::Screenshot { full_page } => page_ops::screenshot(page, id, full_page).await,
+        PageRequest::Cookies { request } => super::page_cookies::cookies(page, id, &request).await,
+        PageRequest::State { action } => super::page_cookies::state(page, id, &action).await,
         PageRequest::Open | PageRequest::Close | PageRequest::Recover { .. } => {
             ActionResult::failure("page", "unexpected operation").with_session(id)
         }

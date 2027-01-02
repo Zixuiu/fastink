@@ -7,6 +7,7 @@ pub mod action;
 pub mod nav;
 pub mod screenshot;
 pub mod scroll;
+pub mod session_store;
 pub mod state;
 pub mod wait;
 
@@ -17,6 +18,7 @@ mod acceptance;
 mod real_engine;
 
 pub use action::{
-    decode_reply, ActionResult, BrowserPage, ElementRef, ErrorKind, Locator, LocatorKind,
-    PageRequest, PageRestore, PageSnapshot, RecoverOptions, Rect, StateChange, StateDigest,
+    decode_reply, ActionResult, BrowserPage, CookieRequest, CookieSpec, ElementRef, ErrorKind,
+    Locator, LocatorKind, PageRequest, PageRestore, PageSnapshot, RecoverOptions, Rect,
+    StateAction, StateChange, StateDigest,
 };

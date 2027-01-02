@@ -87,15 +87,20 @@ fastink-engine 服务进程自己还有一份同语义的策略 `rust/src/ssrf.r
 | `hostname_entry_covers_what_it_resolves_to` | `localhost` 条目覆盖 `127.0.0.1`，但不覆盖 `10.0.0.1` |
 | `env_allowlist_lifts_the_guard_only_for_listed_destinations` | 设环境变量后只放行列出的地址（含 `::ffff:` 映射形式），相邻私网与云元数据仍被拦；白名单写 `169.254.169.254` / `169.254.0.0/16` / `0.0.0.0/0` / `168.63.129.16` 时元数据与 WireServer 仍被拦；变量清空后恢复默认拦截 |
 | `metadata_and_link_local_stay_blocked_even_when_allowlisted` | 白名单显式列出元数据 / 链路本地 / Azure WireServer / 阿里云元数据 / `::ffff:169.254.169.254`，`ssrf_allowlist_allows_ip_in` 与 `ssrf_always_forbidden_ip` 都拒 |
+| `ipv6_metadata_and_link_local_stay_blocked_even_when_allowlisted` | 白名单写 `fd00:ec2::254` / `fe80::/10` / `::/0` 时 IPv6 元数据与链路本地仍拒，公网 IPv6 不受影响 |
 
-实测（补丁后的上游源码，`cargo test -p obscura-ssrf`，`-j4` 并排队在 `/tmp/cargo-build.lock`）：
+实测（补丁后的上游源码，`cargo test -p obscura-ssrf`，`-j2` 并排队在 `/tmp/cargo-build.lock`，2027-01-02 复核）：
 
 ```
-running 5 tests
+running 7 tests
 test ssrf_allowlist_tests::allowlist_does_not_widen_to_unlisted_addresses ... ok
 test ssrf_allowlist_tests::allowlist_matching_entry_lets_the_destination_through ... ok
 test ssrf_allowlist_tests::default_without_allowlist_keeps_private_networks_blocked ... ok
 test ssrf_allowlist_tests::env_allowlist_lifts_the_guard_only_for_listed_destinations ... ok
 test ssrf_allowlist_tests::hostname_entry_covers_what_it_resolves_to ... ok
-test result: ok. 5 passed; 0 failed
+test ssrf_allowlist_tests::ipv6_metadata_and_link_local_stay_blocked_even_when_allowlisted ... ok
+test ssrf_allowlist_tests::metadata_and_link_local_stay_blocked_even_when_allowlisted ... ok
+test result: ok. 7 passed; 0 failed
 ```
+
+注意 `0.0.0.0/0` 是通配网段：它放行普通地址（如 `127.0.0.1`），只有永远禁止的云元数据 / 链路本地地址仍被拦。
