@@ -18,8 +18,11 @@ its readable content. The engine renders with one fixed browser identity; \
 challenge pages come back as a tool error instead of content. For interactive \
 work open a session with `page_open`, drive it with `page_navigate`, \
 `page_snapshot`, `page_click`, `page_fill`, `page_type_text`, `page_press_key`, \
-`page_scroll` and `page_screenshot`, then close it with `page_close`; every \
-step returns an ActionResult with ok, reason and the state change. Use \
+`page_scroll` and `page_screenshot`, then close it with `page_close`; when the \
+worker or browser process dies mid-session, `page_recover` rebuilds the page \
+under the same session_id (reopening the last URL, optionally restoring \
+cookies/localStorage). Every step returns an ActionResult with ok, reason, \
+attempts and the error class (TimeoutError/Missing/Stale/Crashed/Failure). Use \
 `dom_query` to locate elements on a page by CSS selector, id, text, viewport \
 point or layout box.";
 
@@ -350,6 +353,30 @@ fn page_tools() -> Vec<Value> {
                 "additionalProperties": false
             }),
         ),
+        page_tool(
+            "page_recover",
+            "Recover a crashed page session",
+            "Rebuild the page/context under the existing session_id after the worker or browser process died, reopening its last URL and optionally restoring cookies and localStorage.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "url": {"type": "string", "description": "URL to reopen; defaults to the last URL the session visited."},
+                    "reopen": {"type": "boolean", "description": "Reopen the last URL after rebuilding (default true)."},
+                    "restore": {
+                        "type": "object",
+                        "description": "Cookie pairs (name=value) and localStorage entries to reinstate after recovery.",
+                        "properties": {
+                            "cookies": {"type": "array", "items": {"type": "string"}},
+                            "local_storage": {"type": "object", "additionalProperties": {"type": "string"}}
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
     ]
 }
 
@@ -557,10 +584,11 @@ mod tests {
             "page_scroll",
             "page_screenshot",
             "page_close",
+            "page_recover",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
-        assert_eq!(names.len(), 12);
+        assert_eq!(names.len(), 13);
     }
 
     #[test]

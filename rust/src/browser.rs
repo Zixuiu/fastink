@@ -379,9 +379,9 @@ impl Browser {
             .await
             .is_err()
         {
-            return unavailable();
+            return worker_crashed();
         }
-        response.await.unwrap_or_else(|_| unavailable())
+        response.await.unwrap_or_else(|_| worker_crashed())
     }
 
     fn start(&self) -> std::io::Result<Worker> {
@@ -552,6 +552,10 @@ fn retired() -> Reply {
     )
 }
 
+fn worker_crashed() -> Reply {
+    (StatusCode::BAD_GATEWAY, json!({"error": "WorkerCrashed"}))
+}
+
 async fn run_worker(
     mut child: Child,
     mut pending: mpsc::Receiver<Job>,
@@ -613,6 +617,11 @@ async fn run_worker(
                 }
             }
         }
+    }
+    // Every job still in flight lost its worker: answer it with an explicit
+    // crash marker so the service can classify it (Crashed) and retry.
+    for (_, reply) in replies.drain() {
+        let _ = reply.reply.send(worker_crashed());
     }
     {
         let mut latest = stats.lock().unwrap();
