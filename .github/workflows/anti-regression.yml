@@ -42,6 +42,37 @@ jobs:
           set -euo pipefail
           bash scripts/anti-regression.sh package-name
 
+  lang-gate:
+    name: lang-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard 5 - the worker launch path must not spawn python
+        run: |
+          set -euo pipefail
+          if grep -rnE 'Command::new\("python' rust/src/worker; then
+            echo "FAIL  rust/src/worker spawns python (must fork fastink-engine / obscura only)" >&2
+            exit 1
+          fi
+          echo "OK    worker launch path: no python spawn in rust/src/worker"
+
+      - name: Language gate - Rust >= 90% of the language bar (local, .gitattributes aware)
+        run: |
+          set -euo pipefail
+          bash scripts/lang-gate.sh local
+
+      - name: Language gate - GitHub /languages reports Rust >= 90%
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # On pull_request /languages still reflects main, so the API check is
+          # informational there and strict only on push to main.
+          LANG_GATE_STRICT: ${{ github.event_name == 'push' && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          bash scripts/lang-gate.sh api
+
   binary-guard:
     name: binary-guard
     runs-on: ubuntu-latest

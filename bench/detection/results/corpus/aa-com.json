@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "aa-com",
+  "domain": "aa.com",
+  "url": "https://aa.com/",
+  "category": "travel",
+  "captured_at": "2027-01-02T08:40:01Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 502,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 242.4,
+      "identity_hash": null,
+      "reason": "HTTP 502: Expected a 200 HTML response"
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 502,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 451.7,
+      "identity_hash": null,
+      "reason": "HTTP 502: Expected a 200 HTML response"
+    }
+  },
+  "best_policy": null,
+  "passed": false
+}

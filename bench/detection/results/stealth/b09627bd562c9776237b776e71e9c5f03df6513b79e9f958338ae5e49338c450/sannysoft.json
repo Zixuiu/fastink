@@ -1,0 +1,40 @@
+{
+  "schema_version": "1",
+  "seed": "b09627bd562c9776237b776e71e9c5f03df6513b79e9f958338ae5e49338c450",
+  "policy": "stealth",
+  "site": "sannysoft",
+  "url": "https://bot.sannysoft.com/",
+  "captured_at": "2027-01-02T08:12:49Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "fail",
+  "red_items": [
+    {
+      "id": "sannysoft.table.webdriver_new",
+      "label": "WebDriver (New): present (failed)",
+      "severity": "high",
+      "detail": null
+    },
+    {
+      "id": "sannysoft.table.webdriver_advanced",
+      "label": "WebDriver Advanced: failed",
+      "severity": "high",
+      "detail": null
+    },
+    {
+      "id": "sannysoft.table.chrome_new",
+      "label": "Chrome (New): missing (failed)",
+      "severity": "high",
+      "detail": null
+    }
+  ],
+  "metrics": {
+    "failed_rows": 3,
+    "warn_rows": 0
+  },
+  "artifact": null,
+  "error": null,
+  "notes": "rows=38, 无文本结论（图片/空）的 31 行: ['Permissions (New)', 'Plugins Length (Old)', 'Plugins is of type PluginArray', 'Languages (Old)', 'WebGL Vendor', 'WebGL Renderer']"
+}

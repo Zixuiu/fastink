@@ -1,0 +1,15 @@
+# GitHub Linguist language statistics.
+#
+# fastink ships one Rust binary (fastink-engine). Everything Python / JS /
+# shell / HTML in this tree is build, patch or measurement tooling and test
+# fixtures -- none of it runs in the product. Without these overrides
+# Linguist counts the generated Obscura patch scripts (~18k lines in
+# rust/obscura-kernel/kernel_patch.py) as the project's main language.
+#
+# Kept in sync with scripts/lang-gate.sh, which applies these same rules and
+# fails CI when Rust drops below 90% of the language bar.
+*.py linguist-vendored
+*.js linguist-vendored
+*.sh linguist-vendored
+*.html linguist-vendored
+rust/obscura-kernel/kernel_patch.py linguist-generated

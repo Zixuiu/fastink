@@ -1,0 +1,20 @@
+{
+  "schema_version": "1",
+  "seed": "dceac02d3dd342a8844cc37b2db351767310b959a580892539f4c89479e96793",
+  "policy": "stealth",
+  "site": "pixelscan",
+  "url": "https://pixelscan.net/fingerprint-check",
+  "captured_at": "2027-01-02T08:49:39Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "error",
+  "red_items": [],
+  "metrics": {
+    "anomalies": null
+  },
+  "artifact": null,
+  "error": "Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论",
+  "notes": "Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论"
+}

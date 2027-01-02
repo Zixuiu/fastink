@@ -1,0 +1,25 @@
+{
+  "schema_version": "1",
+  "seed": "bb70ca4813166f8dfbe2da92af09cb90d32c13098ef82db489bf5ce6624f5a8b",
+  "policy": "stealth",
+  "site": "deviceinfo",
+  "url": "https://www.deviceinfo.me/",
+  "captured_at": "2027-01-02T08:25:26Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "fail",
+  "red_items": [
+    {
+      "id": "deviceinfo.field.canvas_fingerprinting",
+      "label": "Canvas Fingerprinting: Spoofed",
+      "severity": "medium",
+      "detail": null
+    }
+  ],
+  "metrics": {},
+  "artifact": null,
+  "error": null,
+  "notes": "Fingerprinting Resistance=Detected；Canvas Fingerprinting=Spoofed；AudioContext Fingerprinting=Disabled, or blocked by browser setting(s) and/or extension(s), or not supported.；Graphics Card Name / Driver=llvmpipe (LLVM 18.1.8, 256 bits)；HTTP Version=2.0；Operating System=Linux (64-bit)"
+}

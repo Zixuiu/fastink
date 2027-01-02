@@ -24,7 +24,16 @@ use serde_json::Value;
 
 use dataset::dataset;
 
-pub const CHROME_VERSIONS: &[(u32, u32)] = &[(143, 10), (144, 18), (145, 28), (146, 26), (147, 18)];
+pub const CHROME_VERSIONS: &[(u32, u32)] = &[(143, 10), (144, 18), (145, 28), (146, 26), (147, 18), (148, 12)];
+
+/// User preferences the engine renders with: dark colour scheme (CreepJS's
+/// prefersColorLight is a headless signal), no reduced motion/data/transparency.
+pub const PREFERS_HINTS: &[(&str, &str)] = &[
+    ("Sec-CH-Prefers-Color-Scheme", "\"dark\""),
+    ("Sec-CH-Prefers-Reduced-Motion", "\"no-preference\""),
+    ("Sec-CH-Prefers-Reduced-Data", "\"no-preference\""),
+    ("Sec-CH-Prefers-Reduced-Transparency", "\"no-preference\""),
+];
 
 const GREASE_CHARS: [&str; 11] = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
 const GREASE_VERSIONS: [&str; 3] = ["8", "99", "24"];
@@ -281,6 +290,100 @@ pub struct WebGlProfile {
     pub params: BTreeMap<String, Value>,
 }
 
+/// The complete wire claim of one profile: User-Agent plus every
+/// `Sec-CH-UA-*` / `Sec-CH-Prefers-*` Client Hint, generated together.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WireClaim {
+    pub chrome_major: u32,
+    pub user_agent: String,
+    pub hints: BTreeMap<String, String>,
+}
+
+impl WireClaim {
+    /// The single generator of UA and Client Hints: both sides come from the
+    /// same `major`, so they can never disagree.
+    pub fn generate(
+        ua_template: &str,
+        os: &str,
+        major: u32,
+        build: u32,
+        patch: u32,
+        platform_version: &str,
+        arch: &str,
+        bitness: &str,
+    ) -> Self {
+        let user_agent = replace_chrome_major(ua_template, major);
+        let brands = brand_entries(major);
+        let brand_versions = brands.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>();
+        let full_version = format!("{major}.0.{build}.{patch}");
+        let full_versions = brands
+            .iter()
+            .map(|(brand, version)| {
+                if brand == "Chromium" || brand == "Google Chrome" {
+                    full_version.clone()
+                } else {
+                    format!("{version}.0.0.0")
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut hints = BTreeMap::new();
+        let mut put = |key: &str, value: String| {
+            hints.insert(key.to_string(), value);
+        };
+        put("Sec-CH-UA", brand_list(&brands, &brand_versions));
+        put("Sec-CH-UA-Mobile", "?0".to_string());
+        put("Sec-CH-UA-Platform", format!("\"{}\"", ua_platform_value(os)));
+        put("Sec-CH-UA-Platform-Version", format!("\"{platform_version}\""));
+        put("Sec-CH-UA-Arch", format!("\"{arch}\""));
+        put("Sec-CH-UA-Bitness", format!("\"{bitness}\""));
+        put("Sec-CH-UA-Model", "\"\"".to_string());
+        put("Sec-CH-UA-Full-Version", format!("\"{full_version}\""));
+        put("Sec-CH-UA-Full-Version-List", brand_list(&brands, &full_versions));
+        put("Sec-CH-UA-Form-Factors", "\"Desktop\"".to_string());
+        for (key, value) in PREFERS_HINTS {
+            put(key, (*value).to_string());
+        }
+        if os == "windows" {
+            put("Sec-CH-UA-WoW64", "?0".to_string());
+        }
+        Self { chrome_major: major, user_agent, hints }
+    }
+
+    pub fn hint(&self, key: &str) -> &str {
+        self.hints.get(key).map(String::as_str).unwrap_or("")
+    }
+}
+
+/// The wire claim (UA + every Client Hint) of an already sampled profile.
+pub fn wire_claim(profile: &DeviceProfile) -> WireClaim {
+    let mut hints = BTreeMap::new();
+    for (key, value) in [
+        ("Sec-CH-UA", &profile.sec_ch_ua),
+        ("Sec-CH-UA-Mobile", &profile.sec_ch_ua_mobile),
+        ("Sec-CH-UA-Platform", &profile.sec_ch_ua_platform),
+        ("Sec-CH-UA-Platform-Version", &profile.sec_ch_ua_platform_version),
+        ("Sec-CH-UA-Arch", &profile.sec_ch_ua_arch),
+        ("Sec-CH-UA-Bitness", &profile.sec_ch_ua_bitness),
+        ("Sec-CH-UA-Model", &profile.sec_ch_ua_model),
+        ("Sec-CH-UA-Full-Version", &profile.sec_ch_ua_full_version),
+        ("Sec-CH-UA-Full-Version-List", &profile.sec_ch_ua_full_version_list),
+        ("Sec-CH-UA-Form-Factors", &profile.sec_ch_ua_form_factors),
+        ("Sec-CH-Prefers-Color-Scheme", &profile.sec_ch_prefers_color_scheme),
+        ("Sec-CH-Prefers-Reduced-Motion", &profile.sec_ch_prefers_reduced_motion),
+        ("Sec-CH-Prefers-Reduced-Data", &profile.sec_ch_prefers_reduced_data),
+        (
+            "Sec-CH-Prefers-Reduced-Transparency",
+            &profile.sec_ch_prefers_reduced_transparency,
+        ),
+    ] {
+        hints.insert(key.to_string(), value.clone());
+    }
+    if let Some(wow64) = &profile.sec_ch_ua_wow64 {
+        hints.insert("Sec-CH-UA-WoW64".to_string(), wow64.clone());
+    }
+    WireClaim { chrome_major: profile.chrome_major, user_agent: profile.ua.clone(), hints }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceProfile {
     pub seed: u64,
@@ -297,6 +400,10 @@ pub struct DeviceProfile {
     pub sec_ch_ua_full_version_list: String,
     pub sec_ch_ua_form_factors: String,
     pub sec_ch_ua_wow64: Option<String>,
+    pub sec_ch_prefers_color_scheme: String,
+    pub sec_ch_prefers_reduced_motion: String,
+    pub sec_ch_prefers_reduced_data: String,
+    pub sec_ch_prefers_reduced_transparency: String,
     pub platform: String,
     pub hw_concurrency: u32,
     pub device_memory: u32,
@@ -699,7 +806,6 @@ impl DeviceProfile {
         let os_name = dataset::os_of_user_agent(&ua_original).to_string();
 
         let major = weighted(CHROME_VERSIONS, &mut rng);
-        let ua = replace_chrome_major(&ua_original, major);
 
         let greedy = |name: &str| -> Option<u32> { sampled.get(name).copied() };
         let text_of = |name: &str| -> Option<String> {
@@ -727,23 +833,26 @@ impl DeviceProfile {
         let platform_version = pick_platform_version(&os_name, &mut rng);
         let build = 7000 + rng.below(800) as u32;
         let patch = 10 + rng.below(220) as u32;
+        let claim = WireClaim::generate(
+            &ua_original,
+            &os_name,
+            major,
+            build,
+            patch,
+            &platform_version,
+            &arch,
+            &bitness,
+        );
+        let ua = claim.user_agent.clone();
+        let sec_ch_ua = claim.hint("Sec-CH-UA").to_string();
+        let sec_ch_ua_full_version_list = claim.hint("Sec-CH-UA-Full-Version-List").to_string();
+        let quoted_platform = claim.hint("Sec-CH-UA-Platform").to_string();
         let full_version = format!("{major}.0.{build}.{patch}");
-
-        let brands = brand_entries(major);
-        let brand_versions = brands.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>();
-        let sec_ch_ua = brand_list(&brands, &brand_versions);
-        let full_versions = brands
-            .iter()
-            .map(|(brand, version)| {
-                if brand == "Chromium" || brand == "Google Chrome" {
-                    full_version.clone()
-                } else {
-                    format!("{version}.0.0.0")
-                }
-            })
-            .collect::<Vec<_>>();
-        let sec_ch_ua_full_version_list = brand_list(&brands, &full_versions);
-        let quoted_platform = format!("\"{}\"", ua_platform_value(&os_name));
+        let sec_ch_prefers_color_scheme = claim.hint("Sec-CH-Prefers-Color-Scheme").to_string();
+        let sec_ch_prefers_reduced_motion = claim.hint("Sec-CH-Prefers-Reduced-Motion").to_string();
+        let sec_ch_prefers_reduced_data = claim.hint("Sec-CH-Prefers-Reduced-Data").to_string();
+        let sec_ch_prefers_reduced_transparency =
+            claim.hint("Sec-CH-Prefers-Reduced-Transparency").to_string();
 
         let screen_val = if naive {
             let count = net.node("screen").map(node_len).unwrap_or(0);
@@ -974,6 +1083,10 @@ impl DeviceProfile {
             sec_ch_ua_full_version_list,
             sec_ch_ua_form_factors: "\"Desktop\"".to_string(),
             sec_ch_ua_wow64: wow64,
+            sec_ch_prefers_color_scheme,
+            sec_ch_prefers_reduced_motion,
+            sec_ch_prefers_reduced_data,
+            sec_ch_prefers_reduced_transparency,
             platform,
             hw_concurrency,
             device_memory,
@@ -1248,6 +1361,16 @@ impl DeviceProfile {
         if self.sec_ch_ua_form_factors != "\"Desktop\"" {
             problems.push("sec_ch_ua_form_factors must be Desktop".to_string());
         }
+        for (field, expected) in [
+            (&self.sec_ch_prefers_color_scheme, PREFERS_HINTS[0].1),
+            (&self.sec_ch_prefers_reduced_motion, PREFERS_HINTS[1].1),
+            (&self.sec_ch_prefers_reduced_data, PREFERS_HINTS[2].1),
+            (&self.sec_ch_prefers_reduced_transparency, PREFERS_HINTS[3].1),
+        ] {
+            if field != expected {
+                problems.push("sec_ch_prefers_* does not match the prefers hint table".to_string());
+            }
+        }
         if !self.sec_ch_ua_platform_version.starts_with('"')
             || !self.sec_ch_ua_platform_version.ends_with('"')
         {
@@ -1364,6 +1487,14 @@ impl DeviceProfile {
         );
         if let Some(wow64) = &self.sec_ch_ua_wow64 {
             hints.insert("Sec-CH-UA-WoW64".into(), Value::String(wow64.clone()));
+        }
+        for (key, value) in [
+            ("Sec-CH-Prefers-Color-Scheme", &self.sec_ch_prefers_color_scheme),
+            ("Sec-CH-Prefers-Reduced-Motion", &self.sec_ch_prefers_reduced_motion),
+            ("Sec-CH-Prefers-Reduced-Data", &self.sec_ch_prefers_reduced_data),
+            ("Sec-CH-Prefers-Reduced-Transparency", &self.sec_ch_prefers_reduced_transparency),
+        ] {
+            hints.insert(key.into(), Value::String(value.clone()));
         }
         let screen = serde_json::json!({
             "width": self.screen.w,
@@ -1510,4 +1641,44 @@ fn timezone_plausible(timezone: &str, country: &str, _locale: &str) -> bool {
 /// Convenience wrapper for callers that want JSON in one step.
 pub fn generate_json(seed: u64, os: Option<&str>) -> Result<String, String> {
     DeviceProfile::from_seed(seed, os).map(|p| p.to_json())
+}
+
+#[cfg(test)]
+mod wire_claim_tests {
+    use super::*;
+
+    #[test]
+    fn wire_claim_matches_the_profile_fields() {
+        for seed in 1..=10u64 {
+            let profile = DeviceProfile::from_seed(seed, None).expect("coherent profile");
+            let claim = wire_claim(&profile);
+            assert_eq!(claim.user_agent, profile.ua);
+            assert_eq!(claim.chrome_major, profile.chrome_major);
+            assert_eq!(claim.hint("Sec-CH-UA"), profile.sec_ch_ua);
+            assert_eq!(claim.hint("Sec-CH-UA-Platform"), profile.sec_ch_ua_platform);
+            assert_eq!(claim.hint("Sec-CH-Prefers-Color-Scheme"), "\"dark\"");
+            assert_eq!(claim.hint("Sec-CH-Prefers-Reduced-Motion"), "\"no-preference\"");
+            assert!(claim.user_agent.contains(&format!(
+                "Chrome/{}.0.0.0 Safari/537.36",
+                claim.chrome_major
+            )));
+        }
+    }
+
+    #[test]
+    fn wire_claim_covers_every_claimed_chrome_major() {
+        let template = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.0.0 Safari/537.36";
+        for major in 143..=148u32 {
+            let claim = WireClaim::generate(
+                template, "windows", major, 7512, 100, "15.0.0", "x86", "64",
+            );
+            assert!(claim.user_agent.contains(&format!("Chrome/{major}.0.0.0 Safari/537.36")));
+            assert!(claim
+                .hint("Sec-CH-UA")
+                .contains(&format!("\"Google Chrome\";v=\"{major}\"")));
+            assert_eq!(claim.hint("Sec-CH-UA-Platform"), "\"Windows\"");
+            assert_eq!(claim.hint("Sec-CH-UA-WoW64"), "?0");
+            assert_eq!(claim.hint("Sec-CH-Prefers-Color-Scheme"), "\"dark\"");
+        }
+    }
 }
