@@ -8,6 +8,7 @@ mod l1_http;
 mod l2_cfsolve;
 mod platform;
 mod recorder;
+mod resilience;
 mod service;
 mod session;
 mod stats;
