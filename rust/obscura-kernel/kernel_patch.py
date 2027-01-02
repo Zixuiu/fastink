@@ -9464,8 +9464,9 @@ const _canvasModes = new Set([""",
         else:
             src += CANVAS_NATIVE_MASK_JS
     init_anchor = "  try { if (typeof _createCanvas2DClass === 'function' && !_canvas2DClass) _canvas2DClass = _createCanvas2DClass(); } catch (e) {}"
-    if init_anchor in src and "_obscuraMarkCanvasNatives()" not in src:
-        src = src.replace(init_anchor, init_anchor + "\n  try { if (typeof _obscuraMarkCanvasNatives === 'function') _obscuraMarkCanvasNatives(); } catch (e) {}", 1)
+    call_line = "  try { if (typeof _obscuraMarkCanvasNatives === 'function') _obscuraMarkCanvasNatives(); } catch (e) {}"
+    if init_anchor in src and call_line not in src:
+        src = src.replace(init_anchor, init_anchor + "\n" + call_line, 1)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
     return 0
