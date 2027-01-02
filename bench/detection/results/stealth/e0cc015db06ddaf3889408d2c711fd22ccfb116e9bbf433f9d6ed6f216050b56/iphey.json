@@ -1,0 +1,20 @@
+{
+  "schema_version": "1",
+  "seed": "e0cc015db06ddaf3889408d2c711fd22ccfb116e9bbf433f9d6ed6f216050b56",
+  "policy": "stealth",
+  "site": "iphey",
+  "url": "https://iphey.com/",
+  "captured_at": "2027-01-02T08:30:52Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "error",
+  "red_items": [],
+  "metrics": {
+    "trust_score": null
+  },
+  "artifact": null,
+  "error": "iphey 一直停在 Analyzing / MX Score 0，测试没跑完",
+  "notes": "iphey 一直停在 Analyzing / MX Score 0，测试没跑完"
+}

@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "bbc-com",
+  "domain": "bbc.com",
+  "url": "https://www.bbc.com/",
+  "category": "news",
+  "captured_at": "2027-01-02T08:24:25Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 53198,
+      "passed": true,
+      "elapsed_ms": 6810.1,
+      "identity_hash": "0fc13b0a38465ae81ef72aae8a70f885f71d1419b201a20c1c1031cd500477f9",
+      "reason": null
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 53198,
+      "passed": true,
+      "elapsed_ms": 5781.8,
+      "identity_hash": "c5acd7bdb53e1d692900f796c83eed71cafd5e6f780bbee42fe14e2d7e4bacfc",
+      "reason": null
+    }
+  },
+  "best_policy": "stealth",
+  "passed": true
+}

@@ -1,0 +1,25 @@
+{
+  "schema_version": "1",
+  "seed": "e0cc015db06ddaf3889408d2c711fd22ccfb116e9bbf433f9d6ed6f216050b56",
+  "policy": "stealth",
+  "site": "deviceinfo",
+  "url": "https://www.deviceinfo.me/",
+  "captured_at": "2027-01-02T08:30:26Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "fail",
+  "red_items": [
+    {
+      "id": "deviceinfo.field.canvas_fingerprinting",
+      "label": "Canvas Fingerprinting: Spoofed",
+      "severity": "medium",
+      "detail": null
+    }
+  ],
+  "metrics": {},
+  "artifact": null,
+  "error": null,
+  "notes": "Fingerprinting Resistance=Detected；Canvas Fingerprinting=Spoofed；AudioContext Fingerprinting=Disabled, or blocked by browser setting(s) and/or extension(s), or not supported.；Graphics Card Name / Driver=llvmpipe (LLVM 18.1.8, 256 bits)；HTTP Version=2.0；Operating System=Windows 10 version 10.0 (64-bit), or Windows Server 2016 or 2019 version 10.0 (64-bit)"
+}
