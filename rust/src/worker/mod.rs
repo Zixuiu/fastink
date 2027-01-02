@@ -11,7 +11,6 @@ pub mod js;
 pub mod page;
 pub mod runtime;
 pub mod snapshot;
-pub mod spoof;
 pub mod turnstile;
 
 use std::path::PathBuf;

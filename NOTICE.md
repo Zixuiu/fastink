@@ -24,7 +24,7 @@ FastInk 自身代码按根目录 [LICENSE](LICENSE)（MIT）发布。但仓库�
 - 来源：<https://github.com/daijro/camoufox>（仓库现已更名 Camoucat），MPL-2.0。
 - 我们用到的部分：
   - WebGL 参数采样表：每个 GPU 条目的 WebGL 参数取值表（见 `rust/device-profile/data/browserforge.json.gz` 中 `webgl` 节点的 `params`），Camoufox 使用同一份指纹分布网络与采样表。
-  - 伪装思路与分布映射：`profile_gen.py` / `rust/src/worker/spoof_identity.js` 中的 OS、GPU、字体、Speech voices、媒体设备等分布表，以及 `rust/obscura-kernel/kernel_patch.py` 的 Canvas / 音频噪点、时区、字体等补丁算法，是与 Camoufox / Camoucat 的行为对齐后自行实现的（详述见 `rust/docs/spoof-camoufox.md`）。
+  - 伪装思路与分布映射：`profile_gen.py` 与 `rust/device-profile` 中的 OS、GPU、字体、Speech voices、媒体设备等分布表，以及 `rust/obscura-kernel/kernel_patch.py` 的 Canvas / 音频噪点、时区、字体等补丁算法，是与 Camoufox / Camoucat 的行为对齐后自行实现的（详述见 `rust/docs/spoof-camoufox.md`）。
 - 不分发二进制：仓库里没有 Camoufox / Camoucat / Firefox 的任何可执行文件、`.so` 或安装包，运行时也不启动它们；`ps` 里不会出现 `camoufox` / `firefox` 进程（见 CONTRIBUTING 的硬性条款与 README 验收线）。
 - 许可证全文：`licenses/MPL-2.0.txt`（上游 LICENSE 原文）。MPL-2.0 是文件级 copyleft：我们只使用了数据和算法思路，仓库内没有 Camoufox 源文件，故不会把本仓库的 MIT 文件传染成 MPL。
 

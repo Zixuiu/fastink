@@ -159,16 +159,6 @@ impl Runtime {
         }))
     }
 
-    async fn apply_spoof(&self, page: &Page) {
-        let session_identity = std::env::var_os("FASTINK_IDENTITY").is_some();
-        if self.settings.spoof.as_deref() != Some("identity") && !session_identity {
-            return;
-        }
-        if let Err(error) = super::spoof::install(page).await {
-            eprintln!("Fingerprint spoof install failed: {error}");
-        }
-    }
-
     async fn spawn_instance(&self) -> Result<Arc<Instance>, WorkerError> {
         let failure = |error: String| {
             eprintln!("Browser worker failed to launch: {error}");
@@ -479,7 +469,6 @@ impl Runtime {
                         .new_page()
                         .await?
                 };
-                self.apply_spoof(&page).await;
                 let guard = guard::install(&page, origin, false, false, Arc::clone(&self.counters))
                     .await
                     .ok();
@@ -521,7 +510,6 @@ impl Runtime {
             let context = PageContext::new(&cdp).await?;
             let outcome = async {
                 let page = context.new_page().await?;
-                self.apply_spoof(&page).await;
                 let guard = guard::install(
                     &page,
                     &origin,
