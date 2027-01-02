@@ -9614,6 +9614,8 @@ pub struct DeviceProfile {
     pub battery_discharging_time: Option<f64>,
     pub battery_level: f64,
     pub speech_voices: Vec<VoiceData>,
+    pub webgl_vendor: String,
+    pub webgl_renderer: String,
 }
 
 static PROFILE: OnceLock<Option<DeviceProfile>> = OnceLock::new();
@@ -10013,6 +10015,8 @@ fn parse_profile() -> Option<DeviceProfile> {
         battery_discharging_time,
         battery_level,
         speech_voices,
+        webgl_vendor: json_str(&value, "webglVendor"),
+        webgl_renderer: json_str(&value, "webglRenderer"),
     })
 }
 
@@ -11155,9 +11159,24 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
             ("__obscura_mem", profile.device_memory),
             ("__obscura_audio_noise_seed", audio_noise_seed() as f64),
             ("__obscura_canvas_noise_seed", canvas_noise_seed() as f64),
+            ("__obscura_profile_width", profile.screen_width),
+            ("__obscura_profile_height", profile.screen_height),
+            ("__obscura_profile_avail_width", profile.screen_avail_width),
+            ("__obscura_profile_avail_height", profile.screen_avail_height),
+            ("__obscura_profile_dpr", profile.dpr),
         ] {
             if let Some(key) = v8::String::new(scope, name) {
                 global.set(scope, key.into(), v8::Number::new(scope, value).into());
+            }
+        }
+        for (name, value) in [
+            ("__obscura_webgl_vendor", profile.webgl_vendor.as_str()),
+            ("__obscura_webgl_renderer", profile.webgl_renderer.as_str()),
+        ] {
+            if !value.is_empty() {
+                if let (Some(key), Some(text)) = (v8::String::new(scope, name), v8::String::new(scope, value)) {
+                    global.set(scope, key.into(), text.into());
+                }
             }
         }
         if !profile.fonts.is_empty() {
@@ -11523,8 +11542,14 @@ DEVICE_PROFILE_OPS = (
 
 def _install_device_profile_module(src_root):
     path = os.path.join(src_root, "crates/obscura-js/src/device_profile.rs")
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(DEVICE_PROFILE_RS)
+    previous = None
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as fh:
+            previous = fh.read()
+    changed = previous != DEVICE_PROFILE_RS
+    if changed:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(DEVICE_PROFILE_RS)
     lib = os.path.join(src_root, "crates/obscura-js/src/lib.rs")
     with open(lib, "r", encoding="utf-8") as fh:
         text = fh.read()
@@ -11532,7 +11557,9 @@ def _install_device_profile_module(src_root):
         text = text.replace("pub mod cdp_watchdog;", "pub mod cdp_watchdog;\npub mod device_profile;", 1)
         with open(lib, "w", encoding="utf-8") as fh:
             fh.write(text)
-    print("installed device_profile module")
+        changed = True
+    if changed:
+        print("installed device_profile module")
 
 
 def _patch_once(path, name, anchor, replacement, marker=None):
@@ -11567,13 +11594,25 @@ def install_device_profile_crate(src_root):
         print(f"device-profile crate not found at {src}; skipping install")
         return 0
     dst = Path(src_root) / "crates" / "device-profile"
+    copied = 0
+
+    def copy_file(source: Path, target: Path) -> None:
+        nonlocal copied
+        new_bytes = source.read_bytes()
+        old_bytes = target.read_bytes() if target.is_file() else None
+        if old_bytes != new_bytes:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(new_bytes)
+            copied += 1
+
     for rel in ("Cargo.toml", "README.md", "src", "data", "tools", "tests"):
         source = src / rel
         if source.is_dir():
-            shutil.copytree(source, dst / rel, dirs_exist_ok=True)
+            for path in source.rglob("*"):
+                if path.is_file():
+                    copy_file(path, dst / rel / path.relative_to(source))
         elif source.is_file():
-            dst.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, dst / rel)
+            copy_file(source, dst / rel)
     workspace = Path(src_root) / "Cargo.toml"
     with open(workspace, "r", encoding="utf-8") as fh:
         text = fh.read()
@@ -11606,7 +11645,8 @@ def install_device_profile_crate(src_root):
             print("patched obscura-js device-profile dependency in Cargo.toml")
         else:
             print("warning: obscura-js Cargo.toml anchor missing; device-profile not added")
-    print("installed device-profile crate")
+    if copied:
+        print("installed device-profile crate")
     return 0
 
 
