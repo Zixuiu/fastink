@@ -1,5 +1,6 @@
 [workspace]
-members = [".", "browser-core", "device-profile"]
+members = [".", "browser-core"]
+exclude = ["device-profile"]
 
 [package]
 name = "fastink-engine"
