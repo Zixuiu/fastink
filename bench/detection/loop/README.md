@@ -19,7 +19,8 @@ bench/detection/loop/
 
 | 文件 | 产出者 |
 | --- | --- |
-| `raw/chrome-stable.json` | `tools/ai-loop/chrome_fixture.py` |
+| `raw/chrome-stable.json` | `tools/ai-loop/chrome_fixture.py`（或真机重抓的 `chrome_identity_probe.py`） |
+| `raw/chrome-diff.json` / `raw/chrome-diff.md` | `tools/ai-loop/chrome_diff.py`（Chrome N→N+1 跟版清单） |
 | `raw/v8-<policy>.json` | `tools/v8_behavior_probe.py --json` |
 | `raw/layout-diff.json` | `tools/layout_diff.py --out` 里的 `layout-diff.json` |
 | `raw/benchmark-<policy>.json` | `rust/benchmark.py --group detection,antibot --out` |

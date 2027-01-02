@@ -2,12 +2,53 @@
   "schema_version": 1,
   "kind": "red-items",
   "date": "2027-01-02",
-  "generated_at": "2027-01-02T05:36:57Z",
+  "generated_at": "2027-01-02T06:08:38Z",
   "commit": "b6a5434",
-  "total": 0,
+  "total": 2,
   "by_severity": {
-    "fail": 0,
+    "fail": 2,
     "warn": 0
   },
-  "items": []
+  "items": [
+    {
+      "fingerprint": "site:cloudflare_turnstile",
+      "tool": "rust/benchmark.py",
+      "severity": "fail",
+      "title": "cloudflare_turnstile 通过率低于门线",
+      "what": "economy 通过率 0%，门线 60%（0/3）",
+      "policies": [
+        "economy"
+      ],
+      "details": [
+        {
+          "policy": "economy",
+          "pass_rate": 0.0,
+          "gate": 0.6,
+          "ok": 0,
+          "samples": 3
+        }
+      ],
+      "issue_title": "[ai-detect] site:cloudflare_turnstile — cloudflare_turnstile 通过率低于门线"
+    },
+    {
+      "fingerprint": "site:datadome",
+      "tool": "rust/benchmark.py",
+      "severity": "fail",
+      "title": "datadome 通过率低于门线",
+      "what": "economy 通过率 0%，门线 50%（0/3）",
+      "policies": [
+        "economy"
+      ],
+      "details": [
+        {
+          "policy": "economy",
+          "pass_rate": 0.0,
+          "gate": 0.5,
+          "ok": 0,
+          "samples": 3
+        }
+      ],
+      "issue_title": "[ai-detect] site:datadome — datadome 通过率低于门线"
+    }
+  ]
 }
