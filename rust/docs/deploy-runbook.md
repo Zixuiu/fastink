@@ -190,7 +190,82 @@ ps -eo pid,args | grep 'fastink-engine worker' | grep -- '--obscura-executable'
 - `l3_browser.engine` 也应是 `obscura`，`l4_camoufox` 在没走 L4 时保持 0 增长。
 - 进程参数里 worker 带 `--obscura-executable /opt/obscura/obscura`，说明换的就是这个文件。
 
-## 从 Release 取二进制手工部署（obscura-20270102-0ea0945，最新）
+## 从 Release 取二进制手工部署（obscura-20270102-6283962，最新）
+
+这一版基于 main `6283962`，在 `0ea0945` 之上加了 CAPY-359 —— CreepJS 最后那条 **Navigator lie 清零**：service worker 脚本不再污染主页面 `window.__lieProps`（SW sandbox 补 `WorkerGlobalScope`/`ServiceWorkerGlobalScope`/`globalThis`，`window=undefined`），`navigator.plugins`/`navigator.mimeTypes` 按 Chrome 的 WebIDL 布局（字段改原型 accessor、数组补非枚举命名属性）。**本次只换引擎，服务端沿用 `obscura-20270102-0ea0945` 的 `fastink-engine-linux-x64-61887b82`，不用重下。**
+
+- Release：<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-6283962>
+- 资产（引擎 → `/opt/obscura/obscura`）：`obscura-linux-x64-712c3d29`（87,780,432 字节，fastink main `6283962`），sha256 `712c3d294e95a2614db7bddaae90d4f7a99a5a4075b7be5e081a8ba5723b6c1e`
+- 服务端（不变，沿用 Release `obscura-20270102-0ea0945`）：`fastink-engine-linux-x64-61887b82`（19,518,296 字节），sha256 `61887b826fc7100cbc5bfb0e70176cfd14690973fa7d368e4c61658a9985db9d`
+- 说明文件：`obscura-20270102-6283962-notes.md`（同一 Release 里）
+- 验收数字（本版二进制）：CreepJS 连跑两次红项 0、lies 0、headless 0%、like headless 0%、stealth 0%、`chromium: false`；browserleaks fonts 正常；V8 探针 48/50（既有两项）
+
+引擎资产可以直接走脚本：`scripts/deploy-engine.sh --release-tag obscura-20270102-6283962 --asset obscura-linux-x64-712c3d29 --dry-run`，通过后去掉 `--dry-run`；服务端二进制保持 `0ea0945` 那次的 `61887b82` 不动。永久机只下载、替换、重启，**不编译**。
+
+### 1. 下载到临时目录
+
+私有仓库的 Release 资产要带 token（从 `/root/.config/ck-git/github.com.token` 读，经 0600 的 curl 配置传，不进命令行、不打印）：
+
+```sh
+umask 077
+CFG=/tmp/gh-curl.cfg
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /root/.config/ck-git/github.com.token)" > "$CFG"
+TMP=$(mktemp -d /tmp/obscura-dl.XXXXXX)
+curl -sSL -K "$CFG" -o "$TMP/obscura-linux-x64-712c3d29" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-6283962/obscura-linux-x64-712c3d29
+rm -f "$CFG"
+ls -l "$TMP/obscura-linux-x64-712c3d29"   # 87780432 字节
+```
+
+### 2. 校验 sha256
+
+```sh
+echo "712c3d294e95a2614db7bddaae90d4f7a99a5a4075b7be5e081a8ba5723b6c1e  $TMP/obscura-linux-x64-712c3d29" | sha256sum -c -
+```
+
+输出 `OK` 才继续；不匹配就删掉临时目录，别动 `/opt/obscura`。
+
+### 3. 备份旧二进制并替换
+
+```sh
+cp -p /opt/obscura/obscura /opt/obscura/obscura.bak-$(date +%m%d-%H%M)
+sha256sum /opt/obscura/obscura.bak-*   # 回滚时对照
+install -m 0755 "$TMP/obscura-linux-x64-712c3d29" /opt/obscura/obscura.new
+sync
+mv -f /opt/obscura/obscura.new /opt/obscura/obscura
+sha256sum /opt/obscura/obscura   # 应等于上面的 712c3d29...
+rm -rf "$TMP"
+```
+
+服务端 `/root/.capy/work/fastink-bin/fastink-engine` 不动（沿用 `0ea0945` 的 `61887b82`）；若线上还是更早的二进制，按下一节把它换成 `61887b82`。
+
+### 4. 重启 FastInk 8793
+
+先停掉 8793 的进程组（`restart-fastink.sh` 见到端口还在监听会直接退出，不停就一直跑老进程）：
+
+```sh
+PID=$(ss -ltnp | awk '$4 ~ /:8793$/ {print $0}' | grep -o 'pid=[0-9]*' | cut -d= -f2)
+PGID=$(ps -o pgid= -p "$PID" | tr -d ' ')
+kill -TERM -- "-$PGID"
+GITHUB_USER= GITHUB_PASS= GITHUB_CODE= bash /root/oc/restart-fastink.sh
+```
+
+### 5. 部署后自检
+
+```sh
+sleep 3
+curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://127.0.0.1:8793/stats    # 期望 200
+curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -40
+ps -eo pid,args | grep -E 'fastink-engine --port 8793|fastink-engine worker' | grep -v grep
+```
+
+- `/stats` 返回 200，`browser.engine` 是 `obscura`；
+- `browser.launches`、`requests` 归零（确认是新进程）；
+- worker 用 `/opt/obscura/obscura`，`sha256sum /opt/obscura/obscura` 是 `712c3d29...`。
+
+10 秒内 `/stats` 不回 200，或 `browser.engine` 不对，把 `/opt/obscura/obscura.bak-<月日-时分>` 换回去、再按第 4 步重启。
+
+## 从 Release 取二进制手工部署（obscura-20270102-0ea0945，上一版）
 
 这一版基于 main `0ea0945`（含 `726d0db`），在 `57a5c3d` 之上修掉 CAPY-356 的两项 V8 行为差距：`Navigator.prototype` 补齐到 Chrome 的 81 项原生成员、`Date#toString` 判定按会话真实时区；V8 行为探针 48/50 → **50/50**。CreepJS 与 browserleaks fonts 与上一版一致（无退化）。**引擎和服务端两个二进制一起换。**
 
