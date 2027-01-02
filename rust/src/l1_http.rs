@@ -103,10 +103,12 @@ pub enum FetchError {
 
 pub type Client = wreq::Client;
 
+/// Build the L1 HTTP client. wreq's default system proxy reads HTTPS_PROXY,
+/// HTTP_PROXY, ALL_PROXY and NO_PROXY (and their lowercase forms) from the
+/// environment at build time, so the client follows the egress proxy.
 pub fn client() -> Result<Client, wreq::Error> {
     Client::builder()
         .emulation(wreq_util::Emulation::Chrome147)
-        .no_proxy()
         .redirect(wreq::redirect::Policy::limited(10))
         .timeout(Duration::from_secs(8))
         .build()
@@ -481,5 +483,163 @@ mod tests {
         assert_eq!(unknown, compressed);
         let garbage = decode_body(b"not compressed".to_vec(), Some("gzip"));
         assert_eq!(garbage, b"not compressed");
+    }
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    const PROXY_ENV_KEYS: [&str; 9] = [
+        "REQUEST_METHOD",
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ];
+
+    struct EnvGuard {
+        saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvGuard {
+        fn new() -> Self {
+            Self {
+                saved: PROXY_ENV_KEYS
+                    .iter()
+                    .map(|key| (*key, std::env::var_os(key)))
+                    .collect(),
+            }
+        }
+
+        fn clear_all(&self) {
+            for key in PROXY_ENV_KEYS {
+                std::env::remove_var(key);
+            }
+        }
+
+        fn set(&self, key: &str, value: &str) {
+            std::env::set_var(key, value);
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (key, value) in &self.saved {
+                match value {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    fn spawn_http_server(
+        body: &'static str,
+    ) -> (
+        String,
+        std::sync::mpsc::Receiver<String>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let read = stream.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..read]);
+                if buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let head = String::from_utf8_lossy(&buf).to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            let _ = tx.send(head);
+        });
+        (format!("http://{addr}"), rx, handle)
+    }
+
+    fn fetch_on_current_thread(client: &Client, url: &str) -> Result<Reply, FetchError> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(fetch(client, url, None))
+    }
+
+    #[test]
+    fn client_routes_requests_through_http_proxy_env() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let env = EnvGuard::new();
+        env.clear_all();
+        let (proxy_url, proxy_requests, proxy_thread) =
+            spawn_http_server("<html><body>via proxy</body></html>");
+        env.set("HTTP_PROXY", &proxy_url);
+        let client = client().unwrap();
+        drop(env);
+
+        let reply = fetch_on_current_thread(&client, "http://proxy-check.invalid/hello").unwrap();
+        let head = proxy_requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("proxy should receive the request");
+        proxy_thread.join().unwrap();
+
+        assert!(
+            head.starts_with("GET http://proxy-check.invalid/hello HTTP/1.1"),
+            "unexpected proxy request head: {head}"
+        );
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(String::from_utf8_lossy(&reply.body).contains("via proxy"));
+    }
+
+    #[test]
+    fn no_proxy_env_bypasses_the_configured_proxy() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let env = EnvGuard::new();
+        env.clear_all();
+        let (origin_url, origin_requests, origin_thread) =
+            spawn_http_server("<html><body>direct origin</body></html>");
+        let (proxy_url, proxy_requests, proxy_thread) =
+            spawn_http_server("<html><body>via proxy</body></html>");
+        env.set("HTTP_PROXY", &proxy_url);
+        env.set("NO_PROXY", "127.0.0.1");
+        let client = client().unwrap();
+        drop(env);
+
+        let url = format!("{origin_url}/direct");
+        let reply = fetch_on_current_thread(&client, &url).unwrap();
+        let head = origin_requests
+            .recv_timeout(Duration::from_secs(5))
+            .expect("origin should receive the direct request");
+        assert!(proxy_requests.try_recv().is_err());
+        origin_thread.join().unwrap();
+        drop(proxy_thread);
+
+        assert!(
+            head.starts_with("GET /direct HTTP/1.1"),
+            "unexpected origin request head: {head}"
+        );
+        assert!(String::from_utf8_lossy(&reply.body).contains("direct origin"));
     }
 }
