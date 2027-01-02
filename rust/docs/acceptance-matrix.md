@@ -1,6 +1,6 @@
 # 八阶段施工图验收对照表（逐条核对）
 
-核对日期：2027-01-02，基线 `origin/main` = `ed30533`（只读仓库 + 既有 docs / Captain artifacts `reports/`，本轮不编译、不改引擎代码）。
+核对日期：2027-01-02，基线 `origin/main` = `098c7d3`（只读仓库 + 既有 docs / Captain artifacts `reports/`，本轮不编译、不改引擎代码）。
 
 判定口径只用仓库里能指到的证据：具体文件 + 提交号（或 Captain artifacts 的报告文件名）。仓库里找不到记录的写「未见证据」。
 
@@ -17,7 +17,7 @@
 | 4 | canvas(skia+seed 噪点)/WebGL/字体/音频真身 | **达标** | WebGL 软件身份是 profile 值（llvmpipe/SwiftShader 字符串），可选 SwiftShader helper 默认关且未单独实测 |
 | 5 | V8 行为探针 50/50 | **达标** | 只有 en-US 会话 50/50；非 en 随机身份下 `intl.dtf-locale` 会红一条（探针口径，已记录） |
 | 6 | Turnstile 自解三层（demo ≥60%，Kasada/DataDome 0% 且干净 409） | **达标** | 整页 Cloudflare 质询与真实 sitekey 仍 0 通过（明确不做，README 写明）；Kasada 20 次里 stealth 档拿到的是正常页，不是质询 |
-| 7 | 内存：稳态 60–110MB、峰值 ≤180MB | **达标** | `memory_gate.py` 的默认门线还是旧的 RSS 250/100 MiB，与本规格不同步；峰值未进 110MB（已改门线为 ≤180） |
+| 7 | 内存：稳态 60–110MB、峰值 ≤180MB | **达标（第三轮峰值 82–90MB，余量更大）** | `memory_gate.py` 的默认门线还是旧的 RSS 250/100 MiB，与本规格不同步；第三轮新引擎（`098c7d3` / CAPY-364）已编好但尚未上线 |
 | 8 | AI 闭环：每 6h 检测 → 建 issue → 修 → 全绿开 PR | **部分达标** | 「修」不是自动的；仓库变量 `FASTINK_BASE_URL` 未设时实际跑的一轮检测全部 skipped；全绿 PR 只有一个空检测的 #68（open 未合） |
 | 红线 | 单二进制/单引擎、无 camoufox 进程、无 Playwright/CDP 连外部 Chrome、policy 两档同引擎 | **达标（带一条注意）** | 可选 `--cfsolve-bin` 会 spawn 一个外部求解二进制（默认关，需显式传参），守卫正则不覆盖它 |
 
@@ -113,12 +113,14 @@
 
 | 要求 | 当前证据 | 判定 |
 | --- | --- | --- |
-| 稳态 60–110MB | `rust/docs/memory-gate.md`「2027-01-02 阶段 7 第二轮」：10 profile PSS 两轮稳态 95 分位 **107.2 / 107.9 MiB**（区间 67.6–107.9）；`34aea42`（CAPY-355，`malloc_trim` + `OBSCURA_COMPACT_CDP=1` + malloc env）；`README.md` 验收表同数 | 达标 |
-| 峰值 ≤180MB | 同上：两轮峰值 95 分位 **126.6 / 130.1 MiB**（区间 68.1–130.1）；`memory-gate.md` 明说峰值未进 110，门线写 ≤180；单次 CreepJS 重跑曾到 180.2MB（README 注「±50MB 波动」） | 达标（余量小） |
-| 量法 | `rust/memory_pss.py`，每 50ms 读 `/proc/<pid>/smaps_rollup` 的 `Pss`，10 个 profile 各起一实例；`cargo test --locked --release` 57 passed | 达标 |
+| 稳态 60–110MB | 第三轮（`098c7d3`，CAPY-364）：`rust/docs/memory-gate.md`「2027-01-02 阶段 7 第三轮」两轮 10 profile PSS 95 分位 **64.1 / 63.5 MiB**（区间 37.4–64.1）；第二轮（`34aea42`，CAPY-355）稳态 107.2 / 107.9 MiB 为对照；`README.md` 验收表已换新数 | 达标 |
+| 峰值 ≤180MB | 第三轮两轮峰值 95 分位 **89.9 / 82.0 MiB**（区间 37.7–89.9），峰值也进了 110MB（README 门线改为「稳态 ≤110 / 峰值 ≤110」）；第二轮 126.6 / 130.1 MiB 为对照 | 达标 |
+| 做法与实现 | `rust/obscura-kernel/memory_patch.py`（`098c7d3`，幂等）：每 25ms 对自身可执行文件的只读/可执行映射 `madvise(MADV_DONTNEED)` 回收静态 V8 代码页，`--heap-growing-percent=30`；`rust/src/service.rs` + `worker/engine.rs`（`34aea42`）的 `malloc_trim(0)` / malloc env / `OBSCURA_COMPACT_CDP=1` | 达标 |
+| 量法与无退化 | `rust/memory_pss.py`（每 50ms 读 `/proc/<pid>/smaps_rollup` PSS，10 profile）；第三轮复测 V8 50/50、CreepJS chromium false / 0% 全项 / lies 0、browserleaks fonts 不变、`cargo test --locked --release` 57 passed（`rust/docs/memory-gate.md`） | 达标 |
 
 缺口：
-- `tools/fingerprint-baseline/memory_gate.py` 默认门线仍是 `DEFAULT_PEAK_MIB=250` / `DEFAULT_STEADY_MIB=100`（RSS 口径，`memory-gate.md` 2026-12-31 表），与阶段 7 的 PSS 门线 110/180 不同步：按当前 107.9MB 稳态，旧脚本判 FAIL。门线脚本未随规格更新。
+- 第三轮新引擎（87,800,912 字节，sha `bb2ccfe8…`）只在临时机编出并实测，**尚未部署上线**（`memory-gate.md` 备注「部署只换引擎二进制」）；线上 `/opt/obscura/obscura` 仍是上一版 `ff931224`，对应第二轮数字。
+- `tools/fingerprint-baseline/memory_gate.py` 默认门线仍是 `DEFAULT_PEAK_MIB=250` / `DEFAULT_STEADY_MIB=100`（RSS 口径，`memory-gate.md` 2026-12-31 表），与阶段 7 的 PSS 门线（110/110，原 60–110/≤180）不同步：按第二轮的 107.9MB 稳态，旧脚本会判 FAIL。
 - 多 session 共享 V8 isolate 未做（一槽一进程一 isolate，每 isolate 35–40 MiB 固定开销），文档列为已知缺口。
 - stealth 档没有单独重测内存（README 注：计量对象与服务档无关）。
 
