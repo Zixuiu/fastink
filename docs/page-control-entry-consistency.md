@@ -3,8 +3,9 @@
 核对基线：`main` b7ebb997；2027-01-02 在 `main` d50ab22 复检：PR #135 的版本化 `ElementRef` 与多通道定位链只在
 `browser-core` 库内提供（见 [locator-element-ref.md](../rust/docs/locator-element-ref.md)），未接入三个入口；
 2027-01-02 在 `main` `5878b48` 再复检：PR #142 已把快照 ref 绑定到 `data-fastink-ref` 标记（元素移除报 `stale`），
-但三个入口仍只有十个动作（open / navigate / snapshot / click / fill / type_text / press_key / scroll /
-screenshot / close），第 4 节已按现状改写。
+2027-01-02 在 `main` `22eee8c` 再复检：PR #146 新增 `cookies` / `state` 两个动作，PR #150 新增 `task`
+（open / navigate / snapshot / click / fill / type_text / press_key / scroll / screenshot / cookies / state /
+close / task，共 13 个动作），下表已按现状列出。
 核对范围：`POST /page/*`、MCP `page_*` 工具、CLI `fastink-engine page <op>`。
 结论：三个入口共用同一条执行链路（CLI 与 MCP 都调 `mcp::post_page` 打到服务的 `/page/<op>`，
 服务端 `Service` 实现 `BrowserPage`，最终由 worker 的 `Runtime::page_op` 在 CDP 上执行），
@@ -26,12 +27,13 @@ screenshot / close），第 4 节已按现状改写。
 | screenshot | `screenshot` | `page_screenshot` | `screenshot` | `session_id`（`full_page` 可选，默认 `false`） |
 | cookies | `cookies` | `page_cookies` | `cookies` | `session_id`, `action`（`get`/`set`/`clear`） |
 | state | `state` | `page_state` | `state` | `session_id`, `action`（`save`/`load`/`clear`）, `name` |
+| task | `task` | `page_task` | `task` | `task`（`url` 可选，`limits` 可选） |
 | close | `close` | `page_close` | `close` | `session_id` |
 
 - 字段名三入口统一：`session_id`、`url`、`locator`、`text`、`key`、`delta_px`、`full_page`。
   CLI 的 `--session`、`--delta-px`、`--full-page` 分别映射为这三个字段（`rust/src/main.rs:122-161`）。
-- 动作集合没有缺项：HTTP 的 10 个核心分支（另有 cookies/state 两个扩展动作）在 `rust/src/service.rs:1085-1144`，MCP 的 10 个核心工具（另加 `page_cookies`、`page_state`）在
-  `rust/src/mcp.rs:224-354`，CLI 的动作名是自由字符串（`rust/src/main.rs:82-83`），由服务端校验。
+- 动作集合没有缺项：HTTP 的分支在 `rust/src/service.rs:1273-1370`（`page_http`），MCP 的 13 个 `page_*` 工具
+  （加 `render`、`dom_query` 共 15 个）在 `rust/src/mcp.rs:225-419`，CLI 的动作名是自由字符串（`rust/src/main.rs:86-90`），由服务端校验。
 - HTTP 额外接受 `POST /page` + body 里的 `op`（`service.rs:1068-1078`）；MCP 与 CLI 只用 `/page/<op>`。
 - locator 形态：HTTP 既接受 `{"locator":{...}}` 也接受扁平的 `selector`/`ref`/`x`/`y`（`service.rs:909-924`）；
   MCP 只声明嵌套 `locator`（`mcp.rs:210-222`），CLI 只构造嵌套 `locator`（`main.rs:130-147`）。
@@ -50,6 +52,7 @@ screenshot / close），第 4 节已按现状改写。
 | open 抢槽位 | `worker/runtime.rs:727-734` | 30s | `ok=false`，`reason="no free browser slot within 30s"` |
 | 服务→worker 提交 | `browser.rs:318-327` | 70s | 504 `{"error":"Page action timed out"}` → `decode_reply` 转成 422 ActionResult |
 | MCP / CLI 的 HTTP 客户端 | `mcp.rs:33-37` | 90s | 传输层错误；MCP 转成 `isError` 文本，CLI 返回非零退出码 |
+| `state load` 内部导航 | `worker/page_cookies.rs`（两次 30s `Page.goto`） | 45s 外层上限 | `ok=false`，`reason="action timed out after 45s"` |
 
 注意点：
 
