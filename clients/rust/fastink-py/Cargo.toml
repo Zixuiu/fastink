@@ -1,0 +1,15 @@
+[package]
+name = "fastink-py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Python bindings for the FastInk render client (PyO3)"
+
+[lib]
+name = "_fastink"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fastink-client = { path = "../fastink-client" }
+pyo3 = { version = "0.23", features = ["extension-module"] }

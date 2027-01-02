@@ -15,6 +15,8 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，安全问题上报告见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)，第三方数据与代码的来源、许可证见 [NOTICE.md](NOTICE.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
+开发者可以直接用：命令行 `fastink render <url>` 输出 Markdown、Python 绑定（PyO3）、MCP server（`fastink mcp`，挂 Claude / Cursor）、Docker 镜像，都在 [clients/README.md](clients/README.md)。
+
 ## 验收线
 
 下面每条都是可测的，用仓库里的脚本或命令复现；没有实测数，就不写进发布说明。
