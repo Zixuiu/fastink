@@ -70,6 +70,28 @@ python3 rust/benchmark.py \
 
 ## 本次实测记录
 
+### 2027-01-02 10:10 UTC，临时机 e09483（126 站语料 L1 抓取链路修复）
+
+**改前基线**（`bench/detection/results/corpus/summary.json`，08:56 UTC，机器 e043，出口 IP 23.109.214.189）：按域名取最优 **18/126**（economy 17、stealth 16）。economy 单档 126 次失败分类：内容不足 27、409 挑战 27、超时 22、`HTTP 502: Expected a 200 HTML response` 16、422 拒绝 13、`ValueError` 4。
+
+**根因**：`rust/src/l1_http.rs` 的 L1 预检客户端不跟随重定向（`Policy::none()`，301/302 直接变成 502）、超时只有 3s、HTML 超过 1MB 直接报 `TooLarge`（502 ValueError）、只解 gzip/brotli 不解 deflate；`rust/src/service.rs` 的 `probe_http` 把非 200 / 非 HTML 的回复直接 502 而不交给渲染器（例如 202 的 JS 挑战页）；`rust/src/challenge.rs` 把只加载了 Turnstile 脚本、没有 token 字段的普通页误判成挑战。
+
+**修复**：
+- `l1_http.rs`：`redirect(Policy::limited(10))`、超时 3s→8s、超过 1MB 截断继续分类（不再报 `TooLarge`）、补 deflate 解压。
+- `service.rs`：L1 预检非 200 / 非 HTML / 传输错误都转交渲染器判断；`probe_http` 的 502 短路删除。
+- `challenge.rs`：`turnstile_pending` 只在存在空 token 字段（`token_length == 0`）时成立，只有脚本不算挑战。
+- 单测：新增 4 个（重定向跟随、202 进渲染器、大页面截断、只有 Turnstile 脚本不判挑战）。
+
+**改后复测**（本机 e09483，出口 IP 89.38.97.116，economy 单档，`--cache-ttl-seconds 0 --workers 1`，`run_corpus.py --policies economy`）：**26/126**（较基线 economy 17 提高 9 个域名，无回退；修复前 16 个 `Expected a 200 HTML response` 全部消失）。
+失败分类（economy，126 次）：内容不足 34、409 挑战 22、超时 22、422 拒绝 14、`ValueError` 7、其他 1。
+
+补充：同机同服务再用本地最新 main + 全部内核补丁编译的 obscura（与另一条排版线程并行、机器负载较高）复跑，economy **19/126**，其中 7 个站点从 200 变成 CDP 20s `TimeoutError`（nytimes、washingtonpost、cloudflare、nike、kayak、dice、gitlab）；两次运行共同的新通过域名：aliexpress、linkedin、spiegel、theguardian。引擎对照：v0.147.0 发布引擎（e00706ae）V8 探针 62/67（旧于 CAPY-381），本地最新引擎 67/67。
+
+**回归**（本机，economy 实例 + 本地最新 obscura）：
+- `cargo test --release --locked -j4`：**72 passed, 0 failed**。
+- V8 行为探针 `tools/v8_behavior_probe.py --base-url http://127.0.0.1:18892 --policy economy`：**67/67 pass**。
+- CreepJS：`chromium: false`、`0% like headless`、`0% headless`、`0% stealth`、`lies 0`（verdict pass）。
+
 ### 2027-01-02 04:2x UTC，临时机 e043b9d7c006（economy 门线复测）
 
 环境：临时机 e043b9d7c006（Linux x86_64，32 核 / 187 GiB），出口 IP 23.109.214.189；main `91f0a15` + 本轮 `bench_sites.json` 判定标记修正；二进制 obscura `ff931224` + fastink-engine `ed07665b`（Release `obscura-20270102-7c8b0a3`）。服务按验收口径起：`--port 8915 --policy economy --spoof identity --workers 1 --cache-ttl-seconds 0 --idle-seconds 900 --no-prewarm`（端口避开 8793/9222/9333，L0 关闭以便每次都真渲染）。
