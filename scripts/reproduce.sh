@@ -23,7 +23,7 @@
 #   3. runs the commercial / anti-bot matrix (bench/detection/run_commercial.py)
 #   4. runs the Cloudflare special: Turnstile demo + full-page interstitial
 #      (bench/detection/run_cloudflare.py)
-#   5. regenerates the README table and bench/detection/baseline-<date>.json
+#   5. regenerates the README table and bench/detection/benchmark-baseline-<date>.json
 #      from bench/detection/results/**/*.json (bench/detection/make_table.py)
 #
 # Timings (2027-01-02, temporary machine, 32 vCPU, EU exit IP 23.109.214.189)
@@ -136,6 +136,6 @@ if [ -z "$SKIP_CLOUDFLARE" ]; then
 fi
 
 echo "== regenerating README table + baseline JSON from results"
-python3 bench/detection/make_table.py --write --baseline "bench/detection/baseline-$(date -u +%F).json"
+python3 bench/detection/make_table.py --write --baseline "bench/detection/benchmark-baseline-$(date -u +%F).json"
 
 echo "== done in $(( $(date +%s) - T0 ))s"

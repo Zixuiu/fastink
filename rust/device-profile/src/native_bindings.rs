@@ -92,6 +92,18 @@ fn check_receiver<'s>(
     this: v8::Local<'s, v8::Object>,
     ctor_name: &str,
 ) -> bool {
+    let receiver_value: v8::Local<v8::Value> = this.into();
+    if receiver_value.is_proxy() {
+        return false;
+    }
+    if ctor_name == "NavigatorUAData" {
+        if let Some(key) = v8::String::new(scope, "obscura.NavigatorUAData.brand") {
+            let brand = v8::Private::for_api(scope, Some(key));
+            if this.has_private(scope, brand) != Some(true) {
+                return false;
+            }
+        }
+    }
     let Some(proto) = prototype_of(scope, ctor_name) else { return false };
     let receiver: v8::Local<v8::Value> = this.into();
     let mut current: Option<v8::Local<v8::Value>> = Some(receiver);
@@ -510,6 +522,10 @@ fn install_ua_data(scope: &mut v8::PinScope<'_, '_>) {
     let instance = v8::Object::new(scope);
     if instance.set_prototype(scope, proto.into()) != Some(true) {
         return;
+    }
+    if let Some(key) = v8::String::new(scope, "obscura.NavigatorUAData.brand") {
+        let brand = v8::Private::for_api(scope, Some(key));
+        instance.set_private(scope, brand, v8::Boolean::new(scope, true).into());
     }
     set_hidden(scope, "__obscura_ua_data", instance.into());
 }

@@ -50,7 +50,7 @@
       "name": "AmIUnique",
       "url": "https://amiunique.org/",
       "red_item_rules": [
-        "唯一性/可疑属性项各记一条（id: amunique.attribute.<item>）"
+        "唯一性/可疑属性项各记一条（id: amiunique.attribute.<item>）"
       ],
       "metrics": ["unique", "fingerprint_hash"],
       "acceptance": "无 high 红项"

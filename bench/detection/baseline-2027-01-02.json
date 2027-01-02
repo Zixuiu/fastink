@@ -1,325 +1,259 @@
 {
-  "schema_version": "1",
-  "kind": "benchmark-baseline",
+  "schema_version": 1,
+  "kind": "detection-baseline",
   "date": "2027-01-02",
-  "generated_at": "2027-01-02T06:33:05Z",
-  "source": "bench/detection/results/**/*.json",
-  "policies": [
-    "economy",
-    "stealth"
-  ],
-  "groups": {
-    "检测站": {
-      "CreepJS": {
-        "economy": {
-          "passed": 1,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 1,
-          "total": 1
-        }
-      },
-      "CreepJS Worker 段": {
-        "economy": {
-          "passed": 1,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 1,
-          "total": 1
-        }
-      },
-      "BrowserScan": {
-        "economy": {
-          "passed": 0,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 1
-        },
-        "note": "economy: browserscan.deduction.incognito_mode；stealth: browserscan.authenticity, browserscan.deduction.incognito_mode"
-      },
-      "FingerprintJS demo": {
-        "economy": {
-          "passed": 1,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 1,
-          "total": 1
-        }
-      },
-      "bot.sannysoft": {
-        "economy": {
-          "passed": 0,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 1
-        },
-        "note": "economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new"
-      },
-      "AmIUnique": {
-        "economy": {
-          "passed": 0,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 1
-        },
-        "note": "economy: AmIUnique 指纹属性表只有 0 行，页面没算完；stealth: AmIUnique 指纹属性表只有 0 行，页面没算完"
-      },
-      "Pixelscan": {
-        "economy": {
-          "passed": 0,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 1
-        },
-        "note": "economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论"
-      },
-      "DeviceInfo": {
-        "economy": {
-          "passed": 0,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 1,
-          "total": 1
-        },
-        "note": "economy: deviceinfo.field.canvas_fingerprinting"
-      },
-      "iphey": {
-        "economy": {
-          "passed": 0,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 1
-        },
-        "note": "economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完"
-      },
-      "ipleak": {
-        "economy": {
-          "passed": 1,
-          "total": 1
-        },
-        "stealth": {
-          "passed": 1,
-          "total": 1
-        }
-      }
+  "generated_at": "2027-01-02T06:09:10Z",
+  "engine": {
+    "run_id": "2027-01-02-economy",
+    "date": "2027-01-02",
+    "policy": "economy",
+    "engine_name": "fastink-engine",
+    "engine_version": "0.1.0",
+    "engine_commit": "b6a5434",
+    "chrome_fixture_version": "159.0.8154.112",
+    "generated_at": "2027-01-02T06:08:38Z",
+    "source_loop": "bench/detection/loop/2027-01-02/economy.json"
+  },
+  "summary": {
+    "samples": 10,
+    "seeds": 2,
+    "by_verdict": {
+      "pass": 10
     },
-    "商业站": {
-      "Amazon": {
-        "economy": {
-          "passed": 0,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 3
-        },
-        "note": "economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502]"
-      },
-      "BBC": {
-        "economy": {
-          "passed": 3,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        }
-      },
-      "Booking.com": {
-        "economy": {
-          "passed": 0,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 3
-        },
-        "note": "economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502]"
-      },
-      "Cloudflare Turnstile demo": {
-        "economy": {
-          "passed": 0,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        },
-        "note": "economy 未过：HTTP [409, 409, 409]"
-      },
-      "普通站对照": {
-        "economy": {
-          "passed": 3,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        }
-      },
-      "DataDome demo": {
-        "economy": {
-          "passed": 0,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 3
-        },
-        "note": "诚实标红（已知过不了）"
-      },
-      "GitHub": {
-        "economy": {
-          "passed": 0,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 3
-        },
-        "note": "economy 未过：HTTP [502, 504, 504]；stealth 未过：HTTP [502, 502, 502]"
-      },
-      "Hacker News": {
-        "economy": {
-          "passed": 3,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        }
-      },
-      "Kasada demo": {
-        "economy": {
-          "passed": 0,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 3
-        },
-        "note": "诚实标红（已知过不了）"
-      },
-      "MDN": {
-        "economy": {
-          "passed": 3,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        }
-      },
-      "python.org": {
-        "economy": {
-          "passed": 3,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        }
-      },
-      "reCAPTCHA v3 demo": {
-        "economy": {
-          "passed": 3,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        }
-      },
-      "Reddit": {
-        "economy": {
-          "passed": 0,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 3
-        },
-        "note": "economy 未过：HTTP [422, 422, 422]；stealth 未过：HTTP [422, 422, 422]"
-      },
-      "Stack Overflow": {
-        "economy": {
-          "passed": 0,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 0,
-          "total": 3
-        },
-        "note": "economy 未过：HTTP [409, 409, 409]；stealth 未过：HTTP [409, 409, 409]"
-      },
-      "Walmart": {
-        "economy": {
-          "passed": 3,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        }
-      },
-      "Wikipedia (Web browser)": {
-        "economy": {
-          "passed": 3,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        }
-      },
-      "Zillow": {
-        "economy": {
-          "passed": 3,
-          "total": 3
-        },
-        "stealth": {
-          "passed": 3,
-          "total": 3
-        }
-      }
+    "by_blocker_stage": {
+      "none": 10
     },
-    "Cloudflare": {
-      "Cloudflare full-page interstitial (nopecha.com/demo/cloudflare)": {
-        "economy": {
-          "passed": 0,
-          "total": 20
+    "by_site": {
+      "amiunique": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
         },
-        "stealth": {
-          "passed": 0,
-          "total": 20
-        },
-        "note": "economy: challenge_detected=20；stealth: challenge_detected=20"
+        "by_stage": {
+          "none": 2
+        }
       },
-      "Cloudflare Turnstile demo (demo.turnstile.workers.dev)": {
-        "economy": {
-          "passed": 0,
-          "total": 20
+      "browserscan": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
         },
-        "stealth": {
-          "passed": 20,
-          "total": 20
+        "by_stage": {
+          "none": 2
+        }
+      },
+      "creepjs": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
         },
-        "note": "economy: challenge_detected=20；stealth: token=20"
+        "by_stage": {
+          "none": 2
+        }
+      },
+      "fingerprintjs": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
+        },
+        "by_stage": {
+          "none": 2
+        }
+      },
+      "sannysoft": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
+        },
+        "by_stage": {
+          "none": 2
+        }
       }
     }
+  },
+  "policies": {
+    "economy": {
+      "seed_site_samples": 10,
+      "summary": {
+        "samples": 10,
+        "seeds": 2,
+        "by_verdict": {
+          "pass": 10
+        },
+        "by_blocker_stage": {
+          "none": 10
+        },
+        "by_site": {
+          "amiunique": {
+            "samples": 2,
+            "by_verdict": {
+              "pass": 2
+            },
+            "by_stage": {
+              "none": 2
+            }
+          },
+          "browserscan": {
+            "samples": 2,
+            "by_verdict": {
+              "pass": 2
+            },
+            "by_stage": {
+              "none": 2
+            }
+          },
+          "creepjs": {
+            "samples": 2,
+            "by_verdict": {
+              "pass": 2
+            },
+            "by_stage": {
+              "none": 2
+            }
+          },
+          "fingerprintjs": {
+            "samples": 2,
+            "by_verdict": {
+              "pass": 2
+            },
+            "by_stage": {
+              "none": 2
+            }
+          },
+          "sannysoft": {
+            "samples": 2,
+            "by_verdict": {
+              "pass": 2
+            },
+            "by_stage": {
+              "none": 2
+            }
+          }
+        }
+      },
+      "engine": {
+        "name": "fastink-engine",
+        "version": "0.1.0",
+        "commit": "b6a5434",
+        "chrome_fixture_version": "159.0.8154.112"
+      },
+      "chrome_fixture": {
+        "verdict": "pass",
+        "version": "159.0.8154.112",
+        "major": 159,
+        "expected_version": "159.0.8154.112",
+        "expected_major": 159,
+        "tls_verified": true,
+        "drift_fields": []
+      },
+      "detection_sites": {
+        "creepjs": {
+          "samples": 2,
+          "ok": 2,
+          "failed": 0,
+          "blocked": 0,
+          "error": 0,
+          "verdict": "pass",
+          "pass_rate": 1.0,
+          "lies_max": 0
+        },
+        "browserscan": {
+          "samples": 2,
+          "ok": 2,
+          "failed": 0,
+          "blocked": 0,
+          "error": 0,
+          "verdict": "pass",
+          "pass_rate": 1.0
+        },
+        "sannysoft": {
+          "samples": 2,
+          "ok": 2,
+          "failed": 0,
+          "blocked": 0,
+          "error": 0,
+          "verdict": "pass",
+          "pass_rate": 1.0
+        },
+        "fingerprintjs": {
+          "samples": 2,
+          "ok": 2,
+          "failed": 0,
+          "blocked": 0,
+          "error": 0,
+          "verdict": "pass",
+          "pass_rate": 1.0
+        },
+        "amiunique": {
+          "samples": 2,
+          "ok": 2,
+          "failed": 0,
+          "blocked": 0,
+          "error": 0,
+          "verdict": "pass",
+          "pass_rate": 1.0
+        }
+      },
+      "antibot_sites": {
+        "cloudflare_turnstile": {
+          "samples": 3,
+          "ok": 0,
+          "pass_rate": 0.0,
+          "challenge_detected": 3,
+          "gate": 0.6,
+          "verdict": "fail"
+        },
+        "kasada": {
+          "samples": 3,
+          "ok": 3,
+          "pass_rate": 1.0,
+          "challenge_detected": 0,
+          "gate": 0.5,
+          "verdict": "pass"
+        },
+        "datadome": {
+          "samples": 3,
+          "ok": 0,
+          "pass_rate": 0.0,
+          "challenge_detected": 3,
+          "gate": 0.5,
+          "verdict": "fail"
+        },
+        "recaptcha_v3": {
+          "samples": 3,
+          "ok": 3,
+          "pass_rate": 1.0,
+          "challenge_detected": 0,
+          "gate": 0.6,
+          "verdict": "pass"
+        },
+        "control": {
+          "samples": 3,
+          "ok": 3,
+          "pass_rate": 1.0,
+          "challenge_detected": 0,
+          "gate": 0.95,
+          "verdict": "pass"
+        }
+      },
+      "checks": {
+        "v8": {
+          "total": 50,
+          "pass": 50,
+          "fail": 0,
+          "verdict": "pass",
+          "red_items": []
+        },
+        "layout": null,
+        "memory": null
+      },
+      "skipped": []
+    }
+  },
+  "dataset": {
+    "sqlite": "bench/detection/dataset.sqlite",
+    "sqlite_sha256": "4098f2adea7e81aca1523398cb1fa6834e11c410afdf8abb56441a702a821856",
+    "json": "bench/detection/dataset.json",
+    "json_sha256": "f589626ddae840c2800c37b37f6c10ae7e83f2197aeac1231d9f7e553434cb5f"
   }
 }

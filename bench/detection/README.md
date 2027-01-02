@@ -11,7 +11,7 @@
 | `browserscan` | https://www.browserscan.net/ | 指纹一致性、自动化 / 代理 / 时区异常标记 |
 | `fingerprintjs` | https://fingerprintjs.github.io/fingerprintjs/ | 访客哈希（用于「10 个 seed 全不同、同 seed 稳定」） |
 | `sannysoft` | https://bot.sannysoft.com/ | 结果表里非 ok 的行（WebDriver / WebGL / 编解码等） |
-| `amunique` | https://amiunique.org/ | 唯一性比例、可疑属性项 |
+| `amiunique` | https://amiunique.org/ | 唯一性比例、可疑属性项 |
 
 ## 目录结构
 
@@ -80,6 +80,37 @@ bench/detection/
 - FingerprintJS：10 个 seed 的 `metrics.fingerprint_hash` 两两不同，且同一 seed 重复跑哈希不变。
 - 反爬五站（见 `rust/bench_sites.json`）不在这里，在 `rust/benchmark.py` 的反爬站组。
 
+## 卡点阶段（blocker_stage）
+
+每份结果的 `blocker_stage` 表示这次跑到哪一步停住了，口径固定：
+
+| 值 | 含义 |
+| --- | --- |
+| `none` | `pass`，全过 |
+| `detect` | `fail`，页面出结论但把我们判红了 |
+| `extract` | 页面没给出可解析的结论（如 CreepJS 没出 lies 段落） |
+| `challenge` | 被挑战拦住（`challenge_detected=true` 或 `verdict=blocked`） |
+| `network` | 抓取阶段超时 / 连接失败 / DNS |
+| `render` | 状态码非 200 或快照为空 |
+| `unknown` | `error` 但看不出属于上面哪类 |
+
+## 数据资产（SQLite / JSON）
+
+`dataset.sqlite` 与 `dataset.json` 是把 `results/` 里的逐份结果按
+**seed × 站点 × verdict × 卡点阶段 × engine 版本** 落成的可查询数据：
+
+- schema：[`schema/dataset.sql`](schema/dataset.sql)（三张表：`runs` / `site_results` / `red_items`）
+- 生成脚本：[`../../tools/ai-loop/dataset.py`](../../tools/ai-loop/dataset.py)
+- 真实数据：`dataset.sqlite`（可直接 `sqlite3 bench/detection/dataset.sqlite`）+ `dataset.json`（扁平 JSON）
+- 第 0 天基线：`baseline-2027-01-02.json`（`dataset.py baseline --date 2027-01-02` 生成）
+
+```sh
+python3 tools/ai-loop/dataset.py build \
+  --detection-root bench/detection \
+  --sqlite bench/detection/dataset.sqlite \
+  --json bench/detection/dataset.json
+```
+
 ## 用法
 
 写入结果时按 `results/<policy>/<seed>/<site>.json` 落盘，一 seed 一文件一个站点；跑完一轮用 `python3 -m json.tool` 或 `jsonschema` 校验一遍再提交：
@@ -141,7 +172,7 @@ scripts/reproduce.sh
 scripts/reproduce.sh --skip-commercial --skip-stations --runs-cloudflare 5
 ```
 
-`reproduce.sh` 会自己起两档服务（economy 18892 / stealth 18893，`--cache-ttl-seconds 0 --workers 1 --no-prewarm`），依次跑三个矩阵，最后用 `make_table.py --write --baseline` 重写 README 表格并生成 `baseline-<date>.json`。完整一轮约 20–30 分钟（检测站 ~6 min、商业站 ~5 min、Cloudflare ~7 min）。
+`reproduce.sh` 会自己起两档服务（economy 18892 / stealth 18893，`--cache-ttl-seconds 0 --workers 1 --no-prewarm`），依次跑三个矩阵，最后用 `make_table.py --write --baseline` 重写 README 表格并生成 `benchmark-baseline-<date>.json`。完整一轮约 20–30 分钟（检测站 ~6 min、商业站 ~5 min、Cloudflare ~7 min）。
 
 单独跑某一块：
 

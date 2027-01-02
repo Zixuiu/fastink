@@ -53,6 +53,10 @@
       "enum": ["pass", "fail", "blocked", "error"],
       "description": "pass = no red items and the page produced a verdict; fail = has red items; blocked = page challenge blocked us; error = harness/network failure."
     },
+    "blocker_stage": {
+      "enum": ["none", "challenge", "network", "render", "extract", "detect", "unknown"],
+      "description": "Coarse stage where the run stopped: none (pass), detect (page had red items), extract (page verdict missing), challenge (challenge_detected or blocked), network / render / unknown (error cause)."
+    },
     "red_items": {
       "type": "array",
       "items": { "$ref": "#/$defs/red_item" }

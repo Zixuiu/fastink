@@ -13,7 +13,7 @@ The table is written into README.md between the two HTML comment markers
 Usage:
   python3 bench/detection/make_table.py --write
   python3 bench/detection/make_table.py --check
-  python3 bench/detection/make_table.py --baseline bench/detection/baseline-2027-01-02.json
+  python3 bench/detection/make_table.py --baseline bench/detection/benchmark-baseline-2027-01-02.json
 """
 
 from __future__ import annotations
@@ -40,34 +40,34 @@ def load(path: Path):
         return None
 
 
-def latest_seed_docs(results_dir: Path, policy: str) -> dict[str, dict]:
-    """The most recent station run for a policy: the seed directory whose newest
-    result carries the latest `captured_at`."""
+def latest_seed_docs(results_dir: Path, policy: str, station_ids: set[str]) -> dict[str, dict]:
+    """The station-matrix run for a policy: of all seed directories, take the one
+    that covers the most stations (ties: the newest `captured_at`). Older
+    ai-loop seeds only carry the original five stations and are not this table's
+    source."""
     policy_dir = results_dir / policy
     if not policy_dir.is_dir():
         return {}
-    best_dir, best_stamp = None, ""
+    best = None  # (coverage, captured_at, docs)
     for seed_dir in sorted(p for p in policy_dir.iterdir() if p.is_dir()):
-        stamps = []
+        docs = {}
         for path in seed_dir.glob("*.json"):
             doc = load(path)
-            if isinstance(doc, dict) and doc.get("captured_at"):
-                stamps.append(str(doc["captured_at"]))
-        if stamps and max(stamps) > best_stamp:
-            best_dir, best_stamp = seed_dir, max(stamps)
-    if best_dir is None:
-        return {}
-    docs = {}
-    for path in best_dir.glob("*.json"):
-        doc = load(path)
-        if isinstance(doc, dict) and doc.get("site"):
-            docs[doc["site"]] = doc
-    return docs
+            if isinstance(doc, dict) and doc.get("site") in station_ids:
+                docs[doc["site"]] = doc
+        if not docs:
+            continue
+        stamp = max(str(d.get("captured_at") or "") for d in docs.values())
+        key = (len(docs), stamp)
+        if best is None or key > best[:2]:
+            best = (key[0], key[1], docs)
+    return best[2] if best else {}
 
 
 def station_rows(results_dir: Path, stations: list[dict]) -> list[dict]:
     rows = []
-    latest = {policy: latest_seed_docs(results_dir, policy) for policy in POLICIES}
+    station_ids = {station["id"] for station in stations}
+    latest = {policy: latest_seed_docs(results_dir, policy, station_ids) for policy in POLICIES}
     for station in stations:
         cell = {}
         notes = []

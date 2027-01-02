@@ -15,7 +15,7 @@
 | 2 | taffy layout + elementFromPoint，layout 20/20 门线 | **达标** | 20/20 结果只记在文档里，仓库内没有提交布局 diff 的 JSON；20/20 后未见在新版本上复跑 |
 | 3 | TLS 字节级 fixture（ClientHello 逐字节 diff）、JA4/CH/HTTP2 | **达标** | 只锁定 Chrome 145–147；最新 Chrome Stable 159 JA4 已变，wreq 最高 148，明确「就近沿用 143–147」 |
 | 4 | canvas(skia+seed 噪点)/WebGL/字体/音频真身 | **达标** | WebGL 软件身份是 profile 值（llvmpipe/SwiftShader 字符串），可选 SwiftShader helper 默认关且未单独实测 |
-| 5 | V8 行为探针 50/50 | **达标** | 探针 `intl.dtf-locale` 已改为对齐 `navigator.language`（2027-01-02），en-CA / zh-CN 等身份也 50/50 |
+| 5 | V8 行为探针 67/67 | **达标** | 原 50 项 + 新增 17 项（Error.stack async 帧 2 项、getter/Proxy/`__defineGetter__`/构造函数 name/UAData 三重检查 15 项）；en-US 与 en-AU 身份均 67/67（CAPY-379，2027-01-02） |
 | 6 | Turnstile 自解三层（demo ≥60%，Kasada/DataDome 0% 且干净 409） | **达标** | 整页 Cloudflare 质询与真实 sitekey 仍 0 通过（明确不做，README 写明）；Kasada 20 次里 stealth 档拿到的是正常页，不是质询 |
 | 7 | 内存：稳态 60–110MB、峰值 ≤180MB | **达标（第三轮峰值 82–90MB，门线已同步为 110/110）** | 第三轮新引擎（`098c7d3` / CAPY-364）已编好但尚未上线 |
 | 8 | AI 闭环：每 6h 检测 → 建 issue → 修 → 全绿开 PR | **达标** | 「修」按设计由人工 / 线程做，不是自动改代码；2027-01-02 已有一轮真正跑了引擎检测的完整实录（红 → #69/#70 → 修 → 全绿，见 `ai-loop.md`）；全绿 PR 仍是 open 未合的 #68；反爬 / layout / 内存步骤仍需带引擎的机器单独补跑 |
@@ -72,7 +72,7 @@
 | CH / HTTP2 | `rust/docs/network-fingerprint-alignment.md`：HTTP/2 SETTINGS `1:65536;2:0;4:6291456;6:262144`、WINDOW_UPDATE 15663105、Akamai `52d84b11…`、导航/子资源头序、`sec-ch-ua*` 与 `device_profile.py` 同表；回归工具 `tools/http2_wire_probe.py`；`kernel_patch.py` 的 Chrome 版 `NET_PATCHES`（CAPY-304） | 达标 |
 
 缺口：
-- 只锁定 Chrome 145–147（+143/144 实测同 JA4）。2027-01-01 实测 Chrome Stable 159 JA4 变为 `t13d1518h2_…_4980c97edce0`（扩展 16→18），wreq-util 内置最高 Chrome148，本轮明确「UA 加权就近沿用 143–147」（`rust/docs/network-fingerprint-alignment.md`末尾；`bench/detection/fixtures/chrome-stable.json` 记录了漂移）。也就是说，当前引擎对外声称的 TLS 身份落后最新 Stable 两个大版本，这是已知、已记录的缺口。
+- 只锁定 Chrome 145–147（+143/144 实测同 JA4）。2027-01-02 CAPY-375 复测：Chrome 159 档案比当前多 `0xca34`(trust_anchors)、`0x12e0`(server_padding，field trial 相关，默认稳定版常不发) 和 ML-DSA sigalgs `0x0904/0905/0906`；159 自身有 17 扩展 `t13d1517h2_…_cb7bf5808d99` / 18 扩展 `t13d1518h2_…_4980c97edce0` 两态，wreq/btls 0.5.6 没有注入扩展或 trust_anchors 的 Rust API，本轮确认「不能对齐、UA 加权就近沿用 143–147」（详见 `rust/docs/network-fingerprint-alignment.md` 末尾「159 字节级差距实测」；对照工具 `tools/tls_profile_diff.py`；`bench/detection/fixtures/chrome-stable.json` 记录档案）。当前引擎对外声称的 TLS 身份仍落后最新 Stable，这是已知、已记录的缺口。
 
 ## 阶段 4：canvas / WebGL / 字体 / 音频真身
 
@@ -88,7 +88,7 @@
 - 可选 feature `webgl-swiftshader`（真 SwiftShader helper）默认关，文档未见该 feature 单独编译实测记录。
 - `rust/docs/roadmap.md` 仍写字体度量 / 文字绘制跨进程不稳定等旧缺口（发版前旧快照），与本表不一致；以 `acceptance.md`、`README.md` 的 2027-01-02 数字为准。
 
-## 阶段 5：V8 行为探针 50/50
+## 阶段 5：V8 行为探针 67/67
 
 | 要求 | 当前证据 | 判定 |
 | --- | --- | --- |
