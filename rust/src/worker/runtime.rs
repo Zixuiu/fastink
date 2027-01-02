@@ -719,12 +719,12 @@ impl Runtime {
                     )));
                 }
                 let outcome = tokio::time::timeout(
-                    Duration::from_secs(45),
+                    Duration::from_secs(150),
                     run_page_request(&session, &id, other),
                 )
                 .await
                 .unwrap_or_else(|_| {
-                    ActionResult::failure(action, "action timed out after 45s").with_session(&id)
+                    ActionResult::failure(action, "action timed out after 150s").with_session(&id)
                 });
                 if !outcome.ok && !session.instance.alive().await {
                     self.drop_session(&id, &session).await;
@@ -953,7 +953,28 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
         }
         PageRequest::TypeText { text } => page_ops::type_text(page, id, &text, seed).await,
         PageRequest::PressKey { key } => page_ops::press_key(page, id, &key, seed).await,
-        PageRequest::Scroll { delta_px } => page_ops::scroll(page, id, delta_px, seed).await,
+        PageRequest::Scroll {
+            delta_px,
+            locator,
+            to_bottom,
+            max_steps,
+            timeout_ms,
+            block,
+        } => {
+            let options = crate::control::ScrollOptions {
+                delta_px,
+                locator,
+                to_bottom,
+                max_steps,
+                timeout_ms,
+                block,
+            };
+            page_ops::scroll_with(page, id, &options, seed, &mut dom).await
+        }
+        PageRequest::Wait {
+            condition,
+            timeout_ms,
+        } => page_ops::wait(page, id, &condition, timeout_ms.unwrap_or(10_000)).await,
         PageRequest::Screenshot { full_page } => page_ops::screenshot(page, id, full_page).await,
         PageRequest::Cookies { request } => super::page_cookies::cookies(page, id, &request).await,
         PageRequest::State { action } => super::page_cookies::state(page, id, &action).await,

@@ -23,6 +23,7 @@ mod real_engine;
 
 pub use action::{
     decode_reply, ActionResult, BrowserPage, CookieRequest, CookieSpec, ElementRef, ErrorKind,
-    Locator, PageRequest, PageRestore, PageSnapshot, RecoverOptions, Rect, StateAction,
-    StateChange, StateDigest,
+    Locator, PageRequest, PageRestore, PageSnapshot, RecoverOptions, Rect, ScrollMode,
+    ScrollOptions, SnapshotItem, StateAction, StateChange, StateDigest,
 };
+pub use wait::WaitCondition;

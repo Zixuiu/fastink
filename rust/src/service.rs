@@ -12,9 +12,10 @@ use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use crate::browser::Reply;
+use crate::control::wait::{DEFAULT_WAIT_TIMEOUT_MS, MAX_WAIT_TIMEOUT_MS};
 use crate::control::{
     decode_reply, ActionResult, BrowserPage, CookieRequest, ErrorKind, Locator, PageRequest,
-    RecoverOptions, StateAction,
+    RecoverOptions, ScrollOptions, StateAction, WaitCondition,
 };
 use crate::dispatch::{
     after_fetch, is_blocked_challenge, is_challenge_detected, HttpStep, BLOCKED_CHALLENGE,
@@ -1397,8 +1398,57 @@ impl BrowserPage for Service {
     }
 
     async fn scroll(&self, session: &str, delta_px: i64) -> ActionResult {
-        self.run_page_request(Some(session.to_string()), PageRequest::Scroll { delta_px })
+        self.scroll_with(session, &ScrollOptions::wheel(delta_px))
             .await
+    }
+
+    async fn scroll_with(&self, session: &str, options: &ScrollOptions) -> ActionResult {
+        if session.is_empty() {
+            return ActionResult::failure("scroll", "session_id is required");
+        }
+        if let Err(reason) = options.mode() {
+            return ActionResult::failure("scroll", reason).with_session(session);
+        }
+        if let Some(block) = options.block.as_deref() {
+            if let Err(reason) = crate::worker::page_ops::scroll_block(Some(block)) {
+                return ActionResult::failure("scroll", reason).with_session(session);
+            }
+        }
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Scroll {
+                delta_px: options.delta_px,
+                locator: options.locator.clone(),
+                to_bottom: options.to_bottom,
+                max_steps: options.max_steps,
+                timeout_ms: options.timeout_ms,
+                block: options.block.clone(),
+            },
+        )
+        .await
+    }
+
+    async fn wait(
+        &self,
+        session: &str,
+        condition: &WaitCondition,
+        timeout_ms: u64,
+    ) -> ActionResult {
+        if session.is_empty() {
+            return ActionResult::failure("wait", "session_id is required");
+        }
+        if let Err(reason) = condition.validate() {
+            return ActionResult::failure("wait", format!("invalid wait_for: {reason}"))
+                .with_session(session);
+        }
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Wait {
+                condition: condition.clone(),
+                timeout_ms: Some(timeout_ms.clamp(1, MAX_WAIT_TIMEOUT_MS)),
+            },
+        )
+        .await
     }
 
     async fn screenshot(&self, session: &str, full_page: bool) -> ActionResult {
@@ -1550,16 +1600,31 @@ async fn dispatch_page(
             Ok(key) => service.press_key(session, &key).await,
             Err(failure) => failure,
         },
-        "scroll" => match payload.get("delta_px").and_then(Value::as_i64) {
-            Some(delta_px) => {
-                if session.is_empty() {
-                    missing_session("scroll")
-                } else {
-                    service.scroll(session, delta_px).await
+        "scroll" => {
+            if session.is_empty() {
+                missing_session("scroll")
+            } else {
+                match serde_json::from_value::<ScrollOptions>(payload.clone()) {
+                    Ok(options) => service.scroll_with(session, &options).await,
+                    Err(error) => {
+                        ActionResult::failure("scroll", format!("invalid scroll options: {error}"))
+                    }
                 }
             }
-            None => ActionResult::failure("scroll", "scroll needs an integer `delta_px`"),
-        },
+        }
+        "wait" => {
+            if session.is_empty() {
+                missing_session("wait")
+            } else {
+                match parse_wait_for(payload) {
+                    Ok(Some((condition, timeout_ms))) => {
+                        service.wait(session, &condition, timeout_ms).await
+                    }
+                    Ok(None) => ActionResult::failure("wait", "wait needs a `wait_for` condition"),
+                    Err(failure) => failure,
+                }
+            }
+        }
         "screenshot" => {
             if session.is_empty() {
                 missing_session("screenshot")
@@ -1650,7 +1715,66 @@ async fn dispatch_page(
         },
         other => return PageDispatch::Unknown(other.to_string()),
     };
+    // Any successful action can carry a `wait_for` condition that must be met
+    // before the action is reported as done (e.g. `navigate ... --wait-for`).
+    if result.ok
+        && op != "wait"
+        && payload
+            .get("wait_for")
+            .is_some_and(|value| !value.is_null())
+    {
+        if session.is_empty() {
+            return PageDispatch::Action(ActionResult::failure(op, "wait_for needs a session_id"));
+        }
+        let merged = match parse_wait_for(payload) {
+            Ok(Some((condition, timeout_ms))) => {
+                let waited = service.wait(session, &condition, timeout_ms).await;
+                if waited.ok {
+                    let mut merged = result;
+                    if let (Some(map), Some(extra)) =
+                        (merged.data.as_object_mut(), waited.data.as_object())
+                    {
+                        map.insert("wait_for".into(), Value::Object(extra.clone()));
+                    }
+                    merged
+                } else {
+                    let mut failure = ActionResult::failure(op, waited.reason.unwrap_or_default());
+                    if let Some(change) = waited.state_change {
+                        failure = failure.with_state(change);
+                    }
+                    failure.with_session(session).with_data(waited.data)
+                }
+            }
+            Ok(None) => result,
+            Err(failure) => failure,
+        };
+        return PageDispatch::Action(merged);
+    }
     PageDispatch::Action(result)
+}
+
+/// Parse `wait_for` + `timeout_ms` from a page request payload. `wait_for`
+/// accepts a JSON condition object or the CLI shorthand string.
+fn parse_wait_for(payload: &Value) -> Result<Option<(WaitCondition, u64)>, ActionResult> {
+    let Some(raw) = payload.get("wait_for").filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let condition = if let Some(text) = raw.as_str() {
+        WaitCondition::parse_shorthand(text).map_err(|reason| {
+            ActionResult::failure("wait", format!("invalid wait_for: {reason}"))
+        })?
+    } else {
+        serde_json::from_value::<WaitCondition>(raw.clone())
+            .map_err(|error| ActionResult::failure("wait", format!("invalid wait_for: {error}")))?
+    };
+    condition
+        .validate()
+        .map_err(|reason| ActionResult::failure("wait", format!("invalid wait_for: {reason}")))?;
+    let timeout_ms = payload
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_WAIT_TIMEOUT_MS);
+    Ok(Some((condition, timeout_ms.clamp(1, MAX_WAIT_TIMEOUT_MS))))
 }
 
 fn page_reply(result: ActionResult) -> Response {

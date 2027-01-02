@@ -228,12 +228,29 @@ impl Page {
             let height = self.document_height().await?;
             if lazy_load_settled(last_height, height) {
                 // One confirmation pass: a lazy feed may start growing only
-                // after the idle callback fired.
+                // after the idle callback fired. Re-read the scroll position
+                // after the wait instead of trusting the pre-scroll sample.
                 let position = self.scroll_position().await?;
                 if position.y >= position.max_y - 1.0 {
                     reached_bottom = true;
                     break;
                 }
+                let _ = self
+                    .evaluate(&scroll_to_js(position.x, position.max_y))
+                    .await;
+                tokio::time::sleep(options.pause).await;
+                let retry_height = self.document_height().await?;
+                if !lazy_load_settled(height, retry_height) {
+                    last_height = retry_height;
+                    continue;
+                }
+                let retry_position = self.scroll_position().await?;
+                if retry_position.y >= retry_position.max_y - 1.0 {
+                    reached_bottom = true;
+                    break;
+                }
+                last_height = retry_height;
+                continue;
             }
             last_height = height;
         }

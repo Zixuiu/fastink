@@ -84,7 +84,7 @@ enum Action {
 
 #[derive(clap::Args)]
 struct PageArgs {
-    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, task, close, recover.
+    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, wait, screenshot, cookies, state, task, recover, close.
     op: String,
     /// Session id returned by `page open`.
     #[arg(long)]
@@ -131,18 +131,30 @@ struct PageArgs {
     /// Scroll delta in pixels for `scroll`.
     #[arg(long)]
     delta_px: Option<i64>,
+    /// Scroll the document to the bottom, waiting for lazy-loaded content.
+    #[arg(long)]
+    to_bottom: bool,
+    /// Maximum steps for `scroll --to-bottom` (default 10) or `task` (default 12, max 50).
+    #[arg(long)]
+    max_steps: Option<u32>,
+    /// scrollIntoView block for a locator scroll: start, center (default), end or nearest.
+    #[arg(long)]
+    block: Option<String>,
+    /// Wait condition met after the action (or for the `wait` op): JSON object,
+    /// or shorthand selector:<css>, selector-gone:<css>, selector-visible:<css>,
+    /// selector-hidden:<css>, text:<text>, text-gone:<text>, network-idle[:<ms>], js:<expr>.
+    #[arg(long = "wait-for")]
+    wait_for: Option<String>,
+    /// Time limit in milliseconds: `--wait-for` / `--to-bottom` (default 10000, max 120000),
+    /// task total limit (default 30000) or locator poll timeout.
+    #[arg(long = "timeout-ms")]
+    timeout_ms: Option<u64>,
     /// Capture the whole scrollable document for `screenshot`.
     #[arg(long)]
     full_page: bool,
     /// Natural-language task for `task` (e.g. 点击登录按钮，在搜索框输入 Rust，然后截图).
     #[arg(long)]
     task: Option<String>,
-    /// Maximum steps for `task` (default 12, max 50).
-    #[arg(long)]
-    max_steps: Option<usize>,
-    /// Time limit in milliseconds: the `task` budget, locator poll timeout, or `navigate` timeout (default 30000).
-    #[arg(long)]
-    timeout_ms: Option<u64>,
     /// Sub-action for `cookies` (get/set/clear) and `state` (save/load/clear).
     #[arg(long)]
     action: Option<String>,
@@ -247,6 +259,22 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     }
     if let Some(delta_px) = args.delta_px {
         payload["delta_px"] = serde_json::json!(delta_px);
+    }
+    if args.to_bottom {
+        payload["to_bottom"] = serde_json::json!(true);
+    }
+    if let Some(max_steps) = args.max_steps {
+        payload["max_steps"] = serde_json::json!(max_steps);
+    }
+    if let Some(block) = &args.block {
+        payload["block"] = serde_json::json!(block);
+    }
+    if let Some(wait_for) = &args.wait_for {
+        payload["wait_for"] = serde_json::from_str::<serde_json::Value>(wait_for)
+            .unwrap_or_else(|_| serde_json::json!(wait_for));
+    }
+    if let Some(timeout_ms) = args.timeout_ms {
+        payload["timeout_ms"] = serde_json::json!(timeout_ms);
     }
     if args.full_page {
         payload["full_page"] = serde_json::json!(true);
@@ -1262,6 +1290,66 @@ mod tests {
         assert_eq!(payload["action"], "save");
         assert_eq!(payload["name"], "alice");
         assert_eq!(payload["session_id"], "p-1");
+    }
+
+    #[test]
+    fn page_wait_scroll_args_map_to_the_http_payload() {
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "navigate",
+            "--session",
+            "p-1",
+            "--url",
+            "http://127.0.0.1:9/spa",
+            "--wait-for",
+            "selector:#about-only",
+            "--timeout-ms",
+            "2500",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        let payload = page_payload(&args);
+        assert_eq!(payload["wait_for"], "selector:#about-only");
+        assert_eq!(payload["timeout_ms"], 2500);
+
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "wait",
+            "--session",
+            "p-1",
+            "--wait-for",
+            r#"{"kind":"js","expression":"window.ready"}"#,
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        assert_eq!(args.op, "wait");
+        let payload = page_payload(&args);
+        assert_eq!(payload["wait_for"]["kind"], "js");
+        assert_eq!(payload["wait_for"]["expression"], "window.ready");
+
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "scroll",
+            "--session",
+            "p-1",
+            "--to-bottom",
+            "--max-steps",
+            "6",
+            "--timeout-ms",
+            "4000",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        let payload = page_payload(&args);
+        assert_eq!(payload["to_bottom"], true);
+        assert_eq!(payload["max_steps"], 6);
+        assert_eq!(payload["timeout_ms"], 4000);
     }
 
     #[test]
