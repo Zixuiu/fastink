@@ -106,9 +106,9 @@ fastink-engine page close --session p-1-1
 
 ## 测试
 
-- 单测：`control.rs`（locator 三路与拒绝、PageRequest 线格式、StateChange、decode_reply）、
+- 单测：`control/{mod,action}.rs`（locator 三路与拒绝、PageRequest 线格式、StateChange、decode_reply）、
   `worker/page_ops.rs`（命名键/单字符键解析、DOM 哈希、ref/selector 定位脚本）、
-  `mcp.rs`（11 个工具与参数 schema）、`service.rs`（/page 错误分支永不当成功）。
+  `mcp.rs`（12 个工具与参数 schema：`render`、`dom_query` + 10 个 `page_*`）、`service.rs`（/page 错误分支永不当成功）。
 - 真引擎端到端测试：`rust/tests/page_control.rs`，用 `FASTINK_TEST_ENGINE`（或本机
   `/root/obscura/target/release-dist/obscura` 等路径）起 `fastink-engine --engine-executable <obscura>`，
   对本地 fixture HTTP 服务跑 16 个用例（e01–e16）：打开测试页、snapshot、定位（selector/ref/缺元素）、
