@@ -93,6 +93,49 @@ impl StaticDom {
                     .collect();
                 Ok(leaves)
             }
+            LocatorQuery::XPath { expression, all } => {
+                let matched = crate::dom::xpath::evaluate(&document, expression)?;
+                let mut elements: Vec<DomElement> = matched.into_iter().map(describe).collect();
+                if !*all {
+                    elements.truncate(1);
+                }
+                elements.truncate(MAX_ELEMENTS);
+                Ok(elements)
+            }
+            LocatorQuery::Role { role, name, exact } => {
+                let wanted = role.trim().to_ascii_lowercase();
+                if wanted.is_empty() {
+                    return Err(DomError::InvalidQuery("role is empty".into()));
+                }
+                let any = self.any_selector()?;
+                let mut elements: Vec<DomElement> = document
+                    .select(&any)
+                    .filter(|element| crate::dom::role::role_of(*element) == wanted)
+                    .filter(|element| match name {
+                        Some(name) if !name.trim().is_empty() => {
+                            crate::dom::role::name_matches(*element, Some(&document), name, *exact)
+                        }
+                        _ => true,
+                    })
+                    .take(MAX_ELEMENTS)
+                    .map(describe)
+                    .collect();
+                elements.truncate(MAX_ELEMENTS);
+                Ok(elements)
+            }
+            LocatorQuery::Ref { ref_id } => {
+                let wanted = ref_id.trim();
+                if wanted.is_empty() {
+                    return Err(DomError::InvalidQuery("ref id is empty".into()));
+                }
+                let any = self.any_selector()?;
+                Ok(document
+                    .select(&any)
+                    .filter(|element| element.value().attr("data-fastink-ref") == Some(wanted))
+                    .take(MAX_ELEMENTS)
+                    .map(describe)
+                    .collect())
+            }
             LocatorQuery::Point { .. } => Err(DomError::Unsupported(
                 "coordinate hit-testing needs a rendered page; query a live page instead".into(),
             )),
@@ -336,6 +379,60 @@ mod tests {
             block(dom.bounding_box("h1")),
             Err(DomError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn xpath_role_and_ref_queries_run_against_the_static_document() {
+        let dom = StaticDom::parse(
+            r#"<!doctype html><html><body>
+              <ul><li data-kind="a">Alpha</li><li data-kind="b">Beta</li></ul>
+              <button id="go" aria-label="Submit order">Go</button>
+              <input id="agree" type="checkbox"><label for="agree">Agree to terms</label>
+              <button data-fastink-ref="e7">Ref target</button>
+            </body></html>"#,
+        );
+        let xpath = dom
+            .locate_sync(&LocatorQuery::xpath("//li[@data-kind='b']"))
+            .unwrap();
+        assert_eq!(xpath.len(), 1);
+        assert_eq!(xpath[0].text, "Beta");
+
+        let xpath_all = dom.locate_sync(&LocatorQuery::xpath_all("//li")).unwrap();
+        assert_eq!(xpath_all.len(), 2);
+
+        let role = dom
+            .locate_sync(&LocatorQuery::Role {
+                role: "button".into(),
+                name: Some("submit order".into()),
+                exact: false,
+            })
+            .unwrap();
+        assert_eq!(role.len(), 1);
+        assert_eq!(role[0].id.as_deref(), Some("go"));
+
+        let checkbox = dom
+            .locate_sync(&LocatorQuery::Role {
+                role: "checkbox".into(),
+                name: Some("Agree to terms".into()),
+                exact: true,
+            })
+            .unwrap();
+        assert_eq!(checkbox[0].id.as_deref(), Some("agree"));
+
+        let reference = dom
+            .locate_sync(&LocatorQuery::Ref {
+                ref_id: "e7".into(),
+            })
+            .unwrap();
+        assert_eq!(reference.len(), 1);
+        assert_eq!(reference[0].text, "Ref target");
+
+        assert!(dom
+            .locate_sync(&LocatorQuery::Ref {
+                ref_id: "e8".into()
+            })
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

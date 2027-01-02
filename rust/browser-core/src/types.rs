@@ -64,6 +64,26 @@ pub enum LocatorQuery {
         #[serde(default)]
         tag: Option<String>,
     },
+    /// XPath expression. On a live page it runs through `document.evaluate`;
+    /// on a static DOM a pure-Rust subset is evaluated (see
+    /// [`crate::dom::xpath`]).
+    XPath {
+        expression: String,
+        #[serde(default)]
+        all: bool,
+    },
+    /// ARIA role match, optionally constrained by the accessible name.
+    Role {
+        role: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        exact: bool,
+    },
+    /// A snapshot reference previously handed out by
+    /// [`crate::refs::RefRegistry`] / [`crate::refs::LiveRefDom`].
+    #[serde(rename = "ref")]
+    Ref { ref_id: String },
     /// Viewport coordinate hit-test (`document.elementFromPoint`).
     Point { x: f64, y: f64 },
     /// The layout box (`getBoundingClientRect`) of the first element that
@@ -84,6 +104,28 @@ impl LocatorQuery {
         LocatorQuery::Css {
             selector: selector.into(),
             all: true,
+        }
+    }
+
+    pub fn xpath(expression: impl Into<String>) -> Self {
+        LocatorQuery::XPath {
+            expression: expression.into(),
+            all: false,
+        }
+    }
+
+    pub fn xpath_all(expression: impl Into<String>) -> Self {
+        LocatorQuery::XPath {
+            expression: expression.into(),
+            all: true,
+        }
+    }
+
+    pub fn role(role: impl Into<String>, name: Option<String>) -> Self {
+        LocatorQuery::Role {
+            role: role.into(),
+            name,
+            exact: false,
         }
     }
 

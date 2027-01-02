@@ -6,8 +6,10 @@
 //! `getBoundingClientRect` surface the worker JS snippets already rely on).
 
 pub mod live;
+pub mod role;
 pub mod script;
 pub mod static_dom;
+pub mod xpath;
 
 pub use live::{JsEvaluator, LiveDom};
 pub use static_dom::StaticDom;
