@@ -7782,6 +7782,12 @@ _markNative(Event);
   });
 })();"""
 
+ES_CANVAS_FONT_ANCHOR = """  get font() { return this._font; }
+"""
+
+ES_CANVAS_FONT_REPL = """  get font() { if (!_canvasTextContexts.has(this)) throw new TypeError('Illegal invocation'); return this._font; }
+"""
+
 ES_CANVAS_PROPS_ANCHOR = """class _Canvas2D {
   get letterSpacing() { return this._letterSpacing.text; }"""
 
@@ -7997,6 +8003,7 @@ ES_BOOTSTRAP_PATCHES = [
     ("engine reflection filter", ES_FILTER_ANCHOR, ES_FILTER_REPL),
     ("engine event ctor", ES_EVENT_CTOR_ANCHOR, ES_EVENT_CTOR_REPL),
     ("engine event surface", ES_EVENT_PROTO_ANCHOR, ES_EVENT_PROTO_REPL),
+    ("engine canvas font getter", ES_CANVAS_FONT_ANCHOR, ES_CANVAS_FONT_REPL),
     ("engine canvas props", ES_CANVAS_PROPS_ANCHOR, ES_CANVAS_PROPS_REPL),
     ("engine measure text", ES_MEASURE_ANCHOR, ES_MEASURE_REPL),
     ("engine font metric table", ES_METRIC_TABLE_ANCHOR, ES_METRIC_TABLE_REPL),
@@ -9364,7 +9371,7 @@ function _obscuraMarkCanvasNatives() {
         var d = Object.getOwnPropertyDescriptor(C.prototype, n);
         if (!d) continue;
         if (typeof d.value === 'function') { try { delete d.value[_nativeSymMark]; } catch (e) {} _nativeFnAdd(d.value); }
-        if (typeof d.get === 'function') { try { delete d.get[_nativeSymMark]; } catch (e) {} _nativeFnAdd(d.get); }
+        if (typeof d.get === 'function') { try { delete d.get[_nativeSymMark]; } catch (e) {} try { Object.defineProperty(d.get, 'name', { value: 'get ' + n, configurable: true }); } catch (e) {} _nativeFnAdd(d.get); }
         if (typeof d.set === 'function') { try { delete d.set[_nativeSymMark]; } catch (e) {} _nativeFnAdd(d.set); }
       }
     }
