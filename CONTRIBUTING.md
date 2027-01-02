@@ -12,6 +12,12 @@ FastInk 是一个 **单二进制、单引擎** 的反检测渲染服务。下面
 4. **`policy` 不是引擎开关。** `economy` / `stealth` 是同一引擎的两档 profile 难度（见 README），不是两套后端；不要在文档或代码里把它写成"换引擎"。
 5. **第三方数据与补丁必须署名。** 搬运或对齐第三方数据、参数表、补丁时，同一提交里同步更新 [NOTICE.md](NOTICE.md)（来源项目、许可证、用到的部分、是否分发二进制）。
 
+## 三条红线（写死，不讨论、不例外）
+
+1. **不许 spawn 外部浏览器。** 任何代码路径都不许拉起第二个浏览器进程：`chromium` / `chrome` / `firefox` / `camoufox` / `camoucat` / Playwright / Puppeteer / CDP 连外部 Chrome，全都不行；`Command::new(...)`、`std::process::Command`、`subprocess`、`execve` 起浏览器的 PR 直接拒。运行时只有 `fastink-engine` 和它自己的引擎进程，`ps` 里多出任何外部浏览器进程就是回归，CI 的 `source-guard` / `binary-guard` 会直接红。测试和基准也不许拿外部浏览器当参照物。
+2. **不许用 JS 注入伪装身份。** 身份只能由引擎的原生 getter（`native_bindings.rs`，属性描述符必须是 `[native code]`）加上 `FASTINK_DEVICE_PROFILE` 设备档案产生；不许写页面侧脚本（`bootstrap.js`、`Page.addScriptToEvaluateOnNewDocument`、`Object.defineProperty` 补丁、`navigator.*` 覆盖那一类）去"抹平"指纹，也不许把伪装代码塞进字符串里注入。一个值如果不是引擎真算出来的，就让它红着，补引擎本身，不许在 JS 里化妆。
+3. **新 API 必须带 CreepJS 探针。** 新增或改动任何对外 API（HTTP 路由、`fastink` CLI 子命令、Python / Node 绑定方法、MCP 工具、Docker 镜像入口）的 PR，描述里必须贴同一次构建上的 CreepJS 探针实测结果：`chromium: false`、`% headless` / `% like headless` / `% stealth` 三项为 `0%`、`lies 0`（或如实写出剩下的 lie 条目），并附复现命令（`tools/detection-panel`）。没贴探针结果的新 API 不合并；探针变红的，先修引擎再谈 API。
+
 ## 验收线（改动的硬门槛，详见 README「验收线」）
 
 - 单二进制：`ldd` 里不依赖 `libmozjs`、`libxul` 或任何 Camoufox 的 `.so`；`ps` 里看不到 `camoufox` / `firefox` 进程。
