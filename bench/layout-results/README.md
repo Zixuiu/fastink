@@ -9,6 +9,8 @@ computed style（阈值 >2px）后的结果。
 | `golden-<日期>.md` | 同一份结果的人读报告（`tools/layout_diff.py` 直接产出） |
 | `golden-2027-01-02.json` / `.md` | round-3 基线：元素通过率 17.7%（2445/13847，Chromium 156，临时机 f6b864） |
 | `golden-2027-01-02-r5.json` / `.md` | round-4/5 之后：元素通过率 44.3%（5570/12584，Chromium 161 + DejaVu，临时机 e09483） |
+| `golden-2027-01-02-fg-base.json` / `.md` | flex/grid 专项修前基线：元素通过率 44.2%（6692/15133，Chromium 156 + DejaVu，临时机 e8b8ef；带 flex/grid 分桶统计） |
+| `golden-2027-01-02-fg-r6.json` / `.md` | round-6（百分比 gap 基准）之后：44.9%（6130/13650，同机同口径；共同 28 计分页 44.9% → 44.9%） |
 
 口径：
 

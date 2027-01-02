@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset=utf-8><style>
+body{margin:0;font:14px/20px sans-serif;width:1000px}
+.f{display:flex}.col{flex-direction:column}.wrap{flex-wrap:wrap}
+.b{background:#eee;border:1px solid #333;box-sizing:border-box}
+</style></head><body>
+<div id=a1 class="f b" style="width:500px;height:100px;justify-content:space-around;align-items:baseline">
+ <div class=b style="font-size:20px">big</div><div class=b style="font-size:10px">small</div></div>
+<div id=a2 class="f b" style="width:400px;height:60px">
+ <div class=b style="margin:auto;width:100px;height:20px">c</div><div class=b style="width:80px;height:20px">d</div></div>
+<div id=a3 class="f col b" style="width:300px;height:200px;gap:10% 5%">
+ <div class=b style="height:20px">a</div><div class=b style="height:20px">b</div></div>
+<div id=a4 class="f b" style="width:400px;padding:10px 20px;box-sizing:border-box">
+ <div class=b style="flex:1 1 0;padding:5px">one one</div><div class=b style="flex:1 1 0;padding:5px">two</div></div>
+<div id=a5 class="f wrap b" style="width:250px;gap:10px">
+ <div class=b style="flex:1 1 90px">aa bb</div><div class=b style="flex:1 1 90px">cc dd</div><div class=b style="flex:1 1 90px">ee</div></div>
+<div id=a6 class="f b" style="width:400px;align-items:stretch">
+ <div class=b style="width:100px;height:40px">x</div><div class=b style="width:100px">tall text line one</div></div>
+<div id=a7 style="display:grid;width:500px;grid-template-columns:minmax(auto,1fr) minmax(0,1fr);gap:6px">
+ <div class=b>supercalifragilisticexpialidocious word</div><div class=b>short</div></div>
+<div id=a8 style="display:grid;width:400px;grid-template-columns:repeat(2,1fr);justify-content:center;gap:10px">
+ <div class=b style="width:30px">a</div><div class=b style="width:40px">b</div></div>
+<div id=a9 style="display:grid;width:400px;grid-template-columns:1fr 2fr">
+ <div class=b style="aspect-ratio:1/1">sq</div><div class=b style="padding:10px">text</div></div>
+<div id=a10 class="f b" style="width:300px;height:80px;gap:10px">
+ <div class=b style="flex:0 0 auto">auto</div><div class=b style="flex:1 1 auto;min-width:0;overflow:hidden">long text that overflows container width</div></div>
+<div id=a11 class="f col b" style="width:300px;height:100px;padding:5px;gap:5px">
+ <div class=b style="flex:1;min-height:0">a</div><div class=b style="flex:1">b</div></div>
+<div id=a12 style="display:grid;grid-template-columns:100px 1fr;width:400px" class=b>
+ <div class=b style="grid-column:1/-1">full</div><div class=b>l</div><div class=b>r</div></div>
+</body></html>

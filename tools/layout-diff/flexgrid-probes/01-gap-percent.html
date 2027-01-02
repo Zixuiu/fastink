@@ -1,0 +1,59 @@
+<!doctype html><html><head><meta charset=utf-8><title>fg probe</title>
+<style>
+body{margin:0;font:14px/20px sans-serif;width:1000px}
+.f{display:flex}
+.col{flex-direction:column}
+.wrap{flex-wrap:wrap}
+.b{background:#eee;border:1px solid #333;box-sizing:border-box}
+</style></head><body>
+<div id=p1 class="f b" style="width:600px;height:100px;gap:10px">
+  <div class="b" style="flex:1 1 0">a</div>
+  <div class="b" style="flex:2 1 0">b</div>
+  <div class="b" style="flex:1 1 100px">c</div>
+</div>
+<div id=p2 class="f b" style="width:500px;gap:5%">
+  <div class="b" style="width:20%">a</div>
+  <div class="b" style="flex:1">b</div>
+</div>
+<div id=p3 class="f b" style="width:400px;justify-content:space-between;align-items:center;height:80px">
+  <div class="b" style="width:50px;height:20px">a</div>
+  <div class="b" style="width:50px;height:40px;align-self:flex-end">b</div>
+</div>
+<div id=p4 class="f wrap b" style="width:300px;row-gap:8px;column-gap:12px;align-content:space-around;height:120px">
+  <div class="b" style="width:120px">1</div><div class="b" style="width:120px">2</div>
+  <div class="b" style="width:120px">3</div><div class="b" style="width:120px">4</div>
+</div>
+<div id=p5 class="f b" style="width:400px;height:60px">
+  <div class="b" style="min-width:150px;max-width:200px;flex:1">minimum width size</div>
+  <div class="b" style="flex:1;order:2">two</div>
+  <div class="b" style="flex:1;order:1">three</div>
+</div>
+<div id=p6 class="f col b" style="width:300px;height:200px;gap:4px;justify-content:flex-end;align-items:stretch">
+  <div class="b" style="height:20px">a</div>
+  <div class="b" style="flex:1;margin:5px">b</div>
+</div>
+<div id=g1 style="display:grid;width:600px;grid-template-columns:1fr 2fr 100px;gap:10px" class="b">
+  <div class="b">a</div><div class="b">b</div><div class="b">c</div>
+  <div class="b">d</div><div class="b">e</div><div class="b">f</div>
+</div>
+<div id=g2 style="display:grid;width:500px;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px" class="b">
+  <div class="b">1</div><div class="b">2</div><div class="b">3</div><div class="b">4</div><div class="b">5</div><div class="b">6</div><div class="b">7</div>
+</div>
+<div id=g3 style="display:grid;width:400px;grid-template-columns:100px 1fr;grid-template-rows:auto 1fr auto;height:180px;gap:6px 14px" class="b">
+  <div class="b" style="grid-column:1/3">head</div>
+  <div class="b">side</div><div class="b">content text here</div>
+  <div class="b" style="grid-column:1/3">foot</div>
+</div>
+<div id=g4 style="display:grid;width:420px;grid-template-columns:repeat(2,1fr);grid-auto-rows:minmax(30px,auto);justify-items:center;align-items:end;gap:5px" class="b">
+  <div class="b" style="width:60px;height:20px">a</div><div class="b" style="width:80px">b</div>
+  <div class="b">c</div><div class="b" style="justify-self:stretch">d</div><div class="b">e</div>
+</div>
+<div id=g5 style="display:grid;width:400px;grid-template-columns:1fr 1fr;grid-template-areas:'h h' 's m'" class="b">
+  <div class="b" style="grid-area:h">header</div><div class="b" style="grid-area:s">side</div><div class="b" style="grid-area:m">main</div>
+</div>
+<div id=g6 style="display:inline-grid;grid-template-columns:auto auto;gap:4px" class="b"><div class="b">x</div><div class="b">yy</div><div class="b">zzz</div><div class="b">w</div></div>
+<div id=f7 class="f" style="width:200px;flex-wrap:wrap">
+  <div class="b" style="flex:1 1 80px">alpha beta gamma</div>
+  <div class="b" style="flex:1 1 80px">delta epsilon</div>
+</div>
+</body></html>
