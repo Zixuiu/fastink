@@ -47,10 +47,10 @@ pub struct WebGlSample {
 }
 
 #[derive(Debug, Deserialize)]
-struct WebGlTable {
-    source: String,
-    draws: u64,
-    entries: Vec<WebGlSample>,
+pub struct WebGlTable {
+    pub source: String,
+    pub draws: u64,
+    pub entries: Vec<WebGlSample>,
 }
 
 #[derive(Debug, Deserialize)]

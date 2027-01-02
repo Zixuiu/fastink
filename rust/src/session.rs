@@ -305,6 +305,10 @@ impl Identity {
                 .expect("windows profile is always coherent")
         });
         let unquote = |value: &str| value.trim_matches('"').to_string();
+        let mut languages = device.languages.clone();
+        if !languages.iter().any(|lang| lang == &device.locale) {
+            languages.insert(0, device.locale.clone());
+        }
         let os = device.os.clone();
         let ua_platform = unquote(&device.sec_ch_ua_platform);
         let ua_platform_version = unquote(&device.sec_ch_ua_platform_version);
@@ -318,7 +322,7 @@ impl Identity {
             ua_platform_version,
             locale: device.locale.clone(),
             timezone: device.timezone.clone(),
-            languages: device.languages.clone(),
+            languages,
             webgl_vendor: device.webgl.vendor.clone(),
             webgl_renderer: device.webgl.renderer.clone(),
             canvas_seed: device.canvas_seed,
@@ -357,68 +361,71 @@ impl Identity {
             "linux" => "Linux x86_64",
             _ => "Win32",
         };
-        let avail_height = self.screen_height.saturating_sub(40);
         let device = &self.device;
-        json!({
-            "userAgent": self.user_agent,
-            "appVersion": app_version,
-            "appName": "Netscape",
-            "appCodeName": "Mozilla",
-            "platform": platform_id,
-            "product": "Gecko",
-            "productSub": "20030107",
-            "vendor": "Google Inc.",
-            "vendorSub": "",
-            "language": self.locale,
-            "languages": self.languages,
-            "hardwareConcurrency": self.hardware_concurrency,
-            "deviceMemory": self.device_memory,
-            "webglVendor": self.webgl_vendor,
-            "webglRenderer": self.webgl_renderer,
-            "webglExtensions": device.webgl.extensions,
-            "webglParams": device.webgl.params,
-            "maxTouchPoints": 0,
-            "webdriver": false,
-            "cookieEnabled": true,
-            "onLine": true,
-            "pdfViewerEnabled": true,
-            "doNotTrack": serde_json::Value::Null,
-            "uaPlatform": self.ua_platform,
-            "uaPlatformVersion": self.ua_platform_version,
-            "locale": self.locale,
-            "timezone": self.timezone,
-            "screen": {
-                "width": device.screen.w,
-                "height": device.screen.h,
-                "availWidth": device.screen.avail_w,
-                "availHeight": device.screen.avail_h,
-                "availLeft": device.screen.avail_left,
-                "availTop": device.screen.avail_top,
-                "left": device.screen.left,
-                "top": device.screen.top,
-                "outerWidth": device.screen.w,
-                "outerHeight": device.screen.avail_h,
-                "colorDepth": device.screen.depth,
-                "pixelDepth": device.screen.pixel_depth,
-                "dpr": device.screen.dpr,
-            },
-            "fingerprintSeed": self.seed as f64,
-            "fonts": self.fonts,
-            "audio_noise_seed": self.audio_seed,
-            "canvas_noise_seed": self.canvas_seed,
-            "audioFingerprint": device.audio_fingerprint,
-            "connection": device.connection,
-            "permissions": device.permissions,
-            "mediaDevices": device.media_devices,
-            "storage": device.storage,
-            "intl": device.intl,
-            "plugins": device.plugins,
-            "mimeTypes": device.mime_types,
-            "battery": device.battery,
-            "speechVoices": device.speech_voices,
-            "coherenceScore": device.coherence_score,
-        })
-        .to_string()
+        let screen = json!({
+            "width": device.screen.w,
+            "height": device.screen.h,
+            "availWidth": device.screen.avail_w,
+            "availHeight": device.screen.avail_h,
+            "availLeft": device.screen.avail_left,
+            "availTop": device.screen.avail_top,
+            "left": device.screen.left,
+            "top": device.screen.top,
+            "outerWidth": device.screen.w,
+            "outerHeight": device.screen.avail_h,
+            "colorDepth": device.screen.depth,
+            "pixelDepth": device.screen.pixel_depth,
+            "dpr": device.screen.dpr,
+        });
+        let mut map = serde_json::Map::new();
+        let mut put = |key: &str, value: Value| {
+            map.insert(key.to_string(), value);
+        };
+        put("userAgent", json!(self.user_agent));
+        put("appVersion", json!(app_version));
+        put("appName", json!("Netscape"));
+        put("appCodeName", json!("Mozilla"));
+        put("platform", json!(platform_id));
+        put("product", json!("Gecko"));
+        put("productSub", json!("20030107"));
+        put("vendor", json!("Google Inc."));
+        put("vendorSub", json!(""));
+        put("language", json!(self.locale));
+        put("languages", json!(self.languages));
+        put("hardwareConcurrency", json!(self.hardware_concurrency));
+        put("deviceMemory", json!(self.device_memory));
+        put("webglVendor", json!(self.webgl_vendor));
+        put("webglRenderer", json!(self.webgl_renderer));
+        put("webglExtensions", json!(device.webgl.extensions));
+        put("webglParams", json!(device.webgl.params));
+        put("maxTouchPoints", json!(0));
+        put("webdriver", json!(false));
+        put("cookieEnabled", json!(true));
+        put("onLine", json!(true));
+        put("pdfViewerEnabled", json!(true));
+        put("doNotTrack", Value::Null);
+        put("uaPlatform", json!(self.ua_platform));
+        put("uaPlatformVersion", json!(self.ua_platform_version));
+        put("locale", json!(self.locale));
+        put("timezone", json!(self.timezone));
+        put("screen", screen);
+        put("fingerprintSeed", json!(self.seed as f64));
+        put("fonts", json!(self.fonts));
+        put("audio_noise_seed", json!(self.audio_seed));
+        put("canvas_noise_seed", json!(self.canvas_seed));
+        put("audioFingerprint", json!(device.audio_fingerprint));
+        put("connection", json!(device.connection));
+        put("permissions", json!(device.permissions));
+        put("mediaDevices", json!(device.media_devices));
+        put("storage", json!(device.storage));
+        put("intl", json!(device.intl));
+        put("plugins", json!(device.plugins));
+        put("mimeTypes", json!(device.mime_types));
+        put("battery", json!(device.battery));
+        put("speechVoices", json!(device.speech_voices));
+        put("coherenceScore", json!(device.coherence_score));
+        drop(put);
+        Value::Object(map).to_string()
     }
 
     /// Identity values handed to the worker so the page reads them verbatim.

@@ -56,13 +56,27 @@ Apple font list, …) really occur, and then scores them.
 
 ### Acceptance numbers
 
-Generated with `cargo run --release -- --stats 10000` (see the report for the
-raw JSON):
+Generated with `device-profile --stats 10000`:
 
-- raw naive sampler: rejection rate **NN.N%** (`coherence_score < 0.9`),
-  mean coherence score **N.NN**
+- raw naive sampler: rejection rate **99.82%** (9 982 / 10 000 below 0.9),
+  mean coherence score **0.196**; buckets `0.0–0.5`: 9 237, `0.5–0.7`: 648,
+  `0.7–0.9`: 97, `0.9–1.0`: 18
 - accepted sampler (`from_seed`): 10 000 / 10 000 accepted (rejection rate
-  **0.0%**), min coherence score **N.NN**, p50 **N.NN**, p95 **N.NN**
+  **0.0%**), min coherence score **0.94**, p50 **1.00**, p95 **1.00**
+- accepted OS split: windows 6 713, macos 2 930, linux 357
+- accepted `deviceMemory`: 16 → 9 181, 8 → 784, 4 → 35 (real 4/8/16 pool)
+- `hardwareConcurrency`: measured marginal (8 → 3 255, 12 → 1 885, 16 → 1 797,
+  10 → 971, 4 → 483, …)
+- plugins: exactly 5 on 10 000 / 10 000; battery `charging: true` on 10 000 /
+  10 000; speech voices: 5 on Windows (6 713), 1 on macOS/Linux (3 287)
+
+### Regression (engine code untouched by this change)
+
+- `cargo test --release` (fastink-engine): **63 passed, 0 failed**
+- `cargo test --release` (device-profile): **13 passed, 0 failed**
+- `tools/v8_behavior_probe.py` (en-US session): **50/50 pass, 0 fail**
+- CreepJS (local instrumented copy, economy profile seed 12): `chromium: false`,
+  `headless: 0%`, `stealth: 0%`, LIE SECTIONS `[]`
 
 ### Tests (`cargo test --release`, crate `device-profile`)
 
@@ -123,7 +137,10 @@ JSON, and the Rust test
 `hundred_requests_share_one_fingerprint_hash` drives 100 acquires of one
 session.
 
-- offline 100 draws: **1** distinct fingerprint hash (all 100 identical)
-- Rust test: 100 requests → 1 session id, 1 identity hash; after burn the seed,
-  canvas seed and audio seed all change
+- offline 100 draws (seed 12345): **1** distinct fingerprint hash
+  `bf48429f53467aa539d6140f7a1a39ba3a564a2e881fa0d7828d7e27922cacdf`
+  (all 100 identical), `coherence_score` 1.0 on all 100
+- Rust test `hundred_requests_share_one_fingerprint_hash`: 100 requests →
+  1 session id, 1 identity hash; after burn the seed, canvas seed and audio
+  seed all change
 - optional live check: `--service http://127.0.0.1:8793 --requests 100`

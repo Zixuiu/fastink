@@ -234,17 +234,27 @@ pub const CHROME_MIME_TYPES: [(&str, &str, &str); 2] = [
 /// desktop default voice measured on Linux (`Google US English`).
 pub fn speech_voices_for(os: &str) -> Vec<SpeechVoiceProfile> {
     let table = tables::audio_table();
-    let mut rows: Vec<tables::VoiceName> = Vec::new();
-    if let Some(os_entry) = table.os.get(os) {
-        if let Some(best) = os_entry.speech_voices.iter().max_by_key(|row| row.weight) {
-            rows = best.voices.clone();
-        }
-    }
+    // Prefer the voice list that is characteristic for the OS: Chrome on
+    // Windows enumerates the Microsoft voices, Chrome on Linux/macOS the
+    // Google voice.
+    let preferred = if os == "windows" { "Microsoft" } else { "Google" };
+    let pick_row = |rows: &[tables::VoiceRow]| -> Option<Vec<tables::VoiceName>> {
+        rows.iter()
+            .filter(|row| row.voices.iter().any(|voice| voice.name.contains(preferred)))
+            .max_by_key(|row| row.weight)
+            .or_else(|| rows.iter().max_by_key(|row| row.weight))
+            .map(|row| row.voices.clone())
+    };
+    let mut rows: Vec<tables::VoiceName> = table
+        .os
+        .get(os)
+        .and_then(|entry| pick_row(&entry.speech_voices))
+        .unwrap_or_default();
     if rows.is_empty() {
         for fallback in ["windows", "linux"] {
             if let Some(os_entry) = table.os.get(fallback) {
-                if let Some(row) = os_entry.speech_voices.iter().max_by_key(|row| row.weight) {
-                    rows = row.voices.clone();
+                if let Some(picked) = pick_row(&os_entry.speech_voices) {
+                    rows = picked;
                     break;
                 }
             }
@@ -1463,7 +1473,9 @@ fn matches_platform(platform: &str, os: &str) -> bool {
 }
 
 fn webgl_vendor_family(vendor: &str) -> Option<&'static str> {
-    if vendor.contains("Google Inc. (Apple)") || vendor == "Apple Inc." || vendor == "Apple" {
+    if vendor.contains("Mesa") || vendor.contains("llvmpipe") || vendor.contains("SwiftShader") {
+        Some("Software")
+    } else if vendor.contains("Google Inc. (Apple)") || vendor == "Apple Inc." || vendor == "Apple" {
         Some("Apple")
     } else if vendor.contains("Google Inc. (Intel") || vendor.contains("Intel") {
         Some("Intel")
