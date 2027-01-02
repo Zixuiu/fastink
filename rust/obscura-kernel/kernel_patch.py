@@ -11557,6 +11557,54 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
     }
     install_network_information(scope);
     ::device_profile::native_bindings::install(scope, &ua_data());
+    install_profile_surfaces(scope);
+}
+
+fn install_profile_surfaces<'s>(scope: &mut v8::PinScope<'s, '_>) {
+    let mime_entry = |m: &MimeData| ::device_profile::native_bindings::MimeEntry {
+        mime_type: m.mime_type.clone(),
+        suffixes: m.suffixes.clone(),
+        description: m.description.clone(),
+    };
+    let surfaces = ::device_profile::native_bindings::SurfacesData {
+        plugins: profile()
+            .map(|p| {
+                p.plugins
+                    .iter()
+                    .map(|pl| ::device_profile::native_bindings::PluginEntry {
+                        name: pl.name.clone(),
+                        filename: pl.filename.clone(),
+                        description: pl.description.clone(),
+                        mime_types: pl.mime_types.iter().map(mime_entry).collect(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        mime_types: profile()
+            .map(|p| p.mime_types.iter().map(mime_entry).collect())
+            .unwrap_or_default(),
+        battery: ::device_profile::native_bindings::BatteryData {
+            charging: profile().map_or(true, |p| p.battery_charging),
+            charging_time: profile().map_or(0.0, |p| p.battery_charging_time),
+            discharging_time: profile().and_then(|p| p.battery_discharging_time),
+            level: profile().map_or(1.0, |p| p.battery_level),
+        },
+        voices: profile()
+            .map(|p| {
+                p.speech_voices
+                    .iter()
+                    .map(|v| ::device_profile::native_bindings::VoiceEntry {
+                        name: v.name.clone(),
+                        lang: v.lang.clone(),
+                        local_service: v.local_service,
+                        default_voice: v.default_voice,
+                        voice_uri: v.voice_uri.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    ::device_profile::native_bindings::install_surfaces(scope, &surfaces);
 }
 """
 
