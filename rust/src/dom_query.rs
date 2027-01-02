@@ -89,7 +89,7 @@ pub async fn handle(service: &Service, body: &Bytes) -> Response {
             return error_response(
                 StatusCode::BAD_GATEWAY,
                 "fetch_failed",
-                "page fetch failed".into(),
+                "page fetch failed",
             )
         }
     };
@@ -122,7 +122,7 @@ async fn live_query(service: &Service, url: &str, query: &LocatorQuery) -> Respo
             return error_response(
                 StatusCode::BAD_GATEWAY,
                 "backend",
-                "no browser session available".into(),
+                "no browser session available",
             )
         }
     };
