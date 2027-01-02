@@ -419,9 +419,7 @@ mod tests {
         assert!(policy
             .check_url(&url("http://169.254.169.254/latest/meta-data/"))
             .is_err());
-        assert!(policy
-            .check_url(&url("http://168.63.129.16/"))
-            .is_err());
+        assert!(policy.check_url(&url("http://168.63.129.16/")).is_err());
         assert!(policy
             .check_url(&url("http://[fd00:ec2::254]/latest/meta-data/"))
             .is_err());
