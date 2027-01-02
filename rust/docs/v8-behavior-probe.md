@@ -49,6 +49,7 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:<真 Chrome 的 CDP �
 
 - 期望值是字面量（字符串 / 数字 / 布尔 / 数组）时做严格 JSON 相等（布尔和数字不混比、数组逐项比）。数字按 IEEE-754 双精度全值比，`0.1+0.2`、`Float32Array` 这类必须是 Chrome 那一串具体数字。
 - 期望值含"天然会变"的部分（时区名、栈帧行号、`Date#toString` 的时区名）时，改判**形状**：正则匹配（输出里写作 `~ /^.../`）。
+- `date.epoch-to-string` 除时区名外，本地日期时间本身也随时区平移（`TZ=America/Los_Angeles` 时 `new Date(0).toString()` 是 `Wed Dec 31 1969 16:00:00 GMT-0800 (...)`，不是 `Thu Jan 01 1970 00:00:00`）。所以这项在页面里先校验 Chrome 的 `Www Mmm DD YYYY HH:MM:SS GMT±HHMM (Zone)` 形状，再核对字符串里的本地时间按它自己声明的 GMT 偏移换算回 UTC 恰好等于 0（并和 `getTimezoneOffset()` 一致）。这样无论会话时区是 UTC 还是任意 IANA 时区都是同一条判定；期望值仍钉的是 Chrome 151 的格式，并没有放水。
 - 页面抛异常或表达式返回 `undefined` 一律判红，哪怕期望值也是 falsy。
 
 版本钉死的地方（换 Chrome 大版本要重新实测再改期望）：
@@ -98,7 +99,7 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:<真 Chrome 的 CDP �
 | 31 | `intl.date-fixed-format` | intl | Intl.DateTimeFormat en-US UTC numeric date formats as MM/DD/YYYY | `"01/01/2027"` |
 | 32 | `date.parse-iso-date` | date | Date.parse('2027-01-01') is UTC midnight in ms | `1798761600000` |
 | 33 | `date.parse-invalid` | date | invalid date strings parse to NaN, not a guess | `true` |
-| 34 | `date.epoch-to-string` | date | new Date(0).toString() has Chrome's `Thu Jan 01 1970 00:00:00 GMT+0000 (Zone)` shape | `~ /^Thu Jan 01 1970 00:00:00 GMT[+-]\d{4} \([^)]+\)$/` |
+| 34 | `date.epoch-to-string` | date | `new Date(0).toString()` has Chrome's `Www Mmm DD YYYY HH:MM:SS GMT±HHMM (Zone)` shape for the session timezone | `true`（形状 + 与本地偏移自洽，见下） |
 | 35 | `date.epoch-to-iso` | date | new Date(0).toISOString() is the exact ISO epoch | `"1970-01-01T00:00:00.000Z"` |
 | 36 | `json.double-precision` | json-number | JSON.stringify(0.1+0.2) keeps full IEEE-754 precision | `"0.30000000000000004"` |
 | 37 | `json.negative-zero` | json-number | JSON.stringify(-0) is '0' | `"0"` |
@@ -165,3 +166,10 @@ python3 tools/v8_behavior_probe.py --cdp http://127.0.0.1:<真 Chrome 的 CDP �
 - 原生 getter 把 `Navigator.prototype` 自有属性数从 17 提到 29（仍不是 Chrome 151 的 81，缺的是引擎没实现的 Web API）。
 - `native.navigator-getter`、`native.navigator-ctor`、`prototype.screen-chain` 两条路径都是绿的：原生路径是 V8 `FunctionTemplate` getter，JS 路径是 `spoof_identity.js` 的 `_markNativeGetter`。
 - 带 profile 时页面读到的就是会话身份本身：实测 `navigator.userAgent` = 会话的 Mac Chrome 144、`navigator.platform` = `MacIntel`、`screen.width` = 会话的 2560、`Intl.DateTimeFormat().resolvedOptions().timeZone` = 会话的 `America/Chicago`；同一请求 `/render` 返回 `backend_used` / `session_id` / `identity_hash` / `challenge_detected` 四个字段齐全。
+
+## 引擎实测（CAPY-356）：50/50
+
+2027-01-02 在最新 main（`6d03062`）+ kernel_patch 上编出 release-dist，用 20270101 身份（Linux Chrome 147、`en-US`、`TZ=America/Los_Angeles`）起 `obscura --stealth --allow-private-network serve --port 9333`，`--cdp` 跑探针：**50/50 pass, 0 fail**。
+
+- `prototype.navigator-own-count`：29 → 81。`Navigator.prototype` 的自有属性名称集合与真 Chromium（本机 156 实测，同为 81 项）**完全一致**（无多余、无缺失）；原型上每个 getter / 方法 `toString()` 都是 `[native code]`，`Object.getOwnPropertyNames(navigator)` 为 `[]`（原来散落在实例上的 14 个自有属性搬到了原型）。实现：`device_profile.rs` 的 `install()` 收割实例自有属性、按 Chrome 名单补原生 getter / 方法，并在原生 profile 模式下不再注册桌面 Chrome 没有的 `globalPrivacyControl` / `share` / `canShare`。
+- `date.epoch-to-string`：**探针期望值问题**，不是引擎问题。旧正则把 `Thu Jan 01 1970 00:00:00` 写死在 UTC；会话时区不是 UTC 时 `new Date(0).toString()` 的日期时间会整体平移（`America/Los_Angeles` 下实测 `Wed Dec 31 1969 16:00:00 GMT-0800 (Pacific Standard Time)`，格式与 Chrome 完全一致）。现在这项校验 Chrome 的完整格式形状，并用字符串里声明的 GMT 偏移反推 UTC 必须等于 0（和 `getTimezoneOffset()` 一致），在 UTC 与非 UTC 时区下判定一致。

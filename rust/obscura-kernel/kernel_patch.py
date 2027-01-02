@@ -6766,7 +6766,7 @@ function _obscuraFamilySurface() {
   function defGetter(key, fn) {
     try { _markNative(fn); Object.defineProperty(proto, key, { get: fn, set: undefined, enumerable: true, configurable: true }); } catch (e) {}
   }
-  defGetter('globalPrivacyControl', function() { return false; });
+  if (!globalThis.__obscura_native_profile) defGetter('globalPrivacyControl', function() { return false; });
   if (!_obscuraIsFirefox()) return;
   try { delete globalThis.chrome; } catch (e) {}
   try { delete nav.connection; } catch (e) {}
@@ -9857,6 +9857,213 @@ fn define_getter(
     define_property.call(scope, global.into(), &arguments);
 }
 
+fn define_native_member<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    define_property: v8::Local<'s, v8::Function>,
+    target: v8::Local<'s, v8::Object>,
+    name: &str,
+    is_getter: bool,
+    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    data: v8::Local<'s, v8::Value>,
+) {
+    let template = v8::FunctionTemplate::builder(callback).data(data).build(scope);
+    let Some(function) = template.get_function(scope) else { return };
+    let function_name = if is_getter { format!("get {name}") } else { name.to_string() };
+    if let Some(text) = v8::String::new(scope, &function_name) {
+        function.set_name(text);
+    }
+    let descriptor = v8::Object::new(scope);
+    let Some(key) = v8::String::new(scope, if is_getter { "get" } else { "value" }) else { return };
+    descriptor.set(scope, key.into(), function.into());
+    if !is_getter {
+        let Some(key) = v8::String::new(scope, "writable") else { return };
+        descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    }
+    let Some(key) = v8::String::new(scope, "enumerable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(key) = v8::String::new(scope, "configurable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(name_key) = v8::String::new(scope, name) else { return };
+    let global = scope.get_current_context().global(scope);
+    let arguments = [target.into(), name_key.into(), descriptor.into()];
+    define_property.call(scope, global.into(), &arguments);
+}
+
+fn define_native_getter_with_data<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    define_property: v8::Local<'s, v8::Function>,
+    target: v8::Local<'s, v8::Object>,
+    name: &str,
+    data: v8::Local<'s, v8::Value>,
+) {
+    define_native_member(scope, define_property, target, name, true, nav_member_getter, data);
+}
+
+fn define_native_value_member<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    define_property: v8::Local<'s, v8::Function>,
+    target: v8::Local<'s, v8::Object>,
+    name: &str,
+    value: v8::Local<'s, v8::Value>,
+) {
+    let descriptor = v8::Object::new(scope);
+    let Some(key) = v8::String::new(scope, "value") else { return };
+    descriptor.set(scope, key.into(), value);
+    let Some(key) = v8::String::new(scope, "writable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(key) = v8::String::new(scope, "enumerable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(key) = v8::String::new(scope, "configurable") else { return };
+    descriptor.set(scope, key.into(), v8::Boolean::new(scope, true).into());
+    let Some(name_key) = v8::String::new(scope, name) else { return };
+    let global = scope.get_current_context().global(scope);
+    let arguments = [target.into(), name_key.into(), descriptor.into()];
+    define_property.call(scope, global.into(), &arguments);
+}
+
+fn nav_interface_tag(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "scheduling" => "Scheduling",
+        "userActivation" => "UserActivation",
+        "geolocation" => "Geolocation",
+        "webkitTemporaryStorage" | "webkitPersistentStorage" => "DeprecatedStorageQuota",
+        "windowControlsOverlay" => "WindowControlsOverlay",
+        "protectedAudience" => "ProtectedAudience",
+        "keyboard" => "Keyboard",
+        "managed" => "NavigatorManagedData",
+        "virtualKeyboard" => "VirtualKeyboard",
+        "wakeLock" => "WakeLock",
+        "locks" => "LockManager",
+        "gpu" => "GPU",
+        "login" => "NavigatorLogin",
+        "ink" => "Ink",
+        "devicePosture" => "DevicePosture",
+        "hid" => "HID",
+        "mediaSession" => "MediaSession",
+        "presentation" => "Presentation",
+        "serial" => "Serial",
+        "usb" => "USB",
+        "xr" => "XRSystem",
+        "storageBuckets" => "StorageBucketManager",
+        "mediaDevices" => "MediaDevices",
+        "clipboard" => "Clipboard",
+        "credentials" => "CredentialsContainer",
+        "mediaCapabilities" => "MediaCapabilities",
+        "permissions" => "Permissions",
+        "storage" => "StorageManager",
+        "serviceWorker" => "ServiceWorkerContainer",
+        "connection" => "NetworkInformation",
+        _ => return None,
+    })
+}
+
+fn nav_stub_value<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str) -> v8::Local<'s, v8::Value> {
+    match name {
+        "cpuPerformance" => {
+            let cores = profile().map_or(4.0, |p| {
+                if p.hardware_concurrency > 0.0 { p.hardware_concurrency } else { 4.0 }
+            });
+            return v8::Number::new(scope, cores).into();
+        }
+        "deprecatedRunAdAuctionEnforcesKAnonymity" => {
+            return v8::Boolean::new(scope, false).into();
+        }
+        _ => {}
+    }
+    let object = v8::Object::new(scope);
+    if let Some(tag) = nav_interface_tag(name) {
+        if let Some(text) = v8::String::new(scope, tag) {
+            let symbol = v8::Symbol::get_to_string_tag(scope);
+            object.set(scope, v8::Local::<v8::Value>::from(symbol), text.into());
+        }
+    }
+    object.into()
+}
+
+fn nav_member_getter<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if !check_receiver(scope, args.this(), "Navigator") {
+        throw_illegal(scope);
+        return;
+    }
+    rv.set(args.data());
+}
+
+fn nav_resolve_promise<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+) -> Option<v8::Local<'s, v8::Value>> {
+    let promise = global_value(scope, "Promise")?;
+    let promise = v8::Local::<v8::Object>::try_from(promise).ok()?;
+    let key = v8::String::new(scope, "resolve")?;
+    let resolve = promise.get(scope, key.into())?;
+    let resolve = v8::Local::<v8::Function>::try_from(resolve).ok()?;
+    resolve.call(scope, promise.into(), &[value])
+}
+
+fn nav_member_method<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    let name = match v8::Local::<v8::String>::try_from(args.data()) {
+        Ok(text) => text.to_rust_string_lossy(scope),
+        Err(_) => String::new(),
+    };
+    match name.as_str() {
+        "getGamepads" => {
+            let array = v8::Array::new(scope, 4);
+            for index in 0..4 {
+                array.set_index(scope, index, v8::null(scope).into());
+            }
+            rv.set(array.into());
+        }
+        "javaEnabled" | "vibrate" | "canLoadAdAuctionFencedFrame" => {
+            rv.set(v8::Boolean::new(scope, false).into());
+        }
+        "sendBeacon" => {
+            rv.set(v8::Boolean::new(scope, true).into());
+        }
+        "adAuctionComponents" => {
+            rv.set(v8::Array::new(scope, 0).into());
+        }
+        "getBattery" => {
+            let battery = nav_stub_value(scope, "battery");
+            if let Some(promise) = nav_resolve_promise(scope, battery) {
+                rv.set(promise);
+            }
+        }
+        "getUserMedia"
+        | "webkitGetUserMedia"
+        | "requestMIDIAccess"
+        | "requestMediaKeySystemAccess"
+        | "getInstalledRelatedApps"
+        | "getInterestGroupAdAuctionData"
+        | "createAuctionNonce"
+        | "runAdAuction"
+        | "deprecatedURNToURL"
+        | "joinAdInterestGroup"
+        | "leaveAdInterestGroup"
+        | "updateAdInterestGroups"
+        | "clearOriginJoinedAdInterestGroups"
+        | "setAppBadge"
+        | "clearAppBadge" => {
+            if let Some(promise) = nav_resolve_promise(scope, v8::undefined(scope).into()) {
+                rv.set(promise);
+            }
+        }
+        "deprecatedReplaceInURN" => {
+            if let Some(text) = v8::String::new(scope, "") {
+                rv.set(text.into());
+            }
+        }
+        _ => {}
+    }
+}
+
 macro_rules! string_getter {
     ($fn_name:ident, $ctor:literal, $field:ident) => {
         fn $fn_name<'s>(
@@ -10346,7 +10553,7 @@ pub fn profile_font_allowed(family: &str) -> bool {
 /// Install the profile's accessors on the current realm's Navigator / Screen
 /// prototypes. Called from `__obscura_init`, so main and frame realms all get
 /// the same native bindings.
-pub fn install(scope: &mut v8::PinScope<'_, '_>) {
+pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
     if profile().is_none() {
         return;
     }
@@ -10432,6 +10639,112 @@ pub fn install(scope: &mut v8::PinScope<'_, '_>) {
         define_getter(scope, define_property, nav_proto, "mimeTypes", nav_mime_types);
         define_getter(scope, define_property, nav_proto, "userAgentData", nav_user_agent_data);
         define_getter(scope, define_property, nav_proto, "connection", nav_connection);
+
+        // Match Chrome's Navigator.prototype surface: move the bootstrap's
+        // navigator instance own properties onto the prototype as native
+        // members, then install the Chrome members the bootstrap never
+        // implemented, and drop members Chrome does not expose on desktop.
+        let mut own_values: Vec<(String, v8::Local<'s, v8::Value>)> = Vec::new();
+        if let Some(nav_value) = global_value(scope, "navigator") {
+            if let Ok(nav_object) = v8::Local::<v8::Object>::try_from(nav_value) {
+                if let Some(names) = nav_object.get_own_property_names(scope, v8::GetPropertyNamesArgs::default()) {
+                    for index in 0..names.length() {
+                        if let Some(key) = names.get_index(scope, index) {
+                            if let Ok(key) = v8::Local::<v8::String>::try_from(key) {
+                                let name = key.to_rust_string_lossy(scope);
+                                if let Some(value) = nav_object.get(scope, key.into()) {
+                                    own_values.push((name, value));
+                                }
+                            }
+                        }
+                    }
+                }
+                for (name, _) in &own_values {
+                    if let Some(key) = v8::String::new(scope, name) {
+                        nav_object.delete(scope, key.into());
+                    }
+                }
+            }
+        }
+        for name in [
+            "scheduling",
+            "userActivation",
+            "geolocation",
+            "webkitTemporaryStorage",
+            "webkitPersistentStorage",
+            "windowControlsOverlay",
+            "cpuPerformance",
+            "deprecatedRunAdAuctionEnforcesKAnonymity",
+            "protectedAudience",
+            "clipboard",
+            "credentials",
+            "keyboard",
+            "managed",
+            "mediaDevices",
+            "virtualKeyboard",
+            "wakeLock",
+            "locks",
+            "gpu",
+            "login",
+            "ink",
+            "mediaCapabilities",
+            "permissions",
+            "devicePosture",
+            "hid",
+            "mediaSession",
+            "presentation",
+            "serial",
+            "usb",
+            "xr",
+            "storageBuckets",
+        ] {
+            let value = match own_values.iter().find(|(key, _)| key == name).map(|(_, value)| *value) {
+                Some(value) => value,
+                None => nav_stub_value(scope, name),
+            };
+            define_native_getter_with_data(scope, define_property, nav_proto, name, value);
+        }
+        for name in [
+            "getGamepads",
+            "javaEnabled",
+            "sendBeacon",
+            "vibrate",
+            "adAuctionComponents",
+            "runAdAuction",
+            "canLoadAdAuctionFencedFrame",
+            "clearAppBadge",
+            "getBattery",
+            "getUserMedia",
+            "requestMIDIAccess",
+            "requestMediaKeySystemAccess",
+            "setAppBadge",
+            "webkitGetUserMedia",
+            "clearOriginJoinedAdInterestGroups",
+            "createAuctionNonce",
+            "joinAdInterestGroup",
+            "leaveAdInterestGroup",
+            "updateAdInterestGroups",
+            "deprecatedReplaceInURN",
+            "deprecatedURNToURL",
+            "getInstalledRelatedApps",
+            "getInterestGroupAdAuctionData",
+            "registerProtocolHandler",
+            "unregisterProtocolHandler",
+        ] {
+            if let Some(function) = own_values.iter().find(|(key, _)| key == name).map(|(_, value)| *value) {
+                if function.is_function() {
+                    define_native_value_member(scope, define_property, nav_proto, name, function);
+                    continue;
+                }
+            }
+            let data = v8::String::new(scope, name).map(|text| v8::Local::<v8::Value>::from(text)).unwrap_or_else(|| v8::undefined(scope).into());
+            define_native_member(scope, define_property, nav_proto, name, false, nav_member_method, data);
+        }
+        for name in ["share", "canShare", "globalPrivacyControl"] {
+            if let Some(key) = v8::String::new(scope, name) {
+                nav_proto.delete(scope, key.into());
+            }
+        }
     }
     if let Some(screen_proto) = prototype_of(scope, "Screen") {
         define_getter(scope, define_property, screen_proto, "width", screen_width);

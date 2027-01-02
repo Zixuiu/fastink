@@ -292,9 +292,9 @@ CHECKS: list[dict] = [
     {
         "id": "date.epoch-to-string",
         "group": "date",
-        "what": "new Date(0).toString() has Chrome's `Thu Jan 01 1970 00:00:00 GMT+0000 (Zone)` shape",
-        "js": "new Date(0).toString()",
-        "expect_regex": r"^Thu Jan 01 1970 00:00:00 GMT[+-]\d{4} \([^)]+\)$",
+        "what": "new Date(0).toString() has Chrome's `Www Mmm DD YYYY HH:MM:SS GMT+HHMM (Zone)` shape for the session timezone",
+        "js": "(()=>{const d=new Date(0);const s=d.toString();const m=/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{2}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT([+-])(\\d{2})(\\d{2}) \\(([^)]+)\\)$/.exec(s);if(!m)return false;const month='JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(m[2])/3;const off=(m[8]==='-'?-1:1)*(parseInt(m[9],10)*60+parseInt(m[10],10));const local=Date.UTC(parseInt(m[4],10),month,parseInt(m[3],10),parseInt(m[5],10),parseInt(m[6],10),parseInt(m[7],10));return local-off*60000===0&&off===-d.getTimezoneOffset();})()",
+        "expect": True,
     },
     {
         "id": "date.epoch-to-iso",
