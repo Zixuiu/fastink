@@ -5936,6 +5936,9 @@ def main():
         rc = apply_residual(str(root))
         if rc:
             return rc
+        rc = apply_creepjs_navigator_lies(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -5993,6 +5996,9 @@ def main():
         if rc:
             return rc
         rc = apply_residual(str(root))
+        if rc:
+            return rc
+        rc = apply_creepjs_navigator_lies(str(root))
         if rc:
             return rc
     else:
@@ -12822,6 +12828,151 @@ def apply_residual(src_root):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
         print(f"patched residual {name} in {path}")
+    return 0
+
+
+def apply_creepjs_navigator_lies(src_root):
+    """Clear CreepJS's last Navigator lie (two independent causes).
+
+    1. CreepJS registers ./creep.js as a service worker. _swRunScript ran that
+       script through new Function() in the page realm with a bare sandbox, so
+       the script saw the page's `window` and took its page branch, re-running
+       the prototype lie detector with scope = the sandbox (which has no
+       Function).  That polluted window.__lieProps / __lieRecords with
+       Navigator.* and Screen.* `failed prototype test execution` entries.
+       Make the sandbox a real ServiceWorkerGlobalScope (WorkerGlobalScope +
+       ServiceWorkerGlobalScope constructors, prototype chain) and shadow
+       globalThis/window so the script takes its worker branch and stays off
+       page globals.
+    2. Plugin / MimeType instances carried name/filename/description/... as
+       own enumerable data properties, so CreepJS getPluginLies saw strings in
+       Object.values(plugin) and recorded Navigator.plugins lies
+       ('invalid mimetype').  Chrome keeps WebIDL attributes on the prototype
+       and exposes the plugin/mime-type names as named properties of the
+       arrays; mirror that (Plugin keeps returning fresh MimeType entries per
+       index, as Chromium does)."""
+    path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    steps = [
+        (
+            "service worker scope isolation",
+            """    sandbox.self = sandbox;
+    try {
+      var fn = new Function('self', 'addEventListener', 'removeEventListener', 'skipWaiting', 'clients', 'registration', 'caches', 'fetch', 'console', 'location', 'importScripts', 'setTimeout', 'clearTimeout', text);
+      fn.call(sandbox, sandbox, addListener, sandbox.removeEventListener, sandbox.skipWaiting, clients, reg, globalThis.caches, globalThis.fetch, globalThis.console, loc, sandbox.importScripts, setTimeout, clearTimeout);
+    } catch (e) {}""",
+            """    sandbox.self = sandbox;
+    function _swGlobalScope() { throw new TypeError('Illegal constructor'); }
+    function _swServiceGlobalScope() { throw new TypeError('Illegal constructor'); }
+    _swServiceGlobalScope.prototype = Object.create(_swGlobalScope.prototype);
+    _swServiceGlobalScope.prototype.constructor = _swServiceGlobalScope;
+    try { Object.defineProperty(_swGlobalScope.prototype, Symbol.toStringTag, { value: 'WorkerGlobalScope', configurable: true }); } catch (e) {}
+    try { Object.defineProperty(_swServiceGlobalScope.prototype, Symbol.toStringTag, { value: 'ServiceWorkerGlobalScope', configurable: true }); } catch (e) {}
+    sandbox.EventTarget = globalThis.EventTarget;
+    sandbox.WorkerGlobalScope = _swGlobalScope;
+    sandbox.ServiceWorkerGlobalScope = _swServiceGlobalScope;
+    try { Object.setPrototypeOf(sandbox, _swServiceGlobalScope.prototype); } catch (e) {}
+    var _swDomainGlobal = new Proxy(sandbox, {
+      get: function (t, p) {
+        if (p in t) return t[p];
+        if (p === 'window' || p === 'document' || p === 'parent' || p === 'top' || p === 'frames' || p === 'opener') return undefined;
+        return globalThis[p];
+      },
+    });
+    try {
+      var fn = new Function('self', 'globalThis', 'window', 'addEventListener', 'removeEventListener', 'skipWaiting', 'clients', 'registration', 'caches', 'fetch', 'console', 'location', 'importScripts', 'setTimeout', 'clearTimeout', text);
+      fn.call(sandbox, sandbox, _swDomainGlobal, undefined, addListener, sandbox.removeEventListener, sandbox.skipWaiting, clients, reg, globalThis.caches, globalThis.fetch, globalThis.console, loc, sandbox.importScripts, setTimeout, clearTimeout);
+    } catch (e) {}""",
+        ),
+        (
+            "plugin prototype attributes",
+            """function Plugin(name, filename, description, mimeTypes) {
+  this.name = name;
+  this.filename = filename;
+  this.description = description;
+  var mt = mimeTypes || [];
+  for (let _i = 0; _i < mt.length; _i++) {
+    Object.defineProperty(this, _i, {
+      configurable: true,
+      enumerable: true,
+      get: () => new MimeType(mt[_i].type, mt[_i].description, mt[_i].suffixes, this),
+    });
+  }
+  this.length = mt.length;
+}""",
+            """function Plugin(name, filename, description, mimeTypes) {
+  Object.defineProperty(this, '_name', { value: name, configurable: true });
+  Object.defineProperty(this, '_filename', { value: filename, configurable: true });
+  Object.defineProperty(this, '_description', { value: description, configurable: true });
+  Object.defineProperty(this, '_mimeTypes', { value: mimeTypes || [], configurable: true });
+  var mt = mimeTypes || [];
+  for (let _i = 0; _i < mt.length; _i++) {
+    Object.defineProperty(this, _i, {
+      configurable: true,
+      enumerable: true,
+      get: () => new MimeType(mt[_i].type, mt[_i].description, mt[_i].suffixes, this),
+    });
+  }
+}
+Object.defineProperties(Plugin.prototype, {
+  name: { configurable: true, enumerable: true, get() { return this._name; } },
+  filename: { configurable: true, enumerable: true, get() { return this._filename; } },
+  description: { configurable: true, enumerable: true, get() { return this._description; } },
+  length: { configurable: true, enumerable: true, get() { return this._mimeTypes.length; } },
+});""",
+        ),
+        (
+            "mimetype prototype attributes",
+            """function MimeType(type, description, suffixes, plugin) {
+  this.type = type;
+  this.description = description;
+  this.suffixes = suffixes;
+  this.enabledPlugin = plugin || null;
+}""",
+            """function MimeType(type, description, suffixes, plugin) {
+  Object.defineProperty(this, '_type', { value: type, configurable: true });
+  Object.defineProperty(this, '_description', { value: description, configurable: true });
+  Object.defineProperty(this, '_suffixes', { value: suffixes, configurable: true });
+  Object.defineProperty(this, '_enabledPlugin', { value: plugin || null, configurable: true, writable: true });
+}
+Object.defineProperties(MimeType.prototype, {
+  type: { configurable: true, enumerable: true, get() { return this._type; } },
+  description: { configurable: true, enumerable: true, get() { return this._description; } },
+  suffixes: { configurable: true, enumerable: true, get() { return this._suffixes; } },
+  enabledPlugin: { configurable: true, enumerable: true, get() { return this._enabledPlugin; }, set(v) { this._enabledPlugin = v; } },
+});""",
+        ),
+        (
+            "plugin array named properties",
+            """function PluginArray(items) {
+  for (var _pi = 0; _pi < items.length; _pi++) this[_pi] = items[_pi];
+  this.length = items.length;
+}""",
+            """function PluginArray(items) {
+  for (var _pi = 0; _pi < items.length; _pi++) {
+    this[_pi] = items[_pi];
+    Object.defineProperty(this, String(items[_pi].name), { value: items[_pi], configurable: true, enumerable: false });
+  }
+  this.length = items.length;
+}""",
+        ),
+        (
+            "mimetype array named properties",
+            """function MimeTypeArray(items) {
+  for (var _i = 0; _i < items.length; _i++) this[_i] = items[_i];
+  this.length = items.length;
+}""",
+            """function MimeTypeArray(items) {
+  for (var _i = 0; _i < items.length; _i++) {
+    this[_i] = items[_i];
+    Object.defineProperty(this, String(items[_i].type), { value: items[_i], configurable: true, enumerable: false });
+  }
+  this.length = items.length;
+}""",
+        ),
+    ]
+    for name, anchor, replacement in steps:
+        if not _patch_once(path, name, anchor, replacement):
+            return 1
     return 0
 
 
