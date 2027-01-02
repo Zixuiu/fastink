@@ -5909,6 +5909,307 @@ def apply_clean_getimagedata(src_root):
     return 0
 
 
+# ---- Configurable SSRF allowlist (`OBSCURA_SSRF_ALLOWLIST`) ----
+# The SSRF deny-set blocks loopback / RFC1918 / link-local / CGNAT / cloud
+# metadata by default. Reaching one local service through a proxy or gateway
+# used to require lifting the whole guard for the process
+# (`--allow-private-network` / `OBSCURA_ALLOW_PRIVATE_NETWORK=1`). The
+# `OBSCURA_SSRF_ALLOWLIST` env var instead names the exact private destinations
+# that may be reached — comma-separated IPv4/IPv6 addresses, CIDR blocks, or
+# host names. Everything not listed stays blocked and the default (variable
+# unset/empty) is the unchanged deny-set; `is_forbidden_ip` consults the list so
+# every transport (reqwest, wreq stealth, renderer loader, JS fetch/XHR) shares
+# one policy, and the hostname check in the two `validate_*_url` functions
+# honours a listed host name as well.
+SSRF_ALLOWLIST_MODULE = r'''
+/// Env var that opts individual private destinations out of the SSRF deny-set:
+/// a comma-separated list of IPv4/IPv6 addresses (`127.0.0.1`, `::1`), CIDR
+/// blocks (`10.0.0.0/8`, `fd00::/8`) and host names (`localhost`,
+/// `proxy.internal`). Unset or empty keeps the default deny-set untouched; a
+/// matching entry only lifts the block for that exact destination, never for
+/// the rest of the private ranges.
+pub const SSRF_ALLOWLIST_ENV: &str = "OBSCURA_SSRF_ALLOWLIST";
+
+fn ssrf_allowlist_spec() -> Option<String> {
+    std::env::var(SSRF_ALLOWLIST_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn ssrf_parse_cidr(entry: &str) -> Option<(IpAddr, u8)> {
+    let (addr, prefix) = entry.split_once('/')?;
+    let addr: IpAddr = addr.trim().parse().ok()?;
+    let prefix: u8 = prefix.trim().parse().ok()?;
+    let max = match addr {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
+    };
+    if prefix > max {
+        return None;
+    }
+    Some((addr, prefix))
+}
+
+fn ssrf_cidr_contains(net: IpAddr, prefix: u8, ip: IpAddr) -> bool {
+    match (net, ip) {
+        (IpAddr::V4(net), IpAddr::V4(ip)) => {
+            let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+            (u32::from(net) & mask) == (u32::from(ip) & mask)
+        }
+        (IpAddr::V6(net), IpAddr::V6(ip)) => {
+            let mask = if prefix == 0 { 0 } else { u128::MAX << (128 - prefix) };
+            (u128::from(net) & mask) == (u128::from(ip) & mask)
+        }
+        _ => false,
+    }
+}
+
+/// Addresses a host-name allowlist entry currently resolves to, cached so the
+/// guard does not resolve on every request. A lookup failure simply leaves the
+/// entry matching no address.
+fn ssrf_host_entry_ips(entry: &str) -> Vec<IpAddr> {
+    use std::net::ToSocketAddrs;
+    use std::sync::Mutex;
+    static CACHE: Mutex<Vec<(String, Vec<IpAddr>)>> = Mutex::new(Vec::new());
+    if let Ok(cache) = CACHE.lock() {
+        if let Some((_, ips)) = cache.iter().find(|(name, _)| name == entry) {
+            return ips.clone();
+        }
+    }
+    let ips: Vec<IpAddr> = (entry, 0u16)
+        .to_socket_addrs()
+        .map(|addrs| addrs.map(|addr| addr.ip()).collect())
+        .unwrap_or_default();
+    if let Ok(mut cache) = CACHE.lock() {
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.push((entry.to_string(), ips.clone()));
+    }
+    ips
+}
+
+/// True when `ip` matches one entry of the `spec` allowlist (an IP, a CIDR
+/// block, or the resolution of a host name listed there).
+pub fn ssrf_allowlist_allows_ip_in(spec: &str, ip: IpAddr) -> bool {
+    for entry in spec.split(',') {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some((net, prefix)) = ssrf_parse_cidr(entry) {
+            if ssrf_cidr_contains(net, prefix, ip) {
+                return true;
+            }
+            continue;
+        }
+        if let Ok(exact) = entry.parse::<IpAddr>() {
+            if exact == ip {
+                return true;
+            }
+            continue;
+        }
+        if ssrf_host_entry_ips(entry).iter().any(|resolved| *resolved == ip) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when `host` (a URL host name) is listed verbatim in `spec`.
+pub fn ssrf_allowlist_allows_host_in(spec: &str, host: &str) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    for entry in spec.split(',') {
+        let entry = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+        if entry.is_empty() || entry.contains('/') || entry.parse::<IpAddr>().is_ok() {
+            continue;
+        }
+        if entry == host {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when the `OBSCURA_SSRF_ALLOWLIST` env var lets `ip` through.
+pub fn ssrf_allowlist_allows_ip(ip: IpAddr) -> bool {
+    ssrf_allowlist_spec()
+        .map(|spec| ssrf_allowlist_allows_ip_in(&spec, ip))
+        .unwrap_or(false)
+}
+
+/// True when the `OBSCURA_SSRF_ALLOWLIST` env var lets `host` through.
+pub fn ssrf_allowlist_allows_host(host: &str) -> bool {
+    ssrf_allowlist_spec()
+        .map(|spec| ssrf_allowlist_allows_host_in(&spec, host))
+        .unwrap_or(false)
+}
+'''
+
+SSRF_ALLOWLIST_WRAPPER = '''
+pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if ssrf_allowlist_allows_ip(ip) {
+        return false;
+    }
+    is_forbidden_ip_denied(ip)
+}
+
+fn is_forbidden_ip_denied(ip: IpAddr) -> bool {'''
+
+SSRF_ALLOWLIST_TESTS = r'''
+
+#[cfg(test)]
+mod ssrf_allowlist_tests {
+    use super::*;
+
+    fn v4(s: &str) -> IpAddr {
+        IpAddr::V4(s.parse().unwrap())
+    }
+
+    #[test]
+    fn default_without_allowlist_keeps_private_networks_blocked() {
+        assert!(!ssrf_allowlist_allows_ip_in("", v4("127.0.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in("", v4("10.1.2.3")));
+        assert!(!ssrf_allowlist_allows_host_in("", "localhost"));
+    }
+
+    #[test]
+    fn allowlist_matching_entry_lets_the_destination_through() {
+        let spec = "127.0.0.1,10.99.0.0/16,::1,fd00::/8,localhost";
+        assert!(ssrf_allowlist_allows_ip_in(spec, v4("127.0.0.1")));
+        assert!(ssrf_allowlist_allows_ip_in(spec, v4("10.99.42.7")));
+        assert!(ssrf_allowlist_allows_ip_in(spec, "::1".parse().unwrap()));
+        assert!(ssrf_allowlist_allows_ip_in(spec, "fd12::1".parse().unwrap()));
+        assert!(ssrf_allowlist_allows_host_in(spec, "localhost"));
+        assert!(ssrf_allowlist_allows_host_in(spec, "LOCALHOST."));
+    }
+
+    #[test]
+    fn allowlist_does_not_widen_to_unlisted_addresses() {
+        let spec = "10.99.0.0/16";
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("10.98.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("127.0.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("169.254.169.254")));
+        assert!(!ssrf_allowlist_allows_host_in(spec, "localhost"));
+        assert!(!ssrf_allowlist_allows_host_in(spec, "example.com"));
+    }
+
+    #[test]
+    fn hostname_entry_covers_what_it_resolves_to() {
+        let spec = "localhost";
+        assert!(ssrf_allowlist_allows_host_in(spec, "localhost"));
+        assert!(ssrf_allowlist_allows_ip_in(spec, v4("127.0.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("10.0.0.1")));
+    }
+
+    #[test]
+    fn env_allowlist_lifts_the_guard_only_for_listed_destinations() {
+        std::env::remove_var(SSRF_ALLOWLIST_ENV);
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+        assert!(is_forbidden_ip(v4("10.99.3.4")));
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+
+        std::env::set_var(SSRF_ALLOWLIST_ENV, "127.0.0.1,10.99.0.0/16");
+        assert!(!is_forbidden_ip(v4("127.0.0.1")));
+        assert!(!is_forbidden_ip(v4("10.99.3.4")));
+        assert!(!is_forbidden_ip("::ffff:10.99.3.4".parse().unwrap()));
+        assert!(is_forbidden_ip(v4("10.98.0.1")));
+        assert!(is_forbidden_ip(v4("192.168.1.1")));
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(!is_forbidden_ip(v4("1.1.1.1")));
+
+        std::env::remove_var(SSRF_ALLOWLIST_ENV);
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+    }
+}
+'''
+
+SSRF_ALLOWLIST_CLIENT_DOMAIN_ANCHOR = '''                let lower_domain = domain.to_lowercase();
+                if lower_domain == "localhost"
+                    || lower_domain.ends_with(".localhost")
+                    || lower_domain == "127.0.0.1"
+                    || lower_domain == "::1"
+                {
+                    return Err(ObscuraNetError::Blocked(format!('''
+
+SSRF_ALLOWLIST_CLIENT_DOMAIN_REPL = '''                let lower_domain = domain.to_lowercase();
+                if !ssrf_allowlist_allows_host(&lower_domain)
+                    && (lower_domain == "localhost"
+                        || lower_domain.ends_with(".localhost")
+                        || lower_domain == "127.0.0.1"
+                        || lower_domain == "::1")
+                {
+                    return Err(ObscuraNetError::Blocked(format!('''
+
+SSRF_ALLOWLIST_OPS_DOMAIN_ANCHOR = '''                let lower_domain = domain.to_lowercase();
+                if lower_domain == "localhost"
+                    || lower_domain.ends_with(".localhost")
+                    || lower_domain == "127.0.0.1"
+                    || lower_domain == "::1"
+                {
+                    return Err(format!('''
+
+SSRF_ALLOWLIST_OPS_DOMAIN_REPL = '''                let lower_domain = domain.to_lowercase();
+                if !obscura_net::ssrf_allowlist_allows_host(&lower_domain)
+                    && (lower_domain == "localhost"
+                        || lower_domain.ends_with(".localhost")
+                        || lower_domain == "127.0.0.1"
+                        || lower_domain == "::1")
+                {
+                    return Err(format!('''
+
+
+def apply_ssrf_allowlist(src_root):
+    ssrf_path = os.path.join(src_root, "crates/obscura-ssrf/src/lib.rs")
+    with open(ssrf_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "SSRF_ALLOWLIST_ENV" not in src:
+        anchor = "pub fn is_forbidden_ip(ip: IpAddr) -> bool {"
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor ssrf allowlist in {ssrf_path}: found {src.count(anchor)} times")
+            return 1
+        src = src.replace(anchor, SSRF_ALLOWLIST_MODULE.strip("\n") + "\n" + SSRF_ALLOWLIST_WRAPPER, 1)
+        print(f"patched ssrf allowlist in {ssrf_path}")
+    if "mod ssrf_allowlist_tests" not in src:
+        src = src.rstrip("\n") + "\n" + SSRF_ALLOWLIST_TESTS.lstrip("\n")
+        print(f"patched ssrf allowlist tests in {ssrf_path}")
+    with open(ssrf_path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-net/src/client.rs"),
+        "ssrf allowlist client re-export",
+        "pub use obscura_ssrf::{env_allows_private_network, is_forbidden_ip};",
+        "pub use obscura_ssrf::{env_allows_private_network, is_forbidden_ip, ssrf_allowlist_allows_host};",
+    ):
+        return 1
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-net/src/client.rs"),
+        "ssrf allowlist client localhost",
+        SSRF_ALLOWLIST_CLIENT_DOMAIN_ANCHOR,
+        SSRF_ALLOWLIST_CLIENT_DOMAIN_REPL,
+    ):
+        return 1
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-net/src/lib.rs"),
+        "ssrf allowlist net re-export",
+        "pub use client::{\n    env_allows_private_network, is_forbidden_ip, reqwest_proxy, validate_proxy_url,",
+        "pub use client::{\n    env_allows_private_network, is_forbidden_ip, reqwest_proxy, ssrf_allowlist_allows_host,\n    validate_proxy_url,",
+    ):
+        return 1
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-js/src/ops.rs"),
+        "ssrf allowlist ops localhost",
+        SSRF_ALLOWLIST_OPS_DOMAIN_ANCHOR,
+        SSRF_ALLOWLIST_OPS_DOMAIN_REPL,
+    ):
+        return 1
+    return 0
+
+
 def main():
     if len(sys.argv) > 1 and Path(sys.argv[1]).is_dir():
         root = Path(sys.argv[1]).resolve()
@@ -5917,6 +6218,9 @@ def main():
             if rc:
                 return rc
         rc = apply_net(str(root))
+        if rc:
+            return rc
+        rc = apply_ssrf_allowlist(str(root))
         if rc:
             return rc
         rc = apply_fetch_headers(str(root))
@@ -5988,6 +6292,9 @@ def main():
             return rc
         root = Path(sys.argv[1]).resolve().parent.parent.parent.parent
         rc = apply_net(str(root))
+        if rc:
+            return rc
+        rc = apply_ssrf_allowlist(str(root))
         if rc:
             return rc
         rc = apply_fetch_headers(str(root))
@@ -9828,8 +10135,19 @@ fn parse_voice_list(rows: Option<&serde_json::Value>) -> Vec<VoiceData> {
         .unwrap_or_default()
 }
 
+/// Fallback identity used when the process was started without
+/// `FASTINK_DEVICE_PROFILE` (a bare `obscura fetch` / serve). Browsers always
+/// expose navigator.userAgent, appVersion, platform, ... ; leaving them
+/// undefined breaks ordinary page scripts (ua-parser-js and friends throw
+/// "UserAgent parameter can't be empty" and abort hydration). This is one
+/// coherent Chrome-on-Windows profile from the device-profile pool.
+const DEFAULT_DEVICE_PROFILE_JSON: &str = r#"{"appCodeName":"Mozilla","appName":"Netscape","appVersion":"5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36","audioFingerprint":124.042665,"audio_noise_seed":460415032,"battery":{"charging":true,"charging_time":0.0,"discharging_time":null,"level":1.0},"canvas_noise_seed":168255810,"coherenceScore":1.0,"connection":{"downlink":10.0,"effective_type":"4g","rtt":50,"save_data":false},"cookieEnabled":true,"deviceMemory":16,"doNotTrack":null,"fingerprintSeed":1.799186601600648e+18,"fonts":["Agency FB","Algerian","Arial","Arial Black","Arial Narrow","Bahnschrift","Bahnschrift Condensed","Bahnschrift Light","Bahnschrift SemiBold","Bahnschrift SemiCondensed","Baskerville Old Face","Bauhaus 93","Bell MT","Berlin Sans FB","Bernard MT Condensed","Blackadder ITC","Bodoni MT","Bodoni MT Black","Bodoni MT Condensed","Book Antiqua","Bookman Old Style","Bookshelf Symbol 7","Bradley Hand ITC","Broadway","Brush Script MT","Calibri","Calibri Light","Californian FB","Calisto MT","Cambria","Cambria Math","Candara","Candara Light","Cascadia Code","Cascadia Code ExtraLight","Cascadia Code Light","Cascadia Code SemiBold","Cascadia Mono","Cascadia Mono ExtraLight","Cascadia Mono Light","Cascadia Mono SemiBold","Castellar","Centaur","Century","Century Gothic","Century Schoolbook","Chiller","Colonna MT","Comic Sans MS","Consolas","Constantia","Cooper Black","Copperplate Gothic Light","Corbel","Corbel Light","Courier","Courier New","Curlz MT","Dubai","Ebrima","Edwardian Script ITC","Elephant","Engravers MT","Felix Titling","Footlight MT Light","Forte","Franklin Gothic","Franklin Gothic Book","Franklin Gothic Heavy","Franklin Gothic Medium","Freestyle Script","French Script MT","Gabriola","Gadugi","Garamond","Georgia","Gigi","Gill Sans MT","Gill Sans MT Condensed","Goudy Old Style","Goudy Stout","Haettenschweiler","Harrington","Helvetica","High Tower Text","Impact","Imprint MT Shadow","Informal Roman","Ink Free","Javanese Text","Jokerman","Juice ITC","Kristen ITC","Kunstler Script","Leelawadee UI","Lucida Bright","Lucida Calligraphy","Lucida Console","Lucida Fax","Lucida Handwriting","Lucida Sans","Lucida Sans Typewriter","Lucida Sans Unicode","MS Gothic","MS Outlook","MS PGothic","MS Reference Sans Serif","MS Reference Specialty","MS Sans Serif","MS Serif","MS UI Gothic","MT Extra","MV Boli","Magneto","Maiandra GD","Malgun Gothic","Marlett","Matura MT Script Capitals","Microsoft Himalaya","Microsoft JhengHei","Microsoft JhengHei Light","Microsoft JhengHei Regular","Microsoft JhengHei UI","Microsoft JhengHei UI Light","Microsoft JhengHei UI Regular","Microsoft New Tai Lue","Microsoft PhagsPa","Microsoft Sans Serif","Microsoft Tai Le","Microsoft YaHei","Microsoft YaHei Light","Microsoft YaHei UI","Microsoft YaHei UI Light","Microsoft Yi Baiti","MingLiU-ExtB","MingLiU_HKSCS-ExtB","MingLiU_MSCS-ExtB","Mistral","Modern No. 20","Mongolian Baiti","Monotype Corsiva","Myanmar Text","NSimSun","Niagara Engraved","Niagara Solid","Nirmala Text","Nirmala UI","Old English Text MT","Onyx","PMingLiU-ExtB","Palace Script MT","Palatino Linotype","Papyrus","Papyrus Condensed","Parchment","Perpetua","Perpetua Titling MT","Playbill","Poor Richard","Pristina","Ravie","Rockwell","Rockwell Condensed","Sans Serif Collection","Segoe Fluent Icons","Segoe MDL2 Assets","Segoe Print","Segoe Script","Segoe UI","Segoe UI Black","Segoe UI Emoji","Segoe UI Historic","Segoe UI Light","Segoe UI Semibold","Segoe UI Symbol","Segoe UI Variable Display","Segoe UI Variable Display Light","Segoe UI Variable Small","Segoe UI Variable Small Light","Segoe UI Variable Text","Segoe UI Variable Text Light","Segoe UI Variable Text Semibold","Showcard Gothic","SimSun","SimSun-ExtB","SimSun-ExtG","Sitka Banner","Sitka Banner Semibold","Sitka Display","Sitka Display Semibold","Sitka Heading","Sitka Heading Semibold","Sitka Small","Sitka Small Semibold","Sitka Subheading","Sitka Subheading Semibold","Sitka Text","Sitka Text Semibold","Snap ITC","Stencil","Sylfaen","Symbol","Tahoma","Tempus Sans ITC","Times","Times New Roman","Trebuchet MS","Tw Cen MT","Tw Cen MT Condensed","Verdana","Viner Hand ITC","Vivaldi","Vladimir Script","Webdings","Wide Latin","Wingdings","Wingdings 2","Wingdings 3","Yu Gothic","Yu Gothic Light","Yu Gothic Medium","Yu Gothic Regular","Yu Gothic UI","Yu Gothic UI Light","Yu Gothic UI Regular","Yu Gothic UI Semibold","\u5b8b\u4f53","\u5fae\u8edf\u6b63\u9ed1\u9ad4","\u5fae\u8edf\u6b63\u9ed1\u9ad4 Light","\u5fae\u8f6f\u96c5\u9ed1","\u5fae\u8f6f\u96c5\u9ed1 Light","\u65b0\u5b8b\u4f53","\u65b0\u7d30\u660e\u9ad4-ExtB","\u6e38\u30b4\u30b7\u30c3\u30af","\u6e38\u30b4\u30b7\u30c3\u30af Light","\u6e38\u30b4\u30b7\u30c3\u30af Medium","\u7d30\u660e\u9ad4-ExtB","\u7d30\u660e\u9ad4_HKSCS-ExtB","\u7d30\u660e\u9ad4_MSCS-ExtB","\ub9d1\uc740 \uace0\ub515","\uff2d\uff33 \u30b4\u30b7\u30c3\u30af","\uff2d\uff33 \uff30\u30b4\u30b7\u30c3\u30af"],"hardwareConcurrency":8,"intl":{"calendar":"gregory","collation":"default","hour_cycle":"h23","locale":"ru-RU","numbering_system":"latn","time_zone":"Europe/Moscow"},"language":"ru-RU","languages":["ru-RU","en-US","en"],"locale":"ru-RU","maxTouchPoints":0,"mediaDevices":{"audioinput":2,"audiooutput":1,"labels_hidden":true,"videoinput":1},"mimeTypes":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"onLine":true,"pdfViewerEnabled":true,"permissions":{"camera":"prompt","clipboard_read":"prompt","geolocation":"prompt","microphone":"prompt","notifications":"prompt"},"platform":"Win32","plugins":[{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"PDF Viewer"},{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"Chrome PDF Viewer"},{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"Chromium PDF Viewer"},{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"Microsoft Edge PDF Viewer"},{"description":"Portable Document Format","filename":"internal-pdf-viewer","mime_types":[{"description":"Portable Document Format","suffixes":"pdf","type":"application/pdf"},{"description":"Portable Document Format","suffixes":"pdf","type":"text/pdf"}],"name":"WebKit built-in PDF"}],"product":"Gecko","productSub":"20030107","screen":{"availHeight":1032,"availLeft":0,"availTop":0,"availWidth":1920,"colorDepth":24,"dpr":1.0,"height":1080,"left":0,"outerHeight":1032,"outerWidth":1920,"pixelDepth":24,"top":0,"width":1920},"speechVoices":[{"default":true,"lang":"en-US","local_service":true,"name":"Microsoft David - English (United States)","voice_uri":""},{"default":false,"lang":"en-GB","local_service":true,"name":"Microsoft Hazel - English (Great Britain)","voice_uri":""},{"default":false,"lang":"en-US","local_service":true,"name":"Microsoft Mark - English (United States)","voice_uri":""},{"default":false,"lang":"en-GB","local_service":true,"name":"Microsoft Susan - English (Great Britain)","voice_uri":""},{"default":false,"lang":"en-US","local_service":true,"name":"Microsoft Zira - English (United States)","voice_uri":""}],"storage":{"persisted":false,"quota_mb":10240,"usage":0},"timezone":"Europe/Moscow","uaClientHints":{"Sec-CH-Prefers-Color-Scheme":"\"dark\"","Sec-CH-Prefers-Reduced-Data":"\"no-preference\"","Sec-CH-Prefers-Reduced-Motion":"\"no-preference\"","Sec-CH-Prefers-Reduced-Transparency":"\"no-preference\"","Sec-CH-UA":"\"Chromium\";v=\"146\", \"Not-A.Brand\";v=\"24\", \"Google Chrome\";v=\"146\"","Sec-CH-UA-Arch":"\"x86\"","Sec-CH-UA-Bitness":"\"64\"","Sec-CH-UA-Form-Factors":"\"Desktop\"","Sec-CH-UA-Full-Version":"\"146.0.7275.189\"","Sec-CH-UA-Full-Version-List":"\"Chromium\";v=\"146.0.7275.189\", \"Not-A.Brand\";v=\"24.0.0.0\", \"Google Chrome\";v=\"146.0.7275.189\"","Sec-CH-UA-Mobile":"?0","Sec-CH-UA-Model":"\"\"","Sec-CH-UA-Platform":"\"Windows\"","Sec-CH-UA-Platform-Version":"\"15.0.0\"","Sec-CH-UA-WoW64":"?0"},"uaPlatform":"Windows","uaPlatformVersion":"15.0.0","userAgent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36","vendor":"Google Inc.","vendorSub":"","webdriver":false,"webglExtensions":["ANGLE_instanced_arrays","EXT_blend_minmax","EXT_clip_control","EXT_color_buffer_half_float","EXT_depth_clamp","EXT_disjoint_timer_query","EXT_float_blend","EXT_frag_depth","EXT_polygon_offset_clamp","EXT_sRGB","EXT_shader_texture_lod","EXT_texture_compression_bptc","EXT_texture_compression_rgtc","EXT_texture_filter_anisotropic","EXT_texture_mirror_clamp_to_edge","KHR_parallel_shader_compile","OES_element_index_uint","OES_fbo_render_mipmap","OES_standard_derivatives","OES_texture_float","OES_texture_float_linear","OES_texture_half_float","OES_texture_half_float_linear","OES_vertex_array_object","WEBGL_blend_func_extended","WEBGL_color_buffer_float","WEBGL_compressed_texture_s3tc","WEBGL_compressed_texture_s3tc_srgb","WEBGL_debug_renderer_info","WEBGL_debug_shaders","WEBGL_depth_texture","WEBGL_draw_buffers","WEBGL_lose_context","WEBGL_multi_draw","WEBGL_polygon_mode"],"webglParams":{"ALIASED_LINE_WIDTH_RANGE":[1,1],"ALIASED_POINT_SIZE_RANGE":[1,1024],"ALPHA_BITS":8,"BLUE_BITS":8,"COMPRESSED_TEXTURE_FORMATS":[],"DEPTH_BITS":24,"GREEN_BITS":8,"MAX_COMBINED_TEXTURE_IMAGE_UNITS":32,"MAX_CUBE_MAP_TEXTURE_SIZE":16384,"MAX_FRAGMENT_UNIFORM_VECTORS":1024,"MAX_RENDERBUFFER_SIZE":16384,"MAX_TEXTURE_IMAGE_UNITS":16,"MAX_TEXTURE_MAX_ANISOTROPY":16,"MAX_TEXTURE_SIZE":16384,"MAX_VARYING_VECTORS":30,"MAX_VERTEX_ATTRIBS":16,"MAX_VERTEX_TEXTURE_IMAGE_UNITS":16,"MAX_VERTEX_UNIFORM_VECTORS":4096,"MAX_VIEWPORT_DIMS":[32767,32767],"RED_BITS":8,"RENDERER":"WebKit WebGL","SAMPLES":4,"SAMPLE_BUFFERS":1,"SHADING_LANGUAGE_VERSION":"WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)","STENCIL_BITS":0,"SUBPIXEL_BITS":4,"UNMASKED_RENDERER_WEBGL":"ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)","UNMASKED_VENDOR_WEBGL":"Google Inc. (Intel)","VENDOR":"WebKit","VERSION":"WebGL 1.0 (OpenGL ES 2.0 Chromium)"},"webglRenderer":"ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)","webglVendor":"Google Inc. (Intel)"}"#;
+
 fn parse_profile() -> Option<DeviceProfile> {
-    let raw = std::env::var("FASTINK_DEVICE_PROFILE").ok()?;
+    let raw = match std::env::var("FASTINK_DEVICE_PROFILE") {
+        Ok(raw) if !raw.trim().is_empty() => raw,
+        _ => DEFAULT_DEVICE_PROFILE_JSON.to_string(),
+    };
     let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let screen = value.get("screen").cloned().unwrap_or(serde_json::Value::Null);
     let languages = value

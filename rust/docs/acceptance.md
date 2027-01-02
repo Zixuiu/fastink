@@ -1,5 +1,7 @@
 # 本地验收数据与平台说明
 
+> **历史记录提示**：下面「本地样本 `/stats` 结果」一节是 2026-12-30 旧分层后端时期的数据，其中的 Chromium 回放、本地 mock Camoufox worker 以及 `legacy_chromium_requests` / `camoufox_renders` / `camoufox_share` / `l4_camoufox` 等字段在当前单引擎服务中已不存在，不作为当前验收口径。当前实测见本文后面的 2027-01-01 / 2027-01-02 章节与 [benchmark.md](benchmark.md)。
+
 以下数据于 2026-12-30 在 Windows x86_64 本机用 release 二进制和仓库内置样本测得，命令为 `python -B measure_stats.py`（不传二进制时按平台取 `./target/release/fastink-engine[.exe]`）。这是本地固定样本（含本地 mock Camoufox worker），不是真实线上流量，命中率和比例不代表部署后的真实表现。性能与通过率基线按 [benchmark.md](benchmark.md) 的三组数（检测站组 / 反爬站组 / 内存实测）用 `benchmark.py` 测量。
 
 ## 本地样本 `/stats` 结果

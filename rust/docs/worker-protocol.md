@@ -1,6 +1,6 @@
 # Browser worker protocol and the Rust worker
 
-> **Scope note**: this document is a historical record from before the single-binary, single-engine consolidation. "Camoufox" / "Obscura" below are comparison arms we measured against, not shipped pieces: FastInk ships one binary (`fastink-engine`) and one engine, and `policy=economy|stealth` are two profile difficulty tiers of that same engine.
+> **Scope note**: this document is a historical record from before the single-engine consolidation (`fade478`, 2027-01-01). Everything below about the Python worker, Camoufox/Juggler, `--mode fast|stealth`, `--camoufox-executable` and the Playwright record path describes removed code and is kept only for history. Current implementation: `fastink-engine` spawns `fastink-engine worker` over stdin/stdout newline-delimited JSON (`rust/src/browser.rs`), the Rust worker launches the single engine `obscura serve` over CDP (`rust/src/worker/engine.rs`), and `--policy economy|stealth` selects a profile tier of that same engine. There is no `mode` request field and no Camoufox/Chromium production path.
 
 The replay service never drives a browser in-process. Every browser tier (Obscura and
 Camoufox) spawns a **worker subprocess** and talks to it over private stdin/stdout
