@@ -57,7 +57,9 @@
 ## 怎么判失败
 
 - **像素项 > 2px 即失败**：上面所有像素字段和 px 值的 computed style（如 `font-size: 16px` vs `18px`）逐项取绝对差，只要任一元素任一属性差 >2px，该元素进失败清单，该页判 `FAIL`。
-- **元素缺失/多余也判 `FAIL`**：结构路径只在一边出现时没有可比像素，单独列在 `missing in A / missing in B` 里，列进对应页面报告（这属于结构性差异，不等同 2px 阈值，但同样不能算通过）。
+- **元素缺失/多余判 `STRUCT`，不计入通过率**：结构路径只在一边出现说明两边 DOM 本身不同（站点按 UA / 登录态返回了另一套页面），逐元素没有可比性，单独列在 `missing in A / missing in B` 里，页面记 `STRUCT`，**不算 PASS 也不算 FAIL，不进入通过率的分母**。
+- **两边强制同一 UA**：`--user-agent`（默认一个 Chrome UA 常量）同时传给两个后端；否则引擎不发 UA，站点返回另一份 HTML，比出来的全是「两页不同」。
+- **Chromium 不隐藏滚动条**：Playwright 默认给无头 Chromium 加 `--hide-scrollbars`，而引擎保留经典 16px 滚动条槽，页面整体位移 15–16px；现在 launch 时去掉这个默认参数，两边都占滚动条槽。
 - **非像素样式差异（categorical）只做提示**：例如 `display: block` vs `flex`、颜色值不同、`transform` 字符串不同，计入 `categorical style diffs` 列但不单独触发 `FAIL`（按「>2px 才算」的口径；如果它真的导致盒子变化，像素项会同时报出来）。
 - 页面加载/采集报错（超时、evaluate 失败）单独标 `ERROR`，退出码非 0。
 - 退出码：全部通过 `0`，有页 FAIL/ERROR `1`，harness 缺依赖或参数错误 `2`。
@@ -71,7 +73,9 @@
   2. **Per-page summary** —— 每页元素数、最大像素误差、超 2px 元素数、缺失数、categorical 数、PASS/FAIL；
   3. **Per-property worst pixel error** —— 哪个属性全局最差（快速定位是字体度量还是 flex/grid 之类）；
   4. **Failing elements** —— 每页失败元素的明细（哪个属性、两边值、差值）。
-- `layout-diff.json`：同样的数据，机器可读，字段 `config / pages / top`，`top` 就是前 20 条。
+- `layout-diff.json`：同样的数据，机器可读，字段 `config / pages / top`，另加 `summary`：
+  `pages / pass / fail / struct / error / pages_scored / elements_compared / elements_within / element_pass_rate`。
+  通过率按元素算（`elements_within / elements_compared`，只算非 STRUCT、非 ERROR 的页）。
 
 ## 跑法
 
