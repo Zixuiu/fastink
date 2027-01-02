@@ -11,7 +11,7 @@ fastink 现在是单二进制单引擎：一个可执行文件 `fastink-engine`�
 | --- | --- | --- | --- |
 | 1 | 进程里不许有 camoufox / firefox | `ps -eo comm,args \| grep -Ei 'camoufox\|firefox' \| grep -v grep` 有输出即红 | CI `binary-guard`（构建后）、本地随时 |
 | 2 | 二进制不许链接 Gecko 运行时 | `ldd <binary> \| grep -Ei 'mozjs\|libxul\|camou'` 有输出即红 | CI `binary-guard`（构建后）、本地随时 |
-| 3 | Rust 源码不许拉外部浏览器 / 直接 exec | `grep -rn 'Command::new("camoufox\|execve\|playwright' rust/src rust/device-profile` 命中即红 | CI `source-guard`、本地随时 |
+| 3 | Rust 源码不许拉外部浏览器 / 直接 exec | `grep -rnE 'Command::new\([^)]*(camoufox\|chromium\|google-chrome\|chrome\|firefox\|playwright)\|execve\|playwright' rust/src rust/device-profile` 命中即红 | CI `source-guard`、本地随时 |
 | 4 | Cargo 包名 / bin 名不许含 camoufox | `Cargo.toml` 的 `name = "…camoufox…"` 命中即红 | CI `source-guard`、本地随时 |
 
 四条都写在 `scripts/anti-regression.sh` 里，CI 只调用这个脚本，所以本地复跑和 CI 走的是同一份代码。
@@ -56,8 +56,10 @@ bash scripts/anti-regression.sh all
 # 也可以直接照原样手敲三条
 ps -eo comm,args | grep -Ei 'camoufox|firefox' | grep -v grep && exit 1
 ldd rust/target/release/fastink-engine | grep -Ei 'mozjs|libxul|camou' && exit 1
-grep -rn 'Command::new("camoufox\|execve\|playwright' rust/src rust/device-profile && exit 1
+grep -rnE 'Command::new\([^)]*(camoufox|chromium|google-chrome|chrome|firefox|playwright)|execve|playwright' rust/src rust/device-profile && exit 1
 ```
+
+> 2027-01-02 起检查 3 的正则从只认 `camoufox` / `execve` / `playwright` 放宽为同时拦面向 `Command::new(...)` 的 `chromium` / `google-chrome` / `chrome` / `firefox` / `playwright`，避免 Rust 源码里 `Command::new("chromium")` 这类拉起外部浏览器的写法绕过门。当前 main 上 `rust/src` 的 `Command::new` 只有 python、`/bin/true`、引擎自身（`worker/engine.rs`）、`current_exe()`（`browser.rs`）与可选 cfsolve（`l2_cfsolve.rs`），命中数为 0。
 
 ## 包名现状（CAPY-324）
 

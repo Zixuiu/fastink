@@ -4,19 +4,17 @@
 功能（WebGL、API 面、字体）补齐后内存会上涨，所以这里用 `tools/fingerprint-baseline` 同一把尺子
 每轮 5 次称引擎的内存，和历史基线对比，超线即失败。
 
-## 门线（2026-12-31 定）
+## 门线（当前：稳态 ≤110 MB、峰值 ≤110 MB）
 
 | 指标 | 口径 | 门线 |
 | --- | --- | --- |
-| 峰值 RSS | `run_baseline.py` 进程树 RSS，0.25 s 采样，5 轮里的**最大值** | ≤ 250 MiB |
-| 稳态 RSS | 探针页算完后读取的进程树 RSS（`rss_after_probe_mb`），5 轮里的**最大值** | ≤ 100 MiB |
+| 稳态 PSS | `rust/memory_pss.py` 10 个 profile、每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 `Pss`，取 95 分位 | ≤ 110 MB |
+| 峰值 PSS | 同上，取 95 分位 | ≤ 110 MB |
 
 - 只卡我们的引擎（`fastink-engine`，单引擎）。历史上拿 Camoufox（Camoucat 159）做过对照臂，峰值 1.5 GiB 级、不进门线。
   本轮交付不再以 Camoufox 进程存在为前提，Camoufox 只贡献 profile 分布数据。
-- 历史基线放在 `tools/fingerprint-baseline/results/memory-baseline.json`（2026-12-30 种子修复版
-  release-dist：裸跑 172.8 / 69.3 MiB，`--stealth` 169.2 / 71.5 MiB），每次跑完自动给差值。
-- 门线口径沿用 `rust/docs/fingerprint-baseline.md` 的 2026-12-30 判定（当时峰值 < 200 MiB / 稳态 < 80 MiB），
-  功能补齐后放宽到 250 / 100 MiB，作为「不改走到 GB 级」的上限；历史值仍会显示在对比行里。
+- 门线在 2027-01-02 第三轮优化后改为「稳态 ≤110 / 峰值 ≤110」（原来稳态 60–110 / 峰值 ≤180，第三轮实测稳态 63.5–64.1、峰值 82.0–89.9，见下面第三轮一节）；根目录 `README.md`「验收线」第 2 行与 `tools/fingerprint-baseline/memory_gate.py` 的默认门线已同步成这一组数（脚本量的是同一把尺子的 RSS 口径，默认值也是 110/110）。
+- 2026-12-31 的旧口径是峰值 RSS ≤ 250 MiB、稳态 RSS ≤ 100 MiB（`run_baseline.py` 进程树 RSS，0.25 s 采样，5 轮最大值），历史结果与 `tools/fingerprint-baseline/results/memory-baseline.json`（2026-12-30 种子修复版 release-dist：裸跑 172.8 / 69.3 MiB，`--stealth` 169.2 / 71.5 MiB）只作对照，不再作正式门线。
 
 ## 复跑
 
