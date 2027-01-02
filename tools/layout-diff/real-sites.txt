@@ -1,6 +1,7 @@
-# 34 public pages used for the layout golden run. Mostly static, content-heavy
-# pages so the diff measures rendering rather than bot walls. Both backends
-# send the same user agent, so each side receives the same markup.
+# Layout golden site set (expanded 94 sites).
+# Mostly static/SSR pages across news, docs, tables, forms, ecommerce, SPA,
+# SVG, Chinese sites and text-heavy layouts. Both backends send the same UA.
+# Genre tags live in tools/layout-diff/site-categories.json.
 https://example.com/
 https://news.ycombinator.com/
 https://lobste.rs/
@@ -35,3 +36,63 @@ https://www.openbsd.org/
 https://www.mozilla.org/en-US/
 https://www.w3schools.com/html/
 https://www.geeksforgeeks.org/
+https://www.bbc.com/news
+https://www.aljazeera.com/
+https://techcrunch.com/
+https://arstechnica.com/
+https://www.theverge.com/
+https://www.cbc.ca/news
+https://news.sina.com.cn/
+https://www.chinanews.com.cn/
+https://docs.rs/
+https://doc.rust-lang.org/book/
+https://requests.readthedocs.io/en/latest/
+https://flask.palletsprojects.com/en/stable/
+https://man7.org/linux/man-pages/man1/ls.1.html
+https://docs.github.com/en
+https://kubernetes.io/docs/home/
+https://www.gnu.org/software/bash/manual/bash.html
+https://en.wikipedia.org/wiki/List_of_countries_by_population_(United_Nations)
+https://www.worldometers.info/world-population/population-by-country/
+https://www.w3schools.com/html/html_tables.asp
+https://www.iana.org/domains/root/db
+https://www.rfc-editor.org/rfc/rfc9110.html
+https://www.runoob.com/html/html-tables.html
+https://httpbin.org/forms/post
+https://www.w3schools.com/html/html_forms.asp
+https://www.w3schools.com/html/html_form_input_types.asp
+https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Forms/Your_first_form
+https://www.bing.com/
+https://www.scrapingcourse.com/ecommerce/
+https://www.shopify.com/
+https://www.walmart.com/
+https://www.jd.com/
+https://www.taobao.com/
+https://www.ikea.com/us/en/
+https://react.dev/
+https://vuejs.org/
+https://angular.dev/
+https://svelte.dev/
+https://nextjs.org/
+https://tailwindcss.com/
+https://vite.dev/
+https://github.com/trending
+https://www.w3schools.com/graphics/svg_intro.asp
+https://developer.mozilla.org/en-US/docs/Web/SVG/Tutorial/Introduction
+https://svgjs.dev/docs/3.0/
+https://simpleicons.org/
+https://heroicons.com/
+https://www.svgviewer.dev/
+https://www.baidu.com/
+https://www.zhihu.com/
+https://www.sina.com.cn/
+https://www.qq.com/
+https://www.runoob.com/
+https://www.sohu.com/
+https://css-tricks.com/
+https://getbootstrap.com/
+https://cssgridgarden.com/
+https://flexboxfroggy.com/
+https://every-layout.dev/
+https://www.smashingmagazine.com/
+https://www.gutenberg.org/
