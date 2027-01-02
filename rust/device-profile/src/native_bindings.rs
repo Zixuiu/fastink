@@ -163,7 +163,9 @@ fn native_function<'s>(
     name: &str,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
 ) -> Option<v8::Local<'s, v8::Function>> {
-    let template = v8::FunctionTemplate::builder(callback).build(scope);
+    let template = v8::FunctionTemplate::builder(callback)
+        .constructor_behavior(v8::ConstructorBehavior::Throw)
+        .build(scope);
     let function = template.get_function(scope)?;
     if let Some(function_name) = v8::String::new(scope, name) {
         function.set_name(function_name);
@@ -728,7 +730,10 @@ fn define_own_getter<'s>(
     enumerable: bool,
 ) {
     let data: v8::Local<'s, v8::Value> = v8::Number::new(scope, index as f64).into();
-    let template = v8::FunctionTemplate::builder(callback).data(data).build(scope);
+    let template = v8::FunctionTemplate::builder(callback)
+        .constructor_behavior(v8::ConstructorBehavior::Throw)
+        .data(data)
+        .build(scope);
     let Some(getter) = template.get_function(scope) else { return };
     if let Some(text) = v8::String::new(scope, &format!("get {name}")) {
         getter.set_name(text);
@@ -754,9 +759,15 @@ fn define_accessor_with_data<'s>(
     setter_cb: impl v8::MapFnTo<v8::FunctionCallback>,
     data: v8::Local<'s, v8::Value>,
 ) {
-    let getter_template = v8::FunctionTemplate::builder(getter_cb).data(data).build(scope);
+    let getter_template = v8::FunctionTemplate::builder(getter_cb)
+        .constructor_behavior(v8::ConstructorBehavior::Throw)
+        .data(data)
+        .build(scope);
     let Some(getter) = getter_template.get_function(scope) else { return };
-    let setter_template = v8::FunctionTemplate::builder(setter_cb).data(data).build(scope);
+    let setter_template = v8::FunctionTemplate::builder(setter_cb)
+        .constructor_behavior(v8::ConstructorBehavior::Throw)
+        .data(data)
+        .build(scope);
     let Some(setter) = setter_template.get_function(scope) else { return };
     if let Some(text) = v8::String::new(scope, &format!("get {name}")) {
         getter.set_name(text);
@@ -1404,7 +1415,10 @@ fn define_method_with_data<'s>(
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
     data: v8::Local<'s, v8::Value>,
 ) {
-    let template = v8::FunctionTemplate::builder(callback).data(data).build(scope);
+    let template = v8::FunctionTemplate::builder(callback)
+        .constructor_behavior(v8::ConstructorBehavior::Throw)
+        .data(data)
+        .build(scope);
     let Some(function) = template.get_function(scope) else { return };
     if let Some(text) = v8::String::new(scope, name) {
         function.set_name(text);
