@@ -165,6 +165,63 @@ COLLECT_JS = r"""
 }
 """ % MAX_ELEMENTS
 
+CATEGORY_ORDER = ["table", "flex", "grid", "float", "font", "svg", "text-flow"]
+SVG_TAGS = {
+    "svg", "path", "g", "circle", "rect", "line", "polyline", "polygon", "ellipse",
+    "use", "defs", "symbol", "clippath", "mask", "marker", "lineargradient",
+    "radialgradient", "stop", "text", "tspan", "foreignobject", "image", "pattern",
+    "filter",
+}
+TABLE_TAGS = {
+    "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col",
+}
+FONT_DIFF_PROPS = {
+    "style.font-family", "style.font-size", "style.font-weight", "style.line-height",
+    "style.letter-spacing", "style.word-spacing", "style.text-align",
+    "style.white-space", "style.text-transform", "style.vertical-align",
+}
+
+
+def classify_element(key, elems, diff_props):
+    """Assign one primary layout feature bucket to a compared element.
+
+    Priority: SVG subtree, table subtree, flex container subtree, grid
+    container subtree, float subtree, font/text-style diff, plain text flow.
+    """
+    el = elems.get(key)
+    if el is None:
+        return "text-flow"
+    parts = key.split("/")
+    chain = []
+    cur = ""
+    for part in parts:
+        cur = part if not cur else f"{cur}/{part}"
+        chain.append(cur)
+    tags = []
+    styles = []
+    for k in chain:
+        e = elems.get(k)
+        if e:
+            tags.append(e.get("tag", ""))
+            styles.append(e.get("style", {}))
+    if el.get("tag") in SVG_TAGS or "svg" in tags:
+        return "svg"
+    if any(t in TABLE_TAGS for t in tags):
+        return "table"
+    for st in styles:
+        if st.get("display", "") in ("flex", "inline-flex"):
+            return "flex"
+    for st in styles:
+        if st.get("display", "") in ("grid", "inline-grid"):
+            return "grid"
+    for st in styles:
+        if st.get("float", "none") not in ("", "none"):
+            return "float"
+    if diff_props & FONT_DIFF_PROPS:
+        return "font"
+    return "text-flow"
+
+
 PIXEL_FIELDS = [
     ("rect", "x"),
     ("rect", "y"),
@@ -207,6 +264,10 @@ def diff_page(backend_a, backend_b):
     over_threshold = []
     categorical = []
     worst_px = 0.0
+    categories = {
+        c: {"elements_compared": 0, "elements_within": 0, "over_threshold": 0}
+        for c in CATEGORY_ORDER
+    }
 
     for key in common:
         a = elems_a[key]
@@ -258,6 +319,14 @@ def diff_page(backend_a, backend_b):
                     "diffs": element_diffs,
                 }
             )
+        cat = classify_element(key, elems_a, {d["prop"] for d in element_diffs})
+        if cat not in categories:
+            categories[cat] = {"elements_compared": 0, "elements_within": 0, "over_threshold": 0}
+        categories[cat]["elements_compared"] += 1
+        if element_diffs:
+            categories[cat]["over_threshold"] += 1
+        else:
+            categories[cat]["elements_within"] += 1
 
     over_threshold.sort(key=lambda item: item["max_px"], reverse=True)
     # __OBSCURA_LAYOUT_PARITY__ A DOM that differs (a different nav, a
@@ -279,6 +348,7 @@ def diff_page(backend_a, backend_b):
         "over_threshold": over_threshold,
         "categorical": categorical[:200],
         "categorical_count": len(categorical),
+        "categories": categories,
         "structural": structural,
         "kind": "STRUCT" if structural else ("FAIL" if over_threshold else "PASS"),
         "failed": failed,
@@ -399,6 +469,19 @@ def resolve_urls(args):
     return [f.as_uri() for f in fixtures]
 
 
+def trim_payload(payload):
+    """Keep committed results readable by bounding per-page detail lists."""
+    for page in payload.get("pages", []):
+        diff = page.get("diff")
+        if not isinstance(diff, dict):
+            continue
+        for key in ("over_threshold", "categorical"):
+            items = diff.get(key)
+            if isinstance(items, list) and len(items) > 25:
+                diff[key] = items[:25]
+    return payload
+
+
 def label_for(url):
     if url.startswith("file://"):
         return Path(url.replace("file://", "")).stem
@@ -438,19 +521,50 @@ def render_report(payload):
         el = item["tag"] + (f"#{item['id']}" if item["id"] else "")
         lines.append(f"| {i} | {item['page']} | `{el}` `{item['key']}` | {item['max_px']} | {props} |")
     lines.append("")
+    lines.append("## Category gap summary")
+    lines.append("")
+    lines.append("| category | elements | within 2px | pass rate | over 2px | share of gaps |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: |")
+    for cat, stats in (summary.get("category_summary") or {}).items():
+        lines.append(
+            f"| {cat} | {stats['elements_compared']} | {stats['elements_within']} | "
+            f"{stats['pass_rate'] * 100:.1f}% | {stats['over_threshold']} | "
+            f"{stats.get('gap_share', 0.0) * 100:.1f}% |"
+        )
+    lines.append("")
+    if summary.get("genre_summary"):
+        lines.append("## Genre pass rate")
+        lines.append("")
+        lines.append("| genre | pages | scored pages | elements | within 2px | pass rate | errors |")
+        lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for genre, stats in summary["genre_summary"].items():
+            lines.append(
+                f"| {genre} | {stats['pages']} | {stats['scored_pages']} | "
+                f"{stats['elements_compared']} | {stats['elements_within']} | "
+                f"{stats['pass_rate'] * 100:.1f}% | {stats['error']} |"
+            )
+        lines.append("")
     lines.append("## Per-page summary")
     lines.append("")
-    lines.append("| page | elements | max px | over 2px | missing | categorical style diffs | verdict |")
-    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | --- |")
+    lines.append("| page | elements | within 2px | pass rate | max px | over 2px | missing | categorical style diffs | verdict |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
     for p in pages:
         if p.get("error"):
-            lines.append(f"| {p['page']} | — | — | — | — | — | ERROR: {p['error']} |")
+            lines.append(f"| {p['page']} | — | — | — | — | — | — | — | ERROR: {p['error']} |")
             continue
         d = p["diff"]
         missing = len(d["missing_in_a"]) + len(d["missing_in_b"])
         verdict = d["kind"]
+        rate = p.get("pass_rate")
+        if rate is None:
+            rate = (
+                d["elements_within"] / d["elements_compared"]
+                if d["elements_compared"]
+                else 0.0
+            )
         lines.append(
-            f"| {p['page']} | {d['elements_compared']} | {d['max_px']} | "
+            f"| {p['page']} | {d['elements_compared']} | {d['elements_within']} | "
+            f"{rate * 100:.1f}% | {d['max_px']} | "
             f"{len(d['over_threshold'])} | {missing} | {d['categorical_count']} | {verdict} |"
         )
     lines.append("")
@@ -547,6 +661,11 @@ async def run(args):
                     )
                     continue
                 diff = diff_page(snap_a, snap_b)
+                page_rate = (
+                    round(diff["elements_within"] / diff["elements_compared"], 4)
+                    if diff["elements_compared"]
+                    else 0.0
+                )
                 pages_out.append(
                     {
                         "url": url,
@@ -555,6 +674,9 @@ async def run(args):
                         "failed": diff["failed"],
                         "kind": diff["kind"],
                         "max_px": diff["max_px"],
+                        "elements_compared": diff["elements_compared"],
+                        "elements_within": diff["elements_within"],
+                        "pass_rate": page_rate,
                     }
                 )
             if not args.chromium_cdp:
@@ -583,6 +705,27 @@ async def run(args):
     scored = [p for p in pages_out if not p.get("error") and p["diff"]["kind"] != "STRUCT"]
     scored_elements = sum(p["diff"]["elements_compared"] for p in scored)
     scored_within = sum(p["diff"]["elements_within"] for p in scored)
+    category_summary = {}
+    for p in scored:
+        for cat, stats in p["diff"].get("categories", {}).items():
+            agg = category_summary.setdefault(
+                cat,
+                {"elements_compared": 0, "elements_within": 0, "over_threshold": 0},
+            )
+            for field in ("elements_compared", "elements_within", "over_threshold"):
+                agg[field] += stats.get(field, 0)
+    for cat, agg in category_summary.items():
+        compared = agg["elements_compared"]
+        agg["pass_rate"] = round(agg["elements_within"] / compared, 4) if compared else 0.0
+    total_gap = sum(v["over_threshold"] for v in category_summary.values())
+    for cat in category_summary:
+        agg = category_summary[cat]
+        agg["gap_share"] = round(agg["over_threshold"] / total_gap, 4) if total_gap else 0.0
+    ordered_categories = {
+        c: category_summary[c] for c in CATEGORY_ORDER if c in category_summary
+    }
+    for c, v in category_summary.items():
+        ordered_categories.setdefault(c, v)
     summary = {
         "pages": len(pages_out),
         "pass": sum(1 for p in pages_out if p.get("kind") == "PASS"),
@@ -593,7 +736,53 @@ async def run(args):
         "elements_compared": scored_elements,
         "elements_within": scored_within,
         "element_pass_rate": round(scored_within / scored_elements, 4) if scored_elements else 0.0,
+        "category_summary": ordered_categories,
     }
+
+    genres = None
+    cats_path = getattr(args, "site_categories", None)
+    if cats_path:
+        try:
+            cats_path_obj = Path(cats_path)
+            if not cats_path_obj.is_absolute() and not cats_path_obj.exists():
+                cats_path_obj = Path(args.urls_file).resolve().parent / cats_path_obj
+            cats_data = json.loads(cats_path_obj.read_text())
+            genres = cats_data.get("sites", {})
+        except Exception as exc:  # keep the run going if the tag file is missing
+            print(f"[layout-diff] category file ignored: {exc}", file=sys.stderr)
+    genre_summary = {}
+    if genres:
+        for p in pages_out:
+            genre = genres.get(p["url"], "other")
+            agg = genre_summary.setdefault(
+                genre,
+                {
+                    "pages": 0,
+                    "scored_pages": 0,
+                    "elements_compared": 0,
+                    "elements_within": 0,
+                    "struct": 0,
+                    "error": 0,
+                },
+            )
+            agg["pages"] += 1
+            if p.get("error"):
+                agg["error"] += 1
+                continue
+            if p.get("kind") == "STRUCT":
+                agg["struct"] += 1
+                continue
+            agg["scored_pages"] += 1
+            agg["elements_compared"] += p["diff"]["elements_compared"]
+            agg["elements_within"] += p["diff"]["elements_within"]
+        for agg in genre_summary.values():
+            compared = agg["elements_compared"]
+            agg["pass_rate"] = (
+                round(agg["elements_within"] / compared, 4) if compared else 0.0
+            )
+        summary["genre_summary"] = dict(
+            sorted(genre_summary.items(), key=lambda kv: kv[1]["elements_compared"], reverse=True)
+        )
 
     payload = {
         "config": {
@@ -614,7 +803,9 @@ async def run(args):
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "layout-diff.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False))
+    (out_dir / "layout-diff.json").write_text(
+        json.dumps(trim_payload(payload), indent=2, ensure_ascii=False)
+    )
     report = render_report(payload)
     (out_dir / "layout-diff.md").write_text(report)
     print(f"[layout-diff] report: {out_dir / 'layout-diff.md'}")
@@ -626,6 +817,10 @@ def main():
     parser = argparse.ArgumentParser(description="Layout/DOM parity diff between Chromium and Obscura")
     parser.add_argument("urls", nargs="*", help="URLs or local files; default: 20 bundled fixtures")
     parser.add_argument("--urls-file", help="file with one URL per line (# comments allowed)")
+    parser.add_argument(
+        "--site-categories",
+        help="JSON file with {sites: {url: genre}} (relative paths resolve next to --urls-file)",
+    )
     parser.add_argument("--fixture-base", help="load bundled fixtures from this URL prefix (e.g. FastInk http://127.0.0.1:8793/render)")
     parser.add_argument("--chromium-cdp", help="CDP endpoint of an external Chromium (default: launch playwright chromium)")
     parser.add_argument("--chromium-bin", help="path to a Chromium binary to launch instead of playwright's bundled one")

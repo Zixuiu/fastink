@@ -80,6 +80,15 @@ enum TargetSpec {
         #[serde(flatten)]
         request: crate::control::PageRequest,
     },
+    Actions {
+        #[serde(default)]
+        url: Option<String>,
+        steps: Vec<crate::agent::Action>,
+    },
+    DomQuery {
+        url: String,
+        query: browser_core::LocatorQuery,
+    },
 }
 
 pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>> {
@@ -169,6 +178,14 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
                 runtime.render_fixture(&fixture).await
             }
         }
+        TargetSpec::DomQuery { url, query } => {
+            match tokio::time::timeout(Duration::from_secs(30), runtime.dom_query(&url, &query))
+                .await
+            {
+                Ok(result) => result,
+                Err(_) => Err(WorkerError::Timeout),
+            }
+        }
         TargetSpec::Target {
             url,
             main_selector,
@@ -189,6 +206,11 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
                 .await
         }
         TargetSpec::Page { session, request } => runtime.page_op(session, request).await,
+        TargetSpec::Actions { url, steps } => {
+            runtime
+                .run_actions(&runtime::ActionScriptRequest { url, steps })
+                .await
+        }
     };
     match outcome {
         Ok(body) => {

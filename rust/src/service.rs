@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -176,6 +177,11 @@ impl Service {
         self.stats.sample_memory(self.sessions.worker_pid());
     }
 
+    /// One live browser session for DOM queries that need a rendered page.
+    pub async fn acquire_session(&self) -> Result<Arc<Session>, String> {
+        self.sessions.acquire().await
+    }
+
     pub async fn shutdown(&self) {
         self.sessions.shutdown().await;
     }
@@ -315,7 +321,10 @@ impl Service {
                             .await
                         {
                             Ok(reply) => reply,
-                            Err(_) => {
+                            Err(error) => {
+                                if matches!(error, FetchError::Blocked) {
+                                    return Probe::Reply(fetch_error(error));
+                                }
                                 step = HttpStep::Done;
                                 continue;
                             }
@@ -666,10 +675,10 @@ fn blocked_challenge() -> Reply {
 }
 
 fn fetch_error(error: FetchError) -> Reply {
-    let name = match error {
-        FetchError::Transport => "URLError",
-    };
-    (StatusCode::BAD_GATEWAY, json!({"error": name}))
+    match error {
+        FetchError::Transport => (StatusCode::BAD_GATEWAY, json!({"error": "URLError"})),
+        FetchError::Blocked => (StatusCode::FORBIDDEN, json!({"error": "BlockedBySSRF"})),
+    }
 }
 
 fn query_param(query: &str, name: &str) -> Option<String> {
@@ -717,6 +726,14 @@ async fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> 
                 StatusCode::BAD_REQUEST,
                 [(header::CACHE_CONTROL, "no-store")],
                 Json(json!({"error": "url must be http or https"})),
+            )
+                .into_response();
+        }
+        if let Err(blocked) = crate::ssrf::check_url_async(&url).await {
+            return (
+                StatusCode::FORBIDDEN,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(json!({"error": "BlockedBySSRF", "reason": blocked.to_string()})),
             )
                 .into_response();
         }
@@ -772,7 +789,7 @@ pub async fn serve(
     uri: Uri,
     method: Method,
     headers: HeaderMap,
-    body: axum::body::Bytes,
+    body: Bytes,
 ) -> Response {
     if method == Method::POST && (uri.path() == "/page" || uri.path().starts_with("/page/")) {
         return page_http(&service, uri.path(), &body).await;
@@ -786,6 +803,9 @@ pub async fn serve(
             Json(json!({"invalidated": invalidated})),
         )
             .into_response();
+    }
+    if method == Method::POST && uri.path() == "/dom/query" {
+        return crate::dom_query::handle(&service, &body).await;
     }
     if method != Method::GET {
         return StatusCode::NOT_IMPLEMENTED.into_response();
@@ -1267,6 +1287,11 @@ mod tests {
         ttl: Duration,
         l2: Option<&Arc<MockSolver>>,
     ) -> Service {
+        // The test servers listen on loopback; the SSRF policy blocks private
+        // destinations unless they are listed in the allowlist.
+        if std::env::var_os(crate::ssrf::ALLOWLIST_ENV).is_none() {
+            std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1,::1");
+        }
         let engine = Arc::clone(engine);
         let sessions = SessionManager::new(
             policy,
@@ -2347,5 +2372,50 @@ mod tests {
         assert!(!result.ok);
         assert_eq!(result.action, "open");
         assert!(result.reason.unwrap().contains("unsupported"));
+    }
+
+    #[tokio::test]
+    async fn render_route_blocks_private_and_metadata_urls() {
+        let engine = MockEngine::new(None, None);
+        let service = shared_service(
+            "http://127.0.0.1:1",
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
+        let headers = HeaderMap::new();
+        for blocked in [
+            "url=http%3A%2F%2F169.254.169.254%2Flatest%2Fmeta-data%2F",
+            "url=http%3A%2F%2F10.1.2.3%2F",
+            "url=http%3A%2F%2F192.168.1.1%2F",
+        ] {
+            let response = render_request(&service, blocked, &headers).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let text = String::from_utf8_lossy(&body).to_string();
+            assert!(text.contains("BlockedBySSRF"), "{text}");
+        }
+        assert_eq!(engine.calls().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn render_route_still_renders_allowlisted_local_urls() {
+        let origin = spawn(Router::new().route("/page", get(html_page))).await;
+        let engine = MockEngine::new(None, None);
+        let service = shared_service(
+            &origin,
+            &engine,
+            Policy::Economy,
+            Duration::from_secs(2400),
+            None,
+        );
+        let encoded = format!("url={}", origin.replace(':', "%3A").replace('/', "%2F"));
+        let query = format!("{encoded}%2Fpage");
+        let response = render_request(&service, &query, &HeaderMap::new()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(engine.calls().len(), 1);
     }
 }

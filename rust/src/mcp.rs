@@ -19,7 +19,9 @@ challenge pages come back as a tool error instead of content. For interactive \
 work open a session with `page_open`, drive it with `page_navigate`, \
 `page_snapshot`, `page_click`, `page_fill`, `page_type_text`, `page_press_key`, \
 `page_scroll` and `page_screenshot`, then close it with `page_close`; every \
-step returns an ActionResult with ok, reason and the state change.";
+step returns an ActionResult with ok, reason and the state change. Use \
+`dom_query` to locate elements on a page by CSS selector, id, text, viewport \
+point or layout box.";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -152,6 +154,43 @@ fn render_tool() -> Value {
         },
         "annotations": {"readOnlyHint": true, "openWorldHint": true}
     })
+}
+
+fn dom_query_tool() -> Value {
+    json!({
+        "name": "dom_query",
+        "title": "Locate DOM elements",
+        "description": "Locate elements on a page through the local FastInk engine. Query kinds: {\"kind\":\"css\",\"selector\":\"h1\",\"all\":false}, {\"kind\":\"id\",\"id\":\"go\"}, {\"kind\":\"text\",\"text\":\"Sign in\",\"exact\":false,\"tag\":\"button\"}, {\"kind\":\"point\",\"x\":10,\"y\":20} (elementFromPoint hit-test) and {\"kind\":\"box\",\"selector\":\"h1\"} (layout box). Returns the matching elements with tag, id, classes, text and, on live pages, their rect.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Absolute http or https URL of the page to inspect."},
+                "query": {"type": "object", "description": "Locator query, e.g. {\"kind\":\"css\",\"selector\":\"h1\"}."},
+                "backend": {"type": "string", "enum": ["static", "live"], "description": "static (default) parses the fetched HTML; live renders the page so point and box queries have real layout."}
+            },
+            "required": ["url", "query"],
+            "additionalProperties": false
+        },
+        "annotations": {"readOnlyHint": true, "openWorldHint": true}
+    })
+}
+
+/// `POST /dom/query` on the running service; shared by the MCP tool and the
+/// `dom` subcommand.
+pub async fn post_dom_query(
+    config: &Config,
+    payload: &Value,
+) -> Result<(reqwest::StatusCode, Value), Box<dyn Error>> {
+    let base = config.endpoint.trim_end_matches('/');
+    let response = client()?
+        .post(format!("{base}/dom/query"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(serde_json::to_string(payload)?)
+        .send()
+        .await?;
+    let status = response.status();
+    let body = body_json(response).await;
+    Ok((status, body))
 }
 
 fn page_tool(name: &str, title: &str, description: &str, schema: Value) -> Value {
@@ -315,7 +354,7 @@ fn page_tools() -> Vec<Value> {
 }
 
 fn tools() -> Vec<Value> {
-    let mut list = vec![render_tool()];
+    let mut list = vec![render_tool(), dom_query_tool()];
     list.extend(page_tools());
     list
 }
@@ -372,6 +411,9 @@ async fn call_tool(
         let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
         return call_page_tool(http, config, name, &arguments).await;
     }
+    if name == "dom_query" {
+        return call_dom_query(config, params).await;
+    }
     if name != "render" {
         return Err((-32602, format!("unknown tool: {name}")));
     }
@@ -412,6 +454,34 @@ async fn call_tool(
     }
     Ok(tool_error(format!(
         "render failed for {url}: HTTP {status}: {detail}"
+    )))
+}
+
+async fn call_dom_query(config: &Config, params: &Value) -> Result<Value, (i64, String)> {
+    let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+    if arguments.get("url").and_then(Value::as_str).is_none() {
+        return Err((-32602, "dom_query needs a `url` string".into()));
+    }
+    if arguments.get("query").and_then(Value::as_object).is_none() {
+        return Err((-32602, "dom_query needs a `query` object".into()));
+    }
+    let (status, body) = match post_dom_query(config, &arguments).await {
+        Ok(response) => response,
+        Err(error) => return Ok(tool_error(format!("dom_query failed: {error}"))),
+    };
+    if status.is_success() {
+        let text = serde_json::to_string(&body).unwrap_or_default();
+        return Ok(json!({
+            "content": [{"type": "text", "text": text}],
+            "isError": false,
+        }));
+    }
+    let detail = body
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("no error detail");
+    Ok(tool_error(format!(
+        "dom_query failed: HTTP {status}: {detail}"
     )))
 }
 
