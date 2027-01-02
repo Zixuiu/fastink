@@ -264,6 +264,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "clap",
+ "device-profile",
  "futures-util",
  "libc",
  "reqwest",
@@ -475,6 +476,15 @@ dependencies = [
  "quote",
  "rustc_version",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "device-profile"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
