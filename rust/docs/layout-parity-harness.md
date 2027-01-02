@@ -247,3 +247,18 @@ python3 tools/layout_diff.py --obscura-bin /root/obscura/target/release-dist/obs
 | `13-form-controls` | `<input size=20>` 宽 Chromium 195 vs 引擎 216（21px） | 引擎内容宽 202、Chromium 156 给 181（`font:inherit` 14px）；与滚动条无关，是 Chromium 156 的 input 内在宽度口径变化 |
 
 （`13-form-controls` 这页用写前 pre-r3 二进制复跑结果相同，属于另一条待查项，不是这轮补丁引入。）
+
+写前 / 写后（同一测试台口径；写前 = 06:19 的 release-dist 二进制，写后 = 打上 round-3 之后重编的二进制）：
+
+| 指标 | 写前 | 写后 |
+| --- | ---: | ---: |
+| 页面分类（34） | PASS 1 / FAIL 26 / STRUCT 7 / ERROR 0 | PASS 1 / FAIL 26 / STRUCT 6 / ERROR 1 |
+| 计分页元素-元素对 | 13027 | 13847 |
+| 2px 内元素 | 2110 | 2445 |
+| **元素通过率（只算非 STRUCT / 非 ERROR 页）** | **16.2%** | **17.7%** |
+| 含 STRUCT 页的元素通过率（参考） | 26.3%（5703/21684） | 25.8%（5522/21426） |
+
+两轮之间有两个页面分类漂移（nodejs.org `STRUCT → FAIL`、djangoproject `FAIL → ERROR` 超时），
+所以 delta 有噪声；但两轮口径、站点、视口完全一致。通过率低的主因不是 computed style，
+而是真站上引擎的布局本身（典型是引擎给元素算出 0 尺寸 / 整块高度差上万 px，HN 的嵌套表格、
+Wikipedia 的长页面），computed style 侧的缺口（属性枚举、简写、伪元素、祖先链、未知标签）这轮已经补齐。
