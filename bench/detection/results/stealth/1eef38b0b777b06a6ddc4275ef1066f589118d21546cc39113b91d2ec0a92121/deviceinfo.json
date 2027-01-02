@@ -1,0 +1,18 @@
+{
+  "schema_version": "1",
+  "seed": "1eef38b0b777b06a6ddc4275ef1066f589118d21546cc39113b91d2ec0a92121",
+  "policy": "stealth",
+  "site": "deviceinfo",
+  "url": "https://www.deviceinfo.me/",
+  "captured_at": "2027-01-02T05:58:49Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": ""
+  },
+  "verdict": "pass",
+  "red_items": [],
+  "metrics": {},
+  "artifact": null,
+  "error": null,
+  "notes": "Fingerprinting Resistance=Detected；Canvas Fingerprinting=Detects if canvas fingerprinting is allowed, blocked, or spoofed.；AudioContext Fingerprinting=Detects if \\\"AudioContext\\\" fingerprinting is allowed, disabled/blocked, or spoofed.；Graphics Card Name / Driver=llvmpipe (LLVM 18.1.8, 256 bits)；HTTP Version=2.0；Operating System=Operating systems can be spoofed.；WebGL 没启用"
+}

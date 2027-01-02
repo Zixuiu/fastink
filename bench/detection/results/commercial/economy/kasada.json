@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "kind": "commercial",
+  "group": "antibot",
+  "policy": "economy",
+  "site": "kasada",
+  "label": "Kasada demo",
+  "url": "https://www.kasada.io/",
+  "captured_at": "2027-01-02T06:10:17Z",
+  "runs": 3,
+  "passed": 0,
+  "pass_rate_pct": 0.0,
+  "threshold_bytes": 15360,
+  "criterion": "200 且无 challenge 且（快照 ≥15KB 真内容 或 命中业务关键词）",
+  "honest_red": true,
+  "samples": [
+    {
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 15318,
+      "marker_hit": true,
+      "passed": false,
+      "honest_red": true,
+      "elapsed_ms": 12399.8,
+      "error": null
+    },
+    {
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 15318,
+      "marker_hit": true,
+      "passed": false,
+      "honest_red": true,
+      "elapsed_ms": 3132.4,
+      "error": null
+    },
+    {
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 15318,
+      "marker_hit": true,
+      "passed": false,
+      "honest_red": true,
+      "elapsed_ms": 2404.2,
+      "error": null
+    }
+  ]
+}
