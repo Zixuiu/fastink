@@ -88,9 +88,11 @@ impl ChallengeState {
     pub fn detected(&self) -> bool {
         let hard_marker = self.markers.iter().any(|marker| *marker != "turnstile");
         let turnstile_marker = self.markers.contains(&"turnstile");
-        // A widget that already produced a token is a solved widget, not a
-        // challenge page.
-        let turnstile_pending = turnstile_marker && self.token_length <= 0;
+        // A page that merely loads the Turnstile script without rendering its
+        // token field is an ordinary page with an embedded widget; a widget
+        // that already produced a token is a solved widget. Only an empty
+        // token field waiting for a challenge counts.
+        let turnstile_pending = turnstile_marker && self.token_length == 0;
         hard_marker || turnstile_pending || self.title_challenge || self.token_length == 0
     }
 
@@ -132,6 +134,16 @@ mod tests {
         };
         assert!(!state.detected());
         assert!(!state.turnstile());
+    }
+
+    #[test]
+    fn turnstile_script_without_a_token_field_is_not_a_challenge() {
+        let state = ChallengeState {
+            markers: vec!["turnstile"],
+            token_length: -1,
+            title_challenge: false,
+        };
+        assert!(!state.detected());
     }
 
     #[test]

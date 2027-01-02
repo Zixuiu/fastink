@@ -317,7 +317,10 @@ impl Service {
                             .await
                         {
                             Ok(reply) => reply,
-                            Err(error) => return Probe::Reply(fetch_error(error)),
+                            Err(_) => {
+                                step = HttpStep::Done;
+                                continue;
+                            }
                         };
                     challenge = fetched.cloudflare_challenge() || fetched.captcha_challenge();
                     step = after_fetch(fetched.blocked_page(), challenge, solver);
@@ -344,7 +347,10 @@ impl Service {
                             .await
                             {
                                 Ok(retry) => reply = Some(retry),
-                                Err(error) => return Probe::Reply(fetch_error(error)),
+                                Err(_) => {
+                                    step = HttpStep::Done;
+                                    continue;
+                                }
                             }
                             solved = true;
                         }
@@ -403,16 +409,11 @@ impl Service {
                         if solved {
                             self.stats.count(Event::L2);
                         }
-                        if reply.status != StatusCode::OK || !reply.is_html() {
-                            return Probe::Reply((
-                                StatusCode::BAD_GATEWAY,
-                                json!({"error": "Expected a 200 HTML response"}),
-                            ));
-                        }
                         if reply.body.len() < self.thin_bytes {
                             self.stats.count(Event::Thin);
                         }
-                        if let Some(sample) = &target.approved {
+                        if reply.status == StatusCode::OK && reply.is_html() {
+                            if let Some(sample) = &target.approved {
                             if digest(&reply.body) == sample.sha256 {
                                 if !solved {
                                     self.stats.count(Event::Http);
@@ -454,6 +455,7 @@ impl Service {
                                         return Probe::Reply((StatusCode::OK, output));
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -656,7 +658,6 @@ fn blocked_challenge() -> Reply {
 fn fetch_error(error: FetchError) -> Reply {
     let name = match error {
         FetchError::Transport => "URLError",
-        FetchError::TooLarge => "ValueError",
     };
     (StatusCode::BAD_GATEWAY, json!({"error": name}))
 }
@@ -1119,6 +1120,82 @@ mod tests {
         assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(engine.calls().is_empty());
         assert_eq!(report(&service, None).await["blocked"], 1);
+    }
+
+    #[tokio::test]
+    async fn redirects_are_followed_before_classification() {
+        let origin = spawn(
+            Router::new()
+                .route(
+                    "/moved",
+                    get(|| async { (StatusCode::FOUND, [(header::LOCATION, "/final")], "") }),
+                )
+                .route("/final", get(html_page)),
+        )
+        .await;
+        let engine = MockEngine::new(None, None);
+        engine.reply(StatusCode::OK, json!({"snapshot": "redirected page", "refs": {}}));
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/moved")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(engine.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn non_200_pages_reach_the_renderer_instead_of_502() {
+        let origin = spawn(Router::new().route(
+            "/accepted",
+            get(|| async {
+                (
+                    StatusCode::ACCEPTED,
+                    [(header::CONTENT_TYPE, CONTENT_TYPE)],
+                    "<html><body>Accepted</body></html>",
+                )
+            }),
+        ))
+        .await;
+        let engine = MockEngine::new(None, None);
+        engine.reply(StatusCode::OK, json!({"snapshot": "rendered", "refs": {}}));
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/accepted")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(engine.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn oversized_pages_are_truncated_not_fatal() {
+        let origin = spawn(Router::new().route(
+            "/big",
+            get(|| async {
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, CONTENT_TYPE)],
+                    format!("<html><body>{}</body></html>", "x".repeat(1_500_000)),
+                )
+            }),
+        ))
+        .await;
+        let engine = MockEngine::new(None, None);
+        engine.reply(StatusCode::OK, json!({"snapshot": "rendered", "refs": {}}));
+        let service = shared_service(&origin, &engine, Policy::Economy, Duration::from_secs(2400), None);
+        let reply = service
+            .tracked(
+                service.render_target(&target(&format!("{origin}/big")), None),
+                5,
+            )
+            .await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(engine.calls().len(), 1);
     }
 
     async fn datadome_page() -> impl IntoResponse {
