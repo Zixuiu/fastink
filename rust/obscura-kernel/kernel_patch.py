@@ -5909,6 +5909,307 @@ def apply_clean_getimagedata(src_root):
     return 0
 
 
+# ---- Configurable SSRF allowlist (`OBSCURA_SSRF_ALLOWLIST`) ----
+# The SSRF deny-set blocks loopback / RFC1918 / link-local / CGNAT / cloud
+# metadata by default. Reaching one local service through a proxy or gateway
+# used to require lifting the whole guard for the process
+# (`--allow-private-network` / `OBSCURA_ALLOW_PRIVATE_NETWORK=1`). The
+# `OBSCURA_SSRF_ALLOWLIST` env var instead names the exact private destinations
+# that may be reached — comma-separated IPv4/IPv6 addresses, CIDR blocks, or
+# host names. Everything not listed stays blocked and the default (variable
+# unset/empty) is the unchanged deny-set; `is_forbidden_ip` consults the list so
+# every transport (reqwest, wreq stealth, renderer loader, JS fetch/XHR) shares
+# one policy, and the hostname check in the two `validate_*_url` functions
+# honours a listed host name as well.
+SSRF_ALLOWLIST_MODULE = r'''
+/// Env var that opts individual private destinations out of the SSRF deny-set:
+/// a comma-separated list of IPv4/IPv6 addresses (`127.0.0.1`, `::1`), CIDR
+/// blocks (`10.0.0.0/8`, `fd00::/8`) and host names (`localhost`,
+/// `proxy.internal`). Unset or empty keeps the default deny-set untouched; a
+/// matching entry only lifts the block for that exact destination, never for
+/// the rest of the private ranges.
+pub const SSRF_ALLOWLIST_ENV: &str = "OBSCURA_SSRF_ALLOWLIST";
+
+fn ssrf_allowlist_spec() -> Option<String> {
+    std::env::var(SSRF_ALLOWLIST_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn ssrf_parse_cidr(entry: &str) -> Option<(IpAddr, u8)> {
+    let (addr, prefix) = entry.split_once('/')?;
+    let addr: IpAddr = addr.trim().parse().ok()?;
+    let prefix: u8 = prefix.trim().parse().ok()?;
+    let max = match addr {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
+    };
+    if prefix > max {
+        return None;
+    }
+    Some((addr, prefix))
+}
+
+fn ssrf_cidr_contains(net: IpAddr, prefix: u8, ip: IpAddr) -> bool {
+    match (net, ip) {
+        (IpAddr::V4(net), IpAddr::V4(ip)) => {
+            let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+            (u32::from(net) & mask) == (u32::from(ip) & mask)
+        }
+        (IpAddr::V6(net), IpAddr::V6(ip)) => {
+            let mask = if prefix == 0 { 0 } else { u128::MAX << (128 - prefix) };
+            (u128::from(net) & mask) == (u128::from(ip) & mask)
+        }
+        _ => false,
+    }
+}
+
+/// Addresses a host-name allowlist entry currently resolves to, cached so the
+/// guard does not resolve on every request. A lookup failure simply leaves the
+/// entry matching no address.
+fn ssrf_host_entry_ips(entry: &str) -> Vec<IpAddr> {
+    use std::net::ToSocketAddrs;
+    use std::sync::Mutex;
+    static CACHE: Mutex<Vec<(String, Vec<IpAddr>)>> = Mutex::new(Vec::new());
+    if let Ok(cache) = CACHE.lock() {
+        if let Some((_, ips)) = cache.iter().find(|(name, _)| name == entry) {
+            return ips.clone();
+        }
+    }
+    let ips: Vec<IpAddr> = (entry, 0u16)
+        .to_socket_addrs()
+        .map(|addrs| addrs.map(|addr| addr.ip()).collect())
+        .unwrap_or_default();
+    if let Ok(mut cache) = CACHE.lock() {
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.push((entry.to_string(), ips.clone()));
+    }
+    ips
+}
+
+/// True when `ip` matches one entry of the `spec` allowlist (an IP, a CIDR
+/// block, or the resolution of a host name listed there).
+pub fn ssrf_allowlist_allows_ip_in(spec: &str, ip: IpAddr) -> bool {
+    for entry in spec.split(',') {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some((net, prefix)) = ssrf_parse_cidr(entry) {
+            if ssrf_cidr_contains(net, prefix, ip) {
+                return true;
+            }
+            continue;
+        }
+        if let Ok(exact) = entry.parse::<IpAddr>() {
+            if exact == ip {
+                return true;
+            }
+            continue;
+        }
+        if ssrf_host_entry_ips(entry).iter().any(|resolved| *resolved == ip) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when `host` (a URL host name) is listed verbatim in `spec`.
+pub fn ssrf_allowlist_allows_host_in(spec: &str, host: &str) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    for entry in spec.split(',') {
+        let entry = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+        if entry.is_empty() || entry.contains('/') || entry.parse::<IpAddr>().is_ok() {
+            continue;
+        }
+        if entry == host {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when the `OBSCURA_SSRF_ALLOWLIST` env var lets `ip` through.
+pub fn ssrf_allowlist_allows_ip(ip: IpAddr) -> bool {
+    ssrf_allowlist_spec()
+        .map(|spec| ssrf_allowlist_allows_ip_in(&spec, ip))
+        .unwrap_or(false)
+}
+
+/// True when the `OBSCURA_SSRF_ALLOWLIST` env var lets `host` through.
+pub fn ssrf_allowlist_allows_host(host: &str) -> bool {
+    ssrf_allowlist_spec()
+        .map(|spec| ssrf_allowlist_allows_host_in(&spec, host))
+        .unwrap_or(false)
+}
+'''
+
+SSRF_ALLOWLIST_WRAPPER = '''
+pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if ssrf_allowlist_allows_ip(ip) {
+        return false;
+    }
+    is_forbidden_ip_denied(ip)
+}
+
+fn is_forbidden_ip_denied(ip: IpAddr) -> bool {'''
+
+SSRF_ALLOWLIST_TESTS = r'''
+
+#[cfg(test)]
+mod ssrf_allowlist_tests {
+    use super::*;
+
+    fn v4(s: &str) -> IpAddr {
+        IpAddr::V4(s.parse().unwrap())
+    }
+
+    #[test]
+    fn default_without_allowlist_keeps_private_networks_blocked() {
+        assert!(!ssrf_allowlist_allows_ip_in("", v4("127.0.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in("", v4("10.1.2.3")));
+        assert!(!ssrf_allowlist_allows_host_in("", "localhost"));
+    }
+
+    #[test]
+    fn allowlist_matching_entry_lets_the_destination_through() {
+        let spec = "127.0.0.1,10.99.0.0/16,::1,fd00::/8,localhost";
+        assert!(ssrf_allowlist_allows_ip_in(spec, v4("127.0.0.1")));
+        assert!(ssrf_allowlist_allows_ip_in(spec, v4("10.99.42.7")));
+        assert!(ssrf_allowlist_allows_ip_in(spec, "::1".parse().unwrap()));
+        assert!(ssrf_allowlist_allows_ip_in(spec, "fd12::1".parse().unwrap()));
+        assert!(ssrf_allowlist_allows_host_in(spec, "localhost"));
+        assert!(ssrf_allowlist_allows_host_in(spec, "LOCALHOST."));
+    }
+
+    #[test]
+    fn allowlist_does_not_widen_to_unlisted_addresses() {
+        let spec = "10.99.0.0/16";
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("10.98.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("127.0.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("169.254.169.254")));
+        assert!(!ssrf_allowlist_allows_host_in(spec, "localhost"));
+        assert!(!ssrf_allowlist_allows_host_in(spec, "example.com"));
+    }
+
+    #[test]
+    fn hostname_entry_covers_what_it_resolves_to() {
+        let spec = "localhost";
+        assert!(ssrf_allowlist_allows_host_in(spec, "localhost"));
+        assert!(ssrf_allowlist_allows_ip_in(spec, v4("127.0.0.1")));
+        assert!(!ssrf_allowlist_allows_ip_in(spec, v4("10.0.0.1")));
+    }
+
+    #[test]
+    fn env_allowlist_lifts_the_guard_only_for_listed_destinations() {
+        std::env::remove_var(SSRF_ALLOWLIST_ENV);
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+        assert!(is_forbidden_ip(v4("10.99.3.4")));
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+
+        std::env::set_var(SSRF_ALLOWLIST_ENV, "127.0.0.1,10.99.0.0/16");
+        assert!(!is_forbidden_ip(v4("127.0.0.1")));
+        assert!(!is_forbidden_ip(v4("10.99.3.4")));
+        assert!(!is_forbidden_ip("::ffff:10.99.3.4".parse().unwrap()));
+        assert!(is_forbidden_ip(v4("10.98.0.1")));
+        assert!(is_forbidden_ip(v4("192.168.1.1")));
+        assert!(is_forbidden_ip(v4("169.254.169.254")));
+        assert!(!is_forbidden_ip(v4("1.1.1.1")));
+
+        std::env::remove_var(SSRF_ALLOWLIST_ENV);
+        assert!(is_forbidden_ip(v4("127.0.0.1")));
+    }
+}
+'''
+
+SSRF_ALLOWLIST_CLIENT_DOMAIN_ANCHOR = '''                let lower_domain = domain.to_lowercase();
+                if lower_domain == "localhost"
+                    || lower_domain.ends_with(".localhost")
+                    || lower_domain == "127.0.0.1"
+                    || lower_domain == "::1"
+                {
+                    return Err(ObscuraNetError::Blocked(format!('''
+
+SSRF_ALLOWLIST_CLIENT_DOMAIN_REPL = '''                let lower_domain = domain.to_lowercase();
+                if !ssrf_allowlist_allows_host(&lower_domain)
+                    && (lower_domain == "localhost"
+                        || lower_domain.ends_with(".localhost")
+                        || lower_domain == "127.0.0.1"
+                        || lower_domain == "::1")
+                {
+                    return Err(ObscuraNetError::Blocked(format!('''
+
+SSRF_ALLOWLIST_OPS_DOMAIN_ANCHOR = '''                let lower_domain = domain.to_lowercase();
+                if lower_domain == "localhost"
+                    || lower_domain.ends_with(".localhost")
+                    || lower_domain == "127.0.0.1"
+                    || lower_domain == "::1"
+                {
+                    return Err(format!('''
+
+SSRF_ALLOWLIST_OPS_DOMAIN_REPL = '''                let lower_domain = domain.to_lowercase();
+                if !obscura_net::ssrf_allowlist_allows_host(&lower_domain)
+                    && (lower_domain == "localhost"
+                        || lower_domain.ends_with(".localhost")
+                        || lower_domain == "127.0.0.1"
+                        || lower_domain == "::1")
+                {
+                    return Err(format!('''
+
+
+def apply_ssrf_allowlist(src_root):
+    ssrf_path = os.path.join(src_root, "crates/obscura-ssrf/src/lib.rs")
+    with open(ssrf_path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if "SSRF_ALLOWLIST_ENV" not in src:
+        anchor = "pub fn is_forbidden_ip(ip: IpAddr) -> bool {"
+        if src.count(anchor) != 1:
+            print(f"FAIL anchor ssrf allowlist in {ssrf_path}: found {src.count(anchor)} times")
+            return 1
+        src = src.replace(anchor, SSRF_ALLOWLIST_MODULE.strip("\n") + "\n" + SSRF_ALLOWLIST_WRAPPER, 1)
+        print(f"patched ssrf allowlist in {ssrf_path}")
+    if "mod ssrf_allowlist_tests" not in src:
+        src = src.rstrip("\n") + "\n" + SSRF_ALLOWLIST_TESTS.lstrip("\n")
+        print(f"patched ssrf allowlist tests in {ssrf_path}")
+    with open(ssrf_path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-net/src/client.rs"),
+        "ssrf allowlist client re-export",
+        "pub use obscura_ssrf::{env_allows_private_network, is_forbidden_ip};",
+        "pub use obscura_ssrf::{env_allows_private_network, is_forbidden_ip, ssrf_allowlist_allows_host};",
+    ):
+        return 1
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-net/src/client.rs"),
+        "ssrf allowlist client localhost",
+        SSRF_ALLOWLIST_CLIENT_DOMAIN_ANCHOR,
+        SSRF_ALLOWLIST_CLIENT_DOMAIN_REPL,
+    ):
+        return 1
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-net/src/lib.rs"),
+        "ssrf allowlist net re-export",
+        "pub use client::{\n    env_allows_private_network, is_forbidden_ip, reqwest_proxy, validate_proxy_url,",
+        "pub use client::{\n    env_allows_private_network, is_forbidden_ip, reqwest_proxy, ssrf_allowlist_allows_host,\n    validate_proxy_url,",
+    ):
+        return 1
+    if not _patch_once(
+        os.path.join(src_root, "crates/obscura-js/src/ops.rs"),
+        "ssrf allowlist ops localhost",
+        SSRF_ALLOWLIST_OPS_DOMAIN_ANCHOR,
+        SSRF_ALLOWLIST_OPS_DOMAIN_REPL,
+    ):
+        return 1
+    return 0
+
+
 def main():
     if len(sys.argv) > 1 and Path(sys.argv[1]).is_dir():
         root = Path(sys.argv[1]).resolve()
@@ -5917,6 +6218,9 @@ def main():
             if rc:
                 return rc
         rc = apply_net(str(root))
+        if rc:
+            return rc
+        rc = apply_ssrf_allowlist(str(root))
         if rc:
             return rc
         rc = apply_fetch_headers(str(root))
@@ -5988,6 +6292,9 @@ def main():
             return rc
         root = Path(sys.argv[1]).resolve().parent.parent.parent.parent
         rc = apply_net(str(root))
+        if rc:
+            return rc
+        rc = apply_ssrf_allowlist(str(root))
         if rc:
             return rc
         rc = apply_fetch_headers(str(root))
