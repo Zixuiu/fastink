@@ -180,6 +180,9 @@ pub struct ActionResult {
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Stable machine-readable failure code (e.g. `tab_closed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,6 +197,7 @@ impl ActionResult {
             ok: true,
             action: action.into(),
             reason: None,
+            code: None,
             session_id: None,
             state_change: None,
             data: Value::Null,
@@ -210,10 +214,17 @@ impl ActionResult {
             } else {
                 reason
             }),
+            code: None,
             session_id: None,
             state_change: None,
             data: Value::Null,
         }
+    }
+
+    pub fn failure_code(action: &str, code: &str, reason: impl Into<String>) -> Self {
+        let mut result = Self::failure(action, reason);
+        result.code = Some(code.into());
+        result
     }
 
     pub fn with_session(mut self, session_id: &str) -> Self {
@@ -363,6 +374,41 @@ pub enum StateAction {
     Clear { name: String },
 }
 
+/// Tab lifecycle operation on one page session: list, open a new tab,
+/// switch the active tab, or close one tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabOp {
+    #[default]
+    List,
+    New,
+    Switch,
+    Close,
+}
+
+impl TabOp {
+    pub fn parse(text: &str) -> Option<TabOp> {
+        match text.trim() {
+            "list" => Some(TabOp::List),
+            "new" => Some(TabOp::New),
+            "switch" => Some(TabOp::Switch),
+            "close" => Some(TabOp::Close),
+            _ => None,
+        }
+    }
+}
+
+/// Wire request for `POST /page/tab`. `tab_id` is required for `switch` and
+/// `close`; `url` is an optional initial navigation for `new`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TabRequest {
+    pub action: TabOp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
 /// Wire request for one browser page operation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -370,36 +416,61 @@ pub enum PageRequest {
     Open,
     Navigate {
         url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
-    Snapshot,
+    Snapshot {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
+    },
     Click {
         locator: Locator,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
     Fill {
         locator: Locator,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
     TypeText {
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
     PressKey {
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
     Scroll {
         #[serde(default)]
         delta_px: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
     Screenshot {
         #[serde(default)]
         full_page: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
     Cookies {
         #[serde(flatten)]
         request: CookieRequest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
     State {
         #[serde(flatten)]
         action: StateAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
+    },
+    Tab {
+        #[serde(flatten)]
+        request: TabRequest,
     },
     Close,
 }
@@ -418,7 +489,25 @@ impl PageRequest {
             PageRequest::Screenshot { .. } => "screenshot",
             PageRequest::Cookies { .. } => "cookies",
             PageRequest::State { .. } => "state",
+            PageRequest::Tab { .. } => "tab",
             PageRequest::Close => "close",
+        }
+    }
+
+    /// Tab this request targets; `None` means the session's active tab.
+    pub fn tab_id(&self) -> Option<&str> {
+        match self {
+            PageRequest::Navigate { tab_id, .. }
+            | PageRequest::Snapshot { tab_id }
+            | PageRequest::Click { tab_id, .. }
+            | PageRequest::Fill { tab_id, .. }
+            | PageRequest::TypeText { tab_id, .. }
+            | PageRequest::PressKey { tab_id, .. }
+            | PageRequest::Scroll { tab_id, .. }
+            | PageRequest::Screenshot { tab_id, .. }
+            | PageRequest::Cookies { tab_id, .. }
+            | PageRequest::State { tab_id, .. } => tab_id.as_deref(),
+            PageRequest::Open | PageRequest::Tab { .. } | PageRequest::Close => None,
         }
     }
 }
@@ -429,25 +518,50 @@ impl PageRequest {
 #[allow(async_fn_in_trait)]
 pub trait BrowserPage: Send + Sync {
     async fn open(&self) -> ActionResult;
-    async fn navigate(&self, session: &str, url: &str) -> ActionResult;
-    async fn snapshot(&self, session: &str) -> ActionResult;
-    async fn click(&self, session: &str, locator: &Locator) -> ActionResult;
-    async fn fill(&self, session: &str, locator: &Locator, text: &str) -> ActionResult;
-    async fn type_text(&self, session: &str, text: &str) -> ActionResult;
-    async fn press_key(&self, session: &str, key: &str) -> ActionResult;
-    async fn scroll(&self, session: &str, delta_px: i64) -> ActionResult;
-    async fn screenshot(&self, session: &str, full_page: bool) -> ActionResult;
+    async fn navigate(&self, session: &str, url: &str, tab_id: Option<&str>) -> ActionResult;
+    async fn snapshot(&self, session: &str, tab_id: Option<&str>) -> ActionResult;
+    async fn click(&self, session: &str, locator: &Locator, tab_id: Option<&str>) -> ActionResult;
+    async fn fill(
+        &self,
+        session: &str,
+        locator: &Locator,
+        text: &str,
+        tab_id: Option<&str>,
+    ) -> ActionResult;
+    async fn type_text(&self, session: &str, text: &str, tab_id: Option<&str>) -> ActionResult;
+    async fn press_key(&self, session: &str, key: &str, tab_id: Option<&str>) -> ActionResult;
+    async fn scroll(&self, session: &str, delta_px: i64, tab_id: Option<&str>) -> ActionResult;
+    async fn screenshot(
+        &self,
+        session: &str,
+        full_page: bool,
+        tab_id: Option<&str>,
+    ) -> ActionResult;
     async fn close(&self, session: &str) -> ActionResult;
-    async fn cookies(&self, session: &str, request: &CookieRequest) -> ActionResult {
-        let _ = (session, request);
+    async fn cookies(
+        &self,
+        session: &str,
+        request: &CookieRequest,
+        tab_id: Option<&str>,
+    ) -> ActionResult {
+        let _ = (session, request, tab_id);
         ActionResult::failure("cookies", "cookie management unsupported by this engine")
     }
-    async fn state(&self, session: &str, action: &StateAction) -> ActionResult {
-        let _ = (session, action);
+    async fn state(
+        &self,
+        session: &str,
+        action: &StateAction,
+        tab_id: Option<&str>,
+    ) -> ActionResult {
+        let _ = (session, action, tab_id);
         ActionResult::failure(
             "state",
             "session state persistence unsupported by this engine",
         )
+    }
+    async fn tab(&self, session: &str, request: &TabRequest) -> ActionResult {
+        let _ = (session, request);
+        ActionResult::failure("tab", "tab management unsupported by this engine")
     }
 }
 
@@ -735,5 +849,68 @@ mod tests {
             serde_json::to_value(ActionResult::success("click")).unwrap(),
         );
         assert!(ok.ok);
+        let coded = decode_reply(
+            "tab",
+            422,
+            serde_json::to_value(ActionResult::failure_code(
+                "tab",
+                "tab_closed",
+                "tab is closed",
+            ))
+            .unwrap(),
+        );
+        assert!(!coded.ok);
+        assert_eq!(coded.code.as_deref(), Some("tab_closed"));
+    }
+
+    #[test]
+    fn tab_request_wire_format_roundtrips() {
+        let request = TabRequest {
+            action: TabOp::New,
+            tab_id: None,
+            url: Some("http://127.0.0.1:9000/".into()),
+        };
+        let page_request = PageRequest::Tab {
+            request: request.clone(),
+        };
+        let wire = serde_json::to_value(&page_request).unwrap();
+        assert_eq!(wire["op"], "tab");
+        assert_eq!(wire["action"], "new");
+        assert_eq!(wire["url"], "http://127.0.0.1:9000/");
+        let back: PageRequest = serde_json::from_value(wire).unwrap();
+        assert_eq!(back, page_request);
+        assert_eq!(back.action_name(), "tab");
+        assert!(back.tab_id().is_none());
+
+        assert_eq!(TabOp::parse("list"), Some(TabOp::List));
+        assert_eq!(TabOp::parse("switch"), Some(TabOp::Switch));
+        assert_eq!(TabOp::parse("close"), Some(TabOp::Close));
+        assert_eq!(TabOp::parse("teleport"), None);
+
+        let targeted = PageRequest::Snapshot {
+            tab_id: Some("t-1-2".into()),
+        };
+        let wire = serde_json::to_value(&targeted).unwrap();
+        assert_eq!(wire["op"], "snapshot");
+        assert_eq!(wire["tab_id"], "t-1-2");
+        assert_eq!(targeted.tab_id(), Some("t-1-2"));
+        let back: PageRequest = serde_json::from_value(wire).unwrap();
+        assert_eq!(back, targeted);
+
+        let plain: PageRequest = serde_json::from_value(json!({"op": "snapshot"})).unwrap();
+        assert_eq!(plain.action_name(), "snapshot");
+        assert!(plain.tab_id().is_none());
+    }
+
+    #[test]
+    fn failure_code_keeps_reason_and_code() {
+        let failed = ActionResult::failure_code("tab", "tab_last_open", "cannot close");
+        assert!(!failed.ok);
+        assert_eq!(failed.code.as_deref(), Some("tab_last_open"));
+        assert_eq!(failed.reason.as_deref(), Some("cannot close"));
+        let plain = ActionResult::success("tab");
+        assert!(plain.code.is_none());
+        let wire = serde_json::to_value(&plain).unwrap();
+        assert!(wire.get("code").is_none());
     }
 }

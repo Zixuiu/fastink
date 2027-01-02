@@ -14,6 +14,7 @@ use tokio::time::timeout;
 use crate::browser::Reply;
 use crate::control::{
     decode_reply, ActionResult, BrowserPage, CookieRequest, Locator, PageRequest, StateAction,
+    TabOp, TabRequest,
 };
 use crate::dispatch::{
     after_fetch, is_blocked_challenge, is_challenge_detected, HttpStep, BLOCKED_CHALLENGE,
@@ -1120,7 +1121,7 @@ impl BrowserPage for Service {
         self.run_page_request(None, PageRequest::Open).await
     }
 
-    async fn navigate(&self, session: &str, url: &str) -> ActionResult {
+    async fn navigate(&self, session: &str, url: &str, tab_id: Option<&str>) -> ActionResult {
         if url.trim().is_empty() {
             return ActionResult::failure("navigate", "navigate needs a non-empty url")
                 .with_session(session);
@@ -1137,17 +1138,23 @@ impl BrowserPage for Service {
             Some(session.to_string()),
             PageRequest::Navigate {
                 url: url.to_string(),
+                tab_id: tab_id.map(str::to_string),
             },
         )
         .await
     }
 
-    async fn snapshot(&self, session: &str) -> ActionResult {
-        self.run_page_request(Some(session.to_string()), PageRequest::Snapshot)
-            .await
+    async fn snapshot(&self, session: &str, tab_id: Option<&str>) -> ActionResult {
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Snapshot {
+                tab_id: tab_id.map(str::to_string),
+            },
+        )
+        .await
     }
 
-    async fn click(&self, session: &str, locator: &Locator) -> ActionResult {
+    async fn click(&self, session: &str, locator: &Locator, tab_id: Option<&str>) -> ActionResult {
         if let Err(reason) = locator.kind() {
             return ActionResult::failure("click", reason).with_session(session);
         }
@@ -1155,12 +1162,19 @@ impl BrowserPage for Service {
             Some(session.to_string()),
             PageRequest::Click {
                 locator: locator.clone(),
+                tab_id: tab_id.map(str::to_string),
             },
         )
         .await
     }
 
-    async fn fill(&self, session: &str, locator: &Locator, text: &str) -> ActionResult {
+    async fn fill(
+        &self,
+        session: &str,
+        locator: &Locator,
+        text: &str,
+        tab_id: Option<&str>,
+    ) -> ActionResult {
         if let Err(reason) = locator.kind() {
             return ActionResult::failure("fill", reason).with_session(session);
         }
@@ -1169,59 +1183,120 @@ impl BrowserPage for Service {
             PageRequest::Fill {
                 locator: locator.clone(),
                 text: text.to_string(),
+                tab_id: tab_id.map(str::to_string),
             },
         )
         .await
     }
 
-    async fn type_text(&self, session: &str, text: &str) -> ActionResult {
+    async fn type_text(&self, session: &str, text: &str, tab_id: Option<&str>) -> ActionResult {
         self.run_page_request(
             Some(session.to_string()),
             PageRequest::TypeText {
                 text: text.to_string(),
+                tab_id: tab_id.map(str::to_string),
             },
         )
         .await
     }
 
-    async fn press_key(&self, session: &str, key: &str) -> ActionResult {
+    async fn press_key(&self, session: &str, key: &str, tab_id: Option<&str>) -> ActionResult {
         self.run_page_request(
             Some(session.to_string()),
             PageRequest::PressKey {
                 key: key.to_string(),
+                tab_id: tab_id.map(str::to_string),
             },
         )
         .await
     }
 
-    async fn scroll(&self, session: &str, delta_px: i64) -> ActionResult {
-        self.run_page_request(Some(session.to_string()), PageRequest::Scroll { delta_px })
-            .await
-    }
-
-    async fn screenshot(&self, session: &str, full_page: bool) -> ActionResult {
+    async fn scroll(&self, session: &str, delta_px: i64, tab_id: Option<&str>) -> ActionResult {
         self.run_page_request(
             Some(session.to_string()),
-            PageRequest::Screenshot { full_page },
+            PageRequest::Scroll {
+                delta_px,
+                tab_id: tab_id.map(str::to_string),
+            },
         )
         .await
     }
 
-    async fn cookies(&self, session: &str, request: &CookieRequest) -> ActionResult {
+    async fn screenshot(
+        &self,
+        session: &str,
+        full_page: bool,
+        tab_id: Option<&str>,
+    ) -> ActionResult {
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Screenshot {
+                full_page,
+                tab_id: tab_id.map(str::to_string),
+            },
+        )
+        .await
+    }
+
+    async fn cookies(
+        &self,
+        session: &str,
+        request: &CookieRequest,
+        tab_id: Option<&str>,
+    ) -> ActionResult {
         self.run_page_request(
             Some(session.to_string()),
             PageRequest::Cookies {
                 request: request.clone(),
+                tab_id: tab_id.map(str::to_string),
             },
         )
         .await
     }
 
-    async fn state(&self, session: &str, action: &StateAction) -> ActionResult {
+    async fn state(
+        &self,
+        session: &str,
+        action: &StateAction,
+        tab_id: Option<&str>,
+    ) -> ActionResult {
         self.run_page_request(
             Some(session.to_string()),
             PageRequest::State {
                 action: action.clone(),
+                tab_id: tab_id.map(str::to_string),
+            },
+        )
+        .await
+    }
+
+    async fn tab(&self, session: &str, request: &TabRequest) -> ActionResult {
+        if session.is_empty() {
+            return ActionResult::failure("tab", "session_id is required");
+        }
+        if matches!(request.action, TabOp::New) {
+            if let Some(url) = request.url.as_deref() {
+                if url.trim().is_empty() {
+                    return ActionResult::failure("tab", "tab new url must not be empty")
+                        .with_session(session);
+                }
+                if let Ok(parsed) = url::Url::parse(url) {
+                    if matches!(parsed.scheme(), "http" | "https") {
+                        if let Err(blocked) = crate::ssrf::check_url_async(&parsed).await {
+                            return ActionResult::failure(
+                                "tab",
+                                format!("BlockedBySSRF: {blocked}"),
+                            )
+                            .with_session(session);
+                        }
+                    }
+                }
+            }
+        }
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Tab {
+                request: request.clone(),
             },
         )
         .await
@@ -1232,7 +1307,6 @@ impl BrowserPage for Service {
             .await
     }
 }
-
 async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> Response {
     let payload: Value = if body.is_empty() {
         json!({})
@@ -1270,36 +1344,43 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
         .unwrap_or("")
         .to_string();
     let missing_session = |action: &str| ActionResult::failure(action, "session_id is required");
+    let tab_id = payload
+        .get("tab_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let tab_of = tab_id.as_deref();
     let result = match op.as_str() {
         "open" => service.open().await,
         "navigate" => match action_text("navigate", &session, &payload, "url") {
-            Ok(url) => service.navigate(&session, &url).await,
+            Ok(url) => service.navigate(&session, &url, tab_of).await,
             Err(failure) => failure,
         },
         "snapshot" => {
             if session.is_empty() {
                 missing_session("snapshot")
             } else {
-                service.snapshot(&session).await
+                service.snapshot(&session, tab_of).await
             }
         }
         "click" => match service_locator("click", &session, &payload) {
-            Ok(locator) => service.click(&session, &locator).await,
+            Ok(locator) => service.click(&session, &locator, tab_of).await,
             Err(failure) => failure,
         },
         "fill" => match (
             service_locator("fill", &session, &payload),
             action_text("fill", &session, &payload, "text"),
         ) {
-            (Ok(locator), Ok(text)) => service.fill(&session, &locator, &text).await,
+            (Ok(locator), Ok(text)) => service.fill(&session, &locator, &text, tab_of).await,
             (Err(failure), _) | (_, Err(failure)) => failure,
         },
         "type_text" => match action_text("type_text", &session, &payload, "text") {
-            Ok(text) => service.type_text(&session, &text).await,
+            Ok(text) => service.type_text(&session, &text, tab_of).await,
             Err(failure) => failure,
         },
         "press_key" => match action_text("press_key", &session, &payload, "key") {
-            Ok(key) => service.press_key(&session, &key).await,
+            Ok(key) => service.press_key(&session, &key, tab_of).await,
             Err(failure) => failure,
         },
         "scroll" => match payload.get("delta_px").and_then(Value::as_i64) {
@@ -1307,7 +1388,7 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                 if session.is_empty() {
                     missing_session("scroll")
                 } else {
-                    service.scroll(&session, delta_px).await
+                    service.scroll(&session, delta_px, tab_of).await
                 }
             }
             None => ActionResult::failure("scroll", "scroll needs an integer `delta_px`"),
@@ -1320,7 +1401,9 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                     .get("full_page")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                service.screenshot(&session, full_page).await
+                service
+                    .screenshot(&session, full_page, tab_of)
+                    .await
             }
         }
         "cookies" => {
@@ -1328,7 +1411,7 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                 missing_session("cookies")
             } else {
                 match serde_json::from_value::<CookieRequest>(payload.clone()) {
-                    Ok(request) => service.cookies(&session, &request).await,
+                    Ok(request) => service.cookies(&session, &request, tab_of).await,
                     Err(error) => {
                         ActionResult::failure("cookies", format!("invalid cookie request: {error}"))
                     }
@@ -1340,10 +1423,41 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                 missing_session("state")
             } else {
                 match serde_json::from_value::<StateAction>(payload.clone()) {
-                    Ok(action) => service.state(&session, &action).await,
+                    Ok(action) => service.state(&session, &action, tab_of).await,
                     Err(error) => {
                         ActionResult::failure("state", format!("invalid state request: {error}"))
                     }
+                }
+            }
+        }
+        "tab" => {
+            if session.is_empty() {
+                missing_session("tab")
+            } else {
+                let action_text = payload
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("list");
+                match TabOp::parse(action_text) {
+                    Some(action) => {
+                        let request = TabRequest {
+                            action,
+                            tab_id: tab_id.clone(),
+                            url: payload
+                                .get("url")
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
+                        };
+                        service.tab(&session, &request).await
+                    }
+                    None => ActionResult::failure_code(
+                        "tab",
+                        "invalid_tab_action",
+                        format!(
+                            "unknown tab action `{action_text}`: expected list, new, switch or close"
+                        ),
+                    )
+                    .with_session(&session),
                 }
             }
         }

@@ -19,7 +19,9 @@ challenge pages come back as a tool error instead of content. For interactive \
 work open a session with `page_open`, drive it with `page_navigate`, \
 `page_snapshot`, `page_click`, `page_fill`, `page_type_text`, `page_press_key`, \
 `page_scroll` and `page_screenshot`, then close it with `page_close`; every \
-step returns an ActionResult with ok, reason and the state change. Use \
+step returns an ActionResult with ok, reason and the state change. Manage tabs \
+inside one session with `page_tab` (list/new/switch/close); actions target the \
+active tab unless they pass a `tab_id`. Use \
 `dom_query` to locate elements on a page by CSS selector, id, text, viewport \
 point or layout box.";
 
@@ -207,6 +209,13 @@ fn session_property() -> Value {
     json!({"type": "string", "description": "Session id returned by page_open."})
 }
 
+fn tab_id_property() -> Value {
+    json!({
+        "type": "string",
+        "description": "Target tab id from page_tab list; defaults to the session's active tab. A closed tab answers with code tab_closed."
+    })
+}
+
 fn locator_property() -> Value {
     json!({
         "type": "object",
@@ -237,6 +246,7 @@ fn page_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
+                    "tab_id": tab_id_property(),
                     "url": {"type": "string", "description": "Absolute http or https URL."}
                 },
                 "required": ["session_id", "url"],
@@ -249,7 +259,10 @@ fn page_tools() -> Vec<Value> {
             "Return the page state: url, title, readiness, aria tree, element refs and DOM hash.",
             json!({
                 "type": "object",
-                "properties": {"session_id": session_property()},
+                "properties": {
+                    "session_id": session_property(),
+                    "tab_id": tab_id_property()
+                },
                 "required": ["session_id"],
                 "additionalProperties": false
             }),
@@ -262,6 +275,7 @@ fn page_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
+                    "tab_id": tab_id_property(),
                     "locator": locator_property()
                 },
                 "required": ["session_id", "locator"],
@@ -276,6 +290,7 @@ fn page_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
+                    "tab_id": tab_id_property(),
                     "locator": locator_property(),
                     "text": {"type": "string"}
                 },
@@ -291,6 +306,7 @@ fn page_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
+                    "tab_id": tab_id_property(),
                     "text": {"type": "string"}
                 },
                 "required": ["session_id", "text"],
@@ -305,6 +321,7 @@ fn page_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
+                    "tab_id": tab_id_property(),
                     "key": {"type": "string"}
                 },
                 "required": ["session_id", "key"],
@@ -319,6 +336,7 @@ fn page_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
+                    "tab_id": tab_id_property(),
                     "delta_px": {"type": "integer"}
                 },
                 "required": ["session_id", "delta_px"],
@@ -333,6 +351,7 @@ fn page_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
+                    "tab_id": tab_id_property(),
                     "full_page": {"type": "boolean"}
                 },
                 "required": ["session_id"],
@@ -347,6 +366,7 @@ fn page_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
+                    "tab_id": tab_id_property(),
                     "action": {
                         "type": "string",
                         "enum": ["get", "set", "clear"],
@@ -374,6 +394,7 @@ fn page_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
+                    "tab_id": tab_id_property(),
                     "action": {"type": "string", "enum": ["save", "load", "clear"]},
                     "name": {"type": "string", "description": "State name (ASCII letters, digits, - _ . up to 64 chars)."}
                 },
@@ -382,9 +403,29 @@ fn page_tools() -> Vec<Value> {
             }),
         ),
         page_tool(
+            "page_tab",
+            "Manage page tabs",
+            "List, open, switch or close tabs inside one page session. Actions without tab_id target the active tab; closing the last open tab fails with code tab_last_open and a closed tab fails with code tab_closed.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "new", "switch", "close"],
+                        "description": "list tabs, open a new active tab (optional url), switch the active tab, or close the tab named by tab_id."
+                    },
+                    "tab_id": {"type": "string", "description": "Tab id for switch / close."},
+                    "url": {"type": "string", "description": "Optional initial http(s) URL for new."}
+                },
+                "required": ["session_id", "action"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
             "page_close",
             "Close a page session",
-            "Close the page session and release its browser slot.",
+            "Close the page session, all of its tabs, and release its browser slot.",
             json!({
                 "type": "object",
                 "properties": {"session_id": session_property()},
@@ -450,8 +491,13 @@ async fn call_page_tool(
         .and_then(Value::as_str)
         .or_else(|| body.get("error").and_then(Value::as_str))
         .unwrap_or("action failed");
+    let code = body
+        .get("code")
+        .and_then(Value::as_str)
+        .map(|code| format!(" [code: {code}]"))
+        .unwrap_or_default();
     Ok(tool_error(format!(
-        "{name} failed ({status}): {reason}\n{text}"
+        "{name} failed ({status}): {reason}{code}\n{text}"
     )))
 }
 
@@ -600,11 +646,12 @@ mod tests {
             "page_screenshot",
             "page_cookies",
             "page_state",
+            "page_tab",
             "page_close",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
-        assert_eq!(names.len(), 14);
+        assert_eq!(names.len(), 15);
     }
 
     #[test]
@@ -646,5 +693,26 @@ mod tests {
             state["inputSchema"]["properties"]["action"]["enum"],
             json!(["save", "load", "clear"])
         );
+        let tab = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_tab")
+            .unwrap();
+        assert_eq!(tab["inputSchema"]["required"][0], "session_id");
+        assert_eq!(tab["inputSchema"]["required"][1], "action");
+        assert_eq!(
+            tab["inputSchema"]["properties"]["action"]["enum"],
+            json!(["list", "new", "switch", "close"])
+        );
+        assert_eq!(
+            tab["inputSchema"]["properties"]["tab_id"]["type"],
+            "string"
+        );
+        for name in ["page_navigate", "page_snapshot", "page_click", "page_screenshot"] {
+            let tool = listed.iter().find(|tool| tool["name"] == name).unwrap();
+            assert_eq!(
+                tool["inputSchema"]["properties"]["tab_id"]["type"], "string",
+                "{name} is missing the optional tab_id argument"
+            );
+        }
     }
 }

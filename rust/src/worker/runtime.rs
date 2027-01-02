@@ -17,7 +17,7 @@ use super::guard::{self, Counters, Guard, Origin};
 use super::js;
 use super::page::{header, NavResponse, Page, PageContext};
 use super::page_ops;
-use crate::control::{ActionResult, PageRequest};
+use crate::control::{ActionResult, PageRequest, TabOp, TabRequest};
 
 const PAGE_RENDERS: u32 = 4;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(50);
@@ -145,14 +145,31 @@ pub struct Runtime {
 }
 
 /// One open interactive page session: it holds its worker slot until closed
-/// so the engine capacity contract matches the render path.
+/// so the engine capacity contract matches the render path. A session owns
+/// one browser context with one or more tabs; every tab shares the context
+/// (cookie jar) but has its own CDP page.
 struct PageSession {
     slot: usize,
     context: PageContext,
-    page: Page,
-    seed: page_ops::Seed,
+    tabs: Mutex<TabSet>,
     lock: Mutex<()>,
 }
+
+struct TabSet {
+    tabs: Vec<PageTab>,
+    active: String,
+    /// Recently closed tab ids; requests aimed at them answer `tab_closed`
+    /// instead of looking like a typo.
+    closed: Vec<String>,
+}
+
+struct PageTab {
+    id: String,
+    page: Page,
+    seed: u64,
+}
+
+const CLOSED_TAB_MEMORY: usize = 64;
 
 impl Runtime {
     pub fn new(settings: Settings) -> Result<Arc<Runtime>, String> {
@@ -686,7 +703,8 @@ impl browser_core::JsEvaluator for PageEvaluator<'_> {
 
 impl Runtime {
     /// One BrowserPage control step: `Open` allocates a slot and a fresh
-    /// page context; every other op runs against that live page over CDP.
+    /// page context; every other op runs against the session's active tab
+    /// (or the tab named by `tab_id`) over CDP.
     pub async fn page_op(
         self: &Arc<Self>,
         session: Option<String>,
@@ -712,11 +730,27 @@ impl Runtime {
                 let _serial = session.lock.lock().await;
                 if matches!(&other, PageRequest::Close) {
                     self.pages.lock().await.remove(&id);
-                    session.page.close().await;
+                    {
+                        let tabs = session.tabs.lock().await;
+                        for tab in &tabs.tabs {
+                            tab.page.close().await;
+                        }
+                    }
                     session.context.close().await;
                     self.note_closed_context(session.slot).await;
                     self.release(session.slot).await;
                     return Ok(json!(ActionResult::success(action).with_session(&id)));
+                }
+                if let PageRequest::Tab { request } = other {
+                    let outcome = tokio::time::timeout(
+                        Duration::from_secs(45),
+                        self.page_tab(&session, &id, request),
+                    )
+                    .await
+                    .unwrap_or_else(|_| {
+                        ActionResult::failure("tab", "action timed out after 45s").with_session(&id)
+                    });
+                    return Ok(json!(outcome));
                 }
                 let outcome = tokio::time::timeout(
                     Duration::from_secs(45),
@@ -760,15 +794,21 @@ impl Runtime {
         };
         let serial = self.page_serial.fetch_add(1, Ordering::Relaxed);
         let id = format!("p-{}-{}", std::process::id(), serial + 1);
-        let seed = page_ops::Seed::new(
-            serial.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17) ^ (instance.pid as u64),
-        );
+        let tab_id = tab_serial_id(serial);
+        let seed = tab_seed(serial, instance.pid as u64);
         let probe = page_ops::digest(&page).await;
         let session = Arc::new(PageSession {
             slot,
             context,
-            page,
-            seed,
+            tabs: Mutex::new(TabSet {
+                tabs: vec![PageTab {
+                    id: tab_id.clone(),
+                    page,
+                    seed,
+                }],
+                active: tab_id.clone(),
+                closed: Vec::new(),
+            }),
             lock: Mutex::new(()),
         });
         self.pages.lock().await.insert(id.clone(), session);
@@ -776,36 +816,260 @@ impl Runtime {
             "url": probe.as_ref().map(|digest| digest.url.clone()).unwrap_or_default(),
             "title": probe.as_ref().map(|digest| digest.title.clone()).unwrap_or_default(),
             "ready_state": probe.as_ref().map(|digest| digest.ready_state.clone()).unwrap_or_default(),
+            "tab_id": tab_id,
+            "active_tab_id": tab_id,
             "active_sessions": self.pages.lock().await.len(),
         });
         ActionResult::success(action)
             .with_session(&id)
             .with_data(data)
     }
+
+    /// Tab lifecycle on one page session: list, new (optionally navigated),
+    /// switch and close. Holds the session's serial lock through the caller.
+    async fn page_tab(
+        self: &Arc<Self>,
+        session: &PageSession,
+        id: &str,
+        request: TabRequest,
+    ) -> ActionResult {
+        let mut set = session.tabs.lock().await;
+        match request.action {
+            TabOp::List => {
+                let tabs = tab_entries(&set).await;
+                ActionResult::success("tab").with_session(id).with_data(json!({
+                    "active_tab_id": set.active,
+                    "count": set.tabs.len(),
+                    "tabs": tabs,
+                }))
+            }
+            TabOp::New => {
+                if let Some(url) = request.url.as_deref() {
+                    if url.trim().is_empty() {
+                        return ActionResult::failure("tab", "tab new url must not be empty")
+                            .with_session(id);
+                    }
+                }
+                let page = match session.context.new_page().await {
+                    Ok(page) => page,
+                    Err(error) => {
+                        return ActionResult::failure("tab", format!("new tab failed: {error:?}"))
+                            .with_session(id)
+                    }
+                };
+                let serial = self.page_serial.fetch_add(1, Ordering::Relaxed);
+                let tab_id = tab_serial_id(serial);
+                let seed_raw = tab_seed(serial, 0);
+                let page_handle = page.clone();
+                set.tabs.push(PageTab {
+                    id: tab_id.clone(),
+                    page,
+                    seed: seed_raw,
+                });
+                set.active = tab_id.clone();
+                if let Some(url) = request.url.as_deref().map(str::trim) {
+                    let seed = page_ops::Seed::new(seed_raw);
+                    let nav =
+                        page_ops::navigate(&page_handle, id, url, Duration::from_secs(30), &seed)
+                            .await;
+                    if !nav.ok {
+                        let tabs = tab_entries(&set).await;
+                        let reason = nav.reason.unwrap_or_else(|| "navigation failed".into());
+                        return ActionResult::failure_code(
+                            "tab",
+                            "tab_navigate_failed",
+                            format!("tab `{tab_id}` created but navigation failed: {reason}"),
+                        )
+                        .with_session(id)
+                        .with_data(json!({
+                            "tab_id": tab_id,
+                            "active_tab_id": set.active,
+                            "count": set.tabs.len(),
+                            "tabs": tabs,
+                        }));
+                    }
+                }
+                let tabs = tab_entries(&set).await;
+                ActionResult::success("tab").with_session(id).with_data(json!({
+                    "tab_id": tab_id,
+                    "active_tab_id": set.active,
+                    "count": set.tabs.len(),
+                    "tabs": tabs,
+                }))
+            }
+            TabOp::Switch => {
+                let Some(wanted) = request
+                    .tab_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|wanted| !wanted.is_empty())
+                else {
+                    return ActionResult::failure_code(
+                        "tab",
+                        "tab_id_required",
+                        "tab switch needs a `tab_id`",
+                    )
+                    .with_session(id);
+                };
+                match tab_lookup(&set, wanted) {
+                    Ok(_) => {
+                        set.active = wanted.to_string();
+                    }
+                    Err((code, reason)) => {
+                        return ActionResult::failure_code("tab", code, reason).with_session(id)
+                    }
+                }
+                let tabs = tab_entries(&set).await;
+                ActionResult::success("tab").with_session(id).with_data(json!({
+                    "active_tab_id": set.active,
+                    "count": set.tabs.len(),
+                    "tabs": tabs,
+                }))
+            }
+            TabOp::Close => {
+                let Some(wanted) = request
+                    .tab_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|wanted| !wanted.is_empty())
+                else {
+                    return ActionResult::failure_code(
+                        "tab",
+                        "tab_id_required",
+                        "tab close needs a `tab_id`",
+                    )
+                    .with_session(id);
+                };
+                if let Err((code, reason)) = tab_lookup(&set, wanted) {
+                    return ActionResult::failure_code("tab", code, reason).with_session(id);
+                }
+                if set.tabs.len() <= 1 {
+                    return ActionResult::failure_code(
+                        "tab",
+                        "tab_last_open",
+                        "cannot close the last open tab",
+                    )
+                    .with_session(id);
+                }
+                let index = set
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.id == wanted)
+                    .expect("tab lookup succeeded");
+                let tab = set.tabs.remove(index);
+                tab.page.close().await;
+                set.closed.push(wanted.to_string());
+                if set.closed.len() > CLOSED_TAB_MEMORY {
+                    set.closed.remove(0);
+                }
+                if set.active == wanted {
+                    let next = index.min(set.tabs.len() - 1);
+                    set.active = set.tabs[next].id.clone();
+                }
+                let tabs = tab_entries(&set).await;
+                ActionResult::success("tab").with_session(id).with_data(json!({
+                    "closed_tab_id": wanted,
+                    "active_tab_id": set.active,
+                    "count": set.tabs.len(),
+                    "tabs": tabs,
+                }))
+            }
+        }
+    }
+}
+
+fn tab_serial_id(serial: u64) -> String {
+    format!("t-{}-{}", std::process::id(), serial + 1)
+}
+
+fn tab_seed(serial: u64, pid: u64) -> u64 {
+    serial.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17) ^ pid
+}
+
+fn tab_lookup<'a>(set: &'a TabSet, wanted: &str) -> Result<&'a PageTab, (&'static str, String)> {
+    if let Some(tab) = set.tabs.iter().find(|tab| tab.id == wanted) {
+        return Ok(tab);
+    }
+    if set.closed.iter().any(|closed| closed == wanted) {
+        return Err(("tab_closed", format!("tab `{wanted}` is closed")));
+    }
+    Err((
+        "tab_not_found",
+        format!("tab `{wanted}` not found in this session"),
+    ))
+}
+
+async fn tab_entries(set: &TabSet) -> Vec<Value> {
+    let mut entries = Vec::with_capacity(set.tabs.len());
+    for tab in &set.tabs {
+        let probe = page_ops::digest(&tab.page).await;
+        entries.push(json!({
+            "tab_id": tab.id,
+            "url": probe.as_ref().map(|digest| digest.url.clone()).unwrap_or_default(),
+            "title": probe.as_ref().map(|digest| digest.title.clone()).unwrap_or_default(),
+            "active": tab.id == set.active,
+        }));
+    }
+    entries
 }
 
 async fn run_page_request(session: &PageSession, id: &str, request: PageRequest) -> ActionResult {
-    let page = &session.page;
-    let seed = &session.seed;
-    match request {
-        PageRequest::Navigate { url } => {
-            page_ops::navigate(page, id, &url, Duration::from_secs(30), seed).await
+    let action = request.action_name();
+    let wanted = request.tab_id().map(str::to_string);
+    let set = session.tabs.lock().await;
+    let tab = match wanted
+        .as_deref()
+        .filter(|wanted| !wanted.trim().is_empty())
+    {
+        Some(wanted) => match tab_lookup(&set, wanted.trim()) {
+            Ok(tab) => tab,
+            Err((code, reason)) => {
+                return ActionResult::failure_code(action, code, reason).with_session(id)
+            }
+        },
+        None => match set.tabs.iter().find(|tab| tab.id == set.active) {
+            Some(tab) => tab,
+            None => {
+                return ActionResult::failure(action, "session has no active tab").with_session(id)
+            }
+        },
+    };
+    let page = &tab.page;
+    let seed = page_ops::Seed::new(tab.seed);
+    let tab_id = tab.id.clone();
+    let mut outcome = match request {
+        PageRequest::Navigate { url, .. } => {
+            page_ops::navigate(page, id, &url, Duration::from_secs(30), &seed).await
         }
-        PageRequest::Snapshot => page_ops::snapshot(page, id).await,
-        PageRequest::Click { locator } => page_ops::click(page, id, &locator, seed).await,
-        PageRequest::Fill { locator, text } => {
-            page_ops::fill(page, id, &locator, &text, seed).await
+        PageRequest::Snapshot { .. } => page_ops::snapshot(page, id).await,
+        PageRequest::Click { locator, .. } => page_ops::click(page, id, &locator, &seed).await,
+        PageRequest::Fill { locator, text, .. } => {
+            page_ops::fill(page, id, &locator, &text, &seed).await
         }
-        PageRequest::TypeText { text } => page_ops::type_text(page, id, &text, seed).await,
-        PageRequest::PressKey { key } => page_ops::press_key(page, id, &key, seed).await,
-        PageRequest::Scroll { delta_px } => page_ops::scroll(page, id, delta_px, seed).await,
-        PageRequest::Screenshot { full_page } => page_ops::screenshot(page, id, full_page).await,
-        PageRequest::Cookies { request } => super::page_cookies::cookies(page, id, &request).await,
-        PageRequest::State { action } => super::page_cookies::state(page, id, &action).await,
-        PageRequest::Open | PageRequest::Close => {
+        PageRequest::TypeText { text, .. } => page_ops::type_text(page, id, &text, &seed).await,
+        PageRequest::PressKey { key, .. } => page_ops::press_key(page, id, &key, &seed).await,
+        PageRequest::Scroll { delta_px, .. } => {
+            page_ops::scroll(page, id, delta_px, &seed).await
+        }
+        PageRequest::Screenshot { full_page, .. } => {
+            page_ops::screenshot(page, id, full_page).await
+        }
+        PageRequest::Cookies { request, .. } => {
+            super::page_cookies::cookies(page, id, &request).await
+        }
+        PageRequest::State { action, .. } => super::page_cookies::state(page, id, &action).await,
+        PageRequest::Open | PageRequest::Tab { .. } | PageRequest::Close => {
             ActionResult::failure("page", "unexpected operation").with_session(id)
         }
+    };
+    match &mut outcome.data {
+        Value::Object(map) => {
+            map.insert("tab_id".into(), json!(tab_id));
+        }
+        Value::Null => outcome.data = json!({"tab_id": tab_id}),
+        _ => {}
     }
+    outcome
 }
 
 pub struct TargetRequest {

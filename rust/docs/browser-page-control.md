@@ -11,9 +11,10 @@
 | worker 动作 | `rust/src/worker/page_ops.rs` | 8 个真 CDP 动作：`navigate`、`snapshot`、`click`、`fill`、`type_text`、`press_key`、`scroll`、`screenshot` |
 | worker 会话表 | `rust/src/worker/runtime.rs` | `Runtime::page_op`：`open` 占一个 worker 槽位；会话在 `close` 时释放槽位并关 page/context |
 | 传输 | `rust/src/browser.rs`、`rust/src/worker/mod.rs` | 新增 worker 目标 `kind: "page"`（`session` + `PageRequest` flatten），复用现有 worker 子进程标准输入输出 |
-| HTTP | `rust/src/service.rs` | `POST /page/<op>`（open / navigate / snapshot / click / fill / type_text / press_key / scroll / screenshot / close），也接受 `POST /page` + body 里的 `op` |
-| MCP | `rust/src/mcp.rs` | `page_open`、`page_navigate`、`page_snapshot`、`page_click`、`page_fill`、`page_type_text`、`page_press_key`、`page_scroll`、`page_screenshot`、`page_cookies`、`page_state`、`page_close`（与 `render`、`dom_query` 并存） |
-| CLI | `rust/src/main.rs` | `fastink-engine page <op>`，参数 `--session/--url/--selector/--ref/--x/--y/--text/--key/--delta-px/--full-page/--endpoint/--json`，同样走 `POST /page/<op>` |
+| HTTP | `rust/src/service.rs` | `POST /page/<op>`（open / navigate / snapshot / click / fill / type_text / press_key / scroll / screenshot / close / tab），也接受 `POST /page` + body 里的 `op`；动作可带 `tab_id` |
+| MCP | `rust/src/mcp.rs` | `page_open`、`page_navigate`、`page_snapshot`、`page_click`、`page_fill`、`page_type_text`、`page_press_key`、`page_scroll`、`page_screenshot`、`page_cookies`、`page_state`、`page_tab`、`page_close`（与 `render`、`dom_query` 并存） |
+| CLI | `rust/src/main.rs` | `fastink-engine page <op>`，参数 `--session/--tab-id/--op/--url/--selector/--ref/--x/--y/--text/--key/--delta-px/--full-page/--endpoint/--json`，同样走 `POST /page/<op>` |
+| 多标签页 | `rust/src/worker/runtime.rs` | 一个 page session 持有一个 browser context + 多个 tab（各自独立 CDP page），同一 session 内的动作在 session 锁下串行；关闭 session 会关掉所有 tab 并归还槽位 |
 | cookie / 登录态 | `rust/src/worker/page_cookies.rs`、`rust/src/control/session_store.rs` | `cookies`（get/set/clear）与 `state`（save/load/clear），会话隔离 cookie jar + cookie/localStorage 存档，详见 [cookie-state-persistence.md](cookie-state-persistence.md) |
 
 三个入口共用同一套实现：CLI 与 MCP 都通过 `mcp::post_page` 打到服务的 `/page/<op>`，服务端 `Service` 实现 `BrowserPage` trait，最终由 worker 的 `Runtime::page_op` 在真 CDP 页面上执行；不存在各写一套的分叉。三入口的逐项一致性（字段、超时、错误码）核对见 [docs/page-control-entry-consistency.md](../../docs/page-control-entry-consistency.md)。
@@ -79,8 +80,29 @@ POST /page/scroll      {"session_id":"..","delta_px":600}
 POST /page/screenshot  {"session_id":"..","full_page":false}
 POST /page/cookies     {"session_id":"..","action":"get"|"set"|"clear", ...}
 POST /page/state       {"session_id":"..","action":"save"|"load"|"clear","name":".."}
+POST /page/tab         {"session_id":"..","action":"list"|"new"|"switch"|"close","tab_id":"..","url":".."}
 POST /page/close       {"session_id":".."}
 ```
+
+## 多标签页
+
+一个 page session 里可以开多个标签页，全部共用同一个 browser context（cookie jar），各自是独立的 CDP page。
+
+- `POST /page/tab`：
+  - `{"session_id":"..","action":"list"}` → `data`: `{"tabs":[{"tab_id","url","title","active"}],"active_tab_id":"..","count":N}`。
+  - `{"session_id":"..","action":"new","url":"http://.."}` → 新建标签并设为活动标签；`url` 可选，带 url 时会立刻导航（导航失败返回 `code=tab_navigate_failed`，`data.tab_id` 仍在）。
+  - `{"session_id":"..","action":"switch","tab_id":"t-.."}` → 切换活动标签。
+  - `{"session_id":"..","action":"close","tab_id":"t-.."}` → 关闭该标签并回收它的 page；关闭的是活动标签时，活动标签落到相邻标签。
+- `POST /page/open` 的 `data` 里带首个标签的 `tab_id` / `active_tab_id`。
+- 动作端点（navigate / snapshot / click / fill / type_text / press_key / scroll / screenshot / cookies / state）都接受可选的 `tab_id`：不传就作用在活动标签上，传了就只作用在指定标签（不会改活动标签），返回的 `data.tab_id` 标明实际作用的标签。
+- 错误码（`ActionResult.code`，HTTP 仍为 422）：
+  - `tab_closed`：目标标签已经被关掉；
+  - `tab_last_open`：不能关掉最后一个标签；
+  - `tab_not_found`：该 session 里没有这个标签（跨 session 的标签 id 也会落到这里）；
+  - `tab_id_required`：`switch` / `close` 没给 `tab_id`；
+  - `invalid_tab_action`：`action` 不是 list/new/switch/close；
+  - `tab_navigate_failed`：`new` 带 url 但导航失败。
+- 隔离与回收：同 session 的请求在 session 锁下串行，不同 session 各自独立的标签表与 context；`POST /page/close` 会关掉该 session 所有标签、关 context 并归还 worker 槽位。
 
 `cookies` 与 `state` 的字段、存储路径与安全边界见 [cookie-state-persistence.md](cookie-state-persistence.md)。
 
@@ -105,6 +127,11 @@ fastink-engine page type_text --session p-1-1 --text abc
 fastink-engine page press_key --session p-1-1 --key Enter
 fastink-engine page scroll --session p-1-1 --delta-px 600
 fastink-engine page screenshot --session p-1-1 --full-page
+fastink-engine page tab --op list --session p-1-1
+fastink-engine page tab --op new --session p-1-1 --url http://127.0.0.1:9000/
+fastink-engine page tab --op switch --session p-1-1 --tab-id t-1-2
+fastink-engine page tab --op close --session p-1-1 --tab-id t-1-2
+fastink-engine page snapshot --session p-1-1 --tab-id t-1-2
 fastink-engine page close --session p-1-1
 ```
 

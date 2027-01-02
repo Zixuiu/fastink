@@ -84,12 +84,18 @@ enum Action {
 
 #[derive(clap::Args)]
 struct PageArgs {
-    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, close.
+    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, tab, close.
     op: String,
     /// Session id returned by `page open`.
     #[arg(long)]
     session: Option<String>,
-    /// Absolute http(s) URL for `navigate`.
+    /// Tab sub-action for `page tab`: list, new, switch or close.
+    #[arg(long = "op")]
+    tab_op: Option<String>,
+    /// Target tab id from `page tab --op list`; defaults to the active tab.
+    #[arg(long = "tab-id")]
+    tab_id: Option<String>,
+    /// Absolute http(s) URL for `navigate` or `page tab --op new`.
     #[arg(long)]
     url: Option<String>,
     /// CSS selector locator for `click` / `fill`.
@@ -155,6 +161,14 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     let mut payload = serde_json::json!({});
     if let Some(session) = &args.session {
         payload["session_id"] = serde_json::json!(session);
+    }
+    if let Some(tab_id) = &args.tab_id {
+        payload["tab_id"] = serde_json::json!(tab_id);
+    }
+    if args.op == "tab" {
+        if let Some(tab_op) = &args.tab_op {
+            payload["action"] = serde_json::json!(tab_op);
+        }
     }
     if let Some(url) = &args.url {
         payload["url"] = serde_json::json!(url);
@@ -1121,6 +1135,63 @@ mod tests {
         assert_eq!(payload["action"], "save");
         assert_eq!(payload["name"], "alice");
         assert_eq!(payload["session_id"], "p-1");
+    }
+
+    #[test]
+    fn page_tab_args_map_to_the_http_payload() {
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "tab",
+            "--op",
+            "new",
+            "--session",
+            "p-1",
+            "--url",
+            "http://127.0.0.1:9000/",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        assert_eq!(args.op, "tab");
+        let payload = page_payload(&args);
+        assert_eq!(payload["session_id"], "p-1");
+        assert_eq!(payload["action"], "new");
+        assert_eq!(payload["url"], "http://127.0.0.1:9000/");
+
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "tab",
+            "--op",
+            "switch",
+            "--session",
+            "p-1",
+            "--tab-id",
+            "t-1-2",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        let payload = page_payload(&args);
+        assert_eq!(payload["action"], "switch");
+        assert_eq!(payload["tab_id"], "t-1-2");
+
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "snapshot",
+            "--session",
+            "p-1",
+            "--tab-id",
+            "t-1-2",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        let payload = page_payload(&args);
+        assert!(payload.get("action").is_none());
+        assert_eq!(payload["tab_id"], "t-1-2");
     }
 
     #[test]
