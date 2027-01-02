@@ -19,14 +19,20 @@ flowchart LR
 | policy | profile 档位 |
 | --- | --- |
 | `economy` | 普通消费者设备（主流桌面机、有 GPU、常见分辨率与字体） |
-| `stealth` | 企业无 GPU / 软件渲染的高匿名设备 |
+| `stealth` | 企业无 GPU / 软件渲染的高匿名设备（企业档屏幕池 / hc4 dm8、WebGL 软件渲染 `Mesa` / `llvmpipe (LLVM 18.1.8, 256 bits)`、`--stealth-proxy-url` 更强代理池） |
 
 服务绑定到 `127.0.0.1`，接口：
 
-- `GET /render?url=<样本名 | 目标名 | URL>&policy=economy|stealth`：渲染一个页面。`policy` 可省略；如果传入值不同于进程启动时的 `--policy`，返回 400。返回体必含 `backend_used`、`session_id`、`identity_hash`、`challenge_detected`（bool），再加原有的 `snapshot` / `refs`（或 `error`）。
+- `GET /render?url=<样本名 | 目标名 | URL>&policy=economy|stealth`：渲染一个页面（唯一的渲染入口，旧的分路由 `/render/<名字>` 已移除、会 404）。`policy` 可省略；如果传入值不同于进程启动时的 `--policy`，返回 400。返回体必含 `backend_used`、`policy`、`session_id`、`identity_hash`、`challenge_detected`（bool），再加原有的 `snapshot` / `refs`（或 `error`）。未知目标 404；检测到挑战返回 409 `{"error":"CHALLENGE_DETECTED","challenge_detected":true}`；连续 3 次被质询返回 409 `BLOCKED_CHALLENGE`；被拒绝 422；超时 504。
 - `GET /stats`：请求计数、会话状态、渲染后端统计和 L0 缓存统计。
 - `POST /cache/invalidate[?url=<URL 编码后的 URL>]`：清空 L0 缓存。
 - `GET /api/health`：存活检查。
+
+```sh
+curl -sS 'http://127.0.0.1:8792/render?url=static&policy=economy'
+curl -sS --get 'http://127.0.0.1:8792/render' \
+  --data-urlencode 'url=https://example.com/' --data-urlencode 'policy=economy'
+```
 
 用 `--targets /path/to/targets.json` 注册授权页面。配置格式和 `record --target` 见[录制说明](docs/recording.md)。整体架构见[单会话渲染架构](docs/architecture.md)，Python 侧对接约定见 [docs/python-renderer-api.md](docs/python-renderer-api.md)。
 

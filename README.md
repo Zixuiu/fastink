@@ -9,9 +9,9 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 | policy | profile 档位 | 说明 |
 | --- | --- | --- |
 | `economy` | 普通消费者设备 | 主流桌面机，有 GPU，常见分辨率与字体；常规站点与检测站对照用这一档 |
-| `stealth` | 企业无 GPU / 软件渲染的高匿名设备 | 同一引擎的困难档：软件渲染（SwiftShader 类）WebGL、更克制的指纹面，给风控更严的站点用 |
+| `stealth` | 企业无 GPU / 软件渲染的高匿名设备 | 同一引擎的困难档：企业档设备池（固定 hc4/dm8、企业屏幕池）、WebGL 软件渲染（`Mesa` / `llvmpipe (LLVM 18.1.8, 256 bits)`）、`--stealth-proxy-url` 的更强代理池（未配置时回落到普通代理池），给风控更严的站点用 |
 
-两档同一个引擎、同一份二进制，区别只在 profile 分布及随之推出的身份（UA/TLS/Client Hints、屏幕、字体、WebGL 渲染器与噪声种子）。启动时由 `--policy` 定档，运行期间不换档、不换引擎、不换身份。
+两档同一个引擎、同一份二进制，区别只在「设备档 + 代理档」（profile 分布及随之推出的身份：UA/TLS/Client Hints、屏幕、字体、WebGL 渲染器与噪声种子）。引擎、V8、布局与检测项判定完全一致；启动时由 `--policy` 定档，运行期间不换档、不换引擎、不换身份。逐项差异与实测见 [rust/docs/acceptance.md](rust/docs/acceptance.md)「policy=stealth 档实测」。
 
 使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，安全问题上报告见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)，第三方数据与代码的来源、许可证见 [NOTICE.md](NOTICE.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
 
@@ -30,7 +30,30 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 反爬线读法：普通站与 Cloudflare Turnstile demo 是必须够到的线；Kasada / DataDome 现在是公认的开放缺口（见 [CONTRIBUTING.md](CONTRIBUTING.md) 的能力定位），没通过就写「不过」，失败必须带 `challenge_detected=true`。
 
-最新实测（2027-01-02，含 OffscreenCanvas WebGL 补丁的新编引擎与阶段 7 内存第二轮）：CreepJS `chromium: false`、`headless 0%`、WebGL 段出数据（params 78 / exts 66 / SwiftShader）；10 profile PSS 95 分位稳态 **107.2–107.9 MB**（每个 profile 68–108 MB，重页 CreepJS 也是 106–108 MB）、峰值 **126.6–130.1 MB**（在 ≤180 门线内）——稳态已经进 60–110 MB 区间。逐项数字与出处见 [rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
+## 当前验收数字（两档）
+
+`economy` 与 `stealth` 是同一引擎、同一份二进制，下面是 2027-01-02 上线版本（obscura `ff931224` + fastink-engine `ed07665b`）的两档实测；每行都标了出处：
+
+| 验收项 | economy | stealth | 出处 |
+| --- | --- | --- | --- |
+| CreepJS `chromium` | **false** | **false** | economy：CAPY-360（main `6283962`）、CAPY-362；stealth：CAPY-361（`rust/docs/acceptance.md`） |
+| CreepJS `% headless` / `% like headless` / `% stealth` | **0% / 0% / 0%** | **0% / 0% / 0%** | economy：CAPY-360、CAPY-362；stealth：CAPY-361 |
+| CreepJS `lies` | **0** | **0** | economy：CAPY-360（`6283962`，Navigator lie 清零）；stealth：CAPY-361 |
+| browserleaks fonts（Font Metrics / Unicode Glyphs / U+20B9） | `4cc91b2b8115b8dca6518f140d92d65d` / `273c4817` / **891/2100** | 同左（`891,2100` 六列一致） | economy：CAPY-362（`obscura-20270102-0ea0945`）；stealth：CAPY-361 |
+| V8 行为探针（en-US 会话） | **50/50** | **50/50** | economy：CAPY-356（commit `726d0db`）、CAPY-362；stealth：CAPY-361 |
+| FingerprintJS（10 个身份 seed） | 10/10 visitor id 互不相同，同 seed 稳定 | 10/10 visitor id 互不相同，同 seed（202）重跑两次 `2ef495b86027…` 一致 | economy：CAPY-354；stealth：CAPY-361 |
+| Cloudflare Turnstile demo（20 次） | **20/20** | **20/20** | economy：CAPY-350；stealth：CAPY-361 |
+| 服务内存稳态 p95 / 峰值 | **107.2–107.9 MB** / **126.6–130.1 MB** | 同一服务二进制实测，见下注 | CAPY-355（commit `34aea42`）、`rust/docs/memory-gate.md` |
+
+注：内存是 10 个 profile 渲染服务进程树 PSS（`rust/memory_pss.py`）的两轮实测，计量对象是 `fastink-engine` 服务进程树本身，与档位无关，stealth 档本轮没有单独重测内存；峰值门线仍写「≤180 MB」。v8 探针的 `intl.dtf-locale` 期望硬编码 `en-US`，非 en 语种身份会红一条（`49/50`），属探针口径，不是引擎缺陷。
+
+完整数字、口径与两处 stealth 修复的前后对比见 [rust/docs/acceptance.md](rust/docs/acceptance.md)、[rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
+
+## 已上线版本
+
+- 引擎 `obscura`：**`ff931224`**（87,796,816 字节，sha256 `ff9312240bd186c815d2b4bf060f131ff53e4193861070ec129a456a5044be58`）
+- 服务端 `fastink-engine`：**`ed07665b`**（19,513,936 字节，sha256 `ed07665b8ce47920edf4de139b0e4a384b0edf2984266608e0d950dbab665ee4`）
+- GitHub Release：`obscura-20270102-7c8b0a3`（<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-7c8b0a3>），对应 main `7c8b0a3`（其后 `6642cef` 为 runbook 文档提交）；部署步骤见 [rust/docs/deploy-runbook.md](rust/docs/deploy-runbook.md)。
 
 已知缺口：Kasada / DataDome / Shape 的交互挑战不过，需要真人或商业打码，不在本项目范围。渲染后检测到挑战一律返回干净的 409 `CHALLENGE_DETECTED`（`challenge_detected=true`），不返回假 HTML，也不换引擎。
 
@@ -71,7 +94,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 另给缓存命中延迟（命中缓存的 p50/p95/p99）与静态页 / 轻动态页在并发 N=4、N=8（互不相同的 URL）的 p50/p95/p99 和实测 RSS。
 
-**不测自动换层，因为没有换层**：只有一个引擎，`policy` 只决定用哪一档 profile，失败就带 `challenge_detected` 如实返回。响应字段：`backend_used`、`session_id`、`identity_hash`、`challenge_detected`。
+**不测自动换层，因为没有换层**：只有一个引擎，`policy` 只决定用哪一档 profile，失败就带 `challenge_detected` 如实返回。响应字段：`backend_used`、`policy`、`session_id`、`identity_hash`、`challenge_detected`、`snapshot`、`refs`。
 
 single-flight 是**去重**不是并发：同一缓存 key 的并发请求只渲染一次，其余等待后拿同一份结果。细节见 [rust/docs/benchmark.md](rust/docs/benchmark.md) 与 [rust/docs/concurrency-claims-review.md](rust/docs/concurrency-claims-review.md)。
 
@@ -106,7 +129,7 @@ Python 侧拆成几块，入口统一为 `/render?url=...&policy=economy|stealth
 - `extract.py`：纯离线把 HTML 变成正文与 Markdown。
 - `browser_runtime.py`：引擎进程生命周期与并发槽位，`BrowserRuntime(sessions=...)` 把会话身份与 cookie 注入每个 context，新会话第一次使用前先访问目标站首页/about 热身。
 
-每个响应都带 `backend_used` / `session_id` / `identity_hash` / `challenge_detected`。与 Rust `/render` 的约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
+每个响应都带 `backend_used` / `policy` / `session_id` / `identity_hash` / `challenge_detected`（成功时还有 `snapshot` / `refs`）。与 Rust `/render` 的约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
 
 ## 脚本会话（CDP）
 
@@ -117,6 +140,49 @@ python3 browser_runtime.py --cdp-port 9334
 ```
 
 外部脚本用 Playwright 的 `connect_over_cdp` 或任意 CDP 客户端连上后自行新建 context 和页面，适合走多步表单、登录等需要脚本逐步操作的流程。
+
+## 用法与接口
+
+服务绑定 `127.0.0.1`，所有接口就四个（路由见 `rust/src/service.rs::serve`，`/render` 的参数与校验见 `render_request`）：
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| `GET` | `/render?url=<样本名 \| 目标名 \| URL>[&policy=economy\|stealth]` | 渲染一个页面并返回快照。**只有这一种渲染入口**：旧的分路由 `/render/<名字>` 已经移除，现在会 404。 |
+| `GET` | `/stats` | 请求计数、会话状态、渲染/缓存统计与内存水位。 |
+| `GET` | `/api/health` | 存活检查，返回 `{"ok": true}`。 |
+| `POST` | `/cache/invalidate[?url=<URL 编码的 URL>]` | 清空 L0 缓存（给 `url` 时只清该目标），返回 `{"invalidated": N}`。 |
+
+`/render` 的约定：
+
+- `url`（也接受旧参数名 `target` / `name`）：可以是内置样本名、`targets.json` 里的目标名，或者 `http://` / `https://` 开头的完整 URL；两端斜杠会被去掉。
+- `policy` 可省略；**如果传了就必须与进程启动时的 `--policy` 一致**，否则直接 400，不会换档。
+- 成功响应（200）必含：`snapshot`（渲染快照）、`refs`（快照里的引用表）、`backend_used`（唯一引擎，固定值）、`policy`、`session_id`、`identity_hash`、`challenge_detected`（bool）。失败响应是 `{"error": "..."}`，可能带 `challenge_detected`。
+- 挑战检测命中时返回 **409 `{"error": "CHALLENGE_DETECTED", "challenge_detected": true}`**，不返回假 HTML、不换引擎；同样，连续烧毁会话也会拿到 409 `BLOCKED_CHALLENGE`。
+
+```sh
+# economy 档起服务（stealth 档把 --policy 换成 stealth，请求里的 policy 也要跟着换）
+./target/release/fastink-engine --port 8793 --policy economy
+
+# 渲染一个内置样本（或 targets.json 里配置的目标名）
+curl -sS 'http://127.0.0.1:8793/render?url=static&policy=economy'
+
+# 直接渲染一个 URL（注意 URL 要做 URL 编码）
+curl -sS --get 'http://127.0.0.1:8793/render' \
+  --data-urlencode 'url=https://example.com/' --data-urlencode 'policy=economy'
+```
+
+错误码：
+
+| 状态 | 什么时候返回 | 含义 |
+| --- | --- | --- |
+| 200 | 渲染成功或 L0 命中 | 响应体含上面列出的全部字段。 |
+| 400 | `policy` 与进程 `--policy` 不一致（`{"error":"policy is fixed for this process and session","policy":"<进程档位>"}`）；缺少 `url`（`Missing url parameter`）；`url` 不是 http/https（`url must be http or https`） | 请求写错了，修请求，不会改变服务档位。 |
+| 404 | `/render?url=<未知名字>`（`Unknown fixture, target or endpoint`）；旧路由 `/render/<名字>` 或任何未知路径（`Unknown fixture or endpoint`） | 目标名/样本名不存在，或者用了已移除的旧接口。 |
+| 409 | 渲染后检测到挑战：`{"error":"CHALLENGE_DETECTED","challenge_detected":true}`；连续 3 次被质询（中间没有成功渲染）：`{"error":"BLOCKED_CHALLENGE"}` | 站点把这次渲染拦成了挑战页，服务不返回假 HTML、不换引擎、不换档；调用方可以自己决定换 `policy` 或稍后重试。 |
+| 422 | 样本/目标被拒绝（`The origin denied access`）或 403/429 之类的拒绝响应 | 上游明确拒绝访问，本次结果不计为成功，会话标记 burned 后重建（档位不变）。 |
+| 502 / 504 | 引擎或运行时报错 / 单次渲染超时（70 秒） | 基础设施或渲染失败；502 还会带 `RuntimeError` 等错误名。 |
+
+每次渲染服务都会打印一行日志：`render kind=... resource=... policy=... backend_used=... session_id=... identity_hash=... challenge_detected=... status=...`；Python 侧约定见 [rust/docs/python-renderer-api.md](rust/docs/python-renderer-api.md)。
 
 ## 运行
 
@@ -132,11 +198,13 @@ python3 browser_runtime.py --cdp-port 9334
 
 | 请求 | 预期结果 |
 | --- | --- |
-| `GET /render?url=static&policy=economy` | 静态样本走 HTTP 直取，快照包含 `Version 1`，有 `e1` 引用；响应必带 `backend_used` / `session_id` / `identity_hash` / `challenge_detected`。 |
+| `GET /render?url=static&policy=economy` | 静态样本走 HTTP 直取，快照包含 `Version 1`，有 `e1` 引用；响应必带 `backend_used` / `policy` / `session_id` / `identity_hash` / `challenge_detected` 与 `snapshot` / `refs`。 |
 | `GET /render?url=changed` | 静态样本内容变更，渲染器生成包含 `Version 2` 的新快照。 |
 | `GET /render?url=dynamic` | 运行页面脚本，快照包含 `Rendered by JavaScript`。 |
-| `GET /render?url=denied`、`url=challenge`、`url=busy` | 返回 422 并带 `challenge_detected=true`，累计计入 `blocked`，当前会话标记 burned 后整体重建（档位不变）。 |
+| `GET /render?url=challenge` | 检测到挑战页，返回 409 `{"error":"CHALLENGE_DETECTED","challenge_detected":true}`，不返回假 HTML、不换引擎。 |
+| `GET /render?url=denied`、`url=busy` | 返回 422（拒绝/忙），累计计入 `blocked`，当前会话标记 burned 后整体重建（档位不变）。 |
 | `GET /render?url=dynamic&policy=stealth`（服务以 `--policy economy` 启动） | `policy` 必须与启动时的 `--policy` 一致，不一致返回 400。 |
+| `GET /render?url=nonexistent` 或旧路由 `GET /render/static` | 返回 404（未知目标 / 已移除的旧接口）。 |
 | `GET /stats` | 查看 HTTP 命中、会话状态、渲染计数、L0 缓存、RSS 和回收次数。 |
 
 通过状态及拒绝页检查后，批准的静态样本只有在内容类型和响应字节摘要都匹配录制时才复用快照。动态页面和内容变化进入引擎渲染。可追加 `--capture` 重新录制静态样本并退出。
