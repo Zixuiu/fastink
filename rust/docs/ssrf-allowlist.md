@@ -45,27 +45,19 @@ obscura fetch http://proxy.internal:8080/
 
 ## 服务侧策略（`rust/src/ssrf.rs`）
 
-服务进程与引擎共用同一套语义，并额外做了以下约束：
-
-- `/render`、`/dom/query`（static 与 live 两种后端，含 MCP `dom_query` 入口）、
-  `/page/navigate` 与 L1 HTTP 每一跳都调用 `ssrf::check_url_async`，被拦下返回
-  403 `BlockedBySSRF`（L1 还带有重定向每一跳的同步复核）。
-- DNS 解析失败 **fail-closed**：域名解析报错或返回空地址一律视为被拦，错误信息写明
-  `DNS resolution failed for <host>`；`localhost.` 这类带尾点主机名按本地主机名处理。
-- 拒绝集含 `168.63.129.16`（Azure WireServer）、`192.88.99.0/24` 等保留/平台地址，
-  这些地址白名单也放行不了云元数据类地址。
-- `/render` 拒绝带 `userinfo`（`user:pass@`）的 URL，日志只记录
-  `scheme://host:port/path`，query 统一打码为 `?<redacted>`。
-
-## 服务侧策略（`rust/src/ssrf.rs`）
-
 fastink-engine 服务进程自己还有一份同语义的策略 `rust/src/ssrf.rs`（`Policy`），与引擎侧共用同一个
 `OBSCURA_SSRF_ALLOWLIST` 环境变量（同样支持单个 IP、CIDR 与主机名，主机名条目解析后比对）：
 
 - 默认拒绝回环、RFC1918 私网、链路本地、CGNAT、组播、文档网段、IPv6 ULA 等；只有列进白名单的目标放行。
-- 云元数据地址（4 个 v4 + 1 个 v6）**永不因白名单放行**：`check_ip` 先判元数据再判白名单。
-- 作用于服务侧三个出口：`/render`（`service.rs` 渲染入口）、`/page/navigate`（`service.rs` 页面控制导航）
-  与 L1 HTTP 客户端（`l1_http.rs`）；命中即返 `BlockedBySSRF` / 拒绝，请求不会进 worker。
+- 云元数据地址（5 个 v4，含 Azure WireServer `168.63.129.16`，+ 1 个 v6）**永不因白名单放行**：
+  `check_ip` 先判元数据再判白名单；拒绝集另含 `192.88.99.0/24`。
+- 作用于服务侧出口：`/render`（`service.rs` 渲染入口）、`/dom/query`（static 与 live 两种后端，
+  含 MCP `dom_query` 入口）、`/page/navigate`（`service.rs` 页面控制导航）与 L1 HTTP 客户端
+  （`l1_http.rs` 每一跳）；命中即返 403 `BlockedBySSRF`，请求不会进 worker。
+- DNS 解析失败 **fail-closed**：域名解析报错或返回空地址一律视为被拦，错误信息写明
+  `DNS resolution failed for <host>`；`localhost.` 这类带尾点主机名按本地主机名处理。
+- `/render` 拒绝带 `userinfo`（`user:pass@`）的 URL，日志只记录
+  `scheme://host:port/path`，query 统一打码为 `?<redacted>`。
 - `OBSCURA_ALLOW_PRIVATE_NETWORK` 仍是整进程开关，默认关；它不等于白名单，默认行为不变。
 
 ## 实现位置
