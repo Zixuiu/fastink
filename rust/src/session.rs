@@ -80,6 +80,12 @@ pub fn slot_limit(requested: Option<usize>, memory_bytes: Option<u64>) -> usize 
     requested.min(affordable)
 }
 
+/// TLS/HTTP2 client profile every session uses for its egress (see
+/// `l1_http.rs`: `wreq_util::Emulation::Chrome147`). Part of the session
+/// identity group; a burned session is rebuilt with the same engine and TLS
+/// stack but a new seed / proxy exit / cookie jar / canvas+audio seed.
+pub const SESSION_TLS_PROFILE: &str = "chrome-147";
+
 struct Rng(u64);
 
 impl Rng {
@@ -260,6 +266,12 @@ pub struct Identity {
     pub device_memory: u32,
     #[serde(default)]
     pub fonts: Vec<String>,
+    /// The complete device profile (WebGL/AudioContext/font tables, client
+    /// hints, connection, permissions, mediaDevices, storage, Intl, plugins,
+    /// battery, speech voices, coherence score). Every browser fingerprint
+    /// field of the session is part of this struct, so `identity_hash` covers
+    /// all of them.
+    pub device: device_profile::DeviceProfile,
 }
 
 /// Enterprise fleet machines render with a software rasteriser and no GPU.
@@ -279,58 +291,45 @@ const ENTERPRISE_SCREENS: &[(u32, u32, f64)] = &[
 
 impl Identity {
     /// Generate one coherent identity for the given policy profile tier.
-    /// Both tiers run the same engine; only the device profile differs.
+    /// Both tiers run the same engine; only the device profile differs: the
+    /// enterprise tier is the software-rendering machine the device-profile
+    /// sampler produces for `Policy::Stealth`.
     pub fn generate(seed: u64, policy: Policy) -> Self {
-        let mut rng = Rng::new(seed);
-        let profile = if policy.enterprise() {
-            &OS_PROFILES[rng.below(2)]
+        let device = if policy.enterprise() {
+            device_profile::DeviceProfile::enterprise(seed)
         } else {
-            &OS_PROFILES[rng.below(OS_PROFILES.len())]
-        };
-        let chrome_major = *rng.pick(&CHROME_VERSIONS);
-        let screen = if policy.enterprise() {
-            rng.pick(ENTERPRISE_SCREENS)
-        } else {
-            rng.pick(profile.screens)
-        };
-        let locale = rng.pick(&LOCALES);
-        let gpu = if policy.enterprise() {
-            rng.pick(&ENTERPRISE_GPUS)
-        } else {
-            rng.pick(profile.gpus)
-        };
-        let fonts = device_profile::DeviceProfile::from_seed(seed, Some(profile.name))
-            .map(|device| device.fonts)
-            .unwrap_or_default();
+            device_profile::DeviceProfile::from_seed(seed, None)
+        }
+        .unwrap_or_else(|_| {
+            device_profile::DeviceProfile::from_seed(seed, Some("windows"))
+                .expect("windows profile is always coherent")
+        });
+        let unquote = |value: &str| value.trim_matches('"').to_string();
+        let os = device.os.clone();
+        let ua_platform = unquote(&device.sec_ch_ua_platform);
+        let ua_platform_version = unquote(&device.sec_ch_ua_platform_version);
         Self {
             seed,
-            os: profile.name.to_owned(),
-            chrome_major,
-            user_agent: profile.ua.replace("{version}", &chrome_major.to_string()),
-            platform: profile.platform.to_owned(),
-            ua_platform: profile.ua_platform.to_owned(),
-            ua_platform_version: profile.ua_platform_version.to_owned(),
-            locale: locale.0.to_owned(),
-            timezone: locale.1.to_owned(),
-            languages: locale.2.iter().map(|value| (*value).to_owned()).collect(),
-            webgl_vendor: gpu.0.to_owned(),
-            webgl_renderer: gpu.1.to_owned(),
-            canvas_seed: rng.range(1, 2_147_483_647) as u32,
-            audio_seed: rng.range(1, 2_147_483_647) as u32,
-            screen_width: screen.0,
-            screen_height: screen.1,
-            dpr: screen.2,
-            hardware_concurrency: if policy.enterprise() {
-                4
-            } else {
-                *rng.pick(&HARDWARE_CONCURRENCY)
-            },
-            device_memory: if policy.enterprise() {
-                8
-            } else {
-                *rng.pick(&DEVICE_MEMORY)
-            },
-            fonts,
+            os,
+            chrome_major: device.chrome_major,
+            user_agent: device.ua.clone(),
+            platform: device.platform.clone(),
+            ua_platform,
+            ua_platform_version,
+            locale: device.locale.clone(),
+            timezone: device.timezone.clone(),
+            languages: device.languages.clone(),
+            webgl_vendor: device.webgl.vendor.clone(),
+            webgl_renderer: device.webgl.renderer.clone(),
+            canvas_seed: device.canvas_seed,
+            audio_seed: device.audio_seed,
+            screen_width: device.screen.w,
+            screen_height: device.screen.h,
+            dpr: device.screen.dpr,
+            hardware_concurrency: device.hw_concurrency,
+            device_memory: device.device_memory,
+            fonts: device.fonts.clone(),
+            device,
         }
     }
 
@@ -359,6 +358,7 @@ impl Identity {
             _ => "Win32",
         };
         let avail_height = self.screen_height.saturating_sub(40);
+        let device = &self.device;
         json!({
             "userAgent": self.user_agent,
             "appVersion": app_version,
@@ -375,6 +375,8 @@ impl Identity {
             "deviceMemory": self.device_memory,
             "webglVendor": self.webgl_vendor,
             "webglRenderer": self.webgl_renderer,
+            "webglExtensions": device.webgl.extensions,
+            "webglParams": device.webgl.params,
             "maxTouchPoints": 0,
             "webdriver": false,
             "cookieEnabled": true,
@@ -386,20 +388,35 @@ impl Identity {
             "locale": self.locale,
             "timezone": self.timezone,
             "screen": {
-                "width": self.screen_width,
-                "height": self.screen_height,
-                "availWidth": self.screen_width,
-                "availHeight": avail_height,
-                "availLeft": 0,
-                "availTop": 0,
-                "colorDepth": 24,
-                "pixelDepth": 24,
-                "dpr": self.dpr,
+                "width": device.screen.w,
+                "height": device.screen.h,
+                "availWidth": device.screen.avail_w,
+                "availHeight": device.screen.avail_h,
+                "availLeft": device.screen.avail_left,
+                "availTop": device.screen.avail_top,
+                "left": device.screen.left,
+                "top": device.screen.top,
+                "outerWidth": device.screen.w,
+                "outerHeight": device.screen.avail_h,
+                "colorDepth": device.screen.depth,
+                "pixelDepth": device.screen.pixel_depth,
+                "dpr": device.screen.dpr,
             },
             "fingerprintSeed": self.seed as f64,
             "fonts": self.fonts,
             "audio_noise_seed": self.audio_seed,
             "canvas_noise_seed": self.canvas_seed,
+            "audioFingerprint": device.audio_fingerprint,
+            "connection": device.connection,
+            "permissions": device.permissions,
+            "mediaDevices": device.media_devices,
+            "storage": device.storage,
+            "intl": device.intl,
+            "plugins": device.plugins,
+            "mimeTypes": device.mime_types,
+            "battery": device.battery,
+            "speechVoices": device.speech_voices,
+            "coherenceScore": device.coherence_score,
         })
         .to_string()
     }
@@ -509,6 +526,19 @@ impl Session {
         self.expires.saturating_duration_since(Instant::now()).as_secs()
     }
 
+    /// The five components that make up one session identity. A session is a
+    /// whole group; burning or expiring rebuilds every one of them together.
+    pub fn components(&self) -> Value {
+        json!({
+            "seed": self.identity.seed,
+            "proxy_exit": self.proxy,
+            "cookie_jar": self.cookies.lock().unwrap().clone(),
+            "tls_profile": SESSION_TLS_PROFILE,
+            "canvas_seed": self.identity.canvas_seed,
+            "audio_seed": self.identity.audio_seed,
+        })
+    }
+
     pub fn report(&self) -> Value {
         json!({
             "id": self.id,
@@ -520,6 +550,10 @@ impl Session {
             "expires_in_seconds": self.expires_in_seconds(),
             "renders": self.renders.load(Ordering::Relaxed),
             "burned": self.is_burned(),
+            "tls_profile": SESSION_TLS_PROFILE,
+            "coherence_score": self.identity.device.coherence_score,
+            "coherence_ok": self.identity.device.coherence_score >= device_profile::MIN_COHERENCE_SCORE,
+            "components": self.components(),
         })
     }
 }
@@ -800,6 +834,65 @@ mod tests {
         }
         assert!(seen.windows(2).all(|pair| pair[0] == pair[1]));
         assert_eq!(seen[0].0, seen[9].0);
+    }
+
+    #[tokio::test]
+    async fn hundred_requests_share_one_fingerprint_hash() {
+        let manager = manager(Policy::Economy, Duration::from_secs(2400));
+        let first = manager.acquire().await.unwrap();
+        let id = first.id.clone();
+        let hash = first.identity_hash.clone();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..100 {
+            let session = manager.acquire().await.unwrap();
+            session.count_render();
+            assert_eq!(session.id, id, "same session for 100 requests");
+            assert_eq!(session.identity_hash, hash, "fingerprint hash drifted");
+            seen.insert(session.identity_hash.clone());
+        }
+        assert_eq!(seen.len(), 1);
+        assert!(first.identity.device.coherence_score >= device_profile::MIN_COHERENCE_SCORE);
+        let components = first.components();
+        for key in ["seed", "proxy_exit", "cookie_jar", "tls_profile", "canvas_seed", "audio_seed"] {
+            assert!(components.get(key).is_some(), "session component {key} missing");
+        }
+        // Burning swaps the whole group: new seed and new canvas/audio seeds.
+        manager.burn(&first).await;
+        let second = manager.acquire().await.unwrap();
+        assert_ne!(second.identity.seed, first.identity.seed);
+        assert_ne!(second.identity.canvas_seed, first.identity.canvas_seed);
+        assert_ne!(second.identity.audio_seed, first.identity.audio_seed);
+        assert_ne!(second.identity_hash, hash);
+    }
+
+    #[test]
+    fn identity_carries_the_device_profile_api_surface() {
+        let identity = Identity::generate(1234, Policy::Economy);
+        let value: Value = serde_json::from_str(&identity.device_profile_json()).unwrap();
+        for key in [
+            "connection",
+            "permissions",
+            "mediaDevices",
+            "storage",
+            "intl",
+            "plugins",
+            "mimeTypes",
+            "battery",
+            "speechVoices",
+            "coherenceScore",
+        ] {
+            assert!(value.get(key).is_some(), "device profile json missing {key}");
+        }
+        assert_eq!(value["plugins"].as_array().unwrap().len(), 5);
+        assert_eq!(value["mimeTypes"].as_array().unwrap().len(), 2);
+        let screen = &value["screen"];
+        for key in ["availLeft", "availTop", "left", "top"] {
+            assert!(screen.get(key).is_some(), "screen missing {key}");
+        }
+        assert_eq!(value["battery"]["charging"], true);
+        let device: device_profile::DeviceProfile =
+            serde_json::from_value(serde_json::to_value(&identity.device).unwrap()).unwrap();
+        assert!(device.coherence_score >= device_profile::MIN_COHERENCE_SCORE);
     }
 
     #[tokio::test]

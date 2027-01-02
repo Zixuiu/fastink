@@ -35,6 +35,17 @@ const EXPECTED_FIELDS: &[&str] = &[
     "audio_seed",
     "webgl",
     "do_not_track",
+    "connection",
+    "permissions",
+    "media_devices",
+    "storage",
+    "intl",
+    "plugins",
+    "mime_types",
+    "battery",
+    "speech_voices",
+    "audio_fingerprint",
+    "coherence_score",
 ];
 
 #[test]
@@ -144,7 +155,19 @@ fn json_contains_every_profile_field() {
     assert_eq!(value["sec_ch_ua_form_factors"], "\"Desktop\"");
     assert!(value["sec_ch_ua"].as_str().unwrap().contains("Google Chrome"));
     let screen = value["screen"].as_object().unwrap();
-    for key in ["w", "h", "avail_w", "avail_h", "depth", "pixel_depth", "dpr"] {
+    for key in [
+        "w",
+        "h",
+        "avail_w",
+        "avail_h",
+        "avail_left",
+        "avail_top",
+        "left",
+        "top",
+        "depth",
+        "pixel_depth",
+        "dpr",
+    ] {
         assert!(screen.contains_key(key), "missing screen.{key}");
     }
     let webgl = value["webgl"].as_object().unwrap();
@@ -253,4 +276,94 @@ fn different_seeds_do_not_collapse_to_one_identity() {
         })
         .collect::<BTreeSet<_>>();
     assert!(webgl_distinct.len() > 10, "GPU pool collapsed to {}", webgl_distinct.len());
+}
+
+#[test]
+fn coherence_score_accepts_only_coherent_profiles() {
+    for seed in 0..500u64 {
+        let profile = DeviceProfile::from_seed(seed, None)
+            .unwrap_or_else(|err| panic!("seed {seed}: {err}"));
+        assert!(
+            profile.coherence_score >= device_profile::MIN_COHERENCE_SCORE,
+            "seed {seed}: accepted profile has coherence_score {}",
+            profile.coherence_score
+        );
+    }
+}
+
+#[test]
+fn naive_sampler_gets_rejected_when_fields_cross_assemble() {
+    let mut rejected = 0usize;
+    let mut total = 0usize;
+    for seed in 0..300u64 {
+        let raw = DeviceProfile::raw_sample(seed, None).unwrap();
+        total += 1;
+        assert!(raw.coherence_score <= 1.0 && raw.coherence_score >= 0.0);
+        if raw.coherence_score < device_profile::MIN_COHERENCE_SCORE {
+            rejected += 1;
+        }
+    }
+    assert!(
+        rejected * 4 > total,
+        "naive sampler should produce cross-assembled machines often; only {rejected}/{total} rejected"
+    );
+    let mut crossed = false;
+    for seed in 0..2000u64 {
+        let raw = DeviceProfile::raw_sample(seed, Some("macos")).unwrap();
+        if raw.coherence_score < device_profile::MIN_COHERENCE_SCORE {
+            crossed = true;
+            break;
+        }
+    }
+    assert!(crossed, "expected at least one incoherent macOS raw sample");
+}
+
+#[test]
+fn api_surface_fields_are_real_chrome_values() {
+    let mut memories = BTreeSet::new();
+    for seed in 0..200u64 {
+        let profile = DeviceProfile::from_seed(seed, None).unwrap();
+        assert_eq!(profile.plugins.len(), 5, "Chrome exposes 5 PDF plugins");
+        assert_eq!(profile.plugins[0].name, "PDF Viewer");
+        assert_eq!(profile.plugins[4].name, "WebKit built-in PDF");
+        assert_eq!(profile.mime_types.len(), 2);
+        assert_eq!(profile.mime_types[0].mime_type, "application/pdf");
+        assert!(matches!(profile.device_memory, 4 | 8 | 16));
+        memories.insert(profile.device_memory);
+        assert_eq!(profile.connection.effective_type, "4g");
+        assert!(profile.connection.downlink > 0.0);
+        assert!(profile.connection.rtt > 0);
+        assert_eq!(profile.permissions.geolocation, "prompt");
+        assert!(profile.media_devices.audioinput >= 1);
+        assert!(profile.storage.quota_mb > 0);
+        assert_eq!(profile.intl.locale, profile.locale);
+        assert_eq!(profile.intl.time_zone, profile.timezone);
+        assert_eq!(profile.intl.calendar, "gregory");
+        assert_eq!(profile.intl.numbering_system, "latn");
+        assert!(profile.battery.charging);
+        assert_eq!(profile.battery.charging_time, 0.0);
+        assert!(profile.battery.discharging_time.is_none());
+        assert_eq!(profile.battery.level, 1.0);
+        assert!(!profile.speech_voices.is_empty(), "os {} has no voices", profile.os);
+        assert!(profile.speech_voices.iter().all(|v| !v.lang.is_empty()));
+        assert!(profile.speech_voices.iter().filter(|v| v.default).count() == 1);
+        assert!(profile.audio_fingerprint > 0.0);
+    }
+    assert!(
+        memories.len() >= 2,
+        "deviceMemory should cover the 4/8/16 pool, saw {memories:?}"
+    );
+}
+
+#[test]
+fn distribution_tables_are_embedded_from_repo_data() {
+    let webgl = device_profile::tables::webgl_samples();
+    assert!(webgl.len() > 100, "webgl sampling table too small: {}", webgl.len());
+    assert!(webgl.iter().any(|s| s.renderer.contains("RTX 3060")));
+    let fonts = device_profile::tables::font_table();
+    assert!(fonts.draws >= 10_000);
+    assert!(fonts.os["windows"].frequency.contains_key("Arial"));
+    let audio = device_profile::tables::audio_table();
+    assert!(audio.os.contains_key("windows"));
+    assert!(!audio.os["windows"].speech_voices.is_empty());
 }

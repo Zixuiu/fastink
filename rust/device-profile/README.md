@@ -34,7 +34,27 @@ records which root user agents are desktop Chrome.
 ```sh
 cargo run --release -- --seed 42
 cargo run --release -- --seed 42 --os windows --format compat --pretty
+cargo run --release -- --stats 10000        # coherence_score distribution + rejection rate
 ```
+
+## Sampling tables and coherence gate
+
+Three more tables are derived from repo data by `tools/generate_tables.py`
+and embedded with `include_bytes!` (`src/tables.rs`):
+
+- `data/webgl_samples.json.gz` — per-GPU WebGL parameter table + marginal weight
+- `data/font_frequencies.json.gz` — per-OS font frequency table + measured
+  `deviceMemory` / `hardwareConcurrency` marginals
+- `data/audio_context.json.gz` — measured AudioContext fingerprint values and
+  speechSynthesis voices per OS
+
+Every profile carries `coherence_score` (1.0 = every field belongs to the same
+machine). `from_seed` rejects anything below `0.9` and redraws the seed
+deterministically; `raw_sample` is the uncorrelated weighted sampler used to
+measure the rejection rate. See `../docs/device-profile-distributions.md` for
+the full table of fields (connection, permissions, mediaDevices, storage,
+Intl, plugins/mimeTypes, battery, speech voices, screen availLeft/Top /
+left/top, deviceMemory 4/8/16) and the acceptance numbers.
 
 ## C ABI
 

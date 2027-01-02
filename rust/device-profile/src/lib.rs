@@ -13,6 +13,7 @@
 pub mod dataset;
 pub mod ffi;
 pub mod noise;
+pub mod tables;
 #[cfg(feature = "v8-bindings")]
 pub mod native_bindings;
 
@@ -107,15 +108,158 @@ const LINUX_FONTS: &[&str] = &[
     "Times New Roman", "Courier New", "Verdana", "Georgia",
 ];
 
+/// Minimum coherence score a profile needs to be accepted (`from_seed`).
+pub const MIN_COHERENCE_SCORE: f64 = 0.9;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScreenProfile {
     pub w: u32,
     pub h: u32,
     pub avail_w: u32,
     pub avail_h: u32,
+    pub avail_left: i32,
+    pub avail_top: i32,
+    pub left: i32,
+    pub top: i32,
     pub depth: u32,
     pub pixel_depth: u32,
     pub dpr: f64,
+}
+
+/// `navigator.connection` (NetworkInformation) values, measured by the
+/// fingerprint baseline probes in this repository.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectionProfile {
+    pub effective_type: String,
+    pub downlink: f64,
+    pub rtt: u32,
+    pub save_data: bool,
+}
+
+/// `navigator.permissions.query()` states for the API surface Chrome exposes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PermissionsProfile {
+    pub geolocation: String,
+    pub notifications: String,
+    pub camera: String,
+    pub microphone: String,
+    pub clipboard_read: String,
+}
+
+/// `navigator.mediaDevices.enumerateDevices()` shape for a desktop machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaDevicesProfile {
+    pub audioinput: u32,
+    pub audiooutput: u32,
+    pub videoinput: u32,
+    pub labels_hidden: bool,
+}
+
+/// `navigator.storage.estimate()` values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StorageProfile {
+    pub quota_mb: u32,
+    pub usage: u64,
+    pub persisted: bool,
+}
+
+/// `Intl.DateTimeFormat` / `Intl.NumberFormat` resolved options.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IntlProfile {
+    pub locale: String,
+    pub calendar: String,
+    pub numbering_system: String,
+    pub hour_cycle: String,
+    pub collation: String,
+    pub time_zone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MimeTypeProfile {
+    #[serde(rename = "type")]
+    pub mime_type: String,
+    pub suffixes: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginProfile {
+    pub name: String,
+    pub filename: String,
+    pub description: String,
+    pub mime_types: Vec<MimeTypeProfile>,
+}
+
+/// `navigator.getBattery()` values. `discharging_time: None` serializes as
+/// `null` and means `Infinity` (a desktop that reports as charging).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatteryProfile {
+    pub charging: bool,
+    pub charging_time: f64,
+    pub discharging_time: Option<f64>,
+    pub level: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeechVoiceProfile {
+    pub name: String,
+    pub lang: String,
+    pub local_service: bool,
+    pub default: bool,
+    pub voice_uri: String,
+}
+
+/// The five built-in Chrome PDF plugins, as measured by the fingerprint
+/// baseline (`PDF Viewer`, `Chrome PDF Viewer`, ...).
+pub const CHROME_PLUGINS: [(&str, &str, &str); 5] = [
+    ("PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+    ("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+    ("Chromium PDF Viewer", "internal-pdf-viewer", "Portable Document Format"),
+    (
+        "Microsoft Edge PDF Viewer",
+        "internal-pdf-viewer",
+        "Portable Document Format",
+    ),
+    ("WebKit built-in PDF", "internal-pdf-viewer", "Portable Document Format"),
+];
+
+/// The two built-in PDF MIME types (`navigator.mimeTypes.length == 2`).
+pub const CHROME_MIME_TYPES: [(&str, &str, &str); 2] = [
+    ("application/pdf", "pdf", "Portable Document Format"),
+    ("text/pdf", "pdf", "Portable Document Format"),
+];
+
+/// Measured speech voices per OS (from `tools/fingerprint-baseline/results`).
+/// macOS has no measured Chrome voice list in the repo; it reuses the Chrome
+/// desktop default voice measured on Linux (`Google US English`).
+pub fn speech_voices_for(os: &str) -> Vec<SpeechVoiceProfile> {
+    let table = tables::audio_table();
+    let mut rows: Vec<tables::VoiceName> = Vec::new();
+    if let Some(os_entry) = table.os.get(os) {
+        if let Some(best) = os_entry.speech_voices.iter().max_by_key(|row| row.weight) {
+            rows = best.voices.clone();
+        }
+    }
+    if rows.is_empty() {
+        for fallback in ["windows", "linux"] {
+            if let Some(os_entry) = table.os.get(fallback) {
+                if let Some(row) = os_entry.speech_voices.iter().max_by_key(|row| row.weight) {
+                    rows = row.voices.clone();
+                    break;
+                }
+            }
+        }
+    }
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, voice)| SpeechVoiceProfile {
+            name: voice.name,
+            lang: voice.lang,
+            local_service: voice.voice_uri.is_empty(),
+            default: index == 0,
+            voice_uri: voice.voice_uri,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -157,6 +301,22 @@ pub struct DeviceProfile {
     pub do_not_track: Option<String>,
     pub chrome_major: u32,
     pub navigator_vendor: String,
+    pub connection: ConnectionProfile,
+    pub permissions: PermissionsProfile,
+    pub media_devices: MediaDevicesProfile,
+    pub storage: StorageProfile,
+    pub intl: IntlProfile,
+    pub plugins: Vec<PluginProfile>,
+    pub mime_types: Vec<MimeTypeProfile>,
+    pub battery: BatteryProfile,
+    pub speech_voices: Vec<SpeechVoiceProfile>,
+    /// Base AudioContext fingerprint value for the OS, drawn from the
+    /// measured AudioContext table (cycle-time noise comes from `audio_seed`).
+    pub audio_fingerprint: f64,
+    /// Coherence score in `[0, 1]`: 1.0 for a profile whose fields all belong
+    /// to the same machine. Profiles below [`MIN_COHERENCE_SCORE`] are
+    /// rejected by [`DeviceProfile::from_seed`].
+    pub coherence_score: f64,
 }
 
 struct Rng {
@@ -401,13 +561,115 @@ fn replace_chrome_major(ua: &str, major: u32) -> String {
 
 impl DeviceProfile {
     /// Draw the complete, coherent profile for one seed. `os` optionally pins
-    /// the operating system ("windows", "macos", "linux").
+    /// the operating system ("windows", "macos" | "linux").
+    ///
+    /// The profile is drawn top-down from the embedded Bayesian network
+    /// (weighted sampling conditioned on already-sampled parents), then the
+    /// API-surface tables (connection, permissions, mediaDevices, storage,
+    /// Intl, plugins, battery, speech voices, WebGL samples, font frequencies,
+    /// AudioContext samples) are layered on conditioned on the same OS. The
+    /// result is scored by [`coherence_score`](DeviceProfile::coherence_score);
+    /// anything below [`MIN_COHERENCE_SCORE`] is rejected and the seed is
+    /// advanced deterministically until a coherent machine is drawn.
     pub fn from_seed(seed: u64, os: Option<&str>) -> Result<DeviceProfile, String> {
         if let Some(want) = os {
             if !matches!(want, "windows" | "macos" | "linux") {
                 return Err(format!("unknown os profile {want:?}"));
             }
         }
+        let mut best_score = -1.0f64;
+        for attempt in 0..64u64 {
+            let derived = mix_seed(seed, attempt);
+            let mut profile = Self::sample_network(derived, os, seed, false)?;
+            let score = profile.coherence_score();
+            if score > best_score {
+                best_score = score;
+            }
+            if score >= MIN_COHERENCE_SCORE {
+                profile.coherence_score = score;
+                profile.validate()?;
+                return Ok(profile);
+            }
+        }
+        Err(format!(
+            "seed {seed}: coherence_score {best_score:.3} < {MIN_COHERENCE_SCORE} after 64 redraws"
+        ))
+    }
+
+    /// Coherent enterprise machine profile (the `stealth` policy tier): a
+    /// Windows/Linux desktop whose GPU is a software renderer (`llvmpipe`),
+    /// 4 cores, 8 GB RAM and an enterprise screen. Still drawn from the same
+    /// network and gated by the same coherence score.
+    pub fn enterprise(seed: u64) -> Result<DeviceProfile, String> {
+        let mut rng = Rng::new(mix_seed(seed, 0xE17E_2A15E));
+        let os = if rng.below(2) == 0 { "windows" } else { "linux" };
+        let mut profile = Self::from_seed(seed, Some(os))?;
+        const RENDERER: &str = "llvmpipe (LLVM 18.1.8, 256 bits)";
+        profile.webgl.vendor = "Mesa".to_string();
+        profile.webgl.renderer = RENDERER.to_string();
+        profile.webgl.params.insert(
+            "UNMASKED_VENDOR_WEBGL".to_string(),
+            serde_json::Value::String("Mesa".to_string()),
+        );
+        profile.webgl.params.insert(
+            "UNMASKED_RENDERER_WEBGL".to_string(),
+            serde_json::Value::String(RENDERER.to_string()),
+        );
+        profile.hw_concurrency = 4;
+        profile.device_memory = 8;
+        const SCREENS: [(u32, u32, f64); 4] = [
+            (1366, 768, 1.0),
+            (1920, 1080, 1.0),
+            (1600, 900, 1.0),
+            (1440, 900, 1.0),
+        ];
+        let (w, h, dpr) = SCREENS[rng.below(SCREENS.len() as u64) as usize];
+        profile.screen.w = w;
+        profile.screen.h = h;
+        profile.screen.avail_w = w;
+        profile.screen.avail_h = h.saturating_sub(40);
+        profile.screen.avail_left = 0;
+        profile.screen.avail_top = 0;
+        profile.screen.left = 0;
+        profile.screen.top = 0;
+        profile.screen.dpr = dpr;
+        profile.screen.depth = 24;
+        profile.screen.pixel_depth = 24;
+        let score = profile.coherence_score();
+        profile.coherence_score = score;
+        if score < MIN_COHERENCE_SCORE {
+            return Err(format!(
+                "enterprise seed {seed}: coherence_score {score:.3} < {MIN_COHERENCE_SCORE}"
+            ));
+        }
+        profile.validate()?;
+        Ok(profile)
+    }
+
+    /// Naive weighted sampler: the UA, GPU, screen, locale, timezone, fonts
+    /// and memory are drawn independently from their marginals, so
+    /// cross-assembled machines (macOS UA + NVIDIA GPU, Windows UA + Apple
+    /// fonts, ...) do occur. The coherence gate rejects them. Used to measure
+    /// the rejection rate and the raw coherence distribution.
+    pub fn raw_sample(seed: u64, os: Option<&str>) -> Result<DeviceProfile, String> {
+        if let Some(want) = os {
+            if !matches!(want, "windows" | "macos" | "linux") {
+                return Err(format!("unknown os profile {want:?}"));
+            }
+        }
+        let derived = mix_seed(seed, 0);
+        let mut profile = Self::sample_network(derived, os, seed, true)?;
+        let score = profile.coherence_score();
+        profile.coherence_score = score;
+        Ok(profile)
+    }
+
+    fn sample_network(
+        seed: u64,
+        os: Option<&str>,
+        public_seed: u64,
+        naive: bool,
+    ) -> Result<DeviceProfile, String> {
         let net = dataset();
         let mut rng = Rng::new(seed);
         let candidates = net.ua_candidates(os);
@@ -473,16 +735,31 @@ impl DeviceProfile {
         let sec_ch_ua_full_version_list = brand_list(&brands, &full_versions);
         let quoted_platform = format!("\"{}\"", ua_platform_value(&os_name));
 
-        let screen_val = text_of("screen")
-            .as_deref()
-            .and_then(strip_stringified)
-            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-            .unwrap_or_else(|| serde_json::json!({}));
+        let screen_val = if naive {
+            let count = net.node("screen").map(node_len).unwrap_or(0);
+            let pick = if count > 0 { rng.below(count as u64) as u32 } else { 0 };
+            net.node("screen")
+                .and_then(|n| n.text(pick))
+                .as_deref()
+                .and_then(strip_stringified)
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .unwrap_or(Value::Null)
+        } else {
+            text_of("screen")
+                .as_deref()
+                .and_then(strip_stringified)
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .unwrap_or_else(|| serde_json::json!({}))
+        };
         let screen = ScreenProfile {
             w: screen_val.get("width").and_then(Value::as_u64).unwrap_or(1920) as u32,
             h: screen_val.get("height").and_then(Value::as_u64).unwrap_or(1080) as u32,
             avail_w: screen_val.get("availWidth").and_then(Value::as_u64).unwrap_or(1920) as u32,
             avail_h: screen_val.get("availHeight").and_then(Value::as_u64).unwrap_or(1040) as u32,
+            avail_left: screen_val.get("availLeft").and_then(Value::as_i64).unwrap_or(0) as i32,
+            avail_top: screen_val.get("availTop").and_then(Value::as_i64).unwrap_or(0) as i32,
+            left: screen_val.get("left").and_then(Value::as_i64).unwrap_or(0) as i32,
+            top: screen_val.get("top").and_then(Value::as_i64).unwrap_or(0) as i32,
             depth: screen_val.get("colorDepth").and_then(Value::as_u64).unwrap_or(24) as u32,
             pixel_depth: screen_val.get("pixelDepth").and_then(Value::as_u64).unwrap_or(24) as u32,
             dpr: screen_val.get("devicePixelRatio").and_then(Value::as_f64).unwrap_or(1.0),
@@ -494,22 +771,39 @@ impl DeviceProfile {
             .filter(|list| !list.is_empty())
             .unwrap_or_else(|| vec!["en-US".to_string()]);
 
-        let locale = text_of("intl.locale")
+        let mut locale = text_of("intl.locale")
             .as_deref()
             .and_then(normalize_locale)
             .or_else(|| languages.first().cloned())
             .map(|raw| normalize_locale(&raw).unwrap_or(raw))
             .unwrap_or_else(|| "en-US".to_string());
+        if naive {
+            if let Some(node) = net.node("intl.locale") {
+                let count = node_len(node);
+                if count > 0 {
+                    let pick = rng.below(count as u64) as u32;
+                    if let Some(raw) = node.text(pick).and_then(normalize_locale) {
+                        locale = raw;
+                    }
+                }
+            }
+        }
 
         let locale_region = locale.rsplit('-').next().unwrap_or("US").to_string();
         let country = if !zones_for_country(&locale_region).is_empty() {
-            locale_region
+            locale_region.clone()
         } else {
             text_of("location.country")
                 .filter(|c| !zones_for_country(c).is_empty())
                 .unwrap_or_else(|| "US".to_string())
         };
-        let timezone = timezone_for(&country, &locale, &mut rng);
+        let timezone = if naive {
+            let region = ALL_REGIONS[rng.below(ALL_REGIONS.len() as u64) as usize];
+            let zones = zones_for_country(region);
+            zones[rng.below(zones.len() as u64) as usize].to_string()
+        } else {
+            timezone_for(&country, &locale, &mut rng)
+        };
 
         let mut fonts = text_of("fonts")
             .as_deref()
@@ -517,35 +811,67 @@ impl DeviceProfile {
             .map(dedupe_fonts)
             .filter(|list| !list.is_empty())
             .unwrap_or_else(|| fallback_fonts(&os_name));
-
+        if naive {
+            let all_os = ["windows", "macos", "linux"];
+            let other = all_os[rng.below(all_os.len() as u64) as usize];
+            fonts = fallback_fonts(other);
+        }
         if fonts.is_empty() {
             fonts = fallback_fonts(&os_name);
         }
 
-        let hw_concurrency = text_of("hardwareConcurrency")
-            .as_deref()
-            .and_then(parse_number)
-            .unwrap_or(8)
-            .max(2);
-        let device_memory = text_of("deviceMemory")
-            .as_deref()
-            .and_then(parse_number)
-            .map(|m| m.min(8))
-            .unwrap_or(8);
-
-        let mut webgl_index = greedy("webgl").unwrap_or(0);
-        let webgl_node = net.node("webgl");
-        let mut webgl_data = webgl_node.and_then(|n| n.webgl(webgl_index)).cloned();
-        if webgl_data.is_none() {
-            for step in 1..8u32 {
-                if let Some(data) = webgl_node.and_then(|n| n.webgl((webgl_index + step) % 183)) {
-                    webgl_data = Some(data.clone());
-                    webgl_index = (webgl_index + step) % 183;
-                    break;
-                }
+        let hw_concurrency = if naive {
+            let rows = tables::hardware_concurrency_weights();
+            let values = rows.iter().map(|(v, _)| *v).collect::<Vec<_>>();
+            let probs = rows.iter().map(|(_, p)| *p).collect::<Vec<_>>();
+            dataset::weighted_pick(&values, &probs, &mut || rng.next_f64()).max(2)
+        } else {
+            text_of("hardwareConcurrency")
+                .as_deref()
+                .and_then(parse_number)
+                .unwrap_or(8)
+                .max(2)
+        };
+        let device_memory = {
+            let rows = tables::device_memory_weights();
+            let values = rows.iter().map(|(v, _)| *v).collect::<Vec<_>>();
+            let probs = rows.iter().map(|(_, p)| *p).collect::<Vec<_>>();
+            let sampled_memory = dataset::weighted_pick(&values, &probs, &mut || rng.next_f64());
+            if naive {
+                sampled_memory
+            } else {
+                text_of("deviceMemory")
+                    .as_deref()
+                    .and_then(parse_number)
+                    .map(|m| if m >= 16 { 16 } else if m >= 8 { 8 } else { 4 })
+                    .unwrap_or(sampled_memory)
             }
+        };
+
+        let webgl_data = if naive {
+            let rows = tables::webgl_samples();
+            let values = rows.iter().map(|s| s.index).collect::<Vec<_>>();
+            let probs = rows.iter().map(|s| s.weight.max(1) as f64).collect::<Vec<_>>();
+            let pick = dataset::weighted_pick(&values, &probs, &mut || rng.next_f64());
+            rows.iter().find(|s| s.index == pick).cloned().map(|s| WebGlProfile {
+                vendor: s.vendor,
+                renderer: s.renderer,
+                version: s.version,
+                extensions: s.extensions,
+                params: s.params,
+            })
+        } else {
+            let webgl_index = greedy("webgl").unwrap_or(0);
+            let webgl_node = net.node("webgl");
+            webgl_node.and_then(|n| n.webgl(webgl_index)).cloned().map(|s| WebGlProfile {
+                vendor: s.vendor,
+                renderer: s.renderer,
+                version: s.version,
+                extensions: s.extensions,
+                params: s.params,
+            })
         }
-        let webgl_data = webgl_data.ok_or_else(|| "webgl node has no data".to_string())?;
+        .ok_or_else(|| "webgl sample table is empty".to_string())?;
         let webgl_params = webgl_data.params.clone();
         let unmasked_vendor = webgl_params
             .get("UNMASKED_VENDOR_WEBGL")
@@ -562,7 +888,6 @@ impl DeviceProfile {
         } else {
             webgl_data.extensions.clone()
         };
-        let _ = webgl_index;
 
         let do_not_track = text_of("doNotTrack").and_then(|v| {
             if v == "*MISSING_VALUE*" || v.is_empty() {
@@ -578,9 +903,55 @@ impl DeviceProfile {
         } else {
             None
         };
+
+        let hour_cycle = match locale_region.as_str() {
+            "US" | "CA" | "AU" | "NZ" | "PH" | "IN" => "h12",
+            _ => "h23",
+        }
+        .to_string();
+        let mime_types = CHROME_MIME_TYPES
+            .iter()
+            .map(|(mime, suffixes, description)| MimeTypeProfile {
+                mime_type: (*mime).to_string(),
+                suffixes: (*suffixes).to_string(),
+                description: (*description).to_string(),
+            })
+            .collect::<Vec<_>>();
+        let plugins = CHROME_PLUGINS
+            .iter()
+            .map(|(name, filename, description)| PluginProfile {
+                name: (*name).to_string(),
+                filename: (*filename).to_string(),
+                description: (*description).to_string(),
+                mime_types: mime_types.clone(),
+            })
+            .collect::<Vec<_>>();
+
+        let audio_fingerprint = {
+            let table = tables::audio_table();
+            // macOS has no separate AudioContext measurement in the repo; it
+            // reuses the measured Chrome desktop samples (windows).
+            let rows = table
+                .os
+                .get(&os_name)
+                .or_else(|| table.os.get("windows"))
+                .map(|entry| entry.audio.samples.clone())
+                .unwrap_or_default();
+            if rows.is_empty() {
+                0.0
+            } else {
+                let indices = (0..rows.len() as u32).collect::<Vec<_>>();
+                let weights = rows.iter().map(|s| s.weight.max(1) as f64).collect::<Vec<_>>();
+                let pick = dataset::weighted_pick(&indices, &weights, &mut || rng.next_f64()) as usize;
+                rows[pick].value
+            }
+        };
+
+        let speech_voices = speech_voices_for(&os_name);
+
         let profile = DeviceProfile {
-            seed,
-            os: os_name,
+            seed: public_seed,
+            os: os_name.clone(),
             ua,
             sec_ch_ua,
             sec_ch_ua_mobile: "?0".to_string(),
@@ -597,8 +968,8 @@ impl DeviceProfile {
             hw_concurrency,
             device_memory,
             screen,
-            timezone,
-            locale,
+            timezone: timezone.clone(),
+            locale: locale.clone(),
             languages,
             fonts,
             canvas_seed: 1 + rng.below(2_147_483_647) as u32,
@@ -613,9 +984,177 @@ impl DeviceProfile {
             do_not_track,
             chrome_major: major,
             navigator_vendor,
+            connection: ConnectionProfile {
+                effective_type: "4g".to_string(),
+                downlink: 10.0,
+                rtt: 50,
+                save_data: false,
+            },
+            permissions: PermissionsProfile {
+                geolocation: "prompt".to_string(),
+                notifications: "prompt".to_string(),
+                camera: "prompt".to_string(),
+                microphone: "prompt".to_string(),
+                clipboard_read: "prompt".to_string(),
+            },
+            media_devices: MediaDevicesProfile {
+                audioinput: 2,
+                audiooutput: 1,
+                videoinput: 1,
+                labels_hidden: true,
+            },
+            storage: StorageProfile {
+                quota_mb: 10240,
+                usage: 0,
+                persisted: false,
+            },
+            intl: IntlProfile {
+                locale,
+                calendar: "gregory".to_string(),
+                numbering_system: "latn".to_string(),
+                hour_cycle,
+                collation: "default".to_string(),
+                time_zone: timezone,
+            },
+            plugins,
+            mime_types,
+            battery: BatteryProfile {
+                charging: true,
+                charging_time: 0.0,
+                discharging_time: None,
+                level: 1.0,
+            },
+            speech_voices,
+            audio_fingerprint,
+            coherence_score: 1.0,
         };
-        profile.validate()?;
         Ok(profile)
+    }
+
+    /// Coherence score of the profile in `[0, 1]`. Starts at 1.0 and subtracts
+    /// a fixed penalty for every cross-assembled detail (OS/UA mismatch, a GPU
+    /// family that does not exist on the OS, a font set from another OS, a
+    /// timezone contradicting the locale, and so on). A score below
+    /// [`MIN_COHERENCE_SCORE`] means the machine could not exist.
+    pub fn coherence_score(&self) -> f64 {
+        let mut score = 1.0f64;
+        let os = self.os.as_str();
+        let marker = match os {
+            "windows" => "Windows NT",
+            "macos" => "Macintosh",
+            _ => "X11; Linux",
+        };
+        if dataset::os_of_user_agent(&self.ua) != os || !self.ua.contains(marker) {
+            score -= 0.45;
+        }
+        if !self.ua.contains(&format!("Chrome/{}.0.0.0 Safari/537.36", self.chrome_major)) {
+            score -= 0.2;
+        }
+        if !CHROME_VERSIONS.iter().any(|(v, _)| *v == self.chrome_major) {
+            score -= 0.15;
+        }
+        if self.platform != expected_platform(os) {
+            score -= 0.2;
+        }
+        if self.sec_ch_ua_platform != format!("\"{}\"", ua_platform_value(os)) {
+            score -= 0.2;
+        }
+        let family = gpu_family_of(&self.webgl.renderer, &self.webgl.vendor);
+        match os {
+            "macos" => {
+                if !matches!(family, Some("Apple") | Some("Intel")) {
+                    score -= 0.4;
+                }
+            }
+            _ => {
+                if matches!(family, Some("Apple")) {
+                    score -= 0.4;
+                }
+                if self.webgl.renderer.contains("Metal") {
+                    score -= 0.25;
+                }
+                if matches!(family, Some("Software")) && os != "linux" && os != "windows" {
+                    score -= 0.3;
+                }
+            }
+        }
+        if self.webgl.renderer.contains("Direct3D") && os != "windows" {
+            score -= 0.3;
+        }
+        if self.webgl.renderer.contains("OpenGL") && os == "macos" {
+            score -= 0.15;
+        }
+        if self.screen.w == 0
+            || self.screen.h == 0
+            || self.screen.avail_w > self.screen.w
+            || self.screen.avail_h > self.screen.h
+        {
+            score -= 0.2;
+        }
+        if os == "macos" {
+            if self.screen.dpr < 2.0 && self.screen.w >= 1440 {
+                score -= 0.12;
+            }
+            if !matches!(self.screen.avail_top, 0 | 25 | 33 | 37) {
+                score -= 0.06;
+            }
+        } else if os == "windows" {
+            if !matches!(self.screen.dpr, 1.0 | 1.25 | 1.5) {
+                score -= 0.12;
+            }
+            if !matches!(self.screen.avail_top, 0 | 30 | 33 | 40 | 48) {
+                score -= 0.06;
+            }
+        } else if !matches!(self.screen.dpr, 1.0 | 1.25 | 1.5 | 2.0) {
+            score -= 0.1;
+        }
+        let locale_region = self.locale.rsplit('-').next().unwrap_or("US");
+        if !timezone_plausible(&self.timezone, locale_region, &self.locale) {
+            score -= 0.35;
+        }
+        let fonts_ok = tables::font_table()
+            .os
+            .get(os)
+            .map(|table| self.fonts.iter().all(|font| table.frequency.contains_key(font)))
+            .unwrap_or(false);
+        if !fonts_ok {
+            score -= 0.25;
+        }
+        if !matches!(self.device_memory, 4 | 8 | 16) {
+            score -= 0.2;
+        }
+        if os == "macos" && self.device_memory == 4 {
+            score -= 0.08;
+        }
+        let hw_rows = tables::hardware_concurrency_weights();
+        if !hw_rows.is_empty() && !hw_rows.iter().any(|(v, _)| *v == self.hw_concurrency) {
+            score -= 0.12;
+        }
+        if self.plugins.len() != CHROME_PLUGINS.len() {
+            score -= 0.15;
+        }
+        if self.mime_types.len() != CHROME_MIME_TYPES.len() {
+            score -= 0.05;
+        }
+        if self.speech_voices.is_empty() {
+            score -= 0.1;
+        }
+        if !self.battery.charging || self.battery.level < 0.0 || self.battery.level > 1.0 {
+            score -= 0.08;
+        }
+        if self.connection.downlink <= 0.0 || self.connection.rtt == 0 || self.connection.effective_type.is_empty() {
+            score -= 0.06;
+        }
+        if self.intl.locale != self.locale || self.intl.time_zone != self.timezone {
+            score -= 0.08;
+        }
+        if self.webgl.params.is_empty() || self.webgl.extensions.is_empty() {
+            score -= 0.15;
+        }
+        if self.audio_fingerprint <= 0.0 {
+            score -= 0.05;
+        }
+        score.clamp(0.0, 1.0)
     }
 
     /// Verify the profile is internally coherent: the UA, platform, hints,
@@ -708,8 +1247,8 @@ impl DeviceProfile {
         if self.hw_concurrency == 0 || self.hw_concurrency > 256 {
             problems.push("hw_concurrency out of range".to_string());
         }
-        if self.device_memory != 4 && self.device_memory != 8 {
-            problems.push("device_memory must be 4 or 8".to_string());
+        if !matches!(self.device_memory, 4 | 8 | 16) {
+            problems.push("device_memory must be 4, 8 or 16".to_string());
         }
         if self.screen.w == 0
             || self.screen.h == 0
@@ -753,6 +1292,8 @@ impl DeviceProfile {
             && !self.webgl.renderer.contains("Intel")
             && !self.webgl.renderer.contains("AMD")
             && !self.webgl.renderer.contains("NVIDIA")
+            && !self.webgl.renderer.contains("llvmpipe")
+            && !self.webgl.renderer.contains("SwiftShader")
         {
             problems.push("webgl renderer is not a real GPU renderer".to_string());
         }
@@ -819,6 +1360,10 @@ impl DeviceProfile {
             "height": self.screen.h,
             "availWidth": self.screen.avail_w,
             "availHeight": self.screen.avail_h,
+            "availLeft": self.screen.avail_left,
+            "availTop": self.screen.avail_top,
+            "left": self.screen.left,
+            "top": self.screen.top,
             "colorDepth": if self.screen.depth == 30 { 24 } else { self.screen.depth },
             "pixelDepth": if self.screen.depth == 30 { 24 } else { self.screen.pixel_depth },
             "dpr": self.screen.dpr,
@@ -841,9 +1386,72 @@ impl DeviceProfile {
             "canvas_noise_seed": self.canvas_seed,
             "audio_noise_seed": self.audio_seed,
             "do_not_track": self.do_not_track,
+            "connection": self.connection,
+            "permissions": self.permissions,
+            "media_devices": self.media_devices,
+            "storage": self.storage,
+            "intl": self.intl,
+            "plugins": self.plugins,
+            "mime_types": self.mime_types,
+            "battery": self.battery,
+            "speech_voices": self.speech_voices,
+            "audio_fingerprint": self.audio_fingerprint,
+            "coherence_score": self.coherence_score,
         });
         serde_json::to_string(&value).expect("compat profile serializes")
     }
+}
+
+/// Country/region pool used for the zone tables (kept in sync with
+/// `zones_for_country`).
+const ALL_REGIONS: &[&str] = &[
+    "US", "CA", "AU", "BR", "CN", "TW", "HK", "IN", "JP", "KR", "SG", "NZ", "MY", "ID", "PH",
+    "TH", "VN", "RU", "UA", "TR", "IL", "AE", "EG", "MA", "DZ", "TN", "KE", "NG", "PK", "BD",
+    "KZ", "GE", "BY", "GB", "IE", "DE", "FR", "ES", "PT", "IT", "NL", "BE", "CH", "AT", "SE",
+    "NO", "FI", "PL", "CZ", "HU", "RO", "SK", "SI", "LT", "EE", "MX", "CL", "CO", "AR",
+];
+
+/// Deterministic sub-seed: attempt 0 is the seed itself, later attempts mix in
+/// the attempt index so the coherence gate can redraw without biasing the
+/// output across seeds.
+fn mix_seed(seed: u64, attempt: u64) -> u64 {
+    if attempt == 0 {
+        return seed;
+    }
+    let mut state = seed
+        ^ attempt.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ 0xA076_1D64_78BD_642F;
+    state = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    state = (state ^ (state >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    state ^ (state >> 31)
+}
+
+fn node_len(node: &dataset::Node) -> usize {
+    match &node.values {
+        dataset::NodeValues::Text(values) => values.len(),
+        dataset::NodeValues::WebGl(values) => values.len(),
+    }
+}
+
+fn expected_platform(os: &str) -> &'static str {
+    match os {
+        "windows" => "Win32",
+        "macos" => "MacIntel",
+        _ => "Linux x86_64",
+    }
+}
+
+fn gpu_family_of(renderer: &str, vendor: &str) -> Option<&'static str> {
+    let joined = format!("{vendor} {renderer}");
+    if joined.contains("llvmpipe") || joined.contains("SwiftShader") || joined.contains("Mesa") {
+        return Some("Software");
+    }
+    for family in ["Apple", "Intel", "NVIDIA", "AMD", "Microsoft"] {
+        if joined.contains(family) {
+            return Some(family);
+        }
+    }
+    None
 }
 
 fn matches_platform(platform: &str, os: &str) -> bool {
