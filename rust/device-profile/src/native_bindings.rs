@@ -93,10 +93,13 @@ fn check_receiver<'s>(
     ctor_name: &str,
 ) -> bool {
     let Some(proto) = prototype_of(scope, ctor_name) else { return false };
-    let mut current: Option<v8::Local<v8::Value>> = Some(this.into());
+    let receiver: v8::Local<v8::Value> = this.into();
+    let mut current: Option<v8::Local<v8::Value>> = Some(receiver);
     while let Some(object) = current {
         if object == v8::Local::<v8::Value>::from(proto) {
-            return true;
+            // Reading an accessor off the interface prototype itself is not a
+            // valid receiver: WebIDL throws `TypeError: Illegal invocation`.
+            return object != receiver;
         }
         let Ok(obj) = v8::Local::<v8::Object>::try_from(object) else { return false };
         current = obj.get_prototype(scope);

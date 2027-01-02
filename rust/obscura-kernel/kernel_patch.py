@@ -7619,7 +7619,47 @@ ES_TOSTRING_REPL = """  toString() {
 ES_INIT_ANCHOR = """globalThis.__obscura_init = (function(skipFrames, onWrittenLoad) {
   if (typeof __obscura_install_hooks === 'function') __obscura_install_hooks();"""
 
-ES_INIT_REPL = """globalThis.__obscura_init = (function(skipFrames, onWrittenLoad) {
+ES_INIT_REPL = """const _obscuraGuardedInterfaceAccessors = new WeakSet();
+function _obscuraHardenInterfaceAccessors() {
+  const names = ['Navigator', 'Screen', 'FontFace', 'Document', 'Element', 'HTMLIFrameElement',
+    'DOMRect', 'DOMRectReadOnly', 'TextMetrics', 'AnalyserNode', 'IntersectionObserverEntry',
+    'HTMLCanvasElement', 'CSSStyleDeclaration'];
+  for (const ctorName of names) {
+    let ctor;
+    try { ctor = globalThis[ctorName]; } catch (e) { continue; }
+    if (typeof ctor !== 'function' || !ctor.prototype) continue;
+    const proto = ctor.prototype;
+    let keys;
+    try { keys = Object.getOwnPropertyNames(proto); } catch (e) { continue; }
+    for (const key of keys) {
+      if (key === 'constructor') continue;
+      let desc;
+      try { desc = Object.getOwnPropertyDescriptor(proto, key); } catch (e) { continue; }
+      if (!desc || !desc.configurable || typeof desc.get !== 'function') continue;
+      if (_obscuraGuardedInterfaceAccessors.has(desc.get)) continue;
+      const original = desc.get;
+      const guarded = {
+        [key]() {
+          if (this === proto || this === null || typeof this !== 'object') throw new TypeError('Illegal invocation');
+          let cursor = this, found = false;
+          try {
+            while (cursor) { if (cursor === proto) { found = true; break; } cursor = Object.getPrototypeOf(cursor); }
+          } catch (e) { found = false; }
+          if (!found) throw new TypeError('Illegal invocation');
+          return original.call(this);
+        },
+      }[key];
+      try {
+        Object.defineProperty(guarded, 'name', { value: 'get ' + key, configurable: true });
+        Object.defineProperty(guarded, 'length', { value: 0, configurable: true });
+        _nativeStrSet(guarded, 'function get ' + key + '() { [native code] }');
+      } catch (e) {}
+      _obscuraGuardedInterfaceAccessors.add(guarded);
+      try { Object.defineProperty(proto, key, { get: guarded, set: desc.set, enumerable: desc.enumerable, configurable: true }); } catch (e) {}
+    }
+  }
+}
+globalThis.__obscura_init = (function(skipFrames, onWrittenLoad) {
   try { if (typeof _createCanvas2DClass === 'function' && !_canvas2DClass) _canvas2DClass = _createCanvas2DClass(); } catch (e) {}
   if (typeof __obscura_install_hooks === 'function') __obscura_install_hooks();"""
 
@@ -7796,6 +7836,37 @@ return _Canvas2D;
 ES_CANVAS_PUBLISH_REPL = """  getContextAttributes() { return { alpha: true, desynchronized: false, colorSpace: "srgb", willReadFrequently: false }; }
 }
 try {
+  const _cproto = _Canvas2D.prototype;
+  for (const _ckey of Object.getOwnPropertyNames(_cproto)) {
+    if (_ckey === 'constructor') continue;
+    const _cdesc = Object.getOwnPropertyDescriptor(_cproto, _ckey);
+    if (!_cdesc || !_cdesc.configurable) continue;
+    if (typeof _cdesc.get === 'function') {
+      const _corig = _cdesc.get;
+      const _cguard = {
+        [_ckey]() {
+          if (this === _cproto || this === null || typeof this !== 'object') throw new TypeError('Illegal invocation');
+          let _cursor = this, _found = false;
+          try {
+            while (_cursor) { if (_cursor === _cproto) { _found = true; break; } _cursor = Object.getPrototypeOf(_cursor); }
+          } catch (e) { _found = false; }
+          if (!_found) throw new TypeError('Illegal invocation');
+          return _corig.call(this);
+        },
+      }[_ckey];
+      Object.defineProperty(_cguard, 'name', { value: 'get ' + _ckey, configurable: true });
+      Object.defineProperty(_cguard, 'length', { value: 0, configurable: true });
+      _nativeStrSet(_cguard, 'function get ' + _ckey + '() { [native code] }');
+      Object.defineProperty(_cproto, _ckey, { get: _cguard, set: _cdesc.set, enumerable: _cdesc.enumerable, configurable: true });
+    } else if (typeof _cdesc.value === 'function') {
+      if (!_cdesc.value.name && _ckey.charAt(0) !== '_') {
+        try { Object.defineProperty(_cdesc.value, 'name', { value: _ckey, configurable: true }); } catch (e) {}
+      }
+      _nativeStrSet(_cdesc.value, 'function ' + _ckey + '() { [native code] }');
+    }
+  }
+} catch (e) {}
+try {
   const _pub = globalThis.CanvasRenderingContext2D;
   if (typeof _pub === 'function' && _pub !== _Canvas2D) {
     Object.defineProperty(_Canvas2D, 'name', { value: 'CanvasRenderingContext2D', configurable: true });
@@ -7934,6 +8005,13 @@ ES_TOHIDE_REPL = """  const toHide = globalThis.__obscura_hide_list || [];
     } catch(e) {}
   }"""
 
+ES_FINAL_GUARD_ANCHOR = """  delete globalThis.__obscura_init;
+});"""
+
+ES_FINAL_GUARD_REPL = """  try { _obscuraHardenInterfaceAccessors(); } catch (e) {}
+  delete globalThis.__obscura_init;
+});"""
+
 ES_BOOTSTRAP_PATCHES = [
     ("engine frame identity copy", ES_FRAME_COPY_ANCHOR, ES_FRAME_COPY_REPL),
     ("engine frame viewport", ES_FRAME_VIEWPORT_ANCHOR, ES_FRAME_VIEWPORT_REPL),
@@ -7958,6 +8036,7 @@ ES_BOOTSTRAP_PATCHES = [
     ("engine script element class", ES_SCRIPT_CLASS_ANCHOR, ES_SCRIPT_CLASS_REPL),
     ("engine script element class nested", ES_SCRIPT_CLASS_NESTED_ANCHOR, ES_SCRIPT_CLASS_NESTED_REPL),
     ("engine video dimensions", ES_VIDEO_ANCHOR, ES_VIDEO_REPL),
+    ("engine final interface accessor guard", ES_FINAL_GUARD_ANCHOR, ES_FINAL_GUARD_REPL),
 ]
 ES_BOOTSTRAP_MARKERS = ("_obscuraReapplyNativeMarks",)
 
@@ -9590,10 +9669,14 @@ fn check_receiver<'s>(
     let Some(proto_key) = v8::String::new(scope, "prototype") else { return false };
     let Some(proto) = ctor.get(scope, proto_key.into()) else { return false };
     let Ok(proto) = v8::Local::<v8::Object>::try_from(proto) else { return false };
-    let mut current: Option<v8::Local<v8::Value>> = Some(this.into());
+    let receiver: v8::Local<v8::Value> = this.into();
+    let mut current: Option<v8::Local<v8::Value>> = Some(receiver);
     while let Some(object) = current {
         if object == v8::Local::<v8::Value>::from(proto) {
-            return true;
+            // The prototype itself is not an instance: WebIDL accessors throw
+            // `TypeError: Illegal invocation` when read off the interface
+            // prototype (Chrome does the same, and CreepJS checks for it).
+            return object != receiver;
         }
         let Some(obj) = v8::Local::<v8::Object>::try_from(object).ok() else { return false };
         current = obj.get_prototype(scope);
@@ -10506,6 +10589,7 @@ def apply_device_profile_js(src_root):
 globalThis.__obscura_connection = globalThis.navigator.connection;
 globalThis.__obscura_ua_data = globalThis.navigator.userAgentData;
 try { delete globalThis.navigator.userAgentData; } catch (e) {}
+try { delete globalThis.navigator.connection; } catch (e) {}
 """
     if old_hints in text:
         end = text.index("\n}\n", text.index(old_hints)) + 3
