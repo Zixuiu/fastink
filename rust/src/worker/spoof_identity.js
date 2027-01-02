@@ -126,6 +126,7 @@
     if (O.webgl_renderer) I.webgl.renderer = O.webgl_renderer;
     if (typeof O.canvas_seed === 'number') I.canvas_noise_seed = O.canvas_seed;
     if (typeof O.audio_seed === 'number') I.audio_noise_seed = O.audio_seed;
+    if (O.fonts && O.fonts.length) I.fonts = O.fonts.slice();
     if (O.screen_width) { I.screen.width = O.screen_width; I.screen.avail_width = O.screen_width; }
     if (O.screen_height) { I.screen.height = O.screen_height; I.screen.avail_height = O.screen_height; }
     if (O.dpr) I.screen.dpr = O.dpr;

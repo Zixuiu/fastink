@@ -57,6 +57,7 @@ var _obscuraFontPoolWin = ['Arial','Arial Black','Calibri','Cambria','Consolas',
 var _obscuraFontPoolMac = ['Arial','Helvetica','Helvetica Neue','Menlo','Monaco','Georgia','Times New Roman','Verdana','Courier New','Avenir','Futura','Optima','PingFang SC'];
 var _obscuraFontPoolLinux = ['DejaVu Sans','DejaVu Sans Mono','DejaVu Serif','Liberation Sans','Liberation Mono','Liberation Serif','Noto Sans','Noto Serif','Ubuntu','Cantarell','FreeSans','Droid Sans'];
 var _obscuraFontsCache = null;
+var _obscuraFontsKey = '';
 var _obscuraFontsSeed = -1;
 function _obscuraIdentityFonts() {
   if (_obscuraFontsCache !== null && _obscuraFontsSeed === _fpSeed) return _obscuraFontsCache;
@@ -75,6 +76,20 @@ function _obscuraFontFamilyOf(font) {
   if (m) s = s.slice(s.indexOf(m[0]) + m[0].length);
   s = s.split(',')[0].trim().replace(/^["']|["']$/g, '');
   return s;
+}
+function _obscuraFontAvailable(family) {
+  var name = String(family || '').trim().replace(/^["']|["']$/g, '').trim();
+  if (!name) return true;
+  try {
+    var ops = __obscuraCore && __obscuraCore.ops;
+    var check = ops && ops.op_obscura_font_available;
+    if (typeof check === 'function') return !!check(name);
+  } catch (e) {}
+  var allowed = _obscuraIdentityFonts();
+  for (var i = 0; i < allowed.length; i++) {
+    if (String(allowed[i]).toLowerCase() === name.toLowerCase()) return true;
+  }
+  return false;
 }
 function _obscuraNoisePixels(data, w, h) {
   if (!data) return;
@@ -468,7 +483,7 @@ ANCHOR_FONTSET_CHECK = """    check(font, text=' ') {
 NEW_FONTSET_CHECK = """    check(font, text=' ') {
       if (globalThis.__obscura_stealth) {
         const _fam = _obscuraFontFamilyOf(font);
-        if (_fam && !_obscuraIdentityFonts().some(n => n.toLowerCase() === _fam.toLowerCase())) return false;
+        if (_fam && !_obscuraFontAvailable(_fam)) return false;
       }
       const sample = String(text);
       this._discoverCssFaces();"""
@@ -479,7 +494,7 @@ ANCHOR_COMMONFONTS_CHECK = """    _set.check = (font) => {
     };"""
 
 NEW_COMMONFONTS_CHECK = """    _set.check = (font) => {
-      if (globalThis.__obscura_stealth) { const _fam = _obscuraFontFamilyOf(font); if (_fam) return _obscuraIdentityFonts().some(n => n.toLowerCase() === _fam.toLowerCase()); }
+      if (globalThis.__obscura_stealth) { const _fam = _obscuraFontFamilyOf(font); if (_fam) return _obscuraFontAvailable(_fam); }
       const m = typeof font === 'string' ? font.match(/["']([^"']+)["']/) : null;
       return m ? _commonFonts.some(n => n.toLowerCase() === m[1].toLowerCase()) : true;
     };"""
@@ -8831,6 +8846,9 @@ pub struct DeviceProfile {
     pub screen_pixel_depth: f64,
     pub dpr: f64,
     pub seed: f64,
+    pub fonts: Vec<String>,
+    pub audio_noise_seed: f64,
+    pub canvas_noise_seed: f64,
 }
 
 static PROFILE: OnceLock<Option<DeviceProfile>> = OnceLock::new();
@@ -8869,6 +8887,20 @@ fn parse_profile() -> Option<DeviceProfile> {
         Some(serde_json::Value::String(text)) => Some(text.clone()),
         _ => None,
     };
+    let fonts = value
+        .get("fonts")
+        .and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let seed_number = |keys: &[&str]| -> f64 {
+        keys.iter()
+            .find_map(|key| value.get(*key).and_then(serde_json::Value::as_f64))
+            .unwrap_or(0.0)
+    };
     Some(DeviceProfile {
         user_agent: json_str(&value, "userAgent"),
         app_version: json_str(&value, "appVersion"),
@@ -8903,6 +8935,9 @@ fn parse_profile() -> Option<DeviceProfile> {
         screen_pixel_depth: json_f64(&screen, "pixelDepth"),
         dpr: json_f64(&screen, "dpr"),
         seed: json_f64(&value, "fingerprintSeed"),
+        fonts,
+        audio_noise_seed: seed_number(&["audio_noise_seed", "audio_seed", "audioNoiseSeed"]),
+        canvas_noise_seed: seed_number(&["canvas_noise_seed", "canvas_seed", "canvasNoiseSeed"]),
     })
 }
 
@@ -9453,12 +9488,38 @@ fn fingerprint_seed() -> u32 {
 
 /// Seed of the canvas raster noise (alpha ±1 after painting).
 pub fn canvas_noise_seed() -> u32 {
+    if let Some(profile) = profile() {
+        if profile.canvas_noise_seed != 0.0 && profile.canvas_noise_seed.is_finite() {
+            return profile.canvas_noise_seed as u32;
+        }
+    }
     fingerprint_seed() ^ 0x02F6_E2B1
 }
 
 /// Seed of the OfflineAudioContext render noise.
 pub fn audio_noise_seed() -> u32 {
+    if let Some(profile) = profile() {
+        if profile.audio_noise_seed != 0.0 && profile.audio_noise_seed.is_finite() {
+            return profile.audio_noise_seed as u32;
+        }
+    }
     fingerprint_seed() ^ 0x51ED_270B
+}
+
+/// Whether a font family belongs to the profile's installed-font list.
+pub fn profile_font_allowed(family: &str) -> bool {
+    let Some(profile) = profile() else { return true; };
+    if profile.fonts.is_empty() {
+        return true;
+    }
+    let family = family.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    if matches!(family.to_ascii_lowercase().as_str(),
+        "sans-serif" | "serif" | "monospace" | "cursive" | "fantasy"
+        | "system-ui" | "ui-sans-serif" | "ui-serif" | "ui-monospace"
+        | "math" | "emoji" | "fangsong" | "-apple-system") {
+        return true;
+    }
+    profile.fonts.iter().any(|font| font.eq_ignore_ascii_case(family))
 }
 
 /// Install the profile's accessors on the current realm's Navigator / Screen
@@ -9487,9 +9548,22 @@ pub fn install(scope: &mut v8::PinScope<'_, '_>) {
         for (name, value) in [
             ("__obscura_hw", profile.hardware_concurrency),
             ("__obscura_mem", profile.device_memory),
+            ("__obscura_audio_noise_seed", audio_noise_seed() as f64),
+            ("__obscura_canvas_noise_seed", canvas_noise_seed() as f64),
         ] {
             if let Some(key) = v8::String::new(scope, name) {
                 global.set(scope, key.into(), v8::Number::new(scope, value).into());
+            }
+        }
+        if !profile.fonts.is_empty() {
+            if let Some(key) = v8::String::new(scope, "__obscura_identity_fonts") {
+                let fonts = v8::Array::new(scope, profile.fonts.len() as i32);
+                for (index, font) in profile.fonts.iter().enumerate() {
+                    if let Some(text) = v8::String::new(scope, font) {
+                        fonts.set_index(scope, index as u32, text.into());
+                    }
+                }
+                global.set(scope, key.into(), fonts.into());
             }
         }
     }
@@ -9602,6 +9676,22 @@ fn op_obscura_audio_noise(#[buffer] samples: &mut [u8], channel: u32) -> bool {
     )
 }
 
+#[op2(fast)]
+fn op_obscura_font_available(#[string] family: &str) -> bool {
+    if !crate::device_profile::profile_font_allowed(family) {
+        return false;
+    }
+    #[cfg(feature = "render")]
+    {
+        obscura_render::inline::font_family_available(family)
+    }
+    #[cfg(not(feature = "render"))]
+    {
+        let _ = family;
+        true
+    }
+}
+
 """
 
 DEVICE_PROFILE_OPS = (
@@ -9609,6 +9699,7 @@ DEVICE_PROFILE_OPS = (
     "op_obscura_canvas_noise",
     "op_obscura_canvas_pixel_noise",
     "op_obscura_audio_noise",
+    "op_obscura_font_available",
 )
 
 

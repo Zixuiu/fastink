@@ -80,10 +80,10 @@ pub fn image_noise(pixels: &mut [u8], width: usize, height: usize, seed: u32) ->
     true
 }
 
-/// Perturb the first 8192 samples of one rendered audio channel. The channel
+/// Perturb the first 4096 samples of one rendered audio channel. The channel
 /// arrives as the raw little-endian bytes of a `Float32Array`.
 pub fn audio_channel_noise(samples: &mut [u8], channel: u32, seed: u32) -> bool {
-    let count = (samples.len() / 4).min(8192);
+    let count = (samples.len() / 4).min(4096);
     for i in 0..count {
         let offset = i * 4;
         let mut value = f32::from_le_bytes([
@@ -125,6 +125,14 @@ mod tests {
         assert!(audio_channel_noise(&mut a, 0, 3));
         assert!(audio_channel_noise(&mut b, 0, 3));
         assert_eq!(a, b);
+        let original = vec![0.25f32; 8192].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let mut long = original.clone();
+        let mut copy = original.clone();
+        assert!(audio_channel_noise(&mut long, 0, 3));
+        assert!(audio_channel_noise(&mut copy, 0, 3));
+        assert_eq!(long, copy);
+        assert_ne!(&long[..4096 * 4], &original[..4096 * 4]);
+        assert_eq!(&long[4096 * 4..], &original[4096 * 4..]);
         let mut image = vec![200u8; 32 * 32 * 4];
         let mut copy = image.clone();
         assert!(image_noise(&mut image, 32, 32, 3));
