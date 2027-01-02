@@ -68,3 +68,28 @@ same probe script before / after, Obscura `release-dist` build with
 
 Probe scripts: `progress` notes in the thread report; the probe used by this
 change lives outside the repository (`~/.capy/work/creep_probe.py`).
+
+## Third pass: brand checks + native NetworkInformation (2027-01-02)
+
+Two holes left after the first two passes:
+
+1. **Forged receivers passed the getter.** `check_receiver` only walked the
+   prototype chain, so `Object.getOwnPropertyDescriptor(Navigator.prototype,
+   'userAgent').get.call(Object.create(Navigator.prototype))` returned the UA
+   instead of throwing `TypeError: Illegal invocation` like Chrome's WebIDL
+   brand check. Fixed by branding the realm's real `navigator` / `screen`
+   objects with a `v8::Private` symbol in `device_profile::install`, rejecting
+   `Value::is_proxy()` outright and requiring the brand in `check_receiver`.
+   `native_bindings.rs` does the same for its `NavigatorUAData` instance.
+2. **`navigator.connection` was still a JS class.** `NetworkInformation` lived in
+   `bootstrap.js` (JS getters marked native via the `Function.prototype.toString`
+   override; descriptor `enumerable: false`; `[object Object]` instead of
+   `[object NetworkInformation]`; getter on a forged receiver did not throw).
+   Replaced in profile mode by a V8 constructor + prototype accessors/methods
+   installed from `device_profile.rs`; values are deterministic from the
+   profile seed (`downlink`, `rtt`, `effectiveType: "4g"`, `saveData: false`,
+   `type: "wifi"`, `downlinkMax: Infinity`). The JS class stays in bootstrap
+   only as the non-profile fallback.
+
+Verified with the extended V8 probe (`tools/v8_behavior_probe.py`, 67/67 on
+20270101 `en-US` profile) and CreepJS (`chromium: false`, `lies 0`).
