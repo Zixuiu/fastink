@@ -547,6 +547,9 @@ def patch_paint(root: Path):
                 );
                 engine.preload_style_families(styles);
                 engine'''
+    if repl in path.read_text(encoding="utf-8"):
+        print(f"already patched: {path}")
+        return 0
     return patch(path, [("preload styles", anchor, repl)])
 
 

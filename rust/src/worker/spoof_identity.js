@@ -128,7 +128,8 @@
     if (typeof O.audio_seed === 'number') I.audio_noise_seed = O.audio_seed;
     if (O.fonts && O.fonts.length) I.fonts = O.fonts.slice();
     if (O.screen_width) { I.screen.width = O.screen_width; I.screen.avail_width = O.screen_width; }
-    if (O.screen_height) { I.screen.height = O.screen_height; I.screen.avail_height = O.screen_height; }
+    if (O.screen_height) { I.screen.height = O.screen_height; I.screen.avail_height = O.screen_height - 40; }
+    if (O.screen_avail_height) I.screen.avail_height = O.screen_avail_height;
     if (O.dpr) I.screen.dpr = O.dpr;
     if (O.hardware_concurrency) I.hardware_concurrency = O.hardware_concurrency;
     if (O.device_memory) I.device_memory = O.device_memory;

@@ -5635,8 +5635,15 @@ const _canvasMeasureText = __obscuraCore.ops.op_canvas_measure_text;
       && typeof __obscuraCore.ops.op_canvas_skia_finalize === 'function') return;""",
         ),
     ]
+    later_markers = {
+        # apply_clean_getimagedata rewrites these two replacements after the
+        # skia step has run, so a re-run still sees the patch as applied.
+        "skia class helpers": "  _skiaCall(kind, pathArray, paintArray, paramsArray) {",
+        "skia getImageData finalize": "    if (_skiaActive) this._finalizePixels(false);",
+    }
     for name, anchor, repl in edits:
-        if repl in src:
+        marker = later_markers.get(name)
+        if repl in src or (marker and marker in src):
             continue
         count = src.count(anchor)
         if count != 1:
@@ -5911,6 +5918,9 @@ def main():
         rc = apply_device_profile(str(root))
         if rc:
             return rc
+        rc = apply_profile_identity(str(root))
+        if rc:
+            return rc
         rc = apply_forged_noise(str(root))
         if rc:
             return rc
@@ -5965,6 +5975,9 @@ def main():
         if rc:
             return rc
         rc = apply_device_profile(str(root))
+        if rc:
+            return rc
+        rc = apply_profile_identity(str(root))
         if rc:
             return rc
         rc = apply_forged_noise(str(root))
@@ -10744,6 +10757,142 @@ def apply_device_profile(src_root):
         return 1
 
     return apply_device_profile_js(src_root)
+
+
+def apply_profile_identity(src_root):
+    """Make the page read the same screen / hardware / GPU identity the
+    service reports (identity_hash). The native profile pins
+    __obscura_profile_* + __obscura_webgl_* globals; bootstrap's persona has
+    to prefer them over its seeded pools, otherwise `_applyScreenSize` and
+    `globalThis.__obscura_hw/__obscura_mem` overwrite the profile values
+    (Linux also forced availHeight = height, which CreepJS flags as
+    noTaskbar)."""
+    profile_rs = os.path.join(src_root, "crates/obscura-js/src/device_profile.rs")
+    steps = [
+        (
+            profile_rs,
+            "profile screen/GPU fields",
+            '''    pub seed: f64,
+    pub fonts: Vec<String>,
+    pub audio_noise_seed: f64,
+    pub canvas_noise_seed: f64,
+}''',
+            '''    pub seed: f64,
+    pub fonts: Vec<String>,
+    pub audio_noise_seed: f64,
+    pub canvas_noise_seed: f64,
+    pub webgl_vendor: String,
+    pub webgl_renderer: String,
+}''',
+            None,
+        ),
+        (
+            profile_rs,
+            "profile screen/GPU parse",
+            '''        seed: json_f64(&value, "fingerprintSeed"),
+        fonts,
+        audio_noise_seed: seed_number(&["audio_noise_seed", "audio_seed", "audioNoiseSeed"]),
+        canvas_noise_seed: seed_number(&["canvas_noise_seed", "canvas_seed", "canvasNoiseSeed"]),
+    })''',
+            '''        seed: json_f64(&value, "fingerprintSeed"),
+        fonts,
+        audio_noise_seed: seed_number(&["audio_noise_seed", "audio_seed", "audioNoiseSeed"]),
+        canvas_noise_seed: seed_number(&["canvas_noise_seed", "canvas_seed", "canvasNoiseSeed"]),
+        webgl_vendor: json_str(&value, "webglVendor"),
+        webgl_renderer: json_str(&value, "webglRenderer"),
+    })''',
+            None,
+        ),
+        (
+            profile_rs,
+            "profile screen/GPU globals",
+            '''        for (name, value) in [
+            ("__obscura_hw", profile.hardware_concurrency),
+            ("__obscura_mem", profile.device_memory),
+            ("__obscura_audio_noise_seed", audio_noise_seed() as f64),
+            ("__obscura_canvas_noise_seed", canvas_noise_seed() as f64),
+        ] {
+            if let Some(key) = v8::String::new(scope, name) {
+                global.set(scope, key.into(), v8::Number::new(scope, value).into());
+            }
+        }''',
+            '''        for (name, value) in [
+            ("__obscura_hw", profile.hardware_concurrency),
+            ("__obscura_mem", profile.device_memory),
+            ("__obscura_audio_noise_seed", audio_noise_seed() as f64),
+            ("__obscura_canvas_noise_seed", canvas_noise_seed() as f64),
+            ("__obscura_profile_width", profile.screen_width),
+            ("__obscura_profile_height", profile.screen_height),
+            ("__obscura_profile_avail_width", profile.screen_avail_width),
+            ("__obscura_profile_avail_height", profile.screen_avail_height),
+            ("__obscura_profile_dpr", profile.dpr),
+        ] {
+            if let Some(key) = v8::String::new(scope, name) {
+                global.set(scope, key.into(), v8::Number::new(scope, value).into());
+            }
+        }
+        for (name, value) in [
+            ("__obscura_webgl_vendor", profile.webgl_vendor.as_str()),
+            ("__obscura_webgl_renderer", profile.webgl_renderer.as_str()),
+        ] {
+            if !value.is_empty() {
+                if let (Some(key), Some(text)) = (v8::String::new(scope, name), v8::String::new(scope, value)) {
+                    global.set(scope, key.into(), text.into());
+                }
+            }
+        }''',
+            None,
+        ),
+        (
+            os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+            "persona native profile",
+            '''  var screen = fit[Math.floor(_fpRand(300) * fit.length)];
+  var hwPool = plat === 'macOS' ? [8, 10, 16] : [4, 6, 8, 8, 12, 16];
+  var hw = hwPool[Math.floor(_fpRand(400) * hwPool.length)];
+  var memPool = hw <= 4 ? [4] : (plat === 'macOS' ? [8] : [8, 8, 16]);''',
+            '''  var _obscuraNative = globalThis.__obscura_native_profile === true;
+  var _obscuraNativeScreen = _obscuraNative &&
+    Number.isFinite(globalThis.__obscura_profile_width) && globalThis.__obscura_profile_width > 0 &&
+    Number.isFinite(globalThis.__obscura_profile_height) && globalThis.__obscura_profile_height > 0;
+  var screen = _obscuraNativeScreen
+    ? [globalThis.__obscura_profile_width, globalThis.__obscura_profile_height,
+       Number.isFinite(globalThis.__obscura_profile_avail_height) && globalThis.__obscura_profile_avail_height > 0
+         ? globalThis.__obscura_profile_avail_height : globalThis.__obscura_profile_height,
+       Number.isFinite(globalThis.__obscura_profile_dpr) && globalThis.__obscura_profile_dpr > 0
+         ? globalThis.__obscura_profile_dpr : 1]
+    : fit[Math.floor(_fpRand(300) * fit.length)];
+  var hwPool = plat === 'macOS' ? [8, 10, 16] : [4, 6, 8, 8, 12, 16];
+  var hw = _obscuraNative && Number.isFinite(globalThis.__obscura_hw) && globalThis.__obscura_hw > 0
+    ? globalThis.__obscura_hw : hwPool[Math.floor(_fpRand(400) * hwPool.length)];
+  var memPool = hw <= 4 ? [4] : (plat === 'macOS' ? [8] : [8, 8, 16]);
+  var mem = _obscuraNative && Number.isFinite(globalThis.__obscura_mem) && globalThis.__obscura_mem > 0
+    ? globalThis.__obscura_mem : memPool[Math.floor(_fpRand(401) * memPool.length)];''',
+            None,
+        ),
+        (
+            os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+            "persona native profile cache",
+            '''    screen: screen, availH: screen[2], dpr: screen[3], hw: hw,
+    mem: memPool[Math.floor(_fpRand(401) * memPool.length)],''',
+            '''    screen: screen, availH: screen[2], dpr: screen[3], hw: hw,
+    mem: mem,''',
+            None,
+        ),
+        (
+            os.path.join(src_root, "crates/obscura-js/js/bootstrap.js"),
+            "persona cache reset per document",
+            '''  _fpSeed = seed < 0 ? (Date.now() ^ (Math.random() * 0xFFFFFFFF >>> 0)) : seed;
+  _fpCache = null;''',
+            '''  _fpSeed = seed < 0 ? (Date.now() ^ (Math.random() * 0xFFFFFFFF >>> 0)) : seed;
+  _fpCache = null;
+  _obscuraPersonaCache = null;''',
+            None,
+        ),
+    ]
+    for path, name, anchor, replacement, marker in steps:
+        if not _patch_once(path, name, anchor, replacement, marker):
+            return 1
+    return 0
 
 
 def apply_device_profile_js(src_root):
