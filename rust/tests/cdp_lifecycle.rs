@@ -50,11 +50,6 @@ async fn challenge_page() -> Html<&'static str> {
     )
 }
 
-async fn stall_page() -> Html<&'static str> {
-    tokio::time::sleep(Duration::from_secs(30)).await;
-    ok_page().await
-}
-
 async fn start_origin() -> (u16, Arc<Origin>) {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -67,7 +62,6 @@ async fn start_origin() -> (u16, Arc<Origin>) {
         .route("/ok", get(ok_page))
         .route("/slow", get(slow_page))
         .route("/challenge", get(challenge_page))
-        .route("/stall", get(stall_page))
         .with_state(Arc::clone(&origin));
     tokio::spawn(async move {
         axum::serve(listener, app).await.expect("serve test origin");
@@ -225,14 +219,19 @@ async fn send_request(
     stdin: &mut tokio::process::ChildStdin,
     id: u64,
     url: &str,
+    actions: Option<Value>,
 ) {
+    let mut target = json!({
+        "kind": "target",
+        "url": url,
+        "main_selector": "main",
+    });
+    if let Some(actions) = actions {
+        target["actions"] = actions;
+    }
     let line = json!({
         "id": id,
-        "target": {
-            "kind": "target",
-            "url": url,
-            "main_selector": "main",
-        }
+        "target": target,
     })
     .to_string()
         + "\n";
@@ -269,7 +268,16 @@ async fn timed_out_job_releases_worker_slot() {
     let mut stdin = worker.stdin.take().expect("worker stdin");
     let mut lines = BufReader::new(worker.stdout.take().expect("worker stdout")).lines();
 
-    send_request(&mut stdin, 1, &format!("http://127.0.0.1:{origin_port}/stall")).await;
+    // The render navigates the real page and then sleeps past the 2 s render
+    // deadline, so the slot has to be released on timeout.
+    let slow_action = json!([{"wait_ms": 10_000}]);
+    send_request(
+        &mut stdin,
+        1,
+        &format!("http://127.0.0.1:{origin_port}/ok"),
+        Some(slow_action),
+    )
+    .await;
     let stalled = next_reply(&mut lines, 1).await;
     assert_eq!(
         stalled.get("status").and_then(Value::as_u64),
@@ -277,7 +285,7 @@ async fn timed_out_job_releases_worker_slot() {
         "stalled render times out: {stalled}"
     );
 
-    send_request(&mut stdin, 2, &format!("http://127.0.0.1:{origin_port}/ok")).await;
+    send_request(&mut stdin, 2, &format!("http://127.0.0.1:{origin_port}/ok"), None).await;
     let second = next_reply(&mut lines, 2).await;
     assert_eq!(
         second.get("status").and_then(Value::as_u64),
