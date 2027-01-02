@@ -21,16 +21,17 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 <!-- BENCH_TABLE:BEGIN -->
 | 组 | 检测项 | economy 通过率 | stealth 通过率 | 未通过项 / 说明 |
 | --- | --- | --- | --- | --- |
-| 检测站 | CreepJS | 1/1 · 100.0% | 1/1 · 100.0% | — |
-| 检测站 | CreepJS Worker 段 | 1/1 · 100.0% | 1/1 · 100.0% | — |
-| 检测站 | BrowserScan | 0/1 · 0.0% | 0/1 · 0.0% | economy: browserscan.deduction.incognito_mode；stealth: browserscan.authenticity, browserscan.deduction.incognito_mode |
-| 检测站 | FingerprintJS demo | 1/1 · 100.0% | 1/1 · 100.0% | — |
-| 检测站 | bot.sannysoft | 0/1 · 0.0% | 0/1 · 0.0% | economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new |
-| 检测站 | AmIUnique | 0/1 · 0.0% | 0/1 · 0.0% | economy: AmIUnique 指纹属性表只有 0 行，页面没算完；stealth: AmIUnique 指纹属性表只有 0 行，页面没算完 |
-| 检测站 | Pixelscan | 0/1 · 0.0% | 0/1 · 0.0% | economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论 |
-| 检测站 | DeviceInfo | 0/1 · 0.0% | 1/1 · 100.0% | economy: deviceinfo.field.canvas_fingerprinting |
-| 检测站 | iphey | 0/1 · 0.0% | 0/1 · 0.0% | economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完 |
-| 检测站 | ipleak | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | CreepJS | 14/14 · 100.0% | 10/11 · 90.9% | stealth: 快照里没有 CreepJS 的结论段 |
+| 检测站 | CreepJS Worker 段 | 4/12 · 33.3% | 10/11 · 90.9% | economy: creepjs_worker.confidence；stealth: 快照里没有 CreepJS 的 Worker 段（DedicatedWorkerGlobalScope） |
+| 检测站 | BrowserScan | 2/14 · 14.3% | 0/11 · 0.0% | economy: browserscan.deduction.incognito_mode, browserscan.authenticity；stealth: browserscan.deduction.incognito_mode, browserscan.authenticity |
+| 检测站 | FingerprintJS demo | 14/14 · 100.0% | 11/11 · 100.0% | — |
+| 检测站 | bot.sannysoft | 2/14 · 14.3% | 0/11 · 0.0% | economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new |
+| 检测站 | AmIUnique | 2/14 · 14.3% | 0/11 · 0.0% | economy: AmIUnique 指纹属性表只有 0 行，页面没算完, AmIUnique 指纹属性表只有 5 行，页面没算完；stealth: AmIUnique 指纹属性表只有 5 行，页面没算完, AmIUnique 指纹属性表只有 0 行，页面没算完 |
+| 检测站 | Pixelscan | 0/12 · 0.0% | 0/11 · 0.0% | economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论 |
+| 检测站 | DeviceInfo | 0/10 · 0.0% | 2/10 · 20.0% | economy: deviceinfo.field.canvas_fingerprinting；stealth: deviceinfo.field.canvas_fingerprinting |
+| 检测站 | iphey | 0/11 · 0.0% | 0/11 · 0.0% | economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完 |
+| 检测站 | ipleak | 11/11 · 100.0% | 11/11 · 100.0% | — |
+| 126 站语料 | 商业站语料（按域名选最优 profile） | 17/126 · 13.5% | 16/126 · 12.7% | 按域名取最优 profile 18/126（对标 BrowserOxide 118/126；过线 = HTTP 200 且无挑战且 ≥15KB 真内容）；未过 108 个 |
 | 商业站 | Amazon | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
 | 商业站 | BBC | 3/3 · 100.0% | 3/3 · 100.0% | — |
 | 商业站 | Booking.com | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
@@ -52,7 +53,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 | Cloudflare | Cloudflare Turnstile demo (demo.turnstile.workers.dev) | 0/20 · 0.0% | 20/20 · 100.0% | economy: challenge_detected=20；stealth: token=20 |
 <!-- BENCH_TABLE:END -->
 
-表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站 10 项、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。
+表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站 10 项 × 10 seed × 两档（逐 seed 重启服务换 identity_hash）、126 站语料按域名取最优 profile（`bench/detection/corpus-126.json`，严格门线 ≥15KB 真内容）、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。
 
 `policy` 是 **profile 难度档**，不是"换一个引擎"：
 

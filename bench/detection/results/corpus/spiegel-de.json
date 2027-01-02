@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "spiegel-de",
+  "domain": "spiegel.de",
+  "url": "https://www.spiegel.de/",
+  "category": "news",
+  "captured_at": "2027-01-02T08:33:38Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": null,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 20109.8,
+      "identity_hash": null,
+      "reason": "TimeoutError: timed out"
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": null,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 20024.4,
+      "identity_hash": null,
+      "reason": "TimeoutError: timed out"
+    }
+  },
+  "best_policy": null,
+  "passed": false
+}

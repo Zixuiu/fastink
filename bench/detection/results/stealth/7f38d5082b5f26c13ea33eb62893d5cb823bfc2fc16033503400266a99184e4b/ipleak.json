@@ -1,0 +1,18 @@
+{
+  "schema_version": "1",
+  "seed": "7f38d5082b5f26c13ea33eb62893d5cb823bfc2fc16033503400266a99184e4b",
+  "policy": "stealth",
+  "site": "ipleak",
+  "url": "https://ipleak.net/",
+  "captured_at": "2027-01-02T08:20:33Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "pass",
+  "red_items": [],
+  "metrics": {},
+  "artifact": null,
+  "error": null,
+  "notes": "IP=23.109.214.189；DNS servers=0, tests/errors=104；WebRTC 本地地址 mDNS 隐藏"
+}
