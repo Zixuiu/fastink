@@ -65,6 +65,12 @@ def load_json(path: Path):
         return None
 
 
+def load_text(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8")
+
+
 def load_skipped(directory: Path) -> list[dict]:
     path = directory / "skipped.jsonl"
     if not path.is_file():
@@ -298,7 +304,37 @@ def judge_detection_site(site: str, last: dict, gates: dict) -> tuple[str, list[
     return "pass", [], metrics, notes
 
 
-def write_seed_results(layout_root: Path, doc: dict, policy: str, gates: dict, commit: str) -> dict:
+def blocker_stage(verdict: str, red_items: list[dict], notes: str) -> str:
+    """Coarse stage where a seed x site run stopped: none/challenge/network/render/extract/detect/unknown."""
+    if verdict == "pass":
+        return "none"
+    if verdict == "blocked":
+        return "challenge"
+    lowered = (notes or "").lower()
+    if verdict == "error":
+        if any(key in lowered for key in ("timeout", "timed out", "connect", "network", "dns", "refused", "unreachable")):
+            return "network"
+        if any(key in lowered for key in ("extract", "parse", "解析", "no result")):
+            return "extract"
+        if any(key in lowered for key in ("http ", "status", "snapshot", "render", "页面")):
+            return "render"
+        return "unknown"
+    if any(item.get("id", "").endswith(".missing") for item in red_items):
+        return "extract"
+    return "detect"
+
+
+def engine_version_from_cargo() -> str:
+    toml = load_text(REPO / "rust" / "Cargo.toml")
+    for line in toml.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("version") and "=" in stripped:
+            return stripped.split("=", 1)[1].strip().strip('"')
+    return ""
+
+
+def write_seed_results(layout_root: Path, doc: dict, policy: str, gates: dict, commit: str,
+                       engine_version: str = "") -> dict:
     """Write results/<policy>/<seed>/<site>.json and return the per-site aggregate."""
     urls = detection_urls()
     captured_at = doc.get("timestamp") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -323,8 +359,9 @@ def write_seed_results(layout_root: Path, doc: dict, policy: str, gates: dict, c
                 "site": site_name,
                 "url": urls.get(site_name, site.get("url") or ""),
                 "captured_at": captured_at,
-                "engine": {"binary": "fastink-engine", "commit": commit or None},
+                "engine": {"binary": "fastink-engine", "version": engine_version or None, "commit": commit or None},
                 "verdict": verdict,
+                "blocker_stage": blocker_stage(verdict, red_items, notes),
                 "red_items": red_items,
                 "metrics": metrics,
                 "artifact": None,
@@ -512,6 +549,7 @@ def main(argv: list[str] | None = None) -> int:
     gates = load_json(Path(args.gates)) or {}
     red = RedItems()
     skipped = load_skipped(directory)
+    engine_version = engine_version_from_cargo()
 
     chrome = check_chrome_fixture(raw_dir, Path(args.fixture), red)
     layout = check_layout(raw_dir, red)
@@ -524,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
         seed_sites: dict = {}
         antibot_sites: dict = {}
         if benchmark:
-            seed_sites = write_seed_results(layout_root, benchmark, policy, gates, args.commit)
+            seed_sites = write_seed_results(layout_root, benchmark, policy, gates, args.commit, engine_version)
             seed_files += sum(entry["samples"] for entry in seed_sites.values())
             antibot_sites = sites_from_benchmark_antibot(benchmark)
         for name, entry in sites_from_antibot_bench(raw_dir, policy).items():
@@ -550,6 +588,7 @@ def main(argv: list[str] | None = None) -> int:
             "policy": policy,
             "engine": {
                 "name": "fastink-engine",
+                "version": engine_version or None,
                 "commit": args.commit or None,
                 "chrome_fixture_version": (load_json(raw_dir / "chrome-stable.json") or {}).get("version"),
             },

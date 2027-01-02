@@ -11,7 +11,7 @@
 | `browserscan` | https://www.browserscan.net/ | 指纹一致性、自动化 / 代理 / 时区异常标记 |
 | `fingerprintjs` | https://fingerprintjs.github.io/fingerprintjs/ | 访客哈希（用于「10 个 seed 全不同、同 seed 稳定」） |
 | `sannysoft` | https://bot.sannysoft.com/ | 结果表里非 ok 的行（WebDriver / WebGL / 编解码等） |
-| `amunique` | https://amiunique.org/ | 唯一性比例、可疑属性项 |
+| `amiunique` | https://amiunique.org/ | 唯一性比例、可疑属性项 |
 
 ## 目录结构
 
@@ -80,6 +80,37 @@ bench/detection/
 - FingerprintJS：10 个 seed 的 `metrics.fingerprint_hash` 两两不同，且同一 seed 重复跑哈希不变。
 - 反爬五站（见 `rust/bench_sites.json`）不在这里，在 `rust/benchmark.py` 的反爬站组。
 
+## 卡点阶段（blocker_stage）
+
+每份结果的 `blocker_stage` 表示这次跑到哪一步停住了，口径固定：
+
+| 值 | 含义 |
+| --- | --- |
+| `none` | `pass`，全过 |
+| `detect` | `fail`，页面出结论但把我们判红了 |
+| `extract` | 页面没给出可解析的结论（如 CreepJS 没出 lies 段落） |
+| `challenge` | 被挑战拦住（`challenge_detected=true` 或 `verdict=blocked`） |
+| `network` | 抓取阶段超时 / 连接失败 / DNS |
+| `render` | 状态码非 200 或快照为空 |
+| `unknown` | `error` 但看不出属于上面哪类 |
+
+## 数据资产（SQLite / JSON）
+
+`dataset.sqlite` 与 `dataset.json` 是把 `results/` 里的逐份结果按
+**seed × 站点 × verdict × 卡点阶段 × engine 版本** 落成的可查询数据：
+
+- schema：[`schema/dataset.sql`](schema/dataset.sql)（三张表：`runs` / `site_results` / `red_items`）
+- 生成脚本：[`../../tools/ai-loop/dataset.py`](../../tools/ai-loop/dataset.py)
+- 真实数据：`dataset.sqlite`（可直接 `sqlite3 bench/detection/dataset.sqlite`）+ `dataset.json`（扁平 JSON）
+- 第 0 天基线：`baseline-2027-01-02.json`（`dataset.py baseline --date 2027-01-02` 生成）
+
+```sh
+python3 tools/ai-loop/dataset.py build \
+  --detection-root bench/detection \
+  --sqlite bench/detection/dataset.sqlite \
+  --json bench/detection/dataset.json
+```
+
 ## 用法
 
 写入结果时按 `results/<policy>/<seed>/<site>.json` 落盘，一 seed 一文件一个站点；跑完一轮用 `python3 -m json.tool` 或 `jsonschema` 校验一遍再提交：
@@ -93,4 +124,62 @@ for path in glob.glob("bench/detection/results/**/*.json", recursive=True):
     validate(json.load(open(path)), schema)
     print("ok", path)
 PY
+```
+
+## 检测站矩阵（10 项）+ 商业站矩阵 + Cloudflare 专项
+
+README 顶部那张「policy × 检测项 × 通过率」表，数据全部来自这个目录下的
+`results/**/*.json`，由 `make_table.py` 生成，**不许手写**。
+
+### 三个矩阵
+
+| 矩阵 | 数据源配置 | 跑法 | 结果路径 |
+| --- | --- | --- | --- |
+| 检测站矩阵（10 项） | `bench/detection/stations.json` | `run_matrix.py` | `results/<policy>/<seed>/<site>.json` |
+| 商业站 / 反爬站矩阵 | `rust/bench_sites.json`（`antibot` + `commercial` 组） | `run_commercial.py` | `results/commercial/<policy>/<site>.json` |
+| Cloudflare 专项 | `run_cloudflare.py` 内置 | `run_cloudflare.py` | `results/cloudflare/<policy>/<target>.json` |
+
+检测站 10 项（每档 1 个 profile，各跑 1 轮）：
+
+| station id | 页面 | 通过口径（`extract.py` 里逐条实现） |
+| --- | --- | --- |
+| `creepjs` | CreepJS | `chromium=false`，headless / like headless / stealth 三项 0%，lies < 5 |
+| `creepjs_worker` | CreepJS 的 Worker 段（复用同一次渲染快照） | Worker 段出结果、`confidence=high`、Worker 的 UA 与页面 UA 一致 |
+| `browserscan` | BrowserScan | `Browser fingerprint authenticity: 100%` 且没有扣分项 |
+| `fingerprintjs` | FingerprintJS demo | 出 32 位 visitor id |
+| `sannysoft` | bot.sannysoft | 结果表里没有 `failed` 行 |
+| `amiunique` | AmIUnique `/fingerprint` | 出指纹属性表（≥ 10 条） |
+| `pixelscan` | Pixelscan `/fingerprint-check` | 扫描跑完给出结论（停在 Collecting Data… 记 `error`） |
+| `deviceinfo` | DeviceInfo | 字段出值且没有被标 `Spoofed` |
+| `iphey` | iphey | 跑完给出 MX Score（停在 Analyzing 记 `error`） |
+| `ipleak` | ipleak.net | IP 详情表出值、WebRTC 本地地址隐藏、DNS 没发现服务器 |
+
+口径两条铁律：
+
+- 页面自己没跑完（Computing… / Collecting Data… / Analyzing）记 `error`，不算 `pass`；
+- 页面自己标的 `failed` / `Spoofed` / 扣分项一条条记进 `red_items`，有红项就不是 `pass`。
+
+商业站矩阵的严格口径：`HTTP 200` + 无 `challenge_detected` + 快照要么 **≥ 15,360 字节真内容**、要么命中站点业务关键词（`rust/bench_sites.json` 的 `pass_markers` / `commercial_markers`），否则算不过；`kasada` 与 `datadome` 是**诚实标红**（已知过不了，`honest_red: true`，无论页面返回什么一律记红）。
+
+Cloudflare 专项：Turnstile demo（`demo.turnstile.workers.dev`）与整页 interstitial（`nopecha.com/demo/cloudflare`）各 20 轮 × 两档，逐轮记 `status`、`challenge_detected`、耗时与卡在哪一步（`token` / `challenge_detected` / `http_error` / `error`）。
+
+### 一条命令复现
+
+```sh
+# 前置：python3 + 两个二进制（FASTINK_ENGINE / FASTINK_OBSCURA，或 --engine / --obscura）
+scripts/reproduce.sh
+# 冒烟：只跑 5 轮 Cloudflare，其它跳过
+scripts/reproduce.sh --skip-commercial --skip-stations --runs-cloudflare 5
+```
+
+`reproduce.sh` 会自己起两档服务（economy 18892 / stealth 18893，`--cache-ttl-seconds 0 --workers 1 --no-prewarm`），依次跑三个矩阵，最后用 `make_table.py --write --baseline` 重写 README 表格并生成 `benchmark-baseline-<date>.json`。完整一轮约 20–30 分钟（检测站 ~6 min、商业站 ~5 min、Cloudflare ~7 min）。
+
+单独跑某一块：
+
+```sh
+python3 bench/detection/run_matrix.py --service economy=http://127.0.0.1:18892,stealth=http://127.0.0.1:18893
+python3 bench/detection/run_commercial.py --service economy=http://127.0.0.1:18892 --runs 3
+python3 bench/detection/run_cloudflare.py --service economy=http://127.0.0.1:18892,stealth=http://127.0.0.1:18893 --runs 20
+python3 bench/detection/make_table.py --write      # 重写 README 表
+python3 bench/detection/make_table.py --check      # 校验 README 表与 results 一致
 ```

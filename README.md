@@ -1,8 +1,52 @@
 # FastInk
 
+> **⚠️ 红线 1：不过 Kasada / DataDome 的交互挑战。** 检测到挑战一律返回干净的 `409 CHALLENGE_DETECTED`（`challenge_detected=true`），不假装通过、不返回假页面、不换引擎。
+>
+> **⚠️ 红线 2：不是 Chromium 替代品。** 长尾 CSS、部分 Web API、媒体播放、字体光栅化都和 Chrome 有差异；WPT 目标只定 **60%**（且还没实测），不宣称「和 Chrome 一样」。
+>
+> **⚠️ 红线 3：WebGL 默认软件渲染。** 默认身份走软件渲染（`Mesa` / `llvmpipe`）；要真 GPU 渲染得自己编 `webgl-swiftshader` feature 并开对应环境变量（见 [rust/docs/webgl-software-rendering.md](rust/docs/webgl-software-rendering.md)）。
+
 fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-engine`、一个自研引擎**，全程不换身份。
 
 同一个 URL 的响应在进程内缓存（L0，默认 5 分钟 TTL），未命中才渲染；渲染只用一套自洽的浏览器身份（UA/Client Hints、屏幕与时区、字体、Canvas/音频噪声、WebGL、布局等），进程运行期间不换引擎、不换身份、不回退。
+
+## 基准通过率（policy × 检测项）
+
+<!-- BENCH_TABLE:BEGIN -->
+| 组 | 检测项 | economy 通过率 | stealth 通过率 | 未通过项 / 说明 |
+| --- | --- | --- | --- | --- |
+| 检测站 | CreepJS | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | CreepJS Worker 段 | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | BrowserScan | 0/1 · 0.0% | 0/1 · 0.0% | economy: browserscan.deduction.incognito_mode；stealth: browserscan.authenticity, browserscan.deduction.incognito_mode |
+| 检测站 | FingerprintJS demo | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | bot.sannysoft | 0/1 · 0.0% | 0/1 · 0.0% | economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new |
+| 检测站 | AmIUnique | 0/1 · 0.0% | 0/1 · 0.0% | economy: AmIUnique 指纹属性表只有 0 行，页面没算完；stealth: AmIUnique 指纹属性表只有 0 行，页面没算完 |
+| 检测站 | Pixelscan | 0/1 · 0.0% | 0/1 · 0.0% | economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论 |
+| 检测站 | DeviceInfo | 0/1 · 0.0% | 1/1 · 100.0% | economy: deviceinfo.field.canvas_fingerprinting |
+| 检测站 | iphey | 0/1 · 0.0% | 0/1 · 0.0% | economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完 |
+| 检测站 | ipleak | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 商业站 | Amazon | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
+| 商业站 | BBC | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Booking.com | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
+| 商业站 | Cloudflare Turnstile demo | 0/3 · 0.0% | 3/3 · 100.0% | economy 未过：HTTP [409, 409, 409] |
+| 商业站 | 普通站对照 | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | DataDome demo | 0/3 · 0.0% | 0/3 · 0.0% | 诚实标红（已知过不了） |
+| 商业站 | GitHub | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 504, 504]；stealth 未过：HTTP [502, 502, 502] |
+| 商业站 | Hacker News | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Kasada demo | 0/3 · 0.0% | 0/3 · 0.0% | 诚实标红（已知过不了） |
+| 商业站 | MDN | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | python.org | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | reCAPTCHA v3 demo | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Reddit | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [422, 422, 422]；stealth 未过：HTTP [422, 422, 422] |
+| 商业站 | Stack Overflow | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [409, 409, 409]；stealth 未过：HTTP [409, 409, 409] |
+| 商业站 | Walmart | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Wikipedia (Web browser) | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Zillow | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| Cloudflare | Cloudflare full-page interstitial (nopecha.com/demo/cloudflare) | 0/20 · 0.0% | 0/20 · 0.0% | economy: challenge_detected=20；stealth: challenge_detected=20 |
+| Cloudflare | Cloudflare Turnstile demo (demo.turnstile.workers.dev) | 0/20 · 0.0% | 20/20 · 100.0% | economy: challenge_detected=20；stealth: token=20 |
+<!-- BENCH_TABLE:END -->
+
+表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站 10 项、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。
 
 `policy` 是 **profile 难度档**，不是"换一个引擎"：
 
@@ -13,7 +57,30 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 两档同一个引擎、同一份二进制，区别只在「设备档 + 代理档」（profile 分布及随之推出的身份：UA/TLS/Client Hints、屏幕、字体、WebGL 渲染器与噪声种子）。引擎、V8、布局与检测项判定完全一致；启动时由 `--policy` 定档，运行期间不换档、不换引擎、不换身份。逐项差异与实测见 [rust/docs/acceptance.md](rust/docs/acceptance.md)「policy=stealth 档实测」。
 
-使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，安全问题上报告见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)，第三方数据与代码的来源、许可证见 [NOTICE.md](NOTICE.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
+使用边界见 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)，威胁模型与不做的事见 [THREAT_MODEL.md](THREAT_MODEL.md)，安全问题上报告见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)，第三方数据与代码的来源、许可证见 [NOTICE.md](NOTICE.md)。构建、配置和验收见 [rust/README.md](rust/README.md)。
+
+## 跟别的项目比：快慢与过不过
+
+同一口径下先看清五家的位置。**本项目实测**的是 fastink 行；其余四行只写上游公开数据或明确标「未实测」，不替别人编数字，也不拿没测过的数据说自己赢。
+
+| 项目 | 快慢 | 反检测 / 反爬过不过 | 主要缺点（包括我们自己的） |
+| --- | --- | --- | --- |
+| **fastink**（本项目） | **快、轻**：10 profile PSS 稳态 95 分位 **63.5–64.1 MB**、峰值 **82.0–89.9 MB**；静态页 p50 **14.7 ms**、轻动态页 p50 **190.6 ms**（4 核临时机串行，warm） | CreepJS `chromium:false` / `headless 0%` / `lies 0`；普通站 220/220；Turnstile **stealth 20/20、economy 0/20**（按 409）；**Kasada / DataDome 0%（409，如实写不过）**；整页 Cloudflare 质询 0% | 不是 Chromium 替代品（公网 15 页像素差中位数 14%，媒体播放没实现，字体光栅化有差异）；WPT 没实测、目标只 60%；只做 Chrome 身份（没有 Firefox/Safari 档）；Kasada / DataDome / 整页 CF 过不去 |
+| **Camoufox** | **慢、重**：改过的 Firefox 内核，单实例是 200 MB+ 量级、冷启动秒级（本项目未实测，不写具体数） | 成熟的 Firefox 身份反检测方案，指纹检测通常能过；**但只能是 Firefox，冒充不了 Chrome**；本项目未实测，不替它背书分数 | 重（Firefox 量级，跟「60–110 MB」不是一个量级）；身份固定是 Firefox，跨站遇到只认 Chrome 的检测会吃亏；需要一份被改过的浏览器二进制 |
+| **Obscura**（上游 `h4ckf0r0day/obscura`，本项目引擎底座） | **快、轻**：从零写的 Rust 引擎（V8 做 JS，自研布局与绘制）；上游公开 98 个真实页面渲染成功率 94/98；内存与延迟的数就是 fastink 打补丁后那几行 | 上游公开 WPT Core 83.3% / Relevant 86.8% / Full 67.6%、障碍赛 33/33；**裸引擎没做指纹一致性对齐，直接上检测站会被抓**（fastink 补的就是这块）；Kasada 也过不去 | 长尾 CSS / 媒体播放 / 字体光栅化跟 Chrome 有差异；指纹面本身要大量补丁才能用（不是拿来即用）；没有交互挑战能力 |
+| **BrowserOxide** | 从零写的 Rust 引擎（不背 Gecko、不背现成浏览器二进制）；**快慢本项目未实测，不写数字** | 公开成绩检测项 **118/126**；**Kasada 过不去**（公认的共同缺口） | 检测项没满分；同样不是 Chromium 替代品；反爬交互挑战是缺口；没有本项目口径下的独立复测 |
+| **Lightpanda** | **最快、最省内存**的一档：Zig 写的超轻无头浏览器，主打给 AI / 爬虫用（官方口径，**本项目未实测**） | **不是反检测工具**：没有身份伪装，无头特征明显，风控严的站基本过不去；本项目未实测 | 定位是抓公开静态内容，既不是 Chrome 兼容、也不是反检测；DOM / 渲染覆盖面窄，遇到重前端页面和指纹检测都不行 |
+
+一句话结论：**轻量反检测这条路 fastink 走得通**（CreepJS 0 谎言、Turnstile stealth 满分），但**交互挑战（Kasada / DataDome / 整页 CF）是这条路上大家一起卡住的地方**，我们照实写不过。
+
+## 版本策略
+
+版本号跟着 **Chrome 大版本** 走：`v0.<chrome_ver>.x`。
+
+- `<chrome_ver>`：当前身份表（UA / Client Hints / TLS / HTTP/2 / profile 分布）里对齐到的**最高 Chrome 稳定大版本**。现在身份池是 Chrome **143–147**，所以当前发布线是 **`v0.147.x`**。
+- `x`：同一个 Chrome 大版本内的发布序号，从 0 开始，每次发布 +1。
+- Chrome 稳定版换大版本时，开一个迁移 PR 把 UA、`Sec-CH-UA*` 全套、TLS（JA3/JA4）、HTTP/2 SETTINGS 与帧序、profile 分布表**一起**改（清单见 [CONTRIBUTING.md](CONTRIBUTING.md)「版本表要一起动」），合进 `main` 后发布线升到 `v0.<新大版本>.0`。只改一半不算升版。
+- 历史标签 `v0.1.0` 与 `obscura-<日期>-<sha>` / `fastink-engine-<日期>-<sha>` 保留不动；新发布一律用 `v0.<chrome_ver>.x`。
 
 开发者可以直接用：命令行 `fastink render <url>` 输出 Markdown、Python 绑定（PyO3）、MCP server（`fastink mcp`，挂 Claude / Cursor）、Docker 镜像，都在 [clients/README.md](clients/README.md)。
 
@@ -59,7 +126,23 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 最新实测（2027-01-02，含 OffscreenCanvas WebGL 补丁的新编引擎与阶段 7 内存第三轮）：CreepJS `chromium: false`、`headless 0%`、`like headless 0%`、`stealth 0%`、lies 0、WebGL 段出数据（params 78 / exts 66 / SwiftShader）；10 profile PSS 95 分位稳态 **63.5–64.1 MB**（每个 profile 37–64 MB）、峰值 **82.0–89.9 MB**——稳态和峰值都在 110 MB 以内。逐项数字与出处见 [rust/docs/roadmap.md](rust/docs/roadmap.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
 
-已知缺口：Kasada / DataDome / Shape 的交互挑战不过，需要真人或商业打码，不在本项目范围。渲染后检测到挑战一律返回干净的 409 `CHALLENGE_DETECTED`（`challenge_detected=true`），不返回假 HTML，也不换引擎。
+## 已知缺口（known-gap）
+
+下面每条都单独建了 GitHub issue，打上 `known-gap` 标签，看板上能直接点开：
+
+| # | 缺口 | issue |
+| --- | --- | --- |
+| 1 | Kasada / DataDome / Shape 交互挑战不过（如实返 409） | [#71](https://github.com/Zixuiu/fastink/issues/71) |
+| 2 | 整页 Cloudflare 质询与真实 sitekey Turnstile 0 通过 | [#72](https://github.com/Zixuiu/fastink/issues/72) |
+| 3 | WPT 一致率未实测（目标只定 60%） | [#73](https://github.com/Zixuiu/fastink/issues/73) |
+| 4 | browserleaks Font Metrics 指纹格为空 | [#74](https://github.com/Zixuiu/fastink/issues/74) |
+| 5 | 媒体播放未实现（`canPlayType` 空 / 无 `MediaSource`） | [#75](https://github.com/Zixuiu/fastink/issues/75) |
+| 6 | Chrome 159 的 TLS 档位沿用 143–147（wreq-util 上限 148） | [#76](https://github.com/Zixuiu/fastink/issues/76) |
+| 7 | 多 session 共享 V8 isolate 未做（每槽 35–40 MiB 固定开销） | [#77](https://github.com/Zixuiu/fastink/issues/77) |
+| 8 | 可选 `webgl-swiftshader` feature 未单独编译实测 | [#78](https://github.com/Zixuiu/fastink/issues/78) |
+| 9 | AI 检测闭环暂无逐 seed 检测数据 | [#79](https://github.com/Zixuiu/fastink/issues/79) |
+
+Kasada / DataDome / Shape 的交互挑战不过，需要真人或商业打码，不在本项目范围。渲染后检测到挑战一律返回干净的 409 `CHALLENGE_DETECTED`（`challenge_detected=true`），不返回假 HTML，也不换引擎。
 
 ## 目前的实测性能
 

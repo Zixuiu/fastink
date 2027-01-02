@@ -1,0 +1,77 @@
+{
+  "schema_version": "1",
+  "note": "检测站矩阵（README 顶部表的数据源）。每个 station 用 /render?url=&policy=&settle_ms= 跑一次，按 extract.py 里的规则抽红项；derived_from 表示复用同一页面的同一次渲染快照。",
+  "stations": [
+    {
+      "id": "creepjs",
+      "name": "CreepJS",
+      "url": "https://abrahamjuliot.github.io/creepjs/",
+      "settle_ms": 14000,
+      "pass_rule": "chromium=false、headless / like headless / stealth 三项 0%、lies < 5"
+    },
+    {
+      "id": "creepjs_worker",
+      "name": "CreepJS Worker 段",
+      "url": "https://abrahamjuliot.github.io/creepjs/",
+      "settle_ms": 14000,
+      "derived_from": "creepjs",
+      "pass_rule": "Worker 段出结果、confidence=high、Worker 的 UA 与页面 UA 一致"
+    },
+    {
+      "id": "browserscan",
+      "name": "BrowserScan",
+      "url": "https://www.browserscan.net/",
+      "settle_ms": 8000,
+      "pass_rule": "Browser fingerprint authenticity 100% 且没有扣分项（如 Incognito mode）"
+    },
+    {
+      "id": "fingerprintjs",
+      "name": "FingerprintJS demo",
+      "url": "https://fingerprintjs.github.io/fingerprintjs/",
+      "settle_ms": 7000,
+      "pass_rule": "页面出 32 位 visitor id"
+    },
+    {
+      "id": "sannysoft",
+      "name": "bot.sannysoft",
+      "url": "https://bot.sannysoft.com/",
+      "settle_ms": 6000,
+      "pass_rule": "结果表里没有 failed 行"
+    },
+    {
+      "id": "amiunique",
+      "name": "AmIUnique",
+      "url": "https://amiunique.org/fingerprint",
+      "settle_ms": 12000,
+      "pass_rule": "出指纹属性表（≥ 10 条属性）"
+    },
+    {
+      "id": "pixelscan",
+      "name": "Pixelscan",
+      "url": "https://pixelscan.net/fingerprint-check",
+      "settle_ms": 26000,
+      "pass_rule": "扫描完成并给出结论（页面一直停在 Collecting Data… 记 error）"
+    },
+    {
+      "id": "deviceinfo",
+      "name": "DeviceInfo",
+      "url": "https://www.deviceinfo.me/",
+      "settle_ms": 8000,
+      "pass_rule": "指纹字段出值，且没有被标 Spoofed / Detected 的项"
+    },
+    {
+      "id": "iphey",
+      "name": "iphey",
+      "url": "https://iphey.com/",
+      "settle_ms": 24000,
+      "pass_rule": "检测跑完给出 MX Score（页面一直停在 Analyzing 记 error）"
+    },
+    {
+      "id": "ipleak",
+      "name": "ipleak",
+      "url": "https://ipleak.net/",
+      "settle_ms": 10000,
+      "pass_rule": "IP 详情表出值，WebRTC 本地地址隐藏（mDNS），DNS 测试没出现 ISP 泄漏地址"
+    }
+  ]
+}

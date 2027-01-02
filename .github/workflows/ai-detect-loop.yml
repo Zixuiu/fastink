@@ -80,20 +80,48 @@ jobs:
           echo "date=${date} base_url=${base:-<none>}"
 
       # ---------------------------------------------------------------- 1) Chrome Stable fixture
-      - name: 拉最新 Chrome Stable 的 UA / Client Hints / TLS fixture
+      - name: 重抓 Chrome Stable 的 UA / Client Hints / TLS fixture
         continue-on-error: true
         env:
           RESULTS: ${{ steps.ctx.outputs.results_dir }}
         run: |
           set -uo pipefail
           note_skip() { printf '{"tool":"%s","reason":"%s"}\n' "$1" "$2" >> "${RESULTS}/skipped.jsonl"; }
-          if python3 tools/ai-loop/chrome_fixture.py \
+          # 先用真实 Chrome for Testing 无头跑 tls.peet.ws 重抓 UA / CH / TLS；
+          # 下载被拒或抓取失败时回退到只按版本号推算 UA / CH 的 chrome_fixture.py。
+          if python3 tools/ai-loop/chrome_identity_probe.py --download \
               --out "${RESULTS}/raw/chrome-stable.json" \
               --compare bench/detection/fixtures/chrome-stable.json; then
-            echo "chrome fixture ok"
+            echo "chrome identity probe ok"
           else
             rc=$?
-            note_skip "chrome-fixture" "fetch latest Chrome Stable failed (exit ${rc})"
+            note_skip "chrome-identity" "real Chrome for Testing capture failed (exit ${rc}); falling back to version-only fixture"
+            if python3 tools/ai-loop/chrome_fixture.py \
+                --out "${RESULTS}/raw/chrome-stable.json" \
+                --compare bench/detection/fixtures/chrome-stable.json; then
+              echo "chrome fixture ok (version-only fallback)"
+            else
+              rc=$?
+              note_skip "chrome-fixture" "fetch latest Chrome Stable failed (exit ${rc})"
+            fi
+          fi
+
+      - name: Chrome N→N+1 跟版 diff（UA / Client Hints / Blink / V8）
+        continue-on-error: true
+        env:
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -uo pipefail
+          note_skip() { printf '{"tool":"%s","reason":"%s"}\n' "$1" "$2" >> "${RESULTS}/skipped.jsonl"; }
+          if python3 tools/ai-loop/chrome_diff.py \
+              --out "${RESULTS}/raw/chrome-diff.json" \
+              --markdown "${RESULTS}/raw/chrome-diff.md" \
+              > "${RUNNER_TEMP}/chrome-diff.log" 2>&1; then
+            tail -8 "${RUNNER_TEMP}/chrome-diff.log" || true
+          else
+            rc=$?
+            tail -10 "${RUNNER_TEMP}/chrome-diff.log" || true
+            note_skip "chrome-diff" "Chromium source diff failed (exit ${rc})"
           fi
 
       # ---------------------------------------------------------------- 2) 检测工具
@@ -200,6 +228,20 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 生成数据资产（SQLite + JSON：seed × site × verdict × 卡点阶段 × engine 版本）
+        continue-on-error: true
+        env:
+          RESULTS: ${{ steps.ctx.outputs.results_dir }}
+        run: |
+          set -uo pipefail
+          python3 tools/ai-loop/dataset.py build \
+            --detection-root bench/detection \
+            --sqlite bench/detection/dataset.sqlite \
+            --json bench/detection/dataset.json | tee "${RUNNER_TEMP}/dataset.out" || true
+          if [ ! -f bench/detection/dataset.sqlite ]; then
+            printf '{"tool":"dataset","reason":"dataset.py build produced no sqlite"}\n' >> "${RESULTS}/skipped.jsonl"
+          fi
+
       - name: 为红项建 issue（同一指纹不重复）
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -216,6 +258,8 @@ jobs:
           path: |
             ${{ steps.ctx.outputs.results_dir }}
             bench/detection/results
+            bench/detection/dataset.sqlite
+            bench/detection/dataset.json
           if-no-files-found: warn
           retention-days: 30
 
@@ -242,8 +286,13 @@ jobs:
           rm -rf "${work}/${RESULTS}"
           cp -r "${RESULTS}" "${work}/${RESULTS}"
           cp -r bench/detection/results/. "${work}/bench/detection/results/"
+          extra=""
+          if [ -f bench/detection/dataset.sqlite ]; then
+            cp bench/detection/dataset.sqlite bench/detection/dataset.json "${work}/bench/detection/"
+            extra="bench/detection/dataset.sqlite bench/detection/dataset.json"
+          fi
           cd "$work"
-          git add -A "bench/detection/loop/${DATE}" bench/detection/results
+          git add -A "bench/detection/loop/${DATE}" bench/detection/results ${extra}
           if git diff --cached --quiet; then
             echo "结果没有变化，不推送"
             echo "pushed=false" >> "$GITHUB_OUTPUT"

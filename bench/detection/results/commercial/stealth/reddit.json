@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "kind": "commercial",
+  "group": "commercial",
+  "policy": "stealth",
+  "site": "reddit",
+  "label": "Reddit",
+  "url": "https://www.reddit.com/",
+  "captured_at": "2027-01-02T06:32:16Z",
+  "runs": 3,
+  "passed": 0,
+  "pass_rate_pct": 0.0,
+  "threshold_bytes": 15360,
+  "criterion": "200 且无 challenge 且（快照 ≥15KB 真内容 或 命中业务关键词）",
+  "honest_red": false,
+  "samples": [
+    {
+      "status": 422,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 148.4,
+      "error": "The origin denied access"
+    },
+    {
+      "status": 422,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 161.5,
+      "error": "The origin denied access"
+    },
+    {
+      "status": 422,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 9.5,
+      "error": "The origin denied access"
+    }
+  ]
+}

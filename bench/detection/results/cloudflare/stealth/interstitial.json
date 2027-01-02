@@ -1,0 +1,220 @@
+{
+  "schema_version": "1",
+  "kind": "cloudflare",
+  "policy": "stealth",
+  "target": "interstitial",
+  "label": "Cloudflare full-page interstitial (nopecha.com/demo/cloudflare)",
+  "url": "https://nopecha.com/demo/cloudflare",
+  "captured_at": "2027-01-02T06:30:52Z",
+  "runs": 20,
+  "passed": 0,
+  "pass_rate_pct": 0.0,
+  "token_rate_pct": 0.0,
+  "mean_ms": 35.6,
+  "median_ms": 24.3,
+  "stuck_steps": {
+    "challenge_detected": 20
+  },
+  "samples": [
+    {
+      "run": 1,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 76.5,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 2,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 27.8,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 3,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 36.5,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 4,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 72.7,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 5,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 18.3,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 6,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 17.0,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 7,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 23.9,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 8,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 13.3,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 9,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 23.8,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 10,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 20.0,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 11,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 17.0,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 12,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 26.4,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 13,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 32.9,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 14,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 147.0,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 15,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 24.7,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 16,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 22.7,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 17,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 41.0,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 18,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 27.1,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 19,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 21.5,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    },
+    {
+      "run": 20,
+      "status": 409,
+      "challenge_detected": true,
+      "ok": false,
+      "stuck_step": "challenge_detected",
+      "elapsed_ms": 22.9,
+      "snapshot_bytes": 0,
+      "error": "CHALLENGE_DETECTED"
+    }
+  ]
+}

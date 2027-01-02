@@ -1,0 +1,325 @@
+{
+  "schema_version": "1",
+  "kind": "benchmark-baseline",
+  "date": "2027-01-02",
+  "generated_at": "2027-01-02T06:34:06Z",
+  "source": "bench/detection/results/**/*.json",
+  "policies": [
+    "economy",
+    "stealth"
+  ],
+  "groups": {
+    "检测站": {
+      "CreepJS": {
+        "economy": {
+          "passed": 1,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 1,
+          "total": 1
+        }
+      },
+      "CreepJS Worker 段": {
+        "economy": {
+          "passed": 1,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 1,
+          "total": 1
+        }
+      },
+      "BrowserScan": {
+        "economy": {
+          "passed": 0,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 1
+        },
+        "note": "economy: browserscan.deduction.incognito_mode；stealth: browserscan.authenticity, browserscan.deduction.incognito_mode"
+      },
+      "FingerprintJS demo": {
+        "economy": {
+          "passed": 1,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 1,
+          "total": 1
+        }
+      },
+      "bot.sannysoft": {
+        "economy": {
+          "passed": 0,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 1
+        },
+        "note": "economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new"
+      },
+      "AmIUnique": {
+        "economy": {
+          "passed": 0,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 1
+        },
+        "note": "economy: AmIUnique 指纹属性表只有 0 行，页面没算完；stealth: AmIUnique 指纹属性表只有 0 行，页面没算完"
+      },
+      "Pixelscan": {
+        "economy": {
+          "passed": 0,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 1
+        },
+        "note": "economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论"
+      },
+      "DeviceInfo": {
+        "economy": {
+          "passed": 0,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 1,
+          "total": 1
+        },
+        "note": "economy: deviceinfo.field.canvas_fingerprinting"
+      },
+      "iphey": {
+        "economy": {
+          "passed": 0,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 1
+        },
+        "note": "economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完"
+      },
+      "ipleak": {
+        "economy": {
+          "passed": 1,
+          "total": 1
+        },
+        "stealth": {
+          "passed": 1,
+          "total": 1
+        }
+      }
+    },
+    "商业站": {
+      "Amazon": {
+        "economy": {
+          "passed": 0,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 3
+        },
+        "note": "economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502]"
+      },
+      "BBC": {
+        "economy": {
+          "passed": 3,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        }
+      },
+      "Booking.com": {
+        "economy": {
+          "passed": 0,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 3
+        },
+        "note": "economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502]"
+      },
+      "Cloudflare Turnstile demo": {
+        "economy": {
+          "passed": 0,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        },
+        "note": "economy 未过：HTTP [409, 409, 409]"
+      },
+      "普通站对照": {
+        "economy": {
+          "passed": 3,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        }
+      },
+      "DataDome demo": {
+        "economy": {
+          "passed": 0,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 3
+        },
+        "note": "诚实标红（已知过不了）"
+      },
+      "GitHub": {
+        "economy": {
+          "passed": 0,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 3
+        },
+        "note": "economy 未过：HTTP [502, 504, 504]；stealth 未过：HTTP [502, 502, 502]"
+      },
+      "Hacker News": {
+        "economy": {
+          "passed": 3,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        }
+      },
+      "Kasada demo": {
+        "economy": {
+          "passed": 0,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 3
+        },
+        "note": "诚实标红（已知过不了）"
+      },
+      "MDN": {
+        "economy": {
+          "passed": 3,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        }
+      },
+      "python.org": {
+        "economy": {
+          "passed": 3,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        }
+      },
+      "reCAPTCHA v3 demo": {
+        "economy": {
+          "passed": 3,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        }
+      },
+      "Reddit": {
+        "economy": {
+          "passed": 0,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 3
+        },
+        "note": "economy 未过：HTTP [422, 422, 422]；stealth 未过：HTTP [422, 422, 422]"
+      },
+      "Stack Overflow": {
+        "economy": {
+          "passed": 0,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 3
+        },
+        "note": "economy 未过：HTTP [409, 409, 409]；stealth 未过：HTTP [409, 409, 409]"
+      },
+      "Walmart": {
+        "economy": {
+          "passed": 3,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        }
+      },
+      "Wikipedia (Web browser)": {
+        "economy": {
+          "passed": 3,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        }
+      },
+      "Zillow": {
+        "economy": {
+          "passed": 3,
+          "total": 3
+        },
+        "stealth": {
+          "passed": 3,
+          "total": 3
+        }
+      }
+    },
+    "Cloudflare": {
+      "Cloudflare full-page interstitial (nopecha.com/demo/cloudflare)": {
+        "economy": {
+          "passed": 0,
+          "total": 20
+        },
+        "stealth": {
+          "passed": 0,
+          "total": 20
+        },
+        "note": "economy: challenge_detected=20；stealth: challenge_detected=20"
+      },
+      "Cloudflare Turnstile demo (demo.turnstile.workers.dev)": {
+        "economy": {
+          "passed": 0,
+          "total": 20
+        },
+        "stealth": {
+          "passed": 20,
+          "total": 20
+        },
+        "note": "economy: challenge_detected=20；stealth: token=20"
+      }
+    }
+  }
+}
