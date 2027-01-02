@@ -2670,7 +2670,7 @@ D6_SNAPSHOT_NEEDS_NEW = """                            (style.width == crate::Di
 
 D6_SNAPSHOT_STORE_OLD = """                                    style.width == crate::Dimension::Auto
                                         || (style.table_layout_fixed
-                                            && matches!(style.width, crate::Dimension::Percent(_)))"""
+                                        && matches!(style.width, crate::Dimension::Percent(_)))"""
 
 D6_SNAPSHOT_STORE_NEW = """                                    style.width == crate::Dimension::Auto
                                         || matches!(style.width, crate::Dimension::Percent(_))"""
