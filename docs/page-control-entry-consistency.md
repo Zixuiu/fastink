@@ -24,11 +24,13 @@ screenshot / close），第 4 节已按现状改写。
 | press_key | `press_key` | `page_press_key` | `press_key` | `session_id`, `key` |
 | scroll | `scroll` | `page_scroll` | `scroll` | `session_id`, `delta_px` |
 | screenshot | `screenshot` | `page_screenshot` | `screenshot` | `session_id`（`full_page` 可选，默认 `false`） |
+| cookies | `cookies` | `page_cookies` | `cookies` | `session_id`, `action`（`get`/`set`/`clear`） |
+| state | `state` | `page_state` | `state` | `session_id`, `action`（`save`/`load`/`clear`）, `name` |
 | close | `close` | `page_close` | `close` | `session_id` |
 
 - 字段名三入口统一：`session_id`、`url`、`locator`、`text`、`key`、`delta_px`、`full_page`。
   CLI 的 `--session`、`--delta-px`、`--full-page` 分别映射为这三个字段（`rust/src/main.rs:122-161`）。
-- 动作集合没有缺项：HTTP 的 10 个分支在 `rust/src/service.rs:1085-1144`，MCP 的 10 个工具在
+- 动作集合没有缺项：HTTP 的 10 个核心分支（另有 cookies/state 两个扩展动作）在 `rust/src/service.rs:1085-1144`，MCP 的 10 个核心工具（另加 `page_cookies`、`page_state`）在
   `rust/src/mcp.rs:224-354`，CLI 的动作名是自由字符串（`rust/src/main.rs:82-83`），由服务端校验。
 - HTTP 额外接受 `POST /page` + body 里的 `op`（`service.rs:1068-1078`）；MCP 与 CLI 只用 `/page/<op>`。
 - locator 形态：HTTP 既接受 `{"locator":{...}}` 也接受扁平的 `selector`/`ref`/`x`/`y`（`service.rs:909-924`）；

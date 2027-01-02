@@ -340,6 +340,48 @@ fn page_tools() -> Vec<Value> {
             }),
         ),
         page_tool(
+            "page_cookies",
+            "Manage session cookies",
+            "Get, set or clear cookies in one page session's isolated cookie jar. Set needs name, value and a domain or url; every cookie is reported with domain, path, expires, http_only, secure and same_site.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "action": {
+                        "type": "string",
+                        "enum": ["get", "set", "clear"],
+                        "description": "get lists the session's cookies, set stores one cookie, clear drops them all."
+                    },
+                    "name": {"type": "string", "description": "Cookie name for set."},
+                    "value": {"type": "string", "description": "Cookie value for set."},
+                    "domain": {"type": "string", "description": "Cookie domain for set (alternative to url)."},
+                    "url": {"type": "string", "description": "http(s) URL the cookie belongs to (alternative to domain)."},
+                    "path": {"type": "string", "description": "Cookie path, defaults to `/`."},
+                    "expires": {"type": "number", "description": "Expiry as unix seconds; omit for a session cookie."},
+                    "httpOnly": {"type": "boolean"},
+                    "secure": {"type": "boolean"},
+                    "sameSite": {"type": "string", "enum": ["Lax", "Strict", "None"]}
+                },
+                "required": ["session_id", "action"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_state",
+            "Save or restore login state",
+            "Save, load or clear a named login state (cookies + localStorage) for one page session. Requires OBSCURA_STATE_DIR on the service; loading restores cookies and localStorage and reloads the saved page.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "action": {"type": "string", "enum": ["save", "load", "clear"]},
+                    "name": {"type": "string", "description": "State name (ASCII letters, digits, - _ . up to 64 chars)."}
+                },
+                "required": ["session_id", "action", "name"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
             "page_close",
             "Close a page session",
             "Close the page session and release its browser slot.",
@@ -556,11 +598,13 @@ mod tests {
             "page_press_key",
             "page_scroll",
             "page_screenshot",
+            "page_cookies",
+            "page_state",
             "page_close",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
-        assert_eq!(names.len(), 12);
+        assert_eq!(names.len(), 14);
     }
 
     #[test]
@@ -581,5 +625,26 @@ mod tests {
             .find(|tool| tool["name"] == "page_navigate")
             .unwrap();
         assert_eq!(navigate["inputSchema"]["required"][1], "url");
+        let cookies = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_cookies")
+            .unwrap();
+        assert_eq!(cookies["inputSchema"]["required"][0], "session_id");
+        assert_eq!(cookies["inputSchema"]["required"][1], "action");
+        assert_eq!(
+            cookies["inputSchema"]["properties"]["action"]["enum"],
+            json!(["get", "set", "clear"])
+        );
+        let state = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_state")
+            .unwrap();
+        assert_eq!(state["inputSchema"]["required"][0], "session_id");
+        assert_eq!(state["inputSchema"]["required"][1], "action");
+        assert_eq!(state["inputSchema"]["required"][2], "name");
+        assert_eq!(
+            state["inputSchema"]["properties"]["action"]["enum"],
+            json!(["save", "load", "clear"])
+        );
     }
 }

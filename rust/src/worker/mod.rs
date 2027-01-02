@@ -9,6 +9,7 @@ pub mod error;
 pub mod guard;
 pub mod js;
 pub mod page;
+pub mod page_cookies;
 pub mod page_ops;
 pub mod runtime;
 pub mod snapshot;
