@@ -72,7 +72,7 @@
 | CH / HTTP2 | `rust/docs/network-fingerprint-alignment.md`：HTTP/2 SETTINGS `1:65536;2:0;4:6291456;6:262144`、WINDOW_UPDATE 15663105、Akamai `52d84b11…`、导航/子资源头序、`sec-ch-ua*` 与 `device_profile.py` 同表；回归工具 `tools/http2_wire_probe.py`；`kernel_patch.py` 的 Chrome 版 `NET_PATCHES`（CAPY-304） | 达标 |
 
 缺口：
-- 只锁定 Chrome 145–147（+143/144 实测同 JA4）。2027-01-01 实测 Chrome Stable 159 JA4 变为 `t13d1518h2_…_4980c97edce0`（扩展 16→18），wreq-util 内置最高 Chrome148，本轮明确「UA 加权就近沿用 143–147」（`rust/docs/network-fingerprint-alignment.md`末尾；`bench/detection/fixtures/chrome-stable.json` 记录了漂移）。也就是说，当前引擎对外声称的 TLS 身份落后最新 Stable 两个大版本，这是已知、已记录的缺口。
+- 只锁定 Chrome 145–147（+143/144 实测同 JA4）。2027-01-02 CAPY-375 复测：Chrome 159 档案比当前多 `0xca34`(trust_anchors)、`0x12e0`(server_padding，field trial 相关，默认稳定版常不发) 和 ML-DSA sigalgs `0x0904/0905/0906`；159 自身有 17 扩展 `t13d1517h2_…_cb7bf5808d99` / 18 扩展 `t13d1518h2_…_4980c97edce0` 两态，wreq/btls 0.5.6 没有注入扩展或 trust_anchors 的 Rust API，本轮确认「不能对齐、UA 加权就近沿用 143–147」（详见 `rust/docs/network-fingerprint-alignment.md` 末尾「159 字节级差距实测」；对照工具 `tools/tls_profile_diff.py`；`bench/detection/fixtures/chrome-stable.json` 记录档案）。当前引擎对外声称的 TLS 身份仍落后最新 Stable，这是已知、已记录的缺口。
 
 ## 阶段 4：canvas / WebGL / 字体 / 音频真身
 

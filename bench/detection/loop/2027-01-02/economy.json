@@ -2,10 +2,11 @@
   "schema_version": 1,
   "kind": "loop-record",
   "date": "2027-01-02",
-  "generated_at": "2027-01-02T05:36:57Z",
+  "generated_at": "2027-01-02T06:08:38Z",
   "policy": "economy",
   "engine": {
     "name": "fastink-engine",
+    "version": "0.1.0",
     "commit": "b6a5434",
     "chrome_fixture_version": "159.0.8154.112"
   },
@@ -20,8 +21,8 @@
   },
   "detection_sites": {
     "creepjs": {
-      "samples": 1,
-      "ok": 1,
+      "samples": 2,
+      "ok": 2,
       "failed": 0,
       "blocked": 0,
       "error": 0,
@@ -30,8 +31,8 @@
       "lies_max": 0
     },
     "browserscan": {
-      "samples": 1,
-      "ok": 1,
+      "samples": 2,
+      "ok": 2,
       "failed": 0,
       "blocked": 0,
       "error": 0,
@@ -39,8 +40,8 @@
       "pass_rate": 1.0
     },
     "sannysoft": {
-      "samples": 1,
-      "ok": 1,
+      "samples": 2,
+      "ok": 2,
       "failed": 0,
       "blocked": 0,
       "error": 0,
@@ -48,8 +49,8 @@
       "pass_rate": 1.0
     },
     "fingerprintjs": {
-      "samples": 1,
-      "ok": 1,
+      "samples": 2,
+      "ok": 2,
       "failed": 0,
       "blocked": 0,
       "error": 0,
@@ -57,8 +58,8 @@
       "pass_rate": 1.0
     },
     "amiunique": {
-      "samples": 1,
-      "ok": 1,
+      "samples": 2,
+      "ok": 2,
       "failed": 0,
       "blocked": 0,
       "error": 0,
@@ -66,7 +67,48 @@
       "pass_rate": 1.0
     }
   },
-  "antibot_sites": {},
+  "antibot_sites": {
+    "cloudflare_turnstile": {
+      "samples": 3,
+      "ok": 0,
+      "pass_rate": 0.0,
+      "challenge_detected": 3,
+      "gate": 0.6,
+      "verdict": "fail"
+    },
+    "kasada": {
+      "samples": 3,
+      "ok": 3,
+      "pass_rate": 1.0,
+      "challenge_detected": 0,
+      "gate": 0.5,
+      "verdict": "pass"
+    },
+    "datadome": {
+      "samples": 3,
+      "ok": 0,
+      "pass_rate": 0.0,
+      "challenge_detected": 3,
+      "gate": 0.5,
+      "verdict": "fail"
+    },
+    "recaptcha_v3": {
+      "samples": 3,
+      "ok": 3,
+      "pass_rate": 1.0,
+      "challenge_detected": 0,
+      "gate": 0.6,
+      "verdict": "pass"
+    },
+    "control": {
+      "samples": 3,
+      "ok": 3,
+      "pass_rate": 1.0,
+      "challenge_detected": 0,
+      "gate": 0.95,
+      "verdict": "pass"
+    }
+  },
   "checks": {
     "v8": {
       "total": 50,

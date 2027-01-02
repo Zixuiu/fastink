@@ -1,0 +1,318 @@
+{
+  "schema_version": 1,
+  "kind": "detection-dataset",
+  "generated_at": "2027-01-02T06:09:10Z",
+  "description": "seed x site x verdict x blocker_stage x engine version（数据来自真实检测，非示例）",
+  "runs": [
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "engine_name": "fastink-engine",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "generated_at": "2027-01-02T06:08:38Z",
+      "source_loop": "bench/detection/loop/2027-01-02/economy.json"
+    }
+  ],
+  "summary": {
+    "samples": 10,
+    "seeds": 2,
+    "by_verdict": {
+      "pass": 10
+    },
+    "by_blocker_stage": {
+      "none": 10
+    },
+    "by_site": {
+      "amiunique": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
+        },
+        "by_stage": {
+          "none": 2
+        }
+      },
+      "browserscan": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
+        },
+        "by_stage": {
+          "none": 2
+        }
+      },
+      "creepjs": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
+        },
+        "by_stage": {
+          "none": 2
+        }
+      },
+      "fingerprintjs": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
+        },
+        "by_stage": {
+          "none": 2
+        }
+      },
+      "sannysoft": {
+        "samples": 2,
+        "by_verdict": {
+          "pass": 2
+        },
+        "by_stage": {
+          "none": 2
+        }
+      }
+    }
+  },
+  "rows": [
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+      "site": "amiunique",
+      "url": "https://amiunique.org/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:36:16Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json",
+      "red_items": [],
+      "source": "bench/detection/results/economy/21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10/amiunique.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+      "site": "browserscan",
+      "url": "https://www.browserscan.net/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:36:16Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json",
+      "red_items": [],
+      "source": "bench/detection/results/economy/21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10/browserscan.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+      "site": "creepjs",
+      "url": "https://abrahamjuliot.github.io/creepjs/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:36:16Z",
+      "lies": 0,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "",
+      "red_items": [],
+      "source": "bench/detection/results/economy/21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10/creepjs.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+      "site": "fingerprintjs",
+      "url": "https://fingerprintjs.github.io/fingerprintjs/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:36:16Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": "cf9f63b3094375d3f3ad0a354263a069",
+      "error": null,
+      "notes": "",
+      "red_items": [],
+      "source": "bench/detection/results/economy/21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10/fingerprintjs.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+      "site": "sannysoft",
+      "url": "https://bot.sannysoft.com/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T05:36:16Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json",
+      "red_items": [],
+      "source": "bench/detection/results/economy/21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10/sannysoft.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+      "site": "amiunique",
+      "url": "https://amiunique.org/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T06:05:39Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json",
+      "red_items": [],
+      "source": "bench/detection/results/economy/6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1/amiunique.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+      "site": "browserscan",
+      "url": "https://www.browserscan.net/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T06:05:39Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json",
+      "red_items": [],
+      "source": "bench/detection/results/economy/6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1/browserscan.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+      "site": "creepjs",
+      "url": "https://abrahamjuliot.github.io/creepjs/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T06:05:39Z",
+      "lies": 0,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "",
+      "red_items": [],
+      "source": "bench/detection/results/economy/6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1/creepjs.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+      "site": "fingerprintjs",
+      "url": "https://fingerprintjs.github.io/fingerprintjs/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T06:05:39Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": "cd0cffc29f788babde7637940f79de97",
+      "error": null,
+      "notes": "",
+      "red_items": [],
+      "source": "bench/detection/results/economy/6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1/fingerprintjs.json"
+    },
+    {
+      "run_id": "2027-01-02-economy",
+      "date": "2027-01-02",
+      "policy": "economy",
+      "seed": "6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1",
+      "site": "sannysoft",
+      "url": "https://bot.sannysoft.com/",
+      "verdict": "pass",
+      "blocker_stage": "none",
+      "engine_version": "0.1.0",
+      "engine_commit": "b6a5434",
+      "chrome_fixture_version": "159.0.8154.112",
+      "captured_at": "2027-01-02T06:05:39Z",
+      "lies": null,
+      "anomalies": null,
+      "failed_rows": null,
+      "warn_rows": null,
+      "unique_flag": null,
+      "fingerprint_hash": null,
+      "error": null,
+      "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json",
+      "red_items": [],
+      "source": "bench/detection/results/economy/6187e316f13c1f9cb9589fff63f7c2a5117d3fc3be2e2d1f2b0c8170454b4bd1/sannysoft.json"
+    }
+  ]
+}
