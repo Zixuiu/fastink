@@ -25,7 +25,7 @@ FastInk 要解决的是**指纹不一致导致的误杀**，不是**对抗风控
 - **不绕过访问控制**：不绕付费墙、不绕登录/权限、不撞库、不采集个人隐私。
 - **不追 Kasada / DataDome / Shape / PerimeterX**：检测到就返回 409；这几个缺口单独建了 `known-gap` issue 跟踪（见 README「已知缺口」）。
 - **只做 Chrome 身份档**：身份池（UA / Client Hints / TLS / HTTP/2 / profile 分布）只覆盖 Chrome 143–147，没有 Firefox / Safari 档（[#94](https://github.com/Zixuiu/fastink/issues/94)）。
-- **布局不是 Chrome 替代品**：34 页布局 golden 只 1 页通过、元素级 17.66%（[#95](https://github.com/Zixuiu/fastink/issues/95)，原始结果 `bench/layout-results/golden-2027-01-02.json`）。
+- **布局不是 Chrome 替代品**：排版对齐是元素级（2px 内）：94 站基线 33.2%（50 计分页、PASS 0）；34 站子集 44.9%（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比（[#95](https://github.com/Zixuiu/fastink/issues/95)，原始结果 `bench/layout-results/golden-2027-01-02-expanded.json`、`golden-2027-01-02-fg-r6.json`）。
 - **不做 Chromium 的替代品**：长尾 CSS、部分 Web API、媒体播放、字体光栅化与 Chrome 有差异。WPT 目标只定 60%，且当前还没实测，不对外宣称「和 Chrome 一样」。
 - **不换引擎兜底**：只有一个可执行文件 `fastink-engine`、一个引擎；不拉起 Camoufox / Firefox / Chromium / Playwright；被挑战拦住不换后端、不回退、不重试换身份。
 

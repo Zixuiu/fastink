@@ -57,6 +57,17 @@ obscura fetch http://proxy.internal:8080/
 - `/render` 拒绝带 `userinfo`（`user:pass@`）的 URL，日志只记录
   `scheme://host:port/path`，query 统一打码为 `?<redacted>`。
 
+## 服务侧策略（`rust/src/ssrf.rs`）
+
+fastink-engine 服务进程自己还有一份同语义的策略 `rust/src/ssrf.rs`（`Policy`），与引擎侧共用同一个
+`OBSCURA_SSRF_ALLOWLIST` 环境变量（同样支持单个 IP、CIDR 与主机名，主机名条目解析后比对）：
+
+- 默认拒绝回环、RFC1918 私网、链路本地、CGNAT、组播、文档网段、IPv6 ULA 等；只有列进白名单的目标放行。
+- 云元数据地址（4 个 v4 + 1 个 v6）**永不因白名单放行**：`check_ip` 先判元数据再判白名单。
+- 作用于服务侧三个出口：`/render`（`service.rs` 渲染入口）、`/page/navigate`（`service.rs` 页面控制导航）
+  与 L1 HTTP 客户端（`l1_http.rs`）；命中即返 `BlockedBySSRF` / 拒绝，请求不会进 worker。
+- `OBSCURA_ALLOW_PRIVATE_NETWORK` 仍是整进程开关，默认关；它不等于白名单，默认行为不变。
+
 ## 实现位置
 
 `rust/obscura-kernel/kernel_patch.py` 的 `apply_ssrf_allowlist()`（幂等），对上游客服源码做 5 处改动：
