@@ -309,6 +309,9 @@ pub fn is_metadata_ip(ip: IpAddr) -> bool {
 /// Default deny-set: loopback, RFC1918, link-local, CGNAT, multicast, document
 /// and benchmark ranges, unspecified/broadcast, IPv6 ULA/link-local/etc.
 pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if is_metadata_ip(ip) {
+        return true;
+    }
     match unmapped(ip) {
         IpAddr::V4(v4) => {
             let octets = v4.octets();

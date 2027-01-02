@@ -619,7 +619,10 @@ mod tests {
         let client = client().unwrap();
         drop(env);
         let previous_allowlist = std::env::var(crate::ssrf::ALLOWLIST_ENV).ok();
-        std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1");
+        std::env::set_var(
+            crate::ssrf::ALLOWLIST_ENV,
+            "127.0.0.1,proxy-check.invalid",
+        );
 
         let reply = fetch_on_current_thread(&client, "http://proxy-check.invalid/hello").unwrap();
         let head = proxy_requests
