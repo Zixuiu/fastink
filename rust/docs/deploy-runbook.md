@@ -1,6 +1,78 @@
 # 引擎升级与回滚 Runbook（永久机）
 
-## 最新：上线包 v4 — obscura + fastink-engine 一起换到 obscura-20270102-e9d52df（CAPY-374 阶段1 清理）
+## 过渡版：v5-legacy-obscura — obscura + fastink-engine 到 obscura-20270102-4e7efec-legacy（main 4e7efec）
+
+> **这是过渡版，不是「最新」正式版。** 它仍是旧架构：服务端 `fastink-engine` 走外置 `obscura` 进程，引擎由上游 obscura 干净树 + `rust/obscura-kernel/*.py` 的 Python 补丁（kernel / font / layout / memory / perf）编出。W1（CAPY-396 身份原生）合入后要按最新 main 重编再挂正式版；本节二进制留作过渡期部署/回滚用，生产基线仍是已部署的 v4。
+
+这一节把**引擎和服务端两个二进制一起换**（`/opt/obscura/obscura` 与 `/root/.capy/work/fastink-bin/fastink-engine`），基线 main 提交 `4e7efec`。永久机只下载、替换、重启，**不编译**。
+
+- Release（prerelease）：<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-4e7efec-legacy>
+- `obscura-linux-x64-6ae1f695`：88,177,744 字节，sha256 `6ae1f69532c8d2a21a311c79e08399b81eb25cc4824558f7d4cd928b2d94d521`
+- `fastink-engine-linux-x64-5303ef53`：19,786,392 字节，sha256 `5303ef5391f18d4515d415466cbb225f56b3b2afe14ea856a0ec16ebcd6302a6`
+- 说明文件：`obscura-20270102-4e7efec-notes.md`（同一 Release）
+- 本版内含：CAPY-389（页面级 getter 消费 device-profile 新字段）、CAPY-382（三张分布表 + coherence 闸门 + 会话不变量）、CAPY-372（字体度量快速路径）、CAPY-368（Kasada 拒绝页解压 + 干净 409）、CAPY-386（AI 闭环 / 数据集 / Chrome 跟版）、CAPY-383（benchmark 矩阵 + README 表 + reproduce.sh）、CAPY-379（V8 67 项探针 + 原生 NetworkInformation + 品牌校验）、#91（CLI / MCP / Python 绑定）。
+- 验收（临时机 e043b9d7c006，2027-01-02，同一轮）：`cargo test --locked -j4` **63 passed / 0 failed**；V8 行为探针（stealth 实例 `/render`）**67/67**；`tools/device_profile_surface_probe.py --stealth` 样例 profile **47/47**；CreepJS stealth 实例 `chromium: false`、`0% like headless`、`0% headless`、`0% stealth`，lies **0**；`rust/memory_pss.py`（stealth，10 profile 轮转 example.com/example.org）稳态 p95 **50.3 MiB**、峰值 p95 **75.9 MiB**；Release 资产回取 sha256 一致。
+- 未过的一项：browserleaks fonts 本轮渲染时字体扫描没在 15 秒窗口内回填指纹格（Font Metrics / Unicode Glyphs 两格为空）。同机同条件换上一版 v4 二进制（e00706ae）复现同样现象，不是本版回归；引擎字体快速路径实测有效（同页 200 次 font-family 探测 98 ms，约 0.49 ms/次，旧路径 2–10 ms/次）。疑与当时临时机宿主 load 60–110 有关，下一版低负载时复测。
+
+### 1. 下载到临时目录
+
+私有仓库的 Release 资产要带 token（从 `/root/.config/ck-git/github.com.token` 读，经 0600 的 curl 配置传，不进命令行、不打印）：
+
+```sh
+umask 077
+CFG=/tmp/gh-curl.cfg
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /root/.config/ck-git/github.com.token)" > "$CFG"
+TMP=$(mktemp -d /tmp/fastink-dl.XXXXXX)
+curl -sSL -K "$CFG" -o "$TMP/obscura-linux-x64-6ae1f695" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-4e7efec-legacy/obscura-linux-x64-6ae1f695
+curl -sSL -K "$CFG" -o "$TMP/fastink-engine-linux-x64-5303ef53" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-4e7efec-legacy/fastink-engine-linux-x64-5303ef53
+rm -f "$CFG"
+ls -l "$TMP"   # 88177744 + 19786392 字节
+```
+
+### 2. 校验 sha256
+
+```sh
+printf '%s  %s\n' \
+  6ae1f69532c8d2a21a311c79e08399b81eb25cc4824558f7d4cd928b2d94d521 "$TMP/obscura-linux-x64-6ae1f695" \
+  5303ef5391f18d4515d415466cbb225f56b3b2afe14ea856a0ec16ebcd6302a6 "$TMP/fastink-engine-linux-x64-5303ef53" | sha256sum -c -
+```
+
+两行都是 `OK` 才继续；不匹配就删掉临时目录，别动线上二进制。
+
+### 3. 备份旧二进制并替换两个
+
+```sh
+cp -p /opt/obscura/obscura /opt/obscura/obscura.bak-$(date +%m%d-%H%M)
+install -m 0755 "$TMP/obscura-linux-x64-6ae1f695" /opt/obscura/obscura.new
+sync
+mv -f /opt/obscura/obscura.new /opt/obscura/obscura
+sha256sum /opt/obscura/obscura    # 6ae1f695...
+
+cp -p /root/.capy/work/fastink-bin/fastink-engine /root/.capy/work/fastink-bin/fastink-engine.bak-$(date +%m%d-%H%M)
+install -m 0755 "$TMP/fastink-engine-linux-x64-5303ef53" /root/.capy/work/fastink-bin/fastink-engine.new
+sync
+mv -f /root/.capy/work/fastink-bin/fastink-engine.new /root/.capy/work/fastink-bin/fastink-engine
+sha256sum /root/.capy/work/fastink-bin/fastink-engine   # 5303ef53...
+rm -rf "$TMP"
+```
+
+### 4. 重启 8793 并自检
+
+```sh
+pkill -f '/root/.capy/work/fastink-bin/fastink-engine --port 8793' || true
+sleep 2
+bash /root/oc/restart-fastink.sh
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8793/api/health   # 200
+curl -s http://127.0.0.1:8793/stats | python3 -m json.tool | head -30    # engine=obscura, running=true
+ps -eo args | grep 'fastink-engine --port 8793'
+```
+
+启动参数与下一节相同（`--port 8793 --policy economy --engine-executable /opt/obscura/obscura --engine-stealth --spoof identity --workers 1 --idle-seconds 900 --targets /root/.capy/work/fastink-bin/targets.json`）。10 秒内 `/api/health` 不回 200，就把两个 `.bak-*` 换回去再重启，别留在半升级状态。
+
+
+## 当前生产基线：上线包 v4 — obscura + fastink-engine 一起换到 obscura-20270102-e9d52df（CAPY-374 阶段1 清理）
 
 这一节把**引擎和服务端两个二进制一起换**（`/opt/obscura/obscura` 与 `/root/.capy/work/fastink-bin/fastink-engine`），基线 main 提交 `e9d52df`。永久机只下载、替换、重启，**不编译**。
 

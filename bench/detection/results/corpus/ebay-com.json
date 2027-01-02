@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "ebay-com",
+  "domain": "ebay.com",
+  "url": "https://www.ebay.com/",
+  "category": "retail",
+  "captured_at": "2027-01-02T08:34:18Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 422,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 380.2,
+      "identity_hash": null,
+      "reason": "HTTP 422: The origin denied access"
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 422,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 428.9,
+      "identity_hash": null,
+      "reason": "HTTP 422: The origin denied access"
+    }
+  },
+  "best_policy": null,
+  "passed": false
+}

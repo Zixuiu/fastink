@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "skyscanner-net",
+  "domain": "skyscanner.net",
+  "url": "https://www.skyscanner.nl/?previousCultureSource=GEO_LOCATION&redirectedFrom=www.skyscanner.net&session_handoff=eyJhbGciOiJFUzI1NiIsImtpZCI6InNlc3Npb24tc2VydmljZS1oYW5kb2ZmLWtleS0yMDI2LTA1IiwidHlwIjoiSldUIn0.eyJodHRwczovL3NreXNjYW5uZXIubmV0L3Nlc3Npb25faWQiOiIwMWEyZDU3Ni0zZWZkLTgwMDItYWU5YS00NGRkZDc0ZDlhMjciLCJleHAiOjE3OTg4Nzc2MzZ9.lSeRiNNZuIcGyMcyVzivssF90yOAyPd5t36-awbC3CGvIbjhJNB0KZA_ZNdVE_LJ-Z8GZ0qnRC4byVcfHjx4LA",
+  "category": "travel",
+  "captured_at": "2027-01-02T08:39:14Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 409,
+      "challenge_detected": true,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 1690.8,
+      "identity_hash": "d03e5dbdf8491a231614777db78543ae21e41bf150a2e00279e7de4ba037c1c3",
+      "reason": "challenge_detected=true"
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 353,
+      "passed": false,
+      "elapsed_ms": 5749.7,
+      "identity_hash": "15d56c41041d7336ce24bd8a44fcf1917d41636fd9a8a5311a63b7bed86df869",
+      "reason": "内容只有 353 字节（门线 15360）"
+    }
+  },
+  "best_policy": null,
+  "passed": false
+}

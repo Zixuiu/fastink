@@ -131,15 +131,18 @@ PY
 README 顶部那张「policy × 检测项 × 通过率」表，数据全部来自这个目录下的
 `results/**/*.json`，由 `make_table.py` 生成，**不许手写**。
 
-### 三个矩阵
+### 四个矩阵
 
 | 矩阵 | 数据源配置 | 跑法 | 结果路径 |
 | --- | --- | --- | --- |
-| 检测站矩阵（10 项） | `bench/detection/stations.json` | `run_matrix.py` | `results/<policy>/<seed>/<site>.json` |
+| 检测站矩阵（10 项 × 10 seed） | `bench/detection/stations.json` | `run_matrix.py`（每个 seed 重启一次服务 → 新 identity_hash） | `results/<policy>/<seed>/<site>.json` |
+| 126 站语料（按域名选最优 profile） | `bench/detection/corpus-126.json` | `run_corpus.py` | `results/corpus/<id>.json` + `results/corpus/summary.json` |
 | 商业站 / 反爬站矩阵 | `rust/bench_sites.json`（`antibot` + `commercial` 组） | `run_commercial.py` | `results/commercial/<policy>/<site>.json` |
 | Cloudflare 专项 | `run_cloudflare.py` 内置 | `run_cloudflare.py` | `results/cloudflare/<policy>/<target>.json` |
 
-检测站 10 项（每档 1 个 profile，各跑 1 轮）：
+`reproduce.sh` 跑完会把当前所有结果的汇总写到 `results/latest.json`（各站通过数、seed 目录列表、语料分数、商业站 / Cloudflare 分数），`make_table.py --write` 同时刷新 README 顶部的表。
+
+检测站 10 项（每档每个 seed 跑 1 轮；`--seeds` 默认 10，即 10 seed × 2 档 × 站点）：
 
 | station id | 页面 | 通过口径（`extract.py` 里逐条实现） |
 | --- | --- | --- |
@@ -169,17 +172,24 @@ Cloudflare 专项：Turnstile demo（`demo.turnstile.workers.dev`）与整页 in
 # 前置：python3 + 两个二进制（FASTINK_ENGINE / FASTINK_OBSCURA，或 --engine / --obscura）
 scripts/reproduce.sh
 # 冒烟：只跑 5 轮 Cloudflare，其它跳过
-scripts/reproduce.sh --skip-commercial --skip-stations --runs-cloudflare 5
+scripts/reproduce.sh --skip-commercial --skip-stations --skip-corpus --runs-cloudflare 5
+# 只重跑检测站：2 个 seed
+scripts/reproduce.sh --seeds 2 --skip-corpus --skip-commercial --skip-cloudflare
 ```
 
-`reproduce.sh` 会自己起两档服务（economy 18892 / stealth 18893，`--cache-ttl-seconds 0 --workers 1 --no-prewarm`），依次跑三个矩阵，最后用 `make_table.py --write --baseline` 重写 README 表格并生成 `benchmark-baseline-<date>.json`。完整一轮约 20–30 分钟（检测站 ~6 min、商业站 ~5 min、Cloudflare ~7 min）。
+`reproduce.sh` 会自己起两档服务（economy 18892 / stealth 18893，`--cache-ttl-seconds 0 --workers 1 --no-prewarm`）：每个 seed 重启一次服务跑检测站矩阵（`--seeds`，默认 10），再依次跑商业站矩阵、Cloudflare 专项、126 站语料，最后用 `make_table.py --write --baseline` 重写 README 表格、写 `results/latest.json` 并生成 `benchmark-baseline-<date>.json`。完整一轮约 45–55 分钟（检测站 10 seed ~20 min、语料 ~15–20 min、商业站 ~5 min、Cloudflare ~7 min）。
+
+126 站语料口径（对标 BrowserOxide 的 126 站语料）：每个域名两档各渲染一次，**严格门线** = HTTP 200 且 `challenge_detected=false` 且快照 ≥ 15,360 字节真内容；两档任意一档过线就算这个域名过，`best_policy` 记过线的那一档（两档都过记内容更大的那档）。`summary.json` 里给每档通过数、按域名取最优的通过数和逐分类拆分。
 
 单独跑某一块：
 
 ```sh
 python3 bench/detection/run_matrix.py --service economy=http://127.0.0.1:18892,stealth=http://127.0.0.1:18893
+python3 bench/detection/run_corpus.py --service economy=http://127.0.0.1:18892,stealth=http://127.0.0.1:18893   # 126 站语料
+python3 bench/detection/run_corpus.py --service ... --resume          # 断点续跑，只补没跑完的站点
+python3 bench/detection/run_corpus.py --service ... --only nytimes-com,github-com
 python3 bench/detection/run_commercial.py --service economy=http://127.0.0.1:18892 --runs 3
 python3 bench/detection/run_cloudflare.py --service economy=http://127.0.0.1:18892,stealth=http://127.0.0.1:18893 --runs 20
-python3 bench/detection/make_table.py --write      # 重写 README 表
+python3 bench/detection/make_table.py --write      # 重写 README 表 + results/latest.json
 python3 bench/detection/make_table.py --check      # 校验 README 表与 results 一致
 ```

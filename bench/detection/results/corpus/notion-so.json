@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "notion-so",
+  "domain": "notion.so",
+  "url": "https://www.notion.com/",
+  "category": "tech",
+  "captured_at": "2027-01-02T08:51:48Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": null,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 20021.3,
+      "identity_hash": null,
+      "reason": "TimeoutError: timed out"
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": null,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 20076.7,
+      "identity_hash": null,
+      "reason": "TimeoutError: timed out"
+    }
+  },
+  "best_policy": null,
+  "passed": false
+}
