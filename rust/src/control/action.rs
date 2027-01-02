@@ -575,7 +575,11 @@ pub fn decode_reply(action: &str, status: u16, body: Value) -> ActionResult {
             .or_else(|| body.get("error").and_then(Value::as_str))
             .map(str::to_string)
             .unwrap_or_else(|| format!("worker returned HTTP {status}"));
-        return ActionResult::failure(action, reason);
+        let mut result = ActionResult::failure(action, reason);
+        if let Some(code) = body.get("code").and_then(Value::as_str) {
+            result.code = Some(code.to_string());
+        }
+        return result;
     }
     match serde_json::from_value::<ActionResult>(body) {
         Ok(result) => result,
