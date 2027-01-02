@@ -93,7 +93,7 @@ pub async fn handle(service: &Service, body: &Bytes) -> Response {
             )
         }
     };
-    if reply.challenge {
+    if reply.challenged() {
         return (
             StatusCode::CONFLICT,
             [(header::CACHE_CONTROL, "no-store")],
@@ -179,7 +179,8 @@ fn dom_error_response(error: &DomError) -> Response {
     error_response(status, error.kind(), error.to_string())
 }
 
-fn error_response(status: StatusCode, kind: &str, message: String) -> Response {
+fn error_response(status: StatusCode, kind: &str, message: impl Into<String>) -> Response {
+    let message = message.into();
     (
         status,
         [(header::CACHE_CONTROL, "no-store")],

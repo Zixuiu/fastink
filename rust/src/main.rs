@@ -689,7 +689,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             web_server(args.port, Arc::clone(&service)).await
         }
-        Some(Action::Worker(_)) | Some(Action::Mcp(_)) | Some(Action::Render(_)) => Ok(()),
+        Some(Action::Worker(_))
+        | Some(Action::Mcp(_))
+        | Some(Action::Render(_))
+        | Some(Action::Dom(_)) => Ok(()),
         Some(Action::Humanize { .. }) => Ok(()),
     };
     service.shutdown().await;

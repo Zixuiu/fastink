@@ -1,5 +1,7 @@
 //! Locator backed by a live page's JavaScript runtime.
 
+#![allow(async_fn_in_trait)]
+
 use serde_json::Value;
 
 use crate::dom::script;

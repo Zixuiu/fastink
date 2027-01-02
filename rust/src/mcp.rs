@@ -180,7 +180,8 @@ pub async fn post_dom_query(
     let base = config.endpoint.trim_end_matches('/');
     let response = client()?
         .post(format!("{base}/dom/query"))
-        .json(payload)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(serde_json::to_string(payload)?)
         .send()
         .await?;
     let status = response.status();
