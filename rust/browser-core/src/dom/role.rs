@@ -155,7 +155,7 @@ pub fn accessible_name(element: ElementRef<'_>, document: Option<&Html>) -> Stri
             }
         }
     }
-    for ancestor in element.ancestors().skip(1).filter_map(ElementRef::wrap) {
+    for ancestor in element.ancestors().filter_map(ElementRef::wrap) {
         if ancestor.value().name().eq_ignore_ascii_case("label") {
             let text = element_text(ancestor);
             if !text.is_empty() {
@@ -248,7 +248,7 @@ mod tests {
             "Search here"
         );
         assert_eq!(
-            accessible_name(find(&doc, "input[type=checkbox]:not(#agree)"), Some(&doc)),
+            accessible_name(find(&doc, "#agree"), Some(&doc)),
             "Agree to terms"
         );
         // Wrapping <label> is used when no aria-label/id link exists.

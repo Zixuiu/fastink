@@ -232,7 +232,7 @@ impl TargetQuery {
             ));
         }
         if let Some(css) = &self.css {
-            channels.push((ChannelKind::Css, LocatorQuery::css(css.clone())));
+            channels.push((ChannelKind::Css, LocatorQuery::css_all(css.clone())));
         }
         if let Some(role) = &self.role {
             channels.push((ChannelKind::Role, role.to_query()));
@@ -245,7 +245,7 @@ impl TargetQuery {
                 ChannelKind::XPath,
                 LocatorQuery::XPath {
                     expression: xpath.clone(),
-                    all: false,
+                    all: true,
                 },
             ));
         }

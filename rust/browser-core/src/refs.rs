@@ -624,11 +624,13 @@ mod tests {
         assert_eq!(unknown.kind(), "stale_element_ref");
         assert!(format!("{unknown}").contains("unknown reference"));
 
-        let seen = dom.evaluator().seen.lock().unwrap();
-        assert!(seen[0].contains("MutationObserver"));
-        assert!(seen[0].contains("data-fastink-ref"));
-        assert!(seen[1].contains("[data-fastink-ref=\"e1#d1v1\"]"));
-        assert!(seen[1].contains("stale_document"));
+        {
+            let seen = dom.evaluator().seen.lock().unwrap();
+            assert!(seen[0].contains("MutationObserver"));
+            assert!(seen[0].contains("data-fastink-ref"));
+            assert!(seen[1].contains("[data-fastink-ref=\\\"e1#d1v1\\\"]"));
+            assert!(seen[1].contains("stale_document"));
+        }
 
         // A second snapshot issues v2 refs, and old requirements still hold.
         dom.mark_dom_changed();
