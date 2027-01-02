@@ -16,7 +16,7 @@ use crate::control::{
 
 /// Element list behind `refs()` (e1..eN); kept identical to the snapshot
 /// refs so a ref from `snapshot` resolves to the same node in `click`/`fill`.
-const REFS_SELECTOR: &str = "a[href], button";
+use super::js::REFS_SELECTOR;
 
 const PROBE: &str = r#"(() => ({
     url: location.href,

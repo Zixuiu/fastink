@@ -18,7 +18,8 @@ its readable content. The engine renders with one fixed browser identity; \
 challenge pages come back as a tool error instead of content. For interactive \
 work open a session with `page_open`, drive it with `page_navigate`, \
 `page_snapshot`, `page_click`, `page_fill`, `page_type_text`, `page_press_key`, \
-`page_scroll` and `page_screenshot`, then close it with `page_close`; every \
+`page_scroll` and `page_screenshot`, then close it with `page_close`; run \
+a natural-language task with `page_task`; every \
 step returns an ActionResult with ok, reason and the state change. Use \
 `dom_query` to locate elements on a page by CSS selector, id, text, viewport \
 point or layout box.";
@@ -350,6 +351,29 @@ fn page_tools() -> Vec<Value> {
                 "additionalProperties": false
             }),
         ),
+        page_tool(
+            "page_task",
+            "Run a natural-language page task",
+            "Plan and execute a natural-language task against a page (e.g. click a button, fill a field, take a screenshot). Returns every step with its action, resolution, result and error; a locate failure is retried once with a broader strategy. The built-in deterministic planner needs no model; failures fall back to it.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "task": {"type": "string", "description": "Natural-language task such as 点击登录按钮，在搜索框输入 Rust，然后截图."},
+                    "url": {"type": "string", "description": "Optional absolute http(s) URL to navigate to before running the task."},
+                    "limits": {
+                        "type": "object",
+                        "properties": {
+                            "max_steps": {"type": "integer", "minimum": 1, "maximum": 50},
+                            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 600000}
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["task"],
+                "additionalProperties": false
+            }),
+        ),
     ]
 }
 
@@ -557,10 +581,11 @@ mod tests {
             "page_scroll",
             "page_screenshot",
             "page_close",
+            "page_task",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
-        assert_eq!(names.len(), 12);
+        assert_eq!(names.len(), 13);
     }
 
     #[test]
@@ -581,5 +606,14 @@ mod tests {
             .find(|tool| tool["name"] == "page_navigate")
             .unwrap();
         assert_eq!(navigate["inputSchema"]["required"][1], "url");
+        let task = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_task")
+            .unwrap();
+        assert_eq!(task["inputSchema"]["required"][0], "task");
+        assert_eq!(
+            task["inputSchema"]["properties"]["limits"]["properties"]["max_steps"]["type"],
+            "integer"
+        );
     }
 }

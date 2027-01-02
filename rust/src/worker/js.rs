@@ -217,10 +217,154 @@ pub const TURNSTILE_WIDGET_POINT: &str = r#"(() => {
     return null;
 })()"#;
 
-pub const REFS: &str = r#"(() => Array.from(document.querySelectorAll('a[href], button')).map(element => ({
-    role: element.tagName === 'A' ? 'link' : 'button',
-    name: (element.innerText || '').trim()
-})))()"#;
+/// Interactive element list behind `refs()` (e1..eN) and ref locating in
+/// `click`/`fill`. Both paths share this one selector so a ref from a
+/// snapshot always resolves to the same node.
+pub const REFS_SELECTOR: &str = "a[href], button, input:not([type=hidden]), textarea, select, [contenteditable=\"\"], [contenteditable=true], [role=button], [role=link], [role=textbox], [role=checkbox], [role=radio], [role=combobox], [role=searchbox], [role=switch]";
+
+/// Semantic element extraction: every interactive element becomes a flat
+/// record with normalized role, readable name, deterministic CSS selector,
+/// candidate actions, visibility/enabled/clickable flags and owning form.
+pub const REFS: &str = r#"(() => {
+  const selector = "a[href], button, input:not([type=hidden]), textarea, select, [contenteditable=\"\"], [contenteditable=true], [role=button], [role=link], [role=textbox], [role=checkbox], [role=radio], [role=combobox], [role=searchbox], [role=switch]";
+  const clean = (value) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  const escapeSel = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, (c) => '\\' + c);
+  const escapeAttr = (value) => String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const labelFor = (el) => {
+    if (el.id) {
+      try {
+        const labels = document.querySelectorAll('label[for="' + escapeAttr(el.id) + '"]');
+        if (labels && labels.length) return clean(labels[0].innerText || labels[0].textContent);
+      } catch (error) {}
+    }
+    try {
+      const parent = el.closest ? el.closest('label') : null;
+      if (parent) return clean(parent.innerText || parent.textContent);
+    } catch (error) {}
+    return '';
+  };
+  const roleOf = (el) => {
+    const explicit = clean(el.getAttribute('role')).toLowerCase();
+    if (explicit) {
+      if (explicit === 'combobox' || explicit === 'listbox') return 'select';
+      return explicit;
+    }
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'a') return 'link';
+    if (tag === 'button') return 'button';
+    if (tag === 'select') return 'select';
+    if (tag === 'textarea') return 'textbox';
+    if (tag === 'input') {
+      const type = (el.getAttribute('type') || 'text').toLowerCase();
+      if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image') return 'button';
+      if (type === 'checkbox') return 'checkbox';
+      if (type === 'radio') return 'radio';
+      if (type === 'range') return 'slider';
+      if (type === 'file') return 'file';
+      if (type === 'search') return 'searchbox';
+      return 'textbox';
+    }
+    return 'button';
+  };
+  const nameOf = (el, tag) => {
+    const aria = clean(el.getAttribute('aria-label'));
+    if (aria) return aria;
+    const labelledby = clean(el.getAttribute('aria-labelledby'));
+    if (labelledby) {
+      const parts = labelledby.split(' ').map((id) => {
+        const node = document.getElementById(id);
+        return node ? clean(node.innerText || node.textContent) : '';
+      }).filter(Boolean);
+      if (parts.length) return clean(parts.join(' ')).slice(0, 120);
+    }
+    const label = labelFor(el);
+    if (label) return label.slice(0, 120);
+    const text = clean(el.innerText || el.textContent);
+    if (text) return text.slice(0, 120);
+    const placeholder = clean(el.getAttribute('placeholder'));
+    if (placeholder) return placeholder;
+    const title = clean(el.getAttribute('title'));
+    if (title) return title;
+    if (tag === 'input') return clean(el.value || el.getAttribute('value'));
+    return '';
+  };
+  const selectorOf = (el) => {
+    if (el.id) return '#' + escapeSel(el.id);
+    const name = el.getAttribute('name');
+    if (name) return el.tagName.toLowerCase() + '[name="' + escapeAttr(name) + '"]';
+    const aria = el.getAttribute('aria-label');
+    if (aria) return el.tagName.toLowerCase() + '[aria-label="' + escapeAttr(aria) + '"]';
+    const parts = [];
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+      if (cur.id) { parts.unshift('#' + escapeSel(cur.id)); break; }
+      const tag = cur.tagName.toLowerCase();
+      let nth = 1;
+      let sib = cur.previousElementSibling;
+      while (sib) {
+        if (sib.tagName === cur.tagName) nth += 1;
+        sib = sib.previousElementSibling;
+      }
+      parts.unshift(tag + ':nth-of-type(' + nth + ')');
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ');
+  };
+  const actionsOf = (role) => {
+    if (role === 'textbox' || role === 'searchbox') return ['fill', 'type_text', 'press_key', 'click'];
+    return ['click'];
+  };
+  const viewportW = window.innerWidth || 0;
+  const viewportH = window.innerHeight || 0;
+  const docWidth = document.documentElement ? document.documentElement.scrollWidth || viewportW : viewportW;
+  const docHeight = document.documentElement ? document.documentElement.scrollHeight || viewportH : viewportH;
+  return Array.from(document.querySelectorAll(selector)).map((el) => {
+    const tag = el.tagName.toLowerCase();
+    const role = roleOf(el);
+    let style = null;
+    try { style = getComputedStyle(el); } catch (error) {}
+    let box = null;
+    try { box = el.getBoundingClientRect(); } catch (error) {}
+    const left = box ? (box.left != null ? box.left : box.x || 0) : 0;
+    const top = box ? (box.top != null ? box.top : box.y || 0) : 0;
+    const width = box ? (box.width || 0) : 0;
+    const height = box ? (box.height || 0) : 0;
+    const styled = !style || (style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse' && String(style.opacity) !== '0');
+    const visible = !!box && width > 0 && height > 0 && styled;
+    const enabled = el.disabled !== true && el.getAttribute('aria-disabled') !== 'true';
+    const clickable = visible && enabled && (!style || style.pointerEvents !== 'none');
+    const inViewport = visible && left < viewportW && left + width > 0 && top < viewportH && top + height > 0 && left < docWidth && top < docHeight;
+    let form = null;
+    try {
+      const formEl = el.form || (el.closest ? el.closest('form') : null);
+      if (formEl) {
+        form = {
+          id: formEl.id || null,
+          name: formEl.getAttribute('name') || null,
+          action: formEl.getAttribute('action') || null,
+          method: (formEl.getAttribute('method') || 'get').toLowerCase()
+        };
+      }
+    } catch (error) {}
+    return {
+      role: role,
+      name: nameOf(el, tag),
+      text: clean(el.innerText || el.textContent).slice(0, 120),
+      tag: tag,
+      type: tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : null,
+      id: el.id || null,
+      placeholder: el.getAttribute('placeholder') || null,
+      href: tag === 'a' ? (el.getAttribute('href') || null) : null,
+      selector: selectorOf(el),
+      actions: actionsOf(role),
+      visible: visible,
+      enabled: enabled,
+      clickable: clickable,
+      in_viewport: inViewport,
+      form: form
+    };
+  });
+})()"#;
 
 pub const LINK_HREFS: &str = r#"(() => Array.from(document.querySelectorAll('a[href]')).map(element => ({
     name: (element.innerText || '').trim(),

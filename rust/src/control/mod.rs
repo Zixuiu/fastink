@@ -8,6 +8,7 @@ pub mod nav;
 pub mod screenshot;
 pub mod scroll;
 pub mod state;
+pub mod task;
 pub mod wait;
 
 #[cfg(test)]
