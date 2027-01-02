@@ -82,6 +82,8 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 - Chrome 稳定版换大版本时，开一个迁移 PR 把 UA、`Sec-CH-UA*` 全套、TLS（JA3/JA4）、HTTP/2 SETTINGS 与帧序、profile 分布表**一起**改（清单见 [CONTRIBUTING.md](CONTRIBUTING.md)「版本表要一起动」），合进 `main` 后发布线升到 `v0.<新大版本>.0`。只改一半不算升版。
 - 历史标签 `v0.1.0` 与 `obscura-<日期>-<sha>` / `fastink-engine-<日期>-<sha>` 保留不动；新发布一律用 `v0.<chrome_ver>.x`。
 
+开发者可以直接用：命令行 `fastink render <url>` 输出 Markdown、Python 绑定（PyO3）、MCP server（`fastink mcp`，挂 Claude / Cursor）、Docker 镜像，都在 [clients/README.md](clients/README.md)。
+
 ## 验收线
 
 下面每条都是可测的，用仓库里的脚本或命令复现；没有实测数，就不写进发布说明。

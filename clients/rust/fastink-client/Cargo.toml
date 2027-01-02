@@ -1,0 +1,10 @@
+[package]
+name = "fastink-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "FastInk render client: one HTTP call to the local fastink-engine and an aria snapshot to Markdown converter"
+
+[dependencies]
+serde_json = "1"
