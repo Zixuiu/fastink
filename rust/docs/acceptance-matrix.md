@@ -1,18 +1,36 @@
 # 八阶段施工图验收对照表（逐条核对）
 
-核对日期：2027-01-02，基线 `origin/main` = `098c7d3`（只读仓库 + 既有 docs / Captain artifacts `reports/`，本轮不编译、不改引擎代码）。
+核对日期：2027-01-02 09:00，基线 `origin/main` = `1556ebf`（含 PR #96–#101；只读仓库 + 既有 docs / Captain artifacts `reports/`，本轮不编译、不改引擎代码）。
 
 判定口径只用仓库里能指到的证据：具体文件 + 提交号（或 Captain artifacts 的报告文件名）。仓库里找不到记录的写「未见证据」。
 
 > 说明：`rust/docs/roadmap.md` 已在 2027-01-02 刷新到与 main 一致（八阶段现状与最新实测数字以它为准）；本表按 main 的实际提交与文档核对，冲突时以各专题文档为准。
 
+## 波次看板（W0–W9，2027-01-02 09:00）
+
+| 波次 | 主题 | 状态 | issue / PR | 核对结果 |
+| --- | --- | --- | --- | --- |
+| W0 | 仓库卫生 | ✅ 已完成 | PR #97 / #98（CAPY-395） | `.gitattributes` 排除工具目录 + `lang-gate`（Rust ≥90%）已上；`main` 已开 required checks（`source-guard`、`binary-guard`） |
+| W1 | 身份原生 | 🔄 进行中 | CAPY-396，`wave/2`（`12e61eb`） | 原生 V8 getter 已落 plugins/mimeTypes、battery、speechSynthesis、window position；待 `lies < 5` 放行 v5 与 W3 |
+| W2 | TLS | ✅ 已完成 | PR #99（CAPY-391） | ClientHello fixture 29 个（Chrome 120–148）、`tls_acceptance` **60/60**（10 seed × 143–148）、`tls_fixture_diff` 14/29（135–148 通过，120–134 为历史基线，见 [network-fingerprint-alignment.md](network-fingerprint-alignment.md)） |
+| W3 | 换 V8 | 🔄 进行中 | CAPY-398 | probe 红 ≤3 放行 W6 |
+| W4 | 排版 | 🔄 进行中 | CAPY-394 / CAPY-405（issue #95） | 34 页真站 golden 元素级通过率 **17.7%**（2445/13847，1 页 PASS），未达 95% |
+| W5 | paint | 🔄 进行中 | CAPY-397 | — |
+| W6 | blob Worker | 🔄 进行中 | CAPY-392 | 目标第一个非 0 token + pcap |
+| W7 | 行为层 | 🆕 已排队 | CAPY-402 | 目标 AUC < 0.6 → `bench/humanize/v1.json` |
+| W8 | 存活调度 | 🆕 已排队 | CAPY-403 | 目标 burned < 5% → `bench/resilience/v1.json`；内核去外置（`fastink-native`）因 BoringSSL `links` 冲突搁置，见 issue #100 |
+| W9 | 开源门面 | ✅ 已完成 | PR #96（`wave/w9`） | README 三句定位 + 对比表 + MCP 定义 + known-gap；发 Release `v0.147.0`（标签 `fc3ea45`） |
+| W9 | 单二进制 | 🆕 本版只串壳 | CAPY-404 | 本版只串壳；`fastink-native` 卡在 issue #100，未产出可交付二进制 |
+
+- 过渡版 `v5-legacy-obscura`（CAPY-393，Release `obscura-20270102-4e7efec-legacy`，基线 `4e7efec`）是旧架构过渡包：实测 PSS 稳态 p95 50.3 MiB / 峰值 p95 75.9 MiB（stealth，10 profile 轮转 example.com/example.org），见 [memory-gate.md](memory-gate.md)「过渡版 v5-legacy-obscura 实测」、[deploy-runbook.md](deploy-runbook.md) 过渡版一节。
+
 ## 总览
 
 | 阶段 | 要求一句话 | 判定 | 主要缺口 |
 | --- | --- | --- | --- |
-| 0 | CI 焊门（anti-regression、source-guard + binary-guard、ps/ldd/grep 三条红线） | **达标** | `main` 未开 required checks；源码 guard 已扩到拦 `Command::new("chromium"/"google-chrome"/"chrome"/"firefox")`（本轮补齐） |
+| 0 | CI 焊门（anti-regression、source-guard + binary-guard、ps/ldd/grep 三条红线） | **达标** | 2027-01-02 09:00 起 `main` 已开 required status checks（`source-guard`、`binary-guard`），另加 `lang-gate`（W0）；源码 guard 已扩到拦 `Command::new("chromium"/"google-chrome"/"chrome"/"firefox")`（本轮补齐） |
 | 1 | JS 伪装下沉 Rust（native_bindings、getter `[native code]`、bootstrap 无 canvas/audio 噪点注入） | **达标** | 无（本轮已整份删除 `spoof_identity.js`，并清掉 bootstrap/webgl.js 里 Firefox 专用的 JS WebGL/navigator 伪装；Canvas2D/WebGL 的 DOM 门面仍在 JS，但绘图/噪点/身份值都走 Rust op 或 profile） |
-| 2 | taffy layout + elementFromPoint，layout 20/20 门线 | **达标** | 20/20 结果只记在文档里，仓库内没有提交布局 diff 的 JSON；20/20 后未见在新版本上复跑 |
+| 2 | taffy layout + elementFromPoint，layout 20/20 门线 | **达标（内置 fixture 20/20；真站未达）** | 20/20 结果只记在文档里，仓库内没有提交布局 diff 的 JSON；34 页真站 golden 元素级通过率 **17.7%**（2445/13847，1 页 PASS），未达 95%（W4/CAPY-394/405，issue #95） |
 | 3 | TLS 字节级 fixture（ClientHello 逐字节 diff）、JA4/CH/HTTP2 | **达标** | 只锁定 Chrome 145–147；最新 Chrome Stable 159 JA4 已变，wreq 最高 148，明确「就近沿用 143–147」 |
 | 4 | canvas(skia+seed 噪点)/WebGL/字体/音频真身 | **达标** | WebGL 软件身份是 profile 值（llvmpipe/SwiftShader 字符串），可选 SwiftShader helper 默认关且未单独实测 |
 | 5 | V8 行为探针 67/67 | **达标** | 原 50 项 + 新增 17 项（Error.stack async 帧 2 项、getter/Proxy/`__defineGetter__`/构造函数 name/UAData 三重检查 15 项）；en-US 与 en-AU 身份均 67/67（CAPY-379，2027-01-02） |
@@ -32,7 +50,7 @@
 | bench/detection 骨架 | `bench/detection/{README.md,sites.json,gates.json,schema/,results/,loop/,fixtures/}`（`a1f774e`） | 达标 |
 
 缺口：
-- `main` 没开 required status checks（`rust/docs/anti-regression.md`「CI 触发条件」注），门靠 CI 红灯 + 合入前自觉。
+- ~~`main` 没开 required status checks~~（2027-01-02 09:00 已开：`source-guard`、`binary-guard`，改动走分支 PR 过检查后自合；另加 `lang-gate`，见 W0 PR #97/#98）。
 - 源码 guard 已扩成拦 `Command::new(...camoufox|chromium|google-chrome|chrome|firefox|playwright)` 与 `execve` / `playwright`（`scripts/anti-regression.sh`、`.github/workflows/anti-regression.yml`、`rust/docs/anti-regression.md` 同步，当前树命中 0：`rust/src` 的 `Command::new` 只有 python、`/bin/true`、引擎自己 `worker/engine.rs`、`current_exe()` `browser.rs` 和可选 cfsolve `l2_cfsolve.rs`）。`ps` guard 仍只查 camoufox/firefox 进程，这是按规格「不许有 camoufox/firefox 进程」写的；外部 chromium 进程由源码 guard 在先拦住。
 
 ## 阶段 1：JS 伪装下沉 Rust
@@ -59,6 +77,7 @@
 
 缺口：
 - 20/20 的逐页结果只在文档 / 报告里；2027-01-02 起 34 真站 golden 的 JSON/报告已入库（`bench/layout-results/golden-2027-01-02.{json,md}`），`layout-parity-harness.md` 记了「写前/写后」的数字与口径（CAPY-388）。
+- 真站 golden 当前元素级通过率 **17.7%**（2445/13847，34 页中 1 页 PASS、26 FAIL、6 STRUCT、1 ERROR），**未达 95% 目标**，属 W4（CAPY-394 / CAPY-405，issue #95）。
 - categorical 样式差异仍有 8 条（06/13/17 页颜色与字体串，不影响几何），文档已如实记。
 - 20 个 fixture 是 `file://` 内置页，不是公网站点；文档承认没有对真实站点做过完整 parity。
 
@@ -86,7 +105,7 @@
 
 缺口：
 - 可选 feature `webgl-swiftshader`（真 SwiftShader helper）默认关，文档未见该 feature 单独编译实测记录。
-- `rust/docs/roadmap.md` 仍写字体度量 / 文字绘制跨进程不稳定等旧缺口（发版前旧快照），与本表不一致；以 `acceptance.md`、`README.md` 的 2027-01-02 数字为准。
+- 字体度量 / 文字绘制跨进程不稳定等旧缺口已在 2027-01-02 09:00 的 [roadmap.md](roadmap.md) 刷新中更新，与本表口径一致；数字仍以 `acceptance.md`、`README.md` 的 2027-01-02 实测为准。
 
 ## 阶段 5：V8 行为探针 67/67
 
@@ -125,6 +144,7 @@
 - 门线已同步：`tools/fingerprint-baseline/memory_gate.py` 的默认门线从旧的 `DEFAULT_PEAK_MIB=250` / `DEFAULT_STEADY_MIB=100` 改为 `110` / `110`，与 `rust/docs/memory-gate.md`、根目录 `README.md`「验收线」第 2 行的 PSS 门线「稳态 ≤110 / 峰值 ≤110」一致（本轮改动；脚本量的是 `run_baseline.py` 的 RSS 口径，正式判定量法仍是 `rust/memory_pss.py`）。
 - 多 session 共享 V8 isolate 未做（一槽一进程一 isolate，每 isolate 35–40 MiB 固定开销），文档列为已知缺口。
 - stealth 档没有单独重测内存（README 注：计量对象与服务档无关）。
+- 过渡版 `v5-legacy-obscura`（CAPY-393，Release `obscura-20270102-4e7efec-legacy`，旧架构）实测 stealth 档 10 profile 稳态 p95 **50.3 MiB**、峰值 p95 **75.9 MiB**（页面轮转 example.com / example.org，口径不同不可与第三轮直接对比）；见 [memory-gate.md](memory-gate.md)「过渡版 v5-legacy-obscura 实测」。
 
 ## 阶段 8：AI 闭环
 

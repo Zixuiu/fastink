@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "nordstrom-com",
+  "domain": "nordstrom.com",
+  "url": "https://www.nordstrom.com/",
+  "category": "retail",
+  "captured_at": "2027-01-02T08:37:11Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 21315,
+      "passed": true,
+      "elapsed_ms": 11007.5,
+      "identity_hash": "d03e5dbdf8491a231614777db78543ae21e41bf150a2e00279e7de4ba037c1c3",
+      "reason": null
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 51,
+      "passed": false,
+      "elapsed_ms": 6469.2,
+      "identity_hash": "15d56c41041d7336ce24bd8a44fcf1917d41636fd9a8a5311a63b7bed86df869",
+      "reason": "内容只有 51 字节（门线 15360）"
+    }
+  },
+  "best_policy": "economy",
+  "passed": true
+}

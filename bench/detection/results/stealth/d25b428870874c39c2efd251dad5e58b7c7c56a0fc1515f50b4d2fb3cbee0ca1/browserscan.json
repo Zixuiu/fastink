@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "seed": "d25b428870874c39c2efd251dad5e58b7c7c56a0fc1515f50b4d2fb3cbee0ca1",
+  "policy": "stealth",
+  "site": "browserscan",
+  "url": "https://www.browserscan.net/",
+  "captured_at": "2027-01-02T09:03:57Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "fail",
+  "red_items": [
+    {
+      "id": "browserscan.authenticity",
+      "label": "authenticity 95%",
+      "severity": "high",
+      "detail": "BrowserScan 的指纹真实性不足 100%"
+    },
+    {
+      "id": "browserscan.deduction.incognito_mode",
+      "label": "Incognito mode -10",
+      "severity": "medium",
+      "detail": "Incognito mode -10% You have Incognito mode turned on, which could be interpreted as an attempt to impersonate a completely new identity, especially in use cases where using promotional coupons, redee"
+    }
+  ],
+  "metrics": {
+    "anomalies": 2,
+    "unique": false
+  },
+  "artifact": null,
+  "error": null,
+  "notes": "authenticity=95%"
+}

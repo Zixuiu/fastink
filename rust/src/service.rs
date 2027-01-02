@@ -738,6 +738,10 @@ async fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> 
                     wait_ms: Some(ms),
                     wait_selector: None,
                     timeout_ms: None,
+                    type_text: None,
+                    scroll: None,
+                    humanize: None,
+                    humanize_seed: None,
                 }]
             }),
             allow_images: false,

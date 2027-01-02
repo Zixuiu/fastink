@@ -3,6 +3,7 @@ mod challenge;
 mod dispatch;
 mod extract;
 mod fixtures;
+mod humanize;
 mod l0_cache;
 mod l1_http;
 mod l2_cfsolve;
@@ -48,6 +49,17 @@ enum Action {
         #[arg(long)]
         target: Option<String>,
     },
+    /// Dump human behavior plans (mouse / keys / scroll) as JSON traces.
+    Humanize {
+        #[arg(long, value_enum, default_value = "mouse")]
+        kind: HumanizeKind,
+        #[arg(long, default_value_t = 1)]
+        count: usize,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Run the browser worker process over private stdio.
     Worker(WorkerArgs),
     /// Serve one `render(url)` MCP tool over stdio against a running service.
@@ -73,6 +85,97 @@ struct RenderArgs {
     /// Print the raw /render JSON body instead of the snapshot text.
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum HumanizeKind {
+    Mouse,
+    Keys,
+    Scroll,
+}
+
+fn humanize_traces(kind: HumanizeKind, count: usize, seed: u64) -> Vec<serde_json::Value> {
+    use humanize::{mouse_path, Rng};
+    use serde_json::json;
+    let text = "please enter your shipping address and then continue to checkout and add a short delivery note before you finish now okay";
+    let mut traces = Vec::with_capacity(count);
+    for index in 0..count {
+        let trace_seed = seed.wrapping_mul(1_000_003).wrapping_add(index as u64);
+        let mut rng = Rng::new(trace_seed);
+        match kind {
+            HumanizeKind::Mouse => {
+                let distance = rng.lognormal(250.0, 0.45).clamp(100.0, 600.0);
+                let angle = rng.range(0.0, std::f64::consts::TAU);
+                let width = rng.range(24.0, 64.0);
+                let from = (rng.range(0.0, 900.0), rng.range(0.0, 600.0));
+                let to = (
+                    from.0 + distance * angle.cos(),
+                    from.1 + distance * angle.sin(),
+                );
+                let samples = mouse_path(from, to, width, trace_seed);
+                let gaps: Vec<f64> = samples
+                    .iter()
+                    .skip(1)
+                    .map(|sample| (sample.gap_ms * 1000.0).round() / 1000.0)
+                    .collect();
+                let points: Vec<[f64; 2]> = samples
+                    .iter()
+                    .map(|sample| [(sample.x * 100.0).round() / 100.0, (sample.y * 100.0).round() / 100.0])
+                    .collect();
+                traces.push(json!({
+                    "seed": trace_seed,
+                    "distance": (distance * 100.0).round() / 100.0,
+                    "target_width": (width * 100.0).round() / 100.0,
+                    "points": points,
+                    "gaps": gaps,
+                }));
+            }
+            HumanizeKind::Keys => {
+                let events = humanize::key_events(text, trace_seed);
+                let latencies: Vec<f64> = events
+                    .iter()
+                    .skip(1)
+                    .map(|event| (event.gap_ms * 1000.0).round() / 1000.0)
+                    .collect();
+                let holds: Vec<f64> = events
+                    .iter()
+                    .map(|event| (event.hold_ms * 1000.0).round() / 1000.0)
+                    .collect();
+                traces.push(json!({
+                    "seed": trace_seed,
+                    "text": text,
+                    "latencies": latencies,
+                    "holds": holds,
+                }));
+            }
+            HumanizeKind::Scroll => {
+                let magnitude = rng.range(150.0, 1500.0);
+                let direction = if rng.chance(0.85) { 1.0 } else { -1.0 };
+                let events = humanize::wheel_sequence(direction * magnitude, trace_seed);
+                let gaps: Vec<f64> = events
+                    .iter()
+                    .skip(1)
+                    .map(|event| (event.gap_ms * 1000.0).round() / 1000.0)
+                    .collect();
+                let deltas: Vec<f64> = events
+                    .iter()
+                    .map(|event| (event.delta_y * 100.0).round() / 100.0)
+                    .collect();
+                let directions: Vec<f64> = deltas
+                    .iter()
+                    .map(|delta| if *delta < 0.0 { -1.0 } else { 1.0 })
+                    .collect();
+                traces.push(json!({
+                    "seed": trace_seed,
+                    "distance": (direction * magnitude * 100.0).round() / 100.0,
+                    "deltas": deltas,
+                    "gaps": gaps,
+                    "directions": directions,
+                }));
+            }
+        }
+    }
+    traces
 }
 
 #[derive(clap::Args)]
@@ -204,6 +307,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
             policy: args.policy.as_str().to_owned(),
         };
         return mcp::render(&config, &render_args.url, render_args.json).await;
+    }
+    if let Some(Action::Humanize {
+        kind,
+        count,
+        seed,
+        out,
+    }) = &args.action
+    {
+        let traces = humanize_traces(*kind, (*count).min(10_000), *seed);
+        let body = serde_json::to_string_pretty(&traces)?;
+        match out {
+            Some(path) => std::fs::write(path, body)?,
+            None => println!("{body}"),
+        }
+        return Ok(());
     }
     if let Some(Action::Worker(worker_args)) = &args.action {
         return worker::run(worker::WorkerConfig {
@@ -420,6 +538,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             web_server(args.port, Arc::clone(&service)).await
         }
         Some(Action::Worker(_)) | Some(Action::Mcp(_)) | Some(Action::Render(_)) => Ok(()),
+        Some(Action::Humanize { .. }) => Ok(()),
     };
     service.shutdown().await;
     fixture_server.abort();

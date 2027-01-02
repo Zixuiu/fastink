@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "digitalocean-com",
+  "domain": "digitalocean.com",
+  "url": "https://www.digitalocean.com/",
+  "category": "tech",
+  "captured_at": "2027-01-02T08:49:28Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 17054,
+      "passed": true,
+      "elapsed_ms": 11102.5,
+      "identity_hash": "baf329fd55495ded9ccafa65d1a8610fc6828a90d1a91bb3aad3a3c7ecb394ff",
+      "reason": null
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 17054,
+      "passed": true,
+      "elapsed_ms": 7969.2,
+      "identity_hash": "15d56c41041d7336ce24bd8a44fcf1917d41636fd9a8a5311a63b7bed86df869",
+      "reason": null
+    }
+  },
+  "best_policy": "stealth",
+  "passed": true
+}

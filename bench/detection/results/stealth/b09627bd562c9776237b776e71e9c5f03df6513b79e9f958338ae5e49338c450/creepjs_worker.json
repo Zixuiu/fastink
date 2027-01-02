@@ -1,0 +1,18 @@
+{
+  "schema_version": "1",
+  "seed": "b09627bd562c9776237b776e71e9c5f03df6513b79e9f958338ae5e49338c450",
+  "policy": "stealth",
+  "site": "creepjs_worker",
+  "url": "https://abrahamjuliot.github.io/creepjs/",
+  "captured_at": "2027-01-02T08:15:03Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "error",
+  "red_items": [],
+  "metrics": {},
+  "artifact": null,
+  "error": "快照里没有 CreepJS 的 Worker 段（DedicatedWorkerGlobalScope）",
+  "notes": "快照里没有 CreepJS 的 Worker 段（DedicatedWorkerGlobalScope）"
+}
