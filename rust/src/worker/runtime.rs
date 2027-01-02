@@ -629,6 +629,18 @@ impl TargetPage {
         self.page.click_turnstile().await
     }
 
+    pub async fn human_click(&self, x: f64, y: f64, width: f64, height: f64, seed: u64) -> bool {
+        self.page.human_click(x, y, width, height, seed).await
+    }
+
+    pub async fn human_type(&self, text: &str, seed: u64) -> bool {
+        self.page.human_type(text, seed).await
+    }
+
+    pub async fn human_scroll(&self, delta: i64, seed: u64) -> bool {
+        self.page.human_scroll(delta, seed).await
+    }
+
     pub async fn close(&self) {
         self.page.close().await
     }

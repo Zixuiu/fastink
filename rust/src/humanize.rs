@@ -234,7 +234,7 @@ pub fn landing_point(x: f64, y: f64, width: f64, height: f64, seed: u64) -> (f64
     let half_w = (width * 0.35).max(0.0);
     let half_h = (height * 0.35).max(0.0);
     let mut ox = rng.normal() * half_w * 0.55;
-    let mut oy = rng.normal() * half_h * 0.55;
+    let oy = rng.normal() * half_h * 0.55;
     if ox.abs() < 0.3 && oy.abs() < 0.3 {
         ox += if rng.chance(0.5) { 0.6 } else { -0.6 };
     }
