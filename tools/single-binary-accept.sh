@@ -230,7 +230,7 @@ else
   ok "ps: no camoufox / firefox process during the run"
 fi
 info "processes"
-ps -eo comm,args | grep -E 'fastink-engine|obscura' | grep -v grep | sed 's/^/      /' || true
+ps -eo comm | grep -E '^(fastink-engine|obscura)$' | sort | uniq -c | sed 's/^/      /' || true
 
 rm -f "$_body" "$_hdr" "$mcp_in"
 

@@ -30,6 +30,13 @@ fn client() -> Result<reqwest::Client, Box<dyn Error>> {
         .build()?)
 }
 
+async fn body_json(response: reqwest::Response) -> Value {
+    match response.bytes().await {
+        Ok(raw) => serde_json::from_slice(&raw).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    }
+}
+
 fn render_url(config: &Config, url: &str) -> reqwest::Url {
     let base = config.endpoint.trim_end_matches('/');
     let mut target = reqwest::Url::parse(&format!("{base}/render")).expect("configured endpoint");
@@ -45,7 +52,7 @@ fn render_url(config: &Config, url: &str) -> reqwest::Url {
 pub async fn render(config: &Config, url: &str, as_json: bool) -> Result<(), Box<dyn Error>> {
     let response = client()?.get(render_url(config, url)).send().await?;
     let status = response.status();
-    let body: Value = response.json().await.unwrap_or(Value::Null);
+    let body = body_json(response).await;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&body)?);
     }
@@ -163,7 +170,7 @@ async fn call_tool(
         }
     };
     let status = response.status();
-    let body: Value = response.json().await.unwrap_or(Value::Null);
+    let body = body_json(response).await;
     if status.is_success() && body.get("challenge_detected").and_then(Value::as_bool) != Some(true) {
         let text = body
             .get("snapshot")
