@@ -76,8 +76,12 @@ def check(binary, engine, engine_args):
         assert stats["browser"]["engine"] == engine
         time.sleep(1.12)
         assert get(origin, "/render/static") == expected
-        for fixture in ("denied", "challenge", "busy"):
+        for fixture in ("denied", "busy"):
             assert get(origin, f"/render/{fixture}") == (422, {"error": "The fixture denied access"})
+        assert get(origin, "/render/challenge") == (
+            409,
+            {"error": "CHALLENGE_DETECTED", "challenge_detected": True},
+        )
         quiet = get(origin, "/stats")[1]
         assert quiet["revalidated_304"] == 1
         assert quiet["blocked"] == 3 and quiet["browser"]["launches"] == 0
