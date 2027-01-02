@@ -432,3 +432,14 @@ Linux 专属家族名（DejaVu/Liberation）按 Windows 身份挡掉；DOM 一�
 原因是引擎的表格自动列宽对字宽极其敏感，之前 940 的结果是「错字宽 + 错列宽」互相抵消出来的。
 下一步要么把表格自动列宽（`table-layout: auto` 的 max-content 列宽分配）按 Chromium 实现，
 要么先在 1px 级字宽上与 Chromium 对齐（当前引擎 415 vs 414.48 的 0.5px 取整差也要修）。
+
+### browserleaks 读数（同机、同二进制）
+
+`python3 tools/font-metrics-diff.py --obscura-bin <obscura> --browserleaks`，
+打开 https://browserleaks.com/fonts 取 `#fonts-metrics-output` / `#fonts-glyphs-output` / 两个 hash：
+
+- Chromium：Font Metrics 文本有 13 组读数（`sans-serif, Arial, Arimo, Helvetica, Liberation Sans 4342,143`、
+  `system-ui, DejaVu Sans, DejaVu Sans Light 4827,149`、`monospace 3790,149` …），
+  Unicode Glyphs 表 22 行、hash `✔ 458e40c2`。
+- Obscura：Unicode Glyphs 表同结构生成，hash 同为 `✔ 458e40c2`；**Font Metrics 文本框在 6s 内没填出来**
+  （该面板先做字体探测再逐族量宽，还没排到），所以这一项只能算「结构一致、读数需下次复核」。
