@@ -4006,6 +4006,36 @@ impl ChromeWireIdentity {
             ),
         ],
     },
+    "crates/obscura-net/src/client.rs": {
+        "marker": "fastink_profile_client_hints",
+        "patches": [
+            (
+                """pub(crate) fn chrome_client_hints(ua: &str) -> (String, String, &'static str) {""",
+                """/// Low-entropy Client Hints from `FASTINK_DEVICE_PROFILE.uaClientHints`,
+/// the single source of truth the device profile generates together with the
+/// User-Agent. Only when the engine runs standalone (no device profile) do we
+/// fall back to deriving them from the UA.
+fn fastink_profile_client_hints() -> Option<(String, String, &'static str)> {
+    let raw = std::env::var("FASTINK_DEVICE_PROFILE").ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let hints = value.get("uaClientHints")?.as_object()?;
+    let brands = hints.get("Sec-CH-UA")?.as_str()?.to_string();
+    let platform = hints.get("Sec-CH-UA-Platform")?.as_str()?.to_string();
+    let mobile = if hints.get("Sec-CH-UA-Mobile").and_then(|v| v.as_str()) == Some("?1") {
+        "?1"
+    } else {
+        "?0"
+    };
+    Some((brands, platform, mobile))
+}
+
+pub(crate) fn chrome_client_hints(ua: &str) -> (String, String, &'static str) {
+    if let Some(hints) = fastink_profile_client_hints() {
+        return hints;
+    }""",
+            ),
+        ],
+    },
 }
 
 # The stock Chrome 132+ wreq-util presets already match Chrome 145-147 on the
@@ -9652,6 +9682,38 @@ pub fn profile() -> Option<&'static DeviceProfile> {
     PROFILE.get_or_init(parse_profile).as_ref()
 }
 
+/// One Client Hint from `FASTINK_DEVICE_PROFILE.uaClientHints`: the single
+/// source of truth the device profile generates together with the UA, so the
+/// page, the wire headers and `getHighEntropyValues` report the same values.
+fn ua_hint(key: &str) -> Option<String> {
+    static HINTS: OnceLock<Option<serde_json::Map<String, serde_json::Value>>> = OnceLock::new();
+    let map = HINTS.get_or_init(|| {
+        let raw = std::env::var("FASTINK_DEVICE_PROFILE").ok()?;
+        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        value
+            .get("uaClientHints")
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+    });
+    map.as_ref()
+        .and_then(|hints| hints.get(key))
+        .and_then(serde_json::Value::as_str)
+        .map(|raw| raw.trim_matches('"').to_string())
+}
+
+fn ua_brand_pairs(value: &str) -> Vec<::device_profile::native_bindings::UaBrand> {
+    value
+        .split(',')
+        .filter_map(|part| {
+            let part = part.trim();
+            let mut pieces = part.split(";v=");
+            let brand = pieces.next()?.trim().trim_matches('"').to_string();
+            let version = pieces.next()?.trim().trim_matches('"').to_string();
+            Some(::device_profile::native_bindings::UaBrand { brand, version })
+        })
+        .collect()
+}
+
 /// Locale / timezone the engine should use for this process.
 pub fn locale_and_timezone() -> Option<(&'static str, &'static str)> {
     profile().map(|p| (p.locale.as_str(), p.timezone.as_str()))
@@ -10621,32 +10683,59 @@ fn ua_data() -> ::device_profile::native_bindings::UaData {
     let Some(profile) = profile() else {
         return ::device_profile::native_bindings::UaData::default();
     };
-    let brands = ua_brands(&profile.user_agent);
+    let brands = ua_hint("Sec-CH-UA")
+        .map(|raw| ua_brand_pairs(&raw))
+        .filter(|rows| !rows.is_empty())
+        .unwrap_or_else(|| ua_brands(&profile.user_agent));
     let major = chrome_major(&profile.user_agent);
-    let full_version_list = brands
-        .iter()
-        .map(|brand| ::device_profile::native_bindings::UaBrand {
-            brand: brand.brand.clone(),
-            version: format!("{}.0.0.0", brand.version),
+    let full_version_list = ua_hint("Sec-CH-UA-Full-Version-List")
+        .map(|raw| ua_brand_pairs(&raw))
+        .filter(|rows| !rows.is_empty())
+        .unwrap_or_else(|| {
+            brands
+                .iter()
+                .map(|brand| ::device_profile::native_bindings::UaBrand {
+                    brand: brand.brand.clone(),
+                    version: format!("{}.0.0.0", brand.version),
+                })
+                .collect::<Vec<_>>()
+        });
+    let platform_version = ua_hint("Sec-CH-UA-Platform-Version").unwrap_or_else(|| {
+        if profile.ua_platform_version.is_empty() {
+            "15.0.0".to_string()
+        } else {
+            profile.ua_platform_version.clone()
+        }
+    });
+    let form_factors = ua_hint("Sec-CH-UA-Form-Factors")
+        .map(|raw| {
+            raw.split(',')
+                .map(|part| part.trim().trim_matches('"').to_string())
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
         })
-        .collect::<Vec<_>>();
-    let platform_version = if profile.ua_platform_version.is_empty() {
-        "15.0.0".to_string()
-    } else {
-        profile.ua_platform_version.clone()
-    };
+        .filter(|rows| !rows.is_empty())
+        .unwrap_or_else(|| vec!["Desktop".to_string()]);
+    let mobile = profile.ua_platform == "Android"
+        || ua_hint("Sec-CH-UA-Mobile").as_deref() == Some("?1");
     ::device_profile::native_bindings::UaData {
         brands,
         full_version_list,
-        mobile: profile.ua_platform == "Android",
-        platform: profile.ua_platform.clone(),
+        mobile,
+        platform: ua_hint("Sec-CH-UA-Platform").unwrap_or_else(|| profile.ua_platform.clone()),
         platform_version,
-        architecture: "x86".to_string(),
-        bitness: "64".to_string(),
-        model: String::new(),
-        ua_full_version: format!("{major}.0.0.0"),
-        wow64: false,
-        form_factors: vec!["Desktop".to_string()],
+        architecture: ua_hint("Sec-CH-UA-Arch").unwrap_or_else(|| "x86".to_string()),
+        bitness: ua_hint("Sec-CH-UA-Bitness").unwrap_or_else(|| "64".to_string()),
+        model: ua_hint("Sec-CH-UA-Model").unwrap_or_default(),
+        ua_full_version: ua_hint("Sec-CH-UA-Full-Version")
+            .unwrap_or_else(|| format!("{major}.0.0.0")),
+        wow64: ua_hint("Sec-CH-UA-WoW64").as_deref() == Some("?1"),
+        form_factors,
+        prefers_color_scheme: ua_hint("Sec-CH-Prefers-Color-Scheme").unwrap_or_default(),
+        prefers_reduced_motion: ua_hint("Sec-CH-Prefers-Reduced-Motion").unwrap_or_default(),
+        prefers_reduced_data: ua_hint("Sec-CH-Prefers-Reduced-Data").unwrap_or_default(),
+        prefers_reduced_transparency: ua_hint("Sec-CH-Prefers-Reduced-Transparency")
+            .unwrap_or_default(),
     }
 }
 

@@ -484,11 +484,19 @@ REQUIRED_KEYS = {
     "policy", "proxy_tier",
 }
 SCREEN_KEYS = {"width", "height", "availWidth", "availHeight", "colorDepth", "pixelDepth", "dpr"}
+# User preferences the engine renders with: dark colour scheme (CreepJS's
+# prefersColorLight is a headless signal), no reduced motion/data/transparency.
+PREFERS_HINTS = {
+    "Sec-CH-Prefers-Color-Scheme": '"dark"',
+    "Sec-CH-Prefers-Reduced-Motion": '"no-preference"',
+    "Sec-CH-Prefers-Reduced-Data": '"no-preference"',
+    "Sec-CH-Prefers-Reduced-Transparency": '"no-preference"',
+}
 HINT_KEYS_BASE = {
     "Sec-CH-UA", "Sec-CH-UA-Mobile", "Sec-CH-UA-Platform", "Sec-CH-UA-Platform-Version",
     "Sec-CH-UA-Arch", "Sec-CH-UA-Bitness", "Sec-CH-UA-Model", "Sec-CH-UA-Full-Version",
     "Sec-CH-UA-Full-Version-List", "Sec-CH-UA-Form-Factors",
-}
+} | set(PREFERS_HINTS)
 HINT_KEYS_WINDOWS = HINT_KEYS_BASE | {"Sec-CH-UA-WoW64"}
 
 
@@ -539,12 +547,13 @@ def _fonts_for(os_name, locale):
     return list(OS_FONTS[os_name]) + list(LOCALE_FONTS.get(os_name, {}).get(locale, []))
 
 
-def _wire_claim(spec, os_name, major, build, patch):
-    """UA string + full Sec-CH-UA-* client hints for one Chrome claim.
+def wire_claim(spec, os_name, major, build, patch, platform_version, arch, bitness):
+    """The single generator of every wire claim a profile makes.
 
-    Both sides are generated here, from the same `major`, so the UA and the
-    client hints can never disagree. `generate_profile` and
-    `reclaim_chrome_major` are the only callers.
+    User-Agent and every `Sec-CH-UA-*` / `Sec-CH-Prefers-*` Client Hint come
+    out of this one call, from the same `major`, so the UA, the client hints,
+    the TLS ClientHello and the HTTP/2 profile can never disagree.
+    `generate_profile` and `reclaim_chrome_major` are the only callers.
     """
     ua = spec["ua"].format(version=major)
     brands = _brand_entries(major)
@@ -557,14 +566,18 @@ def _wire_claim(spec, os_name, major, build, patch):
         "Sec-CH-UA": _brand_list(brands, [entry["version"] for entry in brands]),
         "Sec-CH-UA-Mobile": "?0",
         "Sec-CH-UA-Platform": f'"{spec["ua_platform"]}"',
+        "Sec-CH-UA-Platform-Version": f'"{platform_version}"',
+        "Sec-CH-UA-Arch": f'"{arch}"',
+        "Sec-CH-UA-Bitness": f'"{bitness}"',
+        "Sec-CH-UA-Model": '""',
         "Sec-CH-UA-Full-Version": f'"{full_version}"',
         "Sec-CH-UA-Full-Version-List": _brand_list(brands, full_versions),
-        "Sec-CH-UA-Model": '""',
         "Sec-CH-UA-Form-Factors": '"Desktop"',
     }
+    hints.update(PREFERS_HINTS)
     if os_name == "windows":
         hints["Sec-CH-UA-WoW64"] = "?0"
-    return ua, hints, brands, full_version
+    return ua, hints
 
 
 def chrome_wire_identity(profile):
@@ -610,12 +623,20 @@ def reclaim_chrome_major(profile, major):
     if major not in [version for version, _ in CHROME_VERSIONS]:
         raise ValueError(f"unsupported Chrome major {major}")
     spec = OS_SPECS[profile["os"]]
-    full_version = _strip_quotes(profile["ua_client_hints"]["Sec-CH-UA-Full-Version"])
+    current = profile["ua_client_hints"]
+    full_version = _strip_quotes(current["Sec-CH-UA-Full-Version"])
     parts = full_version.split(".")
     build, patch = int(parts[2]), int(parts[3])
-    ua, wire_hints, _, _ = _wire_claim(spec, profile["os"], major, build, patch)
-    hints = dict(profile["ua_client_hints"])
-    hints.update(wire_hints)
+    ua, hints = wire_claim(
+        spec,
+        profile["os"],
+        major,
+        build,
+        patch,
+        _strip_quotes(current["Sec-CH-UA-Platform-Version"]),
+        _strip_quotes(current["Sec-CH-UA-Arch"]),
+        _strip_quotes(current["Sec-CH-UA-Bitness"]),
+    )
     out = dict(profile)
     out["ua"] = ua
     out["ua_client_hints"] = hints
@@ -671,7 +692,6 @@ def generate_profile(seed=None, os_name=None, policy="economy", webgl=None):
     if enterprise and os_name not in ENTERPRISE_GPUS:
         raise ValueError(f"Policy stealth has no enterprise profile for OS {os_name!r}")
     major = _pick(rng, CHROME_VERSIONS)
-    ua = spec["ua"].format(version=major)
     platform_version = _pick(rng, spec["platform_versions"])
 
     if enterprise:
@@ -700,31 +720,9 @@ def generate_profile(seed=None, os_name=None, policy="economy", webgl=None):
         hardware_concurrency = _pick(rng, spec["cores"])
     device_memory = 8 if enterprise else _pick(rng, DEVICE_MEMORY)
 
-    brands = _brand_entries(major)
     build = rng.randint(7000, 7800)
     patch = rng.randint(10, 220)
-    full_version = f"{major}.0.{build}.{patch}"
-    full_versions = []
-    for entry in brands:
-        if entry["brand"] in ("Chromium", "Google Chrome"):
-            full_versions.append(full_version)
-        else:
-            full_versions.append(f"{entry['version']}.0.0.0")
-
-    hints = {
-        "Sec-CH-UA": _brand_list(brands, [entry["version"] for entry in brands]),
-        "Sec-CH-UA-Mobile": "?0",
-        "Sec-CH-UA-Platform": f'"{spec["ua_platform"]}"',
-        "Sec-CH-UA-Platform-Version": f'"{platform_version}"',
-        "Sec-CH-UA-Arch": f'"{arch}"',
-        "Sec-CH-UA-Bitness": f'"{bitness}"',
-        "Sec-CH-UA-Model": '""',
-        "Sec-CH-UA-Full-Version": f'"{full_version}"',
-        "Sec-CH-UA-Full-Version-List": _brand_list(brands, full_versions),
-        "Sec-CH-UA-Form-Factors": '"Desktop"',
-    }
-    if os_name == "windows":
-        hints["Sec-CH-UA-WoW64"] = "?0"
+    ua, hints = wire_claim(spec, os_name, major, build, patch, platform_version, arch, bitness)
 
     return {
         "os": os_name,
@@ -913,6 +911,9 @@ def validate_profile(profile):
             problems.append("Sec-CH-UA-Model must be empty for desktop profiles")
         if hints.get("Sec-CH-UA-Form-Factors") != '"Desktop"':
             problems.append("Sec-CH-UA-Form-Factors must be Desktop")
+        for key, value in PREFERS_HINTS.items():
+            if hints.get(key) != value:
+                problems.append(f"{key} must be {value}")
 
     for seed_field in ("canvas_noise_seed", "audio_noise_seed"):
         value = profile.get(seed_field)

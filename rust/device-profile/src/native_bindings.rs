@@ -35,6 +35,11 @@ pub struct UaData {
     pub ua_full_version: String,
     pub wow64: bool,
     pub form_factors: Vec<String>,
+    /// `prefers-*` hints, unquoted (e.g. `dark`, `no-preference`).
+    pub prefers_color_scheme: String,
+    pub prefers_reduced_motion: String,
+    pub prefers_reduced_data: String,
+    pub prefers_reduced_transparency: String,
 }
 
 static UA_DATA: OnceLock<UaData> = OnceLock::new();
@@ -456,6 +461,18 @@ fn ua_high_entropy<'s>(
         }
         set_field(scope, result, "mobile", v8::Boolean::new(scope, data.mobile).into());
         set_field(scope, result, "wow64", v8::Boolean::new(scope, data.wow64).into());
+        for (name, text) in [
+            ("prefersColorScheme", &data.prefers_color_scheme),
+            ("prefersReducedMotion", &data.prefers_reduced_motion),
+            ("prefersReducedData", &data.prefers_reduced_data),
+            ("prefersReducedTransparency", &data.prefers_reduced_transparency),
+        ] {
+            if !text.is_empty() {
+                if let Some(value) = v8::String::new(scope, text) {
+                    set_field(scope, result, name, value.into());
+                }
+            }
+        }
         resolver.resolve(scope, result.into());
     }
     rv.set(promise.into());

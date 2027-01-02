@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Acceptance matrix: 10 profiles x Chrome 145/146/147, wire byte-level.
+"""Acceptance matrix: 10 profiles x Chrome 143-148, wire byte-level.
 
 For every device profile seed the harness:
 
@@ -101,6 +101,11 @@ def check_identity(identity: dict, major: int) -> list[str]:
     if not re.fullmatch(r"\d+(\.\d+)*", pv):
         problems.append(f"Sec-CH-UA-Platform-Version {pv!r} is not a dotted version")
 
+    for key, value in P.PREFERS_HINTS.items():
+        low = identity["client_hints"]["high_entropy"]
+        if low.get(key) != value:
+            problems.append(f"{key} = {low.get(key)!r} != {value!r}")
+
     tls = identity["tls"]
     if tls["emulation_profile"] != f"Chrome{major}":
         problems.append(f"TLS emulation profile {tls['emulation_profile']} != Chrome{major}")
@@ -113,7 +118,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--obscura-dump", required=True)
     ap.add_argument("--profiles", type=int, default=10, help="profile seed count (seeds 1..N)")
-    ap.add_argument("--versions", default="145,146,147")
+    ap.add_argument("--versions", default="143,144,145,146,147,148")
     ap.add_argument("--policy", default="economy", choices=list(P.POLICIES))
     ap.add_argument("--out", help="write the full matrix JSON here")
     args = ap.parse_args()
