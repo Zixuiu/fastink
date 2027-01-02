@@ -8956,7 +8956,11 @@ function _geckoNativeStr(src) {
       'strokeRect', 'save', 'restore', 'reset', 'isContextLost', 'fillText', 'strokeText', 'measureText', 'scale',
       'rotate', 'translate', 'transform', 'getTransform', 'setTransform', 'resetTransform', 'drawFocusIfNeeded'];
     for (const name of methods) {
-      if (Object.getOwnPropertyDescriptor(proto, name)) continue;
+      const existing = Object.getOwnPropertyDescriptor(proto, name);
+      if (existing) {
+        if (typeof existing.value === 'function') _markNative(existing.value);
+        continue;
+      }
       try {
         Object.defineProperty(proto, name, {
           value: _markNative({ [name]() {} }[name]), writable: true, enumerable: true, configurable: true,
@@ -8968,7 +8972,12 @@ function _geckoNativeStr(src) {
       'shadowOffsetY', 'shadowBlur', 'shadowColor', 'lang', 'font', 'textAlign', 'textBaseline', 'direction',
       'letterSpacing', 'fontKerning', 'fontStretch', 'fontVariantCaps', 'textRendering', 'wordSpacing'];
     for (const name of accessors) {
-      if (Object.getOwnPropertyDescriptor(proto, name)) continue;
+      const existing = Object.getOwnPropertyDescriptor(proto, name);
+      if (existing) {
+        if (typeof existing.get === 'function') { try { _markNativeGetter(existing.get, name); } catch (e) {} }
+        if (typeof existing.set === 'function') { try { _markNativeSetter(existing.set, name); } catch (e) {} }
+        continue;
+      }
       try {
         const store = '_obscura_' + name;
         const getter = _markNative({ [name]() { return this[store]; } }[name]);
