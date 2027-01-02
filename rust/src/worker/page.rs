@@ -247,6 +247,7 @@ impl PageContext {
             session_targets: Arc::new(Mutex::new(HashMap::new())),
             init_scripts: Arc::new(Mutex::new(Vec::new())),
             requests: Arc::new(Mutex::new(Vec::new())),
+            cursor: Arc::new(Mutex::new((0.0, 0.0))),
         };
         {
             let mut session_targets = page.session_targets.lock().await;
@@ -302,6 +303,7 @@ pub struct Page {
     session_targets: Arc<Mutex<HashMap<String, TargetSummary>>>,
     init_scripts: Arc<Mutex<Vec<String>>>,
     requests: Arc<Mutex<Vec<AttributedRequest>>>,
+    cursor: Arc<Mutex<(f64, f64)>>,
 }
 
 pub struct NavResponse {
@@ -783,6 +785,144 @@ impl Page {
                 )
                 .await;
             if clicked.is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
+    async fn dispatch_mouse(&self, kind: &str, x: f64, y: f64, buttons: i64, click_count: i64) -> bool {
+        self.cdp
+            .call(
+                "Input.dispatchMouseEvent",
+                json!({
+                    "type": kind,
+                    "x": x,
+                    "y": y,
+                    "button": if kind == "mouseMoved" { "none" } else { "left" },
+                    "clickCount": click_count,
+                    "buttons": buttons,
+                    "pointerType": "mouse",
+                }),
+                Some(&self.session),
+            )
+            .await
+            .is_ok()
+    }
+
+    /// Humanized click: Fitts-timed Bezier move to a landing point inside the
+    /// target box, a log-normal button dwell, then release.
+    pub async fn human_click(&self, x: f64, y: f64, width: f64, height: f64, seed: u64) -> bool {
+        let from = *self.cursor.lock().await;
+        let (land_x, land_y) = crate::humanize::landing_point(x, y, width, height, seed);
+        let path = crate::humanize::mouse_path(from, (land_x, land_y), width.max(16.0), seed);
+        let started = Instant::now();
+        for sample in &path {
+            let due = Duration::from_secs_f64(sample.t_ms / 1000.0);
+            if let Some(remaining) = due.checked_sub(started.elapsed()) {
+                tokio::time::sleep(remaining).await;
+            }
+            if !self
+                .dispatch_mouse("mouseMoved", sample.x, sample.y, 0, 0)
+                .await
+            {
+                return false;
+            }
+        }
+        *self.cursor.lock().await = (land_x, land_y);
+        if !self.dispatch_mouse("mousePressed", land_x, land_y, 1, 1).await {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(
+            crate::humanize::click_dwell_ms(seed) as u64,
+        ))
+        .await;
+        self.dispatch_mouse("mouseReleased", land_x, land_y, 0, 1)
+            .await
+    }
+
+    /// Humanized typing: one CDP key pair per character with log-normal
+    /// inter-key and hold timings.
+    pub async fn human_type(&self, text: &str, seed: u64) -> bool {
+        let events = crate::humanize::key_events(text, seed);
+        let started = Instant::now();
+        for event in &events {
+            let due = Duration::from_secs_f64(event.t_ms / 1000.0);
+            if let Some(remaining) = due.checked_sub(started.elapsed()) {
+                tokio::time::sleep(remaining).await;
+            }
+            let ch = event.key.chars().next().unwrap_or(' ');
+            let (key, code, virtual_key) = crate::humanize::key_descriptor(ch);
+            let pressed = self
+                .cdp
+                .call(
+                    "Input.dispatchKeyEvent",
+                    json!({
+                        "type": "keyDown",
+                        "key": key,
+                        "code": code,
+                        "text": ch.to_string(),
+                        "unmodifiedText": ch.to_string(),
+                        "windowsVirtualKeyCode": virtual_key,
+                        "nativeVirtualKeyCode": virtual_key,
+                    }),
+                    Some(&self.session),
+                )
+                .await
+                .is_ok();
+            if !pressed {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_secs_f64(event.hold_ms / 1000.0)).await;
+            let released = self
+                .cdp
+                .call(
+                    "Input.dispatchKeyEvent",
+                    json!({
+                        "type": "keyUp",
+                        "key": key,
+                        "code": code,
+                        "windowsVirtualKeyCode": virtual_key,
+                        "nativeVirtualKeyCode": virtual_key,
+                    }),
+                    Some(&self.session),
+                )
+                .await
+                .is_ok();
+            if !released {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Humanized wheel input: an inertial burst of `mouseWheel` events.
+    pub async fn human_scroll(&self, delta_px: i64, seed: u64) -> bool {
+        let events = crate::humanize::wheel_sequence(delta_px as f64, seed);
+        let (x, y) = *self.cursor.lock().await;
+        let started = Instant::now();
+        for event in &events {
+            let due = Duration::from_secs_f64(event.t_ms / 1000.0);
+            if let Some(remaining) = due.checked_sub(started.elapsed()) {
+                tokio::time::sleep(remaining).await;
+            }
+            let sent = self
+                .cdp
+                .call(
+                    "Input.dispatchMouseEvent",
+                    json!({
+                        "type": "mouseWheel",
+                        "x": x,
+                        "y": y,
+                        "deltaX": 0,
+                        "deltaY": event.delta_y,
+                        "pointerType": "mouse",
+                    }),
+                    Some(&self.session),
+                )
+                .await
+                .is_ok();
+            if !sent {
                 return false;
             }
         }
