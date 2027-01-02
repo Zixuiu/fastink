@@ -4,6 +4,70 @@
 升级以前是手工下载 Release 资产、备份、替换、重启、看 `/stats`；现在固定成 `scripts/deploy-engine.sh`。
 本文写清什么时候换、怎么换、怎么确认新引擎生效、以及怎么回滚。
 
+## 最新：引擎 + 服务一起换到 obscura-20270102-7c8b0a3（stealth 验收版）
+
+这一节**两个二进制一起换**（`/opt/obscura/obscura` 与服务端 `/root/.capy/work/fastink-bin/fastink-engine`），避免线上出现「CreepJS lies 0 但 V8 48/50」这类错配。永久机只下载、替换、重启，**不编译**。
+
+- Release：<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-7c8b0a3>
+- `obscura-linux-x64-ff931224`：87,796,816 字节，sha256 `ff9312240bd186c815d2b4bf060f131ff53e4193861070ec129a456a5044be58`
+- `fastink-engine-linux-x64-ed07665b`：19,513,936 字节，sha256 `ed07665b8ce47920edf4de139b0e4a384b0edf2984266608e0d950dbab665ee4`
+- 说明文件：`notes.md`（同一 Release）
+- 对应 main 提交 `7c8b0a3`：含 CAPY-359 Navigator lies 清零（`6283962`）、CAPY-356 V8 50/50（`726d0db`）、CAPY-361 canvas 噪点种子回落 profile seed + 企业档 GPU 池去掉 SwiftShader（`7c8b0a3`）。
+- stealth 档验收（临时机 e043b9d7c006）：CreepJS `chromium false` / like headless 0% / headless 0% / stealth 0% / **lies 0**，WebGL params 78 `cfe1995e`、exts 66 `1de0171c`、GPU llvmpipe；browserleaks fonts 正常（U+20B9 891/2100）；V8 探针 **50/50**；FingerprintJS 10 个身份种子 10/10 不同、同 seed 稳定；Cloudflare Turnstile demo **20/20**；`cargo test --release` 57 passed。详见 `rust/docs/acceptance.md`「policy=stealth 档实测」。
+
+### 1. 下载到临时目录
+
+```sh
+umask 077
+CFG=/tmp/gh-curl.cfg
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /root/.config/ck-git/github.com.token)" > "$CFG"
+TMP=$(mktemp -d /tmp/fastink-dl.XXXXXX)
+curl -sSL -K "$CFG" -o "$TMP/obscura-linux-x64-ff931224" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-7c8b0a3/obscura-linux-x64-ff931224
+curl -sSL -K "$CFG" -o "$TMP/fastink-engine-linux-x64-ed07665b" \
+  https://github.com/Zixuiu/fastink/releases/download/obscura-20270102-7c8b0a3/fastink-engine-linux-x64-ed07665b
+rm -f "$CFG"
+ls -l "$TMP"   # 87796816 + 19513936 字节
+```
+
+### 2. 校验 sha256
+
+```sh
+printf '%s  %s\n' \
+  ff9312240bd186c815d2b4bf060f131ff53e4193861070ec129a456a5044be58 "$TMP/obscura-linux-x64-ff931224" \
+  ed07665b8ce47920edf4de139b0e4a384b0edf2984266608e0d950dbab665ee4 "$TMP/fastink-engine-linux-x64-ed07665b" | sha256sum -c -
+```
+
+两行都是 `OK` 才继续。
+
+### 3. 备份旧二进制并替换两个
+
+```sh
+cp -p /opt/obscura/obscura /opt/obscura/obscura.bak-$(date +%m%d-%H%M)
+install -m 0755 "$TMP/obscura-linux-x64-ff931224" /opt/obscura/obscura.new
+mv -f /opt/obscura/obscura.new /opt/obscura/obscura
+sha256sum /opt/obscura/obscura    # ff931224...
+
+cp -p /root/.capy/work/fastink-bin/fastink-engine /root/.capy/work/fastink-bin/fastink-engine.bak-$(date +%m%d-%H%M)
+install -m 0755 "$TMP/fastink-engine-linux-x64-ed07665b" /root/.capy/work/fastink-bin/fastink-engine.new
+mv -f /root/.capy/work/fastink-bin/fastink-engine.new /root/.capy/work/fastink-bin/fastink-engine
+sha256sum /root/.capy/work/fastink-bin/fastink-engine   # ed07665b...
+rm -rf "$TMP"
+```
+
+### 4. 重启 8793 并自检
+
+```sh
+pkill -f '/root/.capy/work/fastink-bin/fastink-engine --port 8793' || true
+sleep 2
+bash /root/oc/restart-fastink.sh
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8793/api/health   # 200
+curl -s 'http://127.0.0.1:8793/render?url=racknerd-home' | head -c 200
+curl -s http://127.0.0.1:8793/stats   # engine=obscura, running=true
+```
+
+启动参数见上一节（`--port 8793 --policy economy --engine-executable /opt/obscura/obscura --engine-stealth --spoof identity --workers 1 --idle-seconds 900 …`）。回滚：把两个 `.bak-*` 换回去再重启。
+
 ## 服务端 fastink-engine 部署到永久机（fastink-engine-20270102-34aea42）
 
 这一节换的是 **8793 上跑的服务二进制** `fastink-engine`（永久机 `/root/.capy/work/fastink-bin/` 下那份），不是 `/opt/obscura/obscura`。引擎二进制本次不变，不用动 `/opt/obscura`；永久机只下载、替换、重启，**不编译**。
