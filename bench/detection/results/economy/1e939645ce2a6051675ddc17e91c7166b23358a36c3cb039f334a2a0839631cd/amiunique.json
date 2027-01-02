@@ -1,0 +1,27 @@
+{
+  "schema_version": "1",
+  "seed": "1e939645ce2a6051675ddc17e91c7166b23358a36c3cb039f334a2a0839631cd",
+  "policy": "economy",
+  "site": "amiunique",
+  "url": "https://amiunique.org/",
+  "captured_at": "2027-01-02T05:23:06Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "b6a5434"
+  },
+  "verdict": "pass",
+  "red_items": [],
+  "metrics": {
+    "lies": null,
+    "blocked": null,
+    "trust_score": null,
+    "fingerprint_hash": null,
+    "unique": null,
+    "anomalies": null,
+    "failed_rows": null,
+    "warn_rows": null
+  },
+  "artifact": null,
+  "error": null,
+  "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json"
+}

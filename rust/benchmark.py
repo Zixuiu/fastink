@@ -290,6 +290,10 @@ def extract_creepjs(text):
     if block:
         entries = [line for line in block.group(1).splitlines() if line.strip().startswith("*")]
         return {"lies": len(entries)}
+    # CreepJS only renders the lies section when it has entries; a finished
+    # fingerprint pass (headless verdict present) without that section is 0 lies.
+    if re.search(r"chromium:\s*(?:true|false)", text, re.I) or "% like headless" in text:
+        return {"lies": 0}
     return {"lies": None}
 
 

@@ -228,9 +228,9 @@ CHECKS: list[dict] = [
     {
         "id": "intl.dtf-locale",
         "group": "intl",
-        "what": "Intl.DateTimeFormat().resolvedOptions().locale is en-US",
-        "js": "Intl.DateTimeFormat().resolvedOptions().locale",
-        "expect": "en-US",
+        "what": "Intl.DateTimeFormat().resolvedOptions().locale matches navigator.language",
+        "js": "(()=>{const l=Intl.DateTimeFormat().resolvedOptions().locale;const n=navigator.language;return l===n})()",
+        "expect": True,
     },
     {
         "id": "intl.dtf-calendar",

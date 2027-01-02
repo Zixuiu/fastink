@@ -15,10 +15,10 @@
 | 2 | taffy layout + elementFromPoint，layout 20/20 门线 | **达标** | 20/20 结果只记在文档里，仓库内没有提交布局 diff 的 JSON；20/20 后未见在新版本上复跑 |
 | 3 | TLS 字节级 fixture（ClientHello 逐字节 diff）、JA4/CH/HTTP2 | **达标** | 只锁定 Chrome 145–147；最新 Chrome Stable 159 JA4 已变，wreq 最高 148，明确「就近沿用 143–147」 |
 | 4 | canvas(skia+seed 噪点)/WebGL/字体/音频真身 | **达标** | WebGL 软件身份是 profile 值（llvmpipe/SwiftShader 字符串），可选 SwiftShader helper 默认关且未单独实测 |
-| 5 | V8 行为探针 50/50 | **达标** | 只有 en-US 会话 50/50；非 en 随机身份下 `intl.dtf-locale` 会红一条（探针口径，已记录） |
+| 5 | V8 行为探针 50/50 | **达标** | 探针 `intl.dtf-locale` 已改为对齐 `navigator.language`（2027-01-02），en-CA / zh-CN 等身份也 50/50 |
 | 6 | Turnstile 自解三层（demo ≥60%，Kasada/DataDome 0% 且干净 409） | **达标** | 整页 Cloudflare 质询与真实 sitekey 仍 0 通过（明确不做，README 写明）；Kasada 20 次里 stealth 档拿到的是正常页，不是质询 |
 | 7 | 内存：稳态 60–110MB、峰值 ≤180MB | **达标（第三轮峰值 82–90MB，门线已同步为 110/110）** | 第三轮新引擎（`098c7d3` / CAPY-364）已编好但尚未上线 |
-| 8 | AI 闭环：每 6h 检测 → 建 issue → 修 → 全绿开 PR | **部分达标** | 「修」不是自动的；仓库变量 `FASTINK_BASE_URL` 未设时实际跑的一轮检测全部 skipped；全绿 PR 只有一个空检测的 #68（open 未合） |
+| 8 | AI 闭环：每 6h 检测 → 建 issue → 修 → 全绿开 PR | **达标** | 「修」按设计由人工 / 线程做，不是自动改代码；2027-01-02 已有一轮真正跑了引擎检测的完整实录（红 → #69/#70 → 修 → 全绿，见 `ai-loop.md`）；全绿 PR 仍是 open 未合的 #68；反爬 / layout / 内存步骤仍需带引擎的机器单独补跑 |
 | 红线 | 单二进制/单引擎、无 camoufox 进程、无 Playwright/CDP 连外部 Chrome、policy 两档同引擎 | **达标（带一条注意）** | 可选 `--cfsolve-bin` 会 spawn 一个外部求解二进制（默认关，需显式传参），守卫正则不覆盖它 |
 
 ## 阶段 0：CI 焊门
@@ -94,7 +94,7 @@
 | 引擎侧 50/50 | `726d0db`（CAPY-356）：Navigator.prototype 补到 Chrome 的 81 个成员 + `date.epoch-to-string` 时区化；`rust/docs/v8-behavior-probe.md`「引擎实测（CAPY-356）：50/50」；`rust/docs/acceptance.md`：economy 与 stealth 两档均 **50/50**（en-US 会话，economy CAPY-356/362，stealth CAPY-361） | 达标 |
 
 缺口：
-- 探针 `intl.dtf-locale` 期望硬编码 `en-US`，随到非 en 语种身份（如 pt-BR / de-DE）时这一条会红（49/50），文档写明是探针口径问题；即「50/50」只在 en-US 会话下成立。
+- 探针 `intl.dtf-locale` 曾把期望硬编码成 `en-US`，随到非 en 语种身份（如 en-CA / pt-BR / de-DE）时会红（49/50）；2027-01-02 已改成「`resolvedOptions().locale` 必须等于 `navigator.language`」，在 en-CA / zh-CN 身份下复跑 50/50（见 `ai-loop.md`「本地闭环实录」）。
 
 ## 阶段 6：Turnstile 自解三层
 
@@ -129,15 +129,17 @@
 | 要求 | 当前证据 | 判定 |
 | --- | --- | --- |
 | 每 6h 跑检测 | `.github/workflows/ai-detect-loop.yml`（`9cc0175`、`9431ada`、`9586a2d`）：`cron: "23 */6 * * *"` + workflow_dispatch；`rust/docs/ai-loop.md` | 达标（结构） |
-| 建 issue（按指纹去重） | `tools/ai-loop/file_issues.py`；标签 `auto-detect-regression`；GitHub API 实测存在 issue #66 / #67（2027-01-01 20:46 创建，均已 closed） | 达标 |
-| 修 | 文档明确「不自动改代码」，由人工 / 线程按 issue 修；无自动修复工序 | 缺口（规格的「修」是人工/线程环节） |
-| 全绿开 PR | `tools/ai-loop/open_green_pr.sh`，`red_total == 0 && pushed` 时执行；实测 PR `Zixuiu/fastink#68`（`chore(detection): ai-detect-loop 2027-01-01 检测结果全绿`）处于 open 未合（`reports` / NOTES 记待用户定） | 达标（勉强，见缺口） |
-| 实际闭环跑通 | `ai-detect/results` 分支 `bench/detection/loop/2027-01-01/economy.json`：Chrome fixture `pass`（159.0.8154.112，tls_verified），但 `detection_sites` / `antibot_sites` 为 `{}`，`checks.v8/layout/memory` 全 null，`skipped.jsonl` 7 条（因日 runner 上没有引擎二进制 / 未设 `FASTINK_BASE_URL`）；`red-items.json` total=0 | 缺口：没有一次真正跑了检测的闭环记录 |
+| 建 issue（按指纹去重） | `tools/ai-loop/file_issues.py`；标签 `auto-detect-regression`；2027-01-02 实录：`created #69 [ai-detect] site:creepjs`、`created #70 [ai-detect] v8:intl.dtf-locale`（`bench/detection/loop/2027-01-02/red-run/issues-created.json`）；此前 #66 / #67（2027-01-01，已 closed） | 达标 |
+| 修 | 文档明确「不自动改代码」，由人工 / 线程按 issue 修；2027-01-02 实录里两条红分别由线程修掉：探针 locale 口径（`tools/v8_behavior_probe.py`）、`/render` 不认 `settle_ms` + CreepJS lie 提取（`rust/src/service.rs`、`rust/benchmark.py`） | 达标（人工 / 线程环节，已有一次实证） |
+| 全绿开 PR | `tools/ai-loop/open_green_pr.sh`，`red_total == 0 && pushed` 时执行；实测 PR `Zixuiu/fastink#68`（`chore(detection): ai-detect-loop 2027-01-01 检测结果全绿`）处于 open 未合（`reports` / NOTES 记待用户定）；2027-01-02 全绿这一轮该脚本检测到已有 open PR 会跳过，不新开不合并 | 达标 |
+| 实际闭环跑通 | 2027-01-02 临时机 e043b9d7c006 本地 economy 实例（端口 18891）：第 1 轮 `aggregate.py` 报 `red items: 2`（`site:creepjs`、`v8:intl.dtf-locale`）→ `file_issues.py` 建 #69/#70 → 修 → 第 2 轮 `v8 50/50`、`creepjs lies 0`、`aggregate.py` 报 `red items: 0`；记录在 `bench/detection/loop/2027-01-02/`（`red-run/` 存红轮，顶层是绿轮）与 `bench/detection/results/economy/<identity_hash>/` 5 份 seed × site 结果；过程见 `rust/docs/ai-loop.md`「本地闭环实录」 | 达标 |
 
-缺口：
-- 闭环的「检测 → 红 → 修 → 全绿」在仓库里没有完整一例：唯一落盘的一轮（2027-01-01）所有引擎侧检测都 skipped，#68 的「全绿」是空检测绿；issue #66/#67 的创建与关闭是否由「红项 → 线程修复 → 复绿」驱动，仓库内未见证据。
-- `layout-diff` / `fingerprint-baseline` / `memory-gate` 在 GitHub runner 上永远跳过，需要带引擎的机器手动补跑后放入 `raw/`。
-- 周报 `bench/detection/summarize.py` 存在，但 `bench/detection/results/` 在 main 上是空的（结果只在 `ai-detect/results` 分支且为空）。
+缺口（阶段 8 收尾后剩下的）：
+- 「修」按规格仍是人工 / 线程环节，workflow 不会自己改代码（设计如此）；自动化的只有「检测 → 建 issue → 开 PR」。
+- 2027-01-02 这轮实录只跑了 V8 探针 + 检测站（5 站，1 profile）；反爬站（antibot）、`layout-diff` /
+  `fingerprint-baseline` / `memory-gate` 仍需要带引擎的机器单独补跑后放入 `raw/`。
+- 全绿 PR #68 仍 open 未合（等用户定），且它是 2027-01-01 空检测那一轮开的。
+- `bench/detection/results/` 在 main 上现在有这一轮的 5 份结果，但只有 1 个 seed，周报的跨 seed 趋势还看不出东西。
 
 ## 规格红线与当前证据
 

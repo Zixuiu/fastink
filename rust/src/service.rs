@@ -24,7 +24,7 @@ use crate::l1_http::{
 use crate::l2_cfsolve::{Outcome, Solver};
 use crate::session::{Backend, Policy, Session, SessionManager};
 use crate::stats::{Event, Stats};
-use crate::targets::{Target, Targets};
+use crate::targets::{Action, Target, Targets};
 
 #[derive(Deserialize)]
 pub struct Sample {
@@ -709,12 +709,26 @@ async fn render_request(service: &Service, query: &str, headers: &HeaderMap) -> 
             )
                 .into_response();
         }
+        let settle = query_param(query, "settle_ms")
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(|ms| ms.min(30_000))
+            .filter(|ms| *ms > 0);
         let target = Target {
             url,
             main_selector: "main".to_owned(),
             approved: None,
             transform: None,
-            actions: None,
+            actions: settle.map(|ms| {
+                vec![Action {
+                    fill: None,
+                    value: None,
+                    value_env: None,
+                    click: None,
+                    wait_ms: Some(ms),
+                    wait_selector: None,
+                    timeout_ms: None,
+                }]
+            }),
             allow_images: false,
             ttl_seconds: None,
         };

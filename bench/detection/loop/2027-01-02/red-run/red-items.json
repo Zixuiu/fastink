@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "kind": "red-items",
+  "date": "2027-01-02",
+  "generated_at": "2027-01-02T05:23:17Z",
+  "commit": "b6a5434",
+  "total": 2,
+  "by_severity": {
+    "fail": 2,
+    "warn": 0
+  },
+  "items": [
+    {
+      "fingerprint": "site:creepjs",
+      "tool": "rust/benchmark.py",
+      "severity": "fail",
+      "title": "creepjs 有 seed 没通过",
+      "what": "economy: 0/1 通过",
+      "policies": [
+        "economy"
+      ],
+      "details": [
+        {
+          "policy": "economy",
+          "ok": 0,
+          "samples": 1
+        }
+      ],
+      "issue_title": "[ai-detect] site:creepjs — creepjs 有 seed 没通过"
+    },
+    {
+      "fingerprint": "v8:intl.dtf-locale",
+      "tool": "tools/v8_behavior_probe.py",
+      "severity": "fail",
+      "title": "V8 行为差异 intl / intl.dtf-locale",
+      "what": "Intl.DateTimeFormat().resolvedOptions().locale is en-US",
+      "policies": [
+        "economy"
+      ],
+      "details": [
+        {
+          "policy": "economy",
+          "expect": "en-US",
+          "actual": "en-CA",
+          "repro": "python3 tools/v8_behavior_probe.py --base-url <FASTINK_BASE_URL> --policy economy --only intl"
+        }
+      ],
+      "issue_title": "[ai-detect] v8:intl.dtf-locale — V8 行为差异 intl / intl.dtf-locale"
+    }
+  ]
+}

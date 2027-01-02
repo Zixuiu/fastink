@@ -1,0 +1,27 @@
+{
+  "schema_version": "1",
+  "seed": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+  "policy": "economy",
+  "site": "sannysoft",
+  "url": "https://bot.sannysoft.com/",
+  "captured_at": "2027-01-02T05:36:16Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "b6a5434"
+  },
+  "verdict": "pass",
+  "red_items": [],
+  "metrics": {
+    "lies": null,
+    "blocked": null,
+    "trust_score": null,
+    "fingerprint_hash": null,
+    "unique": null,
+    "anomalies": null,
+    "failed_rows": null,
+    "warn_rows": null
+  },
+  "artifact": null,
+  "error": null,
+  "notes": "文本抽取，未逐项解析红项；逐项结果看 raw/benchmark-*.json"
+}

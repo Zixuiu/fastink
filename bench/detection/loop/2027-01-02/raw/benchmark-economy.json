@@ -1,0 +1,162 @@
+{
+  "base_url": "http://127.0.0.1:18891",
+  "api": "refactor",
+  "policy": "economy",
+  "timestamp": "2027-01-02T05:36:16Z",
+  "rss_before": {
+    "avg_rss_mb": 19.5,
+    "peak_rss_mb": 26.6,
+    "context_limit": 1,
+    "engine": "fastink-engine"
+  },
+  "detection": {
+    "profiles": 1,
+    "repeats": 1,
+    "policy": "economy",
+    "directory": "/tmp/benchmark-economy3",
+    "sites": {
+      "creepjs": {
+        "label": "CreepJS",
+        "url": "https://abrahamjuliot.github.io/creepjs/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "22dfc559-9341-4d26-a4ad-a058d998935d",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 13712.2,
+                "backend_used": "fastink-engine",
+                "session_id": "s-18f7f0e3d483a148",
+                "identity_hash": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+                "challenge_detected": false,
+                "extracted": {
+                  "lies": 0
+                },
+                "artifact": "creepjs-profile0-run0.txt"
+              }
+            ]
+          }
+        ]
+      },
+      "browserscan": {
+        "label": "BrowserScan",
+        "url": "https://www.browserscan.net/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "9689c58d-77c7-4665-8022-04eff714b26d",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 4660.5,
+                "backend_used": "fastink-engine",
+                "session_id": "s-18f7f0e3d483a148",
+                "identity_hash": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+                "challenge_detected": false,
+                "extracted": {},
+                "artifact": "browserscan-profile0-run0.txt"
+              }
+            ]
+          }
+        ]
+      },
+      "sannysoft": {
+        "label": "bot.sannysoft",
+        "url": "https://bot.sannysoft.com/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "7e87cb60-fd4f-4208-a2b1-73f08b9723ed",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 6091.2,
+                "backend_used": "fastink-engine",
+                "session_id": "s-18f7f0e3d483a148",
+                "identity_hash": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+                "challenge_detected": false,
+                "extracted": {},
+                "artifact": "sannysoft-profile0-run0.txt"
+              }
+            ]
+          }
+        ]
+      },
+      "fingerprintjs": {
+        "label": "FingerprintJS demo",
+        "url": "https://fingerprintjs.github.io/fingerprintjs/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "54353f50-ced3-4979-8be2-e0dae617bfb6",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 6376.6,
+                "backend_used": "fastink-engine",
+                "session_id": "s-18f7f0e3d483a148",
+                "identity_hash": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+                "challenge_detected": false,
+                "extracted": {
+                  "visitor_id": "cf9f63b3094375d3f3ad0a354263a069"
+                },
+                "artifact": "fingerprintjs-profile0-run0.txt"
+              }
+            ]
+          }
+        ]
+      },
+      "amiunique": {
+        "label": "AmIUnique",
+        "url": "https://amiunique.org/",
+        "records": [
+          {
+            "profile": 0,
+            "session_id": "f97fa517-4fbe-4274-84e3-9d584d8af265",
+            "runs": [
+              {
+                "status": 200,
+                "ms": 7787.1,
+                "backend_used": "fastink-engine",
+                "session_id": "s-18f7f0e3d483a148",
+                "identity_hash": "21a921e025e7797d8b68d1e2d6c5389489224fb9624d5be8196a87f601a12c10",
+                "challenge_detected": false,
+                "extracted": {},
+                "artifact": "amiunique-profile0-run0.txt"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "creepjs_lies": {
+      "values": [
+        0
+      ],
+      "max": 0,
+      "below_5": true
+    },
+    "fingerprintjs": {
+      "hashes": [
+        "cf9f63b3094375d3f3ad0a354263a069"
+      ],
+      "distinct": 1,
+      "profiles": 1,
+      "stable_per_profile": true,
+      "all_distinct": true
+    },
+    "rss": {
+      "avg_rss_mb": 19.8,
+      "peak_rss_mb": 26.6,
+      "context_limit": 1,
+      "engine": "fastink-engine"
+    }
+  },
+  "rss_after": {
+    "avg_rss_mb": 19.8,
+    "peak_rss_mb": 26.6,
+    "context_limit": 1,
+    "engine": "fastink-engine"
+  }
+}
