@@ -2249,6 +2249,7 @@ mod tests {
         clicks: std::sync::Mutex<Vec<String>>,
         fill_fail_selector: Option<String>,
         fail_once_selector: Option<String>,
+        delay_ms: u64,
     }
 
     impl BrowserPage for FakePage {
@@ -2265,6 +2266,9 @@ mod tests {
         }
 
         async fn snapshot(&self, session: &str) -> ActionResult {
+            if self.delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
+            }
             let mut refs = serde_json::Map::new();
             for (index, element) in self.snapshot_elements.iter().enumerate() {
                 let mut value = serde_json::to_value(element).unwrap();
@@ -2340,6 +2344,7 @@ mod tests {
             clicks: std::sync::Mutex::new(Vec::new()),
             fill_fail_selector: None,
             fail_once_selector: None,
+            delay_ms: 0,
         };
         let request = TaskRequest::from_payload(&json!({
             "task": "点击登录按钮，在搜索框输入 Rust，然后截图",
@@ -2371,6 +2376,7 @@ mod tests {
             clicks: std::sync::Mutex::new(Vec::new()),
             fill_fail_selector: None,
             fail_once_selector: Some("#login".to_string()),
+            delay_ms: 0,
         };
         let request = TaskRequest::from_payload(&json!({
             "task": "点击登录按钮",
@@ -2398,6 +2404,7 @@ mod tests {
             clicks: std::sync::Mutex::new(Vec::new()),
             fill_fail_selector: None,
             fail_once_selector: None,
+            delay_ms: 0,
         };
         let request = TaskRequest::from_payload(&json!({
             "task": "点击不存在的按钮",
@@ -2420,6 +2427,7 @@ mod tests {
             clicks: std::sync::Mutex::new(Vec::new()),
             fill_fail_selector: None,
             fail_once_selector: None,
+            delay_ms: 5,
         };
         let request = TaskRequest::from_payload(&json!({
             "task": "点击登录按钮，在搜索框输入 Rust，然后截图",

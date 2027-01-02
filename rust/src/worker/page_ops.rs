@@ -14,10 +14,6 @@ use crate::control::{
     ActionResult, ElementRef, Locator, LocatorKind, PageSnapshot, Rect, StateChange, StateDigest,
 };
 
-/// Element list behind `refs()` (e1..eN); kept identical to the snapshot
-/// refs so a ref from `snapshot` resolves to the same node in `click`/`fill`.
-use super::js::REFS_SELECTOR;
-
 const REF_ATTR: &str = "data-fastink-ref";
 /// Pre-snapshot refs (no stamped token yet) keep the old index lookup.
 const LEGACY_REFS_SELECTOR: &str = "a[href], button";
