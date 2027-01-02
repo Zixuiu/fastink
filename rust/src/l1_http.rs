@@ -99,7 +99,6 @@ pub struct Reply {
 #[derive(Debug)]
 pub enum FetchError {
     Transport,
-    TooLarge,
 }
 
 pub type Client = wreq::Client;
@@ -108,8 +107,8 @@ pub fn client() -> Result<Client, wreq::Error> {
     Client::builder()
         .emulation(wreq_util::Emulation::Chrome147)
         .no_proxy()
-        .redirect(wreq::redirect::Policy::none())
-        .timeout(Duration::from_secs(3))
+        .redirect(wreq::redirect::Policy::limited(10))
+        .timeout(Duration::from_secs(8))
         .build()
 }
 
@@ -293,11 +292,10 @@ pub async fn fetch_with(
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| FetchError::Transport)?;
-            if chunk.len() > limit - body.len() {
-                if denied {
-                    break;
-                }
-                return Err(FetchError::TooLarge);
+            let remaining = limit.saturating_sub(body.len());
+            if chunk.len() >= remaining {
+                body.extend_from_slice(&chunk[..remaining]);
+                break;
             }
             body.extend_from_slice(&chunk);
         }
@@ -331,6 +329,14 @@ fn decode_body(body: Vec<u8>, encoding: Option<&str>) -> Vec<u8> {
         Some("br") => {
             let mut out = Vec::new();
             brotli::Decompressor::new(&body[..], 4096)
+                .take(limit)
+                .read_to_end(&mut out)
+                .ok()
+                .map(|_| out)
+        }
+        Some("deflate") => {
+            let mut out = Vec::new();
+            flate2::read::ZlibDecoder::new(&body[..])
                 .take(limit)
                 .read_to_end(&mut out)
                 .ok()
