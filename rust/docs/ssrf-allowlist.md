@@ -36,15 +36,36 @@ obscura fetch http://proxy.internal:8080/
   JS `fetch` / XHR、重定向每一跳，都走同一个 `is_forbidden_ip`（`obscura-ssrf` crate）。
   主机名形式的 URL 检查（`localhost` 等）也接受白名单里列出的主机名。
 - 主机名条目会被解析成地址再比对（结果缓存，最多 64 条），解析不到的条目视为不匹配。
+- 云元数据 / 链路本地地址**永不放行**：`169.254.0.0/16`（含 AWS/GCP/Azure IMDS
+  `169.254.169.254`、ECS `169.254.170.2`）、阿里云 `100.100.100.200`、`192.0.0.192`、
+  Azure WireServer `168.63.129.16`、IPv6 IMDS `fd00:ec2::254` 与 IPv6 链路本地地址在
+  引擎侧 `is_forbidden_ip` 中**先于白名单**判定，即使写进 `OBSCURA_SSRF_ALLOWLIST`
+  （含 `169.254.0.0/16`、`0.0.0.0/0` 这类网段）也照样拦下；IPv4-mapped 形式
+  （`::ffff:169.254.169.254`）同样拦。
+
+## 服务侧策略（`rust/src/ssrf.rs`）
+
+服务进程与引擎共用同一套语义，并额外做了以下约束：
+
+- `/render`、`/dom/query`（static 与 live 两种后端，含 MCP `dom_query` 入口）、
+  `/page/navigate` 与 L1 HTTP 每一跳都调用 `ssrf::check_url_async`，被拦下返回
+  403 `BlockedBySSRF`（L1 还带有重定向每一跳的同步复核）。
+- DNS 解析失败 **fail-closed**：域名解析报错或返回空地址一律视为被拦，错误信息写明
+  `DNS resolution failed for <host>`；`localhost.` 这类带尾点主机名按本地主机名处理。
+- 拒绝集含 `168.63.129.16`（Azure WireServer）、`192.88.99.0/24` 等保留/平台地址，
+  这些地址白名单也放行不了云元数据类地址。
+- `/render` 拒绝带 `userinfo`（`user:pass@`）的 URL，日志只记录
+  `scheme://host:port/path`，query 统一打码为 `?<redacted>`。
 
 ## 实现位置
 
 `rust/obscura-kernel/kernel_patch.py` 的 `apply_ssrf_allowlist()`（幂等），对上游客服源码做 5 处改动：
 
 1. `crates/obscura-ssrf/src/lib.rs`：新增 `OBSCURA_SSRF_ALLOWLIST` 解析与
-   `ssrf_allowlist_allows_ip` / `ssrf_allowlist_allows_host`；`is_forbidden_ip` 改为
-   「拒绝集命中且不在白名单」才拦，原逻辑搬到 `is_forbidden_ip_denied`（IPv4-mapped /
-   NAT64 / 6to4 / Teredo 里的内嵌 v4 照样受白名单约束）。
+   `ssrf_allowlist_allows_ip` / `ssrf_allowlist_allows_host`；`is_forbidden_ip` 先判
+   `ssrf_always_forbidden_ip`（云元数据、链路本地、Azure WireServer），命中直接拦，
+   再看白名单，最后走原拒绝集 `is_forbidden_ip_denied`（IPv4-mapped / NAT64 / 6to4 /
+   Teredo 里的内嵌 v4 照样受白名单约束；白名单网段匹配前先解包 IPv4-mapped）。
 2. `crates/obscura-net/src/client.rs`：导出 `ssrf_allowlist_allows_host`；`validate_url` 的
    `localhost` 域名检查接受白名单里列出的主机名。
 3. `crates/obscura-net/src/lib.rs`：重导出该函数供 `obscura-js` 使用。
@@ -61,7 +82,8 @@ obscura fetch http://proxy.internal:8080/
 | `allowlist_matching_entry_lets_the_destination_through` | 命中 IP、CIDR、IPv6、主机名（大小写、尾部点不敏感）时放行 |
 | `allowlist_does_not_widen_to_unlisted_addresses` | 白名单 `10.99.0.0/16` 不会放行 `10.98.0.1`、`127.0.0.1`、`169.254.169.254`、其他域名 |
 | `hostname_entry_covers_what_it_resolves_to` | `localhost` 条目覆盖 `127.0.0.1`，但不覆盖 `10.0.0.1` |
-| `env_allowlist_lifts_the_guard_only_for_listed_destinations` | 设环境变量后只放行列出的地址（含 `::ffff:` 映射形式），相邻私网与云元数据仍被拦；变量清空后恢复默认拦截 |
+| `env_allowlist_lifts_the_guard_only_for_listed_destinations` | 设环境变量后只放行列出的地址（含 `::ffff:` 映射形式），相邻私网与云元数据仍被拦；白名单写 `169.254.169.254` / `169.254.0.0/16` / `0.0.0.0/0` / `168.63.129.16` 时元数据与 WireServer 仍被拦；变量清空后恢复默认拦截 |
+| `metadata_and_link_local_stay_blocked_even_when_allowlisted` | 白名单显式列出元数据 / 链路本地 / Azure WireServer / 阿里云元数据 / `::ffff:169.254.169.254`，`ssrf_allowlist_allows_ip_in` 与 `ssrf_always_forbidden_ip` 都拒 |
 
 实测（补丁后的上游源码，`cargo test -p obscura-ssrf`，`-j4` 并排队在 `/tmp/cargo-build.lock`）：
 
