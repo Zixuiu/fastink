@@ -13191,7 +13191,7 @@ pub fn blob_revoke(url: &str) {
     }
 }
 
-#[op2]
+#[op2(fast)]
 fn op_blob_put(#[string] url: String, #[string] text: String, #[string] mime: String) {
     blob_put(&url, &text, &mime);
 }
@@ -13210,7 +13210,7 @@ fn op_blob_get(#[string] url: String) -> String {
         .unwrap_or_default()
 }
 
-#[op2]
+#[op2(fast)]
 fn op_blob_revoke(#[string] url: String) {
     blob_revoke(&url);
 }
