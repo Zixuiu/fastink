@@ -7,6 +7,8 @@ computed style（阈值 >2px）后的结果。
 | --- | --- |
 | `golden-<日期>.json` | 全量结果：`config` / `pages` / `top` / `summary` |
 | `golden-<日期>.md` | 同一份结果的人读报告（`tools/layout_diff.py` 直接产出） |
+| `golden-2027-01-02.json` / `.md` | round-3 基线：元素通过率 17.7%（2445/13847，Chromium 156，临时机 f6b864） |
+| `golden-2027-01-02-r5.json` / `.md` | round-4/5 之后：元素通过率 44.3%（5570/12584，Chromium 161 + DejaVu，临时机 e09483） |
 
 口径：
 
