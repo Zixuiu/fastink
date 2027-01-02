@@ -1,0 +1,988 @@
+{
+ "schema_version": "1",
+ "kind": "corpus",
+ "note": "126 站语料：商业/大流量真站（新闻、零售、旅行、金融、开发者、招聘、其他），按域名逐个渲染，两档各跑一次，取通过的那一档当该域名的最优 profile。对标 BrowserOxide 的 126 站语料口径（严格门线：≥15KB 真内容且无挑战才算过）。 每个站点的 `final_url` 是 `curl -L` 跟完重定向后的最终地址（裸域 3xx 会被引擎判成非 200）；`final_status` 是 curl 看到的状态码，只作参考。",
+ "threshold_bytes": 15360,
+ "settle_ms": 2000,
+ "sites": [
+  {
+   "id": "nytimes-com",
+   "domain": "nytimes.com",
+   "url": "https://nytimes.com/",
+   "category": "news",
+   "final_url": "https://www.nytimes.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "washingtonpost-com",
+   "domain": "washingtonpost.com",
+   "url": "https://washingtonpost.com/",
+   "category": "news",
+   "final_url": "https://www.washingtonpost.com/",
+   "final_status": "301"
+  },
+  {
+   "id": "theguardian-com",
+   "domain": "theguardian.com",
+   "url": "https://theguardian.com/",
+   "category": "news",
+   "final_url": "https://www.theguardian.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "bbc-com",
+   "domain": "bbc.com",
+   "url": "https://bbc.com/",
+   "category": "news",
+   "final_url": "https://www.bbc.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "cnn-com",
+   "domain": "cnn.com",
+   "url": "https://cnn.com/",
+   "category": "news",
+   "final_url": "https://edition.cnn.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "reuters-com",
+   "domain": "reuters.com",
+   "url": "https://reuters.com/",
+   "category": "news",
+   "final_url": "https://www.reuters.com/",
+   "final_status": "401"
+  },
+  {
+   "id": "bloomberg-com",
+   "domain": "bloomberg.com",
+   "url": "https://bloomberg.com/",
+   "category": "news",
+   "final_url": "https://www.bloomberg.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "wsj-com",
+   "domain": "wsj.com",
+   "url": "https://wsj.com/",
+   "category": "news",
+   "final_url": "https://www.wsj.com/",
+   "final_status": "401"
+  },
+  {
+   "id": "economist-com",
+   "domain": "economist.com",
+   "url": "https://economist.com/",
+   "category": "news",
+   "final_url": "https://www.economist.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "ft-com",
+   "domain": "ft.com",
+   "url": "https://ft.com/",
+   "category": "news",
+   "final_url": "https://www.ft.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "apnews-com",
+   "domain": "apnews.com",
+   "url": "https://apnews.com/",
+   "category": "news",
+   "final_status": "403"
+  },
+  {
+   "id": "npr-org",
+   "domain": "npr.org",
+   "url": "https://npr.org/",
+   "category": "news",
+   "final_url": "https://www.npr.org/",
+   "final_status": "403"
+  },
+  {
+   "id": "forbes-com",
+   "domain": "forbes.com",
+   "url": "https://forbes.com/",
+   "category": "news",
+   "final_status": "403"
+  },
+  {
+   "id": "theverge-com",
+   "domain": "theverge.com",
+   "url": "https://theverge.com/",
+   "category": "news",
+   "final_url": "https://www.theverge.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "techcrunch-com",
+   "domain": "techcrunch.com",
+   "url": "https://techcrunch.com/",
+   "category": "news",
+   "final_status": "200"
+  },
+  {
+   "id": "wired-com",
+   "domain": "wired.com",
+   "url": "https://wired.com/",
+   "category": "news",
+   "final_url": "https://www.wired.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "arstechnica-com",
+   "domain": "arstechnica.com",
+   "url": "https://arstechnica.com/",
+   "category": "news",
+   "final_status": "200"
+  },
+  {
+   "id": "engadget-com",
+   "domain": "engadget.com",
+   "url": "https://engadget.com/",
+   "category": "news",
+   "final_url": "https://www.engadget.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "axios-com",
+   "domain": "axios.com",
+   "url": "https://axios.com/",
+   "category": "news",
+   "final_url": "https://www.axios.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "politico-com",
+   "domain": "politico.com",
+   "url": "https://politico.com/",
+   "category": "news",
+   "final_url": "https://www.politico.com:443/",
+   "final_status": "403"
+  },
+  {
+   "id": "businessinsider-com",
+   "domain": "businessinsider.com",
+   "url": "https://businessinsider.com/",
+   "category": "news",
+   "final_url": "https://www.businessinsider.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "latimes-com",
+   "domain": "latimes.com",
+   "url": "https://latimes.com/",
+   "category": "news",
+   "final_url": "https://www.latimes.com:443/",
+   "final_status": "200"
+  },
+  {
+   "id": "usatoday-com",
+   "domain": "usatoday.com",
+   "url": "https://usatoday.com/",
+   "category": "news",
+   "final_url": "https://www.usatoday.com/",
+   "final_status": "402"
+  },
+  {
+   "id": "nbcnews-com",
+   "domain": "nbcnews.com",
+   "url": "https://nbcnews.com/",
+   "category": "news",
+   "final_url": "https://www.nbcnews.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "cbsnews-com",
+   "domain": "cbsnews.com",
+   "url": "https://cbsnews.com/",
+   "category": "news",
+   "final_url": "https://www.cbsnews.com/",
+   "final_status": "406"
+  },
+  {
+   "id": "abcnews-go-com",
+   "domain": "abcnews.go.com",
+   "url": "https://abcnews.go.com/",
+   "category": "news",
+   "final_url": "https://abcnews.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "aljazeera-com",
+   "domain": "aljazeera.com",
+   "url": "https://aljazeera.com/",
+   "category": "news",
+   "final_url": "https://www.aljazeera.com:443/",
+   "final_status": "200"
+  },
+  {
+   "id": "dw-com",
+   "domain": "dw.com",
+   "url": "https://dw.com/",
+   "category": "news",
+   "final_url": "https://www.dw.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "lemonde-fr",
+   "domain": "lemonde.fr",
+   "url": "https://lemonde.fr/",
+   "category": "news",
+   "final_url": "https://www.lemonde.fr/",
+   "final_status": "200"
+  },
+  {
+   "id": "spiegel-de",
+   "domain": "spiegel.de",
+   "url": "https://spiegel.de/",
+   "category": "news",
+   "final_url": "https://www.spiegel.de/",
+   "final_status": "200"
+  },
+  {
+   "id": "amazon-com",
+   "domain": "amazon.com",
+   "url": "https://amazon.com/",
+   "category": "retail",
+   "final_url": "https://www.amazon.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "ebay-com",
+   "domain": "ebay.com",
+   "url": "https://ebay.com/",
+   "category": "retail",
+   "final_url": "https://www.ebay.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "walmart-com",
+   "domain": "walmart.com",
+   "url": "https://walmart.com/",
+   "category": "retail",
+   "final_url": "https://www.walmart.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "target-com",
+   "domain": "target.com",
+   "url": "https://target.com/",
+   "category": "retail",
+   "final_url": "https://www.target.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "bestbuy-com",
+   "domain": "bestbuy.com",
+   "url": "https://bestbuy.com/",
+   "category": "retail",
+   "final_url": "https://www.bestbuy.com/",
+   "final_status": "301"
+  },
+  {
+   "id": "homedepot-com",
+   "domain": "homedepot.com",
+   "url": "https://homedepot.com/",
+   "category": "retail",
+   "final_url": "https://www.homedepot.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "lowes-com",
+   "domain": "lowes.com",
+   "url": "https://lowes.com/",
+   "category": "retail",
+   "final_url": "https://www.lowes.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "costco-com",
+   "domain": "costco.com",
+   "url": "https://costco.com/",
+   "category": "retail",
+   "final_url": "https://www.costco.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "adidas-com",
+   "domain": "adidas.com",
+   "url": "https://adidas.com/",
+   "category": "retail",
+   "final_url": "https://www.adidas.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "nike-com",
+   "domain": "nike.com",
+   "url": "https://nike.com/",
+   "category": "retail",
+   "final_url": "https://www.nike.com/nl/",
+   "final_status": "200"
+  },
+  {
+   "id": "zara-com",
+   "domain": "zara.com",
+   "url": "https://zara.com/",
+   "category": "retail",
+   "final_status": "403"
+  },
+  {
+   "id": "hm-com",
+   "domain": "hm.com",
+   "url": "https://hm.com/",
+   "category": "retail",
+   "final_status": "403"
+  },
+  {
+   "id": "uniqlo-com",
+   "domain": "uniqlo.com",
+   "url": "https://uniqlo.com/",
+   "category": "retail",
+   "final_url": "https://www.uniqlo.com/eu-at/en/?showSelector=true&customCountryFlag=NL",
+   "final_status": "403"
+  },
+  {
+   "id": "nordstrom-com",
+   "domain": "nordstrom.com",
+   "url": "https://nordstrom.com/",
+   "category": "retail",
+   "final_url": "https://www.nordstrom.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "macys-com",
+   "domain": "macys.com",
+   "url": "https://macys.com/",
+   "category": "retail",
+   "final_url": "https://www.macys.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "wayfair-com",
+   "domain": "wayfair.com",
+   "url": "https://wayfair.com/",
+   "category": "retail",
+   "final_url": "https://www.wayfair.com/",
+   "final_status": "429"
+  },
+  {
+   "id": "etsy-com",
+   "domain": "etsy.com",
+   "url": "https://etsy.com/",
+   "category": "retail",
+   "final_url": "https://www.etsy.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "aliexpress-com",
+   "domain": "aliexpress.com",
+   "url": "https://aliexpress.com/",
+   "category": "retail",
+   "final_status": "200"
+  },
+  {
+   "id": "rakuten-co-jp",
+   "domain": "rakuten.co.jp",
+   "url": "https://rakuten.co.jp/",
+   "category": "retail",
+   "final_url": "https://www.rakuten.co.jp/",
+   "final_status": "200"
+  },
+  {
+   "id": "mercadolibre-com",
+   "domain": "mercadolibre.com",
+   "url": "https://mercadolibre.com/",
+   "category": "retail",
+   "final_status": "200"
+  },
+  {
+   "id": "asos-com",
+   "domain": "asos.com",
+   "url": "https://asos.com/",
+   "category": "retail",
+   "final_url": "https://www.asos.com/",
+   "final_status": "301"
+  },
+  {
+   "id": "booking-com",
+   "domain": "booking.com",
+   "url": "https://booking.com/",
+   "category": "travel",
+   "final_url": "https://www.booking.com/",
+   "final_status": "202"
+  },
+  {
+   "id": "expedia-com",
+   "domain": "expedia.com",
+   "url": "https://expedia.com/",
+   "category": "travel",
+   "final_url": "https://www.expedia.com/",
+   "final_status": "429"
+  },
+  {
+   "id": "airbnb-com",
+   "domain": "airbnb.com",
+   "url": "https://airbnb.com/",
+   "category": "travel",
+   "final_url": "https://www.airbnb.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "tripadvisor-com",
+   "domain": "tripadvisor.com",
+   "url": "https://tripadvisor.com/",
+   "category": "travel",
+   "final_url": "https://www.tripadvisor.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "marriott-com",
+   "domain": "marriott.com",
+   "url": "https://marriott.com/",
+   "category": "travel",
+   "final_url": "https://www.marriott.com/default.mi",
+   "final_status": "403"
+  },
+  {
+   "id": "hilton-com",
+   "domain": "hilton.com",
+   "url": "https://hilton.com/",
+   "category": "travel",
+   "final_url": "https://www.hilton.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "hyatt-com",
+   "domain": "hyatt.com",
+   "url": "https://hyatt.com/",
+   "category": "travel",
+   "final_url": "https://www.hyatt.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "kayak-com",
+   "domain": "kayak.com",
+   "url": "https://kayak.com/",
+   "category": "travel",
+   "final_url": "https://www.kayak.nl/?ispredir=true",
+   "final_status": "200"
+  },
+  {
+   "id": "skyscanner-net",
+   "domain": "skyscanner.net",
+   "url": "https://skyscanner.net/",
+   "category": "travel",
+   "final_url": "https://www.skyscanner.nl/?previousCultureSource=GEO_LOCATION&redirectedFrom=www.skyscanner.net&session_handoff=eyJhbGciOiJFUzI1NiIsImtpZCI6InNlc3Npb24tc2VydmljZS1oYW5kb2ZmLWtleS0yMDI2LTA1IiwidHlwIjoiSldUIn0.eyJodHRwczovL3NreXNjYW5uZXIubmV0L3Nlc3Npb25faWQiOiIwMWEyZDU3Ni0zZWZkLTgwMDItYWU5YS00NGRkZDc0ZDlhMjciLCJleHAiOjE3OTg4Nzc2MzZ9.lSeRiNNZuIcGyMcyVzivssF90yOAyPd5t36-awbC3CGvIbjhJNB0KZA_ZNdVE_LJ-Z8GZ0qnRC4byVcfHjx4LA",
+   "final_status": "200"
+  },
+  {
+   "id": "united-com",
+   "domain": "united.com",
+   "url": "https://united.com/",
+   "category": "travel",
+   "final_url": "https://www.united.com/",
+   "final_status": "302"
+  },
+  {
+   "id": "aa-com",
+   "domain": "aa.com",
+   "url": "https://aa.com/",
+   "category": "travel",
+   "final_status": "403"
+  },
+  {
+   "id": "southwest-com",
+   "domain": "southwest.com",
+   "url": "https://southwest.com/",
+   "category": "travel",
+   "final_url": "https://www.southwest.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "ryanair-com",
+   "domain": "ryanair.com",
+   "url": "https://ryanair.com/",
+   "category": "travel",
+   "final_url": "https://www.ryanair.com/nl/nl",
+   "final_status": "200"
+  },
+  {
+   "id": "easyjet-com",
+   "domain": "easyjet.com",
+   "url": "https://easyjet.com/",
+   "category": "travel",
+   "final_url": "https://www.easyjet.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "lufthansa-com",
+   "domain": "lufthansa.com",
+   "url": "https://lufthansa.com/",
+   "category": "travel",
+   "final_url": "https://www.lufthansa.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "agoda-com",
+   "domain": "agoda.com",
+   "url": "https://agoda.com/",
+   "category": "travel",
+   "final_url": "https://www.agoda.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "hotels-com",
+   "domain": "hotels.com",
+   "url": "https://hotels.com/",
+   "category": "travel",
+   "final_url": "https://www.hotels.com/",
+   "final_status": "429"
+  },
+  {
+   "id": "chase-com",
+   "domain": "chase.com",
+   "url": "https://chase.com/",
+   "category": "finance",
+   "final_url": "https://www.chase.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "bankofamerica-com",
+   "domain": "bankofamerica.com",
+   "url": "https://bankofamerica.com/",
+   "category": "finance",
+   "final_url": "https://www.bankofamerica.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "wellsfargo-com",
+   "domain": "wellsfargo.com",
+   "url": "https://wellsfargo.com/",
+   "category": "finance",
+   "final_url": "https://www.wellsfargo.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "citibank-com",
+   "domain": "citibank.com",
+   "url": "https://citibank.com/",
+   "category": "finance",
+   "final_url": "https://www.citi.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "paypal-com",
+   "domain": "paypal.com",
+   "url": "https://paypal.com/",
+   "category": "finance",
+   "final_url": "https://www.paypal.com/nl/home",
+   "final_status": "403"
+  },
+  {
+   "id": "stripe-com",
+   "domain": "stripe.com",
+   "url": "https://stripe.com/",
+   "category": "finance",
+   "final_url": "https://stripe.com/nl",
+   "final_status": "200"
+  },
+  {
+   "id": "wise-com",
+   "domain": "wise.com",
+   "url": "https://wise.com/",
+   "category": "finance",
+   "final_status": "200"
+  },
+  {
+   "id": "coinbase-com",
+   "domain": "coinbase.com",
+   "url": "https://coinbase.com/",
+   "category": "finance",
+   "final_url": "https://www.coinbase.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "robinhood-com",
+   "domain": "robinhood.com",
+   "url": "https://robinhood.com/",
+   "category": "finance",
+   "final_url": "https://robinhood.com/int/en/",
+   "final_status": "200"
+  },
+  {
+   "id": "fidelity-com",
+   "domain": "fidelity.com",
+   "url": "https://fidelity.com/",
+   "category": "finance",
+   "final_status": "403"
+  },
+  {
+   "id": "schwab-com",
+   "domain": "schwab.com",
+   "url": "https://schwab.com/",
+   "category": "finance",
+   "final_url": "https://www.schwab.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "americanexpress-com",
+   "domain": "americanexpress.com",
+   "url": "https://americanexpress.com/",
+   "category": "finance",
+   "final_url": "https://www.americanexpress.com/nl-nl/",
+   "final_status": "200"
+  },
+  {
+   "id": "github-com",
+   "domain": "github.com",
+   "url": "https://github.com/",
+   "category": "tech",
+   "final_status": "200"
+  },
+  {
+   "id": "gitlab-com",
+   "domain": "gitlab.com",
+   "url": "https://gitlab.com/",
+   "category": "tech",
+   "final_url": "https://about.gitlab.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "stackoverflow-com",
+   "domain": "stackoverflow.com",
+   "url": "https://stackoverflow.com/",
+   "category": "tech",
+   "final_url": "https://stackoverflow.com/questions",
+   "final_status": "403"
+  },
+  {
+   "id": "reddit-com",
+   "domain": "reddit.com",
+   "url": "https://reddit.com/",
+   "category": "tech",
+   "final_url": "https://www.reddit.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "x-com",
+   "domain": "x.com",
+   "url": "https://x.com/",
+   "category": "tech",
+   "final_status": "200"
+  },
+  {
+   "id": "linkedin-com",
+   "domain": "linkedin.com",
+   "url": "https://linkedin.com/",
+   "category": "tech",
+   "final_status": "200"
+  },
+  {
+   "id": "pinterest-com",
+   "domain": "pinterest.com",
+   "url": "https://pinterest.com/",
+   "category": "tech",
+   "final_url": "https://www.pinterest.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "tiktok-com",
+   "domain": "tiktok.com",
+   "url": "https://tiktok.com/",
+   "category": "tech",
+   "final_url": "https://www.tiktok.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "youtube-com",
+   "domain": "youtube.com",
+   "url": "https://youtube.com/",
+   "category": "tech",
+   "final_url": "https://www.youtube.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "netflix-com",
+   "domain": "netflix.com",
+   "url": "https://netflix.com/",
+   "category": "tech",
+   "final_url": "https://www.netflix.com/nl-en/",
+   "final_status": "200"
+  },
+  {
+   "id": "spotify-com",
+   "domain": "spotify.com",
+   "url": "https://spotify.com/",
+   "category": "tech",
+   "final_url": "https://open.spotify.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "twitch-tv",
+   "domain": "twitch.tv",
+   "url": "https://twitch.tv/",
+   "category": "tech",
+   "final_url": "https://www.twitch.tv/",
+   "final_status": "200"
+  },
+  {
+   "id": "discord-com",
+   "domain": "discord.com",
+   "url": "https://discord.com/",
+   "category": "tech",
+   "final_status": "200"
+  },
+  {
+   "id": "medium-com",
+   "domain": "medium.com",
+   "url": "https://medium.com/",
+   "category": "tech",
+   "final_status": "403"
+  },
+  {
+   "id": "quora-com",
+   "domain": "quora.com",
+   "url": "https://quora.com/",
+   "category": "tech",
+   "final_status": "403"
+  },
+  {
+   "id": "wikipedia-org",
+   "domain": "wikipedia.org",
+   "url": "https://wikipedia.org/",
+   "category": "tech",
+   "final_url": "https://www.wikipedia.org/",
+   "final_status": "200"
+  },
+  {
+   "id": "cloudflare-com",
+   "domain": "cloudflare.com",
+   "url": "https://cloudflare.com/",
+   "category": "tech",
+   "final_url": "https://www.cloudflare.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "digitalocean-com",
+   "domain": "digitalocean.com",
+   "url": "https://digitalocean.com/",
+   "category": "tech",
+   "final_url": "https://www.digitalocean.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "vercel-com",
+   "domain": "vercel.com",
+   "url": "https://vercel.com/",
+   "category": "tech",
+   "final_status": "200"
+  },
+  {
+   "id": "netlify-com",
+   "domain": "netlify.com",
+   "url": "https://netlify.com/",
+   "category": "tech",
+   "final_url": "https://www.netlify.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "openai-com",
+   "domain": "openai.com",
+   "url": "https://openai.com/",
+   "category": "tech",
+   "final_status": "200"
+  },
+  {
+   "id": "huggingface-co",
+   "domain": "huggingface.co",
+   "url": "https://huggingface.co/",
+   "category": "tech",
+   "final_status": "200"
+  },
+  {
+   "id": "notion-so",
+   "domain": "notion.so",
+   "url": "https://notion.so/",
+   "category": "tech",
+   "final_url": "https://www.notion.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "figma-com",
+   "domain": "figma.com",
+   "url": "https://figma.com/",
+   "category": "tech",
+   "final_url": "https://www.figma.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "slack-com",
+   "domain": "slack.com",
+   "url": "https://slack.com/",
+   "category": "tech",
+   "final_status": "200"
+  },
+  {
+   "id": "indeed-com",
+   "domain": "indeed.com",
+   "url": "https://indeed.com/",
+   "category": "jobs",
+   "final_status": "403"
+  },
+  {
+   "id": "glassdoor-com",
+   "domain": "glassdoor.com",
+   "url": "https://glassdoor.com/",
+   "category": "jobs",
+   "final_status": "403"
+  },
+  {
+   "id": "ziprecruiter-com",
+   "domain": "ziprecruiter.com",
+   "url": "https://ziprecruiter.com/",
+   "category": "jobs",
+   "final_url": "https://www.ziprecruiter.ie/",
+   "final_status": "403"
+  },
+  {
+   "id": "upwork-com",
+   "domain": "upwork.com",
+   "url": "https://upwork.com/",
+   "category": "jobs",
+   "final_status": "403"
+  },
+  {
+   "id": "fiverr-com",
+   "domain": "fiverr.com",
+   "url": "https://fiverr.com/",
+   "category": "jobs",
+   "final_url": "https://www.fiverr.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "dice-com",
+   "domain": "dice.com",
+   "url": "https://dice.com/",
+   "category": "jobs",
+   "final_url": "https://www.dice.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "store-steampowered-com",
+   "domain": "store.steampowered.com",
+   "url": "https://store.steampowered.com/",
+   "category": "other",
+   "final_status": "200"
+  },
+  {
+   "id": "roblox-com",
+   "domain": "roblox.com",
+   "url": "https://roblox.com/",
+   "category": "other",
+   "final_url": "https://www.roblox.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "duolingo-com",
+   "domain": "duolingo.com",
+   "url": "https://duolingo.com/",
+   "category": "other",
+   "final_url": "https://www.duolingo.com/",
+   "final_status": "200"
+  },
+  {
+   "id": "coursera-org",
+   "domain": "coursera.org",
+   "url": "https://coursera.org/",
+   "category": "other",
+   "final_url": "https://www.coursera.org/",
+   "final_status": "200"
+  },
+  {
+   "id": "udemy-com",
+   "domain": "udemy.com",
+   "url": "https://udemy.com/",
+   "category": "other",
+   "final_status": "403"
+  },
+  {
+   "id": "khanacademy-org",
+   "domain": "khanacademy.org",
+   "url": "https://khanacademy.org/",
+   "category": "other",
+   "final_url": "https://www.khanacademy.org/",
+   "final_status": "200"
+  },
+  {
+   "id": "realtor-com",
+   "domain": "realtor.com",
+   "url": "https://realtor.com/",
+   "category": "other",
+   "final_url": "https://www.realtor.com:443/",
+   "final_status": "429"
+  },
+  {
+   "id": "zillow-com",
+   "domain": "zillow.com",
+   "url": "https://zillow.com/",
+   "category": "other",
+   "final_url": "https://www.zillow.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "redfin-com",
+   "domain": "redfin.com",
+   "url": "https://redfin.com/",
+   "category": "other",
+   "final_status": "405"
+  },
+  {
+   "id": "rightmove-co-uk",
+   "domain": "rightmove.co.uk",
+   "url": "https://rightmove.co.uk/",
+   "category": "other",
+   "final_url": "https://www.rightmove.co.uk/",
+   "final_status": "200"
+  },
+  {
+   "id": "idealista-com",
+   "domain": "idealista.com",
+   "url": "https://idealista.com/",
+   "category": "other",
+   "final_url": "https://www.idealista.com/",
+   "final_status": "403"
+  },
+  {
+   "id": "immobilienscout24-de",
+   "domain": "immobilienscout24.de",
+   "url": "https://immobilienscout24.de/",
+   "category": "other",
+   "final_url": "https://www.immobilienscout24.de/",
+   "final_status": "401"
+  },
+  {
+   "id": "autotrader-com",
+   "domain": "autotrader.com",
+   "url": "https://autotrader.com/",
+   "category": "other",
+   "final_status": "403"
+  },
+  {
+   "id": "tesla-com",
+   "domain": "tesla.com",
+   "url": "https://tesla.com/",
+   "category": "other",
+   "final_status": "403"
+  },
+  {
+   "id": "ford-com",
+   "domain": "ford.com",
+   "url": "https://ford.com/",
+   "category": "other",
+   "final_url": "https://www.ford.com/",
+   "final_status": "403"
+  }
+ ]
+}

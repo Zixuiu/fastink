@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "dice-com",
+  "domain": "dice.com",
+  "url": "https://www.dice.com/",
+  "category": "jobs",
+  "captured_at": "2027-01-02T08:53:26Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": null,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 20089.9,
+      "identity_hash": null,
+      "reason": "TimeoutError: timed out"
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 15931,
+      "passed": true,
+      "elapsed_ms": 17322.1,
+      "identity_hash": "96c4335f2de05860d9dfd72e6140608ed43d430d4efc338639950de0096ae5a3",
+      "reason": null
+    }
+  },
+  "best_policy": "stealth",
+  "passed": true
+}

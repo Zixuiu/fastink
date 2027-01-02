@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "arstechnica-com",
+  "domain": "arstechnica.com",
+  "url": "https://arstechnica.com/",
+  "category": "news",
+  "captured_at": "2027-01-02T08:28:27Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 46056,
+      "passed": true,
+      "elapsed_ms": 7389.2,
+      "identity_hash": "84974d7c35c2c261330531bda4d4bab8db36b79a718305d10a90bab849803ac9",
+      "reason": null
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 46056,
+      "passed": true,
+      "elapsed_ms": 7120.4,
+      "identity_hash": "15d56c41041d7336ce24bd8a44fcf1917d41636fd9a8a5311a63b7bed86df869",
+      "reason": null
+    }
+  },
+  "best_policy": "stealth",
+  "passed": true
+}

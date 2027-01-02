@@ -1,0 +1,21 @@
+{
+  "schema_version": "1",
+  "seed": "e1148d382c2102c3a77859b0138aab4579cdd7d062443abdd4f55ded4e79bc7f",
+  "policy": "economy",
+  "site": "creepjs",
+  "url": "https://abrahamjuliot.github.io/creepjs/",
+  "captured_at": "2027-01-02T08:21:07Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "pass",
+  "red_items": [],
+  "metrics": {
+    "lies": 0,
+    "fingerprint_hash": "c2b0bd39ef10ff858dedf26c5f1c5a924d4b4fb54d0bed94d7fc7762e77f50eb"
+  },
+  "artifact": null,
+  "error": null,
+  "notes": ""
+}

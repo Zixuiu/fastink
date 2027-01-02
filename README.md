@@ -21,16 +21,17 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 <!-- BENCH_TABLE:BEGIN -->
 | 组 | 检测项 | economy 通过率 | stealth 通过率 | 未通过项 / 说明 |
 | --- | --- | --- | --- | --- |
-| 检测站 | CreepJS | 1/1 · 100.0% | 1/1 · 100.0% | — |
-| 检测站 | CreepJS Worker 段 | 1/1 · 100.0% | 1/1 · 100.0% | — |
-| 检测站 | BrowserScan | 0/1 · 0.0% | 0/1 · 0.0% | economy: browserscan.deduction.incognito_mode；stealth: browserscan.authenticity, browserscan.deduction.incognito_mode |
-| 检测站 | FingerprintJS demo | 1/1 · 100.0% | 1/1 · 100.0% | — |
-| 检测站 | bot.sannysoft | 0/1 · 0.0% | 0/1 · 0.0% | economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new |
-| 检测站 | AmIUnique | 0/1 · 0.0% | 0/1 · 0.0% | economy: AmIUnique 指纹属性表只有 0 行，页面没算完；stealth: AmIUnique 指纹属性表只有 0 行，页面没算完 |
-| 检测站 | Pixelscan | 0/1 · 0.0% | 0/1 · 0.0% | economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论 |
-| 检测站 | DeviceInfo | 0/1 · 0.0% | 1/1 · 100.0% | economy: deviceinfo.field.canvas_fingerprinting |
-| 检测站 | iphey | 0/1 · 0.0% | 0/1 · 0.0% | economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完 |
-| 检测站 | ipleak | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | CreepJS | 14/14 · 100.0% | 10/11 · 90.9% | stealth: 快照里没有 CreepJS 的结论段 |
+| 检测站 | CreepJS Worker 段 | 4/12 · 33.3% | 10/11 · 90.9% | economy: creepjs_worker.confidence；stealth: 快照里没有 CreepJS 的 Worker 段（DedicatedWorkerGlobalScope） |
+| 检测站 | BrowserScan | 2/14 · 14.3% | 0/11 · 0.0% | economy: browserscan.deduction.incognito_mode, browserscan.authenticity；stealth: browserscan.deduction.incognito_mode, browserscan.authenticity |
+| 检测站 | FingerprintJS demo | 14/14 · 100.0% | 11/11 · 100.0% | — |
+| 检测站 | bot.sannysoft | 2/14 · 14.3% | 0/11 · 0.0% | economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new |
+| 检测站 | AmIUnique | 2/14 · 14.3% | 0/11 · 0.0% | economy: AmIUnique 指纹属性表只有 0 行，页面没算完, AmIUnique 指纹属性表只有 5 行，页面没算完；stealth: AmIUnique 指纹属性表只有 5 行，页面没算完, AmIUnique 指纹属性表只有 0 行，页面没算完 |
+| 检测站 | Pixelscan | 0/12 · 0.0% | 0/11 · 0.0% | economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论 |
+| 检测站 | DeviceInfo | 0/10 · 0.0% | 2/10 · 20.0% | economy: deviceinfo.field.canvas_fingerprinting；stealth: deviceinfo.field.canvas_fingerprinting |
+| 检测站 | iphey | 0/11 · 0.0% | 0/11 · 0.0% | economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完 |
+| 检测站 | ipleak | 11/11 · 100.0% | 11/11 · 100.0% | — |
+| 126 站语料 | 商业站语料（按域名选最优 profile） | 17/126 · 13.5% | 16/126 · 12.7% | 按域名取最优 profile 18/126（对标 BrowserOxide 118/126；过线 = HTTP 200 且无挑战且 ≥15KB 真内容）；未过 108 个 |
 | 商业站 | Amazon | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
 | 商业站 | BBC | 3/3 · 100.0% | 3/3 · 100.0% | — |
 | 商业站 | Booking.com | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
@@ -52,7 +53,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 | Cloudflare | Cloudflare Turnstile demo (demo.turnstile.workers.dev) | 0/20 · 0.0% | 20/20 · 100.0% | economy: challenge_detected=20；stealth: token=20 |
 <!-- BENCH_TABLE:END -->
 
-表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站 10 项、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。
+表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站 10 项 × 10 seed × 两档（逐 seed 重启服务换 identity_hash）、126 站语料按域名取最优 profile（`bench/detection/corpus-126.json`，严格门线 ≥15KB 真内容）、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。
 
 `policy` 是 **profile 难度档**，不是"换一个引擎"：
 
@@ -71,7 +72,7 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 
 | 项目 | 快慢 | 反检测 / 反爬过不过（数字出处） | 自家缺点 |
 | --- | --- | --- | --- |
-| **fastink**（本项目） | **轻**：内存与延迟的实测记录在 [rust/docs/memory-gate.md](rust/docs/memory-gate.md) 与 [rust/docs/benchmark.md](rust/docs/benchmark.md)（这两组数只有文档记录，未入 `results/` JSON） | 全部出自 `bench/detection/results/**/*.json`：CreepJS verdict `pass` / `lies 0`（`economy/*/creepjs.json`、`stealth/*/creepjs.json`）；普通站对照 3/3（`commercial/*/control.json`）；Turnstile **stealth 20/20、economy 0/20**（`cloudflare/{economy,stealth}/turnstile.json`）；**Kasada 0/3、DataDome 0/3，如实写不过**（`commercial/*/kasada.json`、`commercial/*/datadome.json`）；整页 Cloudflare 0/20（`cloudflare/*/interstitial.json`） | 不是 Chromium 替代品（34 页布局 golden 只有 1 页通过，元素级 17.66%，见 `bench/layout-results/golden-2027-01-02.json`；媒体播放没实现，字体光栅化有差异）；WPT 没实测、目标只 60%（#73）；只做 Chrome 身份、没有 Firefox/Safari 档（#94）；Kasada / DataDome / 整页 CF 过不去（#71、#72） |
+| **fastink**（本项目） | **轻**：内存与延迟的实测记录在 [rust/docs/memory-gate.md](rust/docs/memory-gate.md) 与 [rust/docs/benchmark.md](rust/docs/benchmark.md)（这两组数只有文档记录，未入 `results/` JSON） | 全部出自 `bench/detection/results/**/*.json`：CreepJS verdict `pass` / `lies 0`（`economy/*/creepjs.json`、`stealth/*/creepjs.json`）；普通站对照 3/3（`commercial/*/control.json`）；Turnstile **stealth 20/20、economy 0/20**（`cloudflare/{economy,stealth}/turnstile.json`）；**Kasada 0/3、DataDome 0/3，如实写不过**（`commercial/*/kasada.json`、`commercial/*/datadome.json`）；整页 Cloudflare 0/20（`cloudflare/*/interstitial.json`） | 不是 Chromium 替代品（34 页布局 golden 只有 1 页通过，元素级通过率 17.7%，尚未达到 95% 目标，见 `bench/layout-results/golden-2027-01-02.json`；媒体播放没实现，字体光栅化有差异）；WPT 没实测、目标只 60%（#73）；只做 Chrome 身份、没有 Firefox/Safari 档（#94）；Kasada / DataDome / 整页 CF 过不去（#71、#72） |
 | **Camoufox** | **慢、重**：改过的 Firefox 内核，单实例是 200 MB+ 量级、冷启动秒级（本项目未实测，不写具体数） | 成熟的 Firefox 身份反检测方案，指纹检测通常能过；**但只能是 Firefox，冒充不了 Chrome**；本项目未实测，不替它背书分数 | 重（Firefox 量级）；身份固定是 Firefox，遇到只认 Chrome 的检测会吃亏；需要一份被改过的浏览器二进制 |
 | **Obscura**（上游 `h4ckf0r0day/obscura`，本项目引擎底座） | **快、轻**：从零写的 Rust 引擎（V8 做 JS，自研布局与绘制）；上游公开 98 个真实页面渲染成功率 94/98；内存与延迟的数就是 fastink 打补丁后那几行 | 上游公开 WPT Core 83.3% / Relevant 86.8% / Full 67.6%、障碍赛 33/33；**裸引擎没做指纹一致性对齐，直接上检测站会被抓**（fastink 补的就是这块）；Kasada 也过不去 | 长尾 CSS / 媒体播放 / 字体光栅化跟 Chrome 有差异；指纹面本身要大量补丁才能用（不是拿来即用）；没有交互挑战能力 |
 | **BrowserOxide** | 从零写的 Rust 引擎（不背 Gecko、不背现成浏览器二进制）；**快慢本项目未实测，不写数字** | 公开成绩检测项 **118/126**；**Kasada 过不去**（公认的共同缺口） | 检测项没满分；同样不是 Chromium 替代品；反爬交互挑战是缺口；没有本项目口径下的独立复测 |
@@ -87,7 +88,8 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 - `x`：同一个 Chrome 大版本内的发布序号，从 0 开始，每次发布 +1。
 - Chrome 稳定版换大版本时，开一个迁移 PR 把 UA、`Sec-CH-UA*` 全套、TLS（JA3/JA4）、HTTP/2 SETTINGS 与帧序、profile 分布表**一起**改（清单见 [CONTRIBUTING.md](CONTRIBUTING.md)「版本表要一起动」），合进 `main` 后发布线升到 `v0.<新大版本>.0`。只改一半不算升版。
 - 历史标签 `v0.1.0` 与 `obscura-<日期>-<sha>` / `fastink-engine-<日期>-<sha>` 保留不动；新发布一律用 `v0.<chrome_ver>.x`。
-- 当前发布线对应的 Release：[`v0.147.0`](https://github.com/Zixuiu/fastink/releases/tag/v0.147.0)（身份池 Chrome 143–147，最高对齐 147）。
+- 当前发布线对应的 Release：[`v0.147.0`](https://github.com/Zixuiu/fastink/releases/tag/v0.147.0)（身份池 Chrome 143–147，最高对齐 147）。`v0.147.0` 标签打在 PR #96（W9 开源门面）的合并提交 `fc3ea45` 上；当前 `main` 在这之后又合入了 W0 语言条（PR #97/#98）、W2 TLS（PR #99）与过渡版 runbook（PR #101）等文档/脚本提交，Release 资产仍是上线包 v4 的两个二进制（来源 `e9d52df`）。
+- **过渡版 `v5-legacy-obscura` 不是正式版**：Release [`obscura-20270102-4e7efec-legacy`](https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-4e7efec-legacy)（prerelease，基线 `4e7efec`）仍是外置 `obscura` 进程的旧架构，等 W1（CAPY-396 身份原生）合入后用最新 `main` 重编出正式版；过渡版留作部署/回滚，部署说明与验收数字见 [rust/docs/deploy-runbook.md](rust/docs/deploy-runbook.md)「过渡版」一节。
 
 开发者可以直接用：命令行 `fastink render <url>` 输出 Markdown、Python 绑定（PyO3）、MCP server（`fastink mcp`，挂 Claude / Cursor）、Docker 镜像，都在 [clients/README.md](clients/README.md)。
 
@@ -127,6 +129,30 @@ fastink mcp [--endpoint http://127.0.0.1:8793] [--policy economy|stealth]
 
 挂 Claude Desktop / Cursor 的 `mcpServers` 片段、CLI 与 Python 绑定的用法、以及 MCP 冒烟脚本 `clients/test_mcp.py` 见 [clients/README.md](clients/README.md)。
 
+## 单二进制怎么跑（一条命令验收）
+
+`fastink-engine` 这**同一个二进制**三个角色都干：起 axum 服务（`/api/health`、`/stats`、`/render`）、命令行渲染一个 URL（`fastink-engine render <url>`）、以及在 stdio 上说 MCP（`fastink-engine mcp`）。后两个只是到本机 `/render` 的 HTTP 客户端，不另起进程、不启动浏览器。独立的 `fastink` CLI（`clients/rust/fastink-cli`）是同一个协议的另一份客户端实现，输出的 Markdown 转换在它那边；`fastink-engine mcp` 返回的是 `/render` 的 aria 快照文本。
+
+```sh
+# 起服务（需要一份 obscura 引擎二进制；默认从 PATH 找 obscura，也可 --engine-executable 指定）
+rust/target/release/fastink-engine --port 8793 --policy economy --engine-executable /path/to/obscura
+# 同一个二进制做 CLI 与 MCP
+rust/target/release/fastink-engine render https://example.com -e http://127.0.0.1:8793
+rust/target/release/fastink-engine mcp --endpoint http://127.0.0.1:8793
+```
+
+一条命令跑完「起服务 → /api/health → /stats → /render（诚实 409 + 真实页）→ MCP 握手 → 进程/ldd 红线」：
+
+```sh
+tools/single-binary-accept.sh [binary] [obscura-executable]
+# 或
+BIN=rust/target/release/fastink-engine ENGINE=/path/to/obscura tools/single-binary-accept.sh
+```
+
+脚本每步都打印原始数字（`identity_hash`、`backend_used`、`challenge_detected`、HTTP 状态），并如实区分三种结果：挑战页必须是 409 `CHALLENGE_DETECTED`（不会为了交差给一个假 200）；真实页渲染 200 就打印四个契约字段，渲染没跑成（502/504）就记 `deferred` 并在末尾写明，不伪造；MCP 的 `initialize` / `tools/list` / `tools/call` 握手走的是同一个二进制。
+
+`/render` 的 HTTP 语义（脚本逐条核对）：`200` 正常渲染（必带 `backend_used` / `policy` / `session_id` / `identity_hash` / `challenge_detected`）；`400` 请求里的 `policy` 与进程启动档位不一致（或缺少 `url`）；`404` 未知目标；`409` 检测到挑战（`CHALLENGE_DETECTED`，连续 3 次被烧是 `BLOCKED_CHALLENGE`）；`422` 源站拒绝但不是挑战页；`502` 上游/传输失败；`504` 渲染超时（服务不打 408）。
+
 
 ## 验收线
 
@@ -134,7 +160,7 @@ fastink mcp [--endpoint http://127.0.0.1:8793] [--policy economy|stealth]
 
 | # | 验收项 | 通过条件 | 怎么测 |
 | --- | --- | --- | --- |
-| 1 | 单二进制 | `ldd` 不依赖 `libmozjs` / `libxul` / 任何 Camoufox 的 `.so`；`ps` 里没有 `camoufox`、`firefox` 进程 | `ldd target/release/fastink-engine \| grep -Ei 'mozjs\|xul\|firefox\|camou'` 无输出；渲染 10 页期间 `ps -eo comm,args \| grep -Ei 'camoufox\|firefox'`（排除 grep 自身）无输出 |
+| 1 | 单二进制 | `ldd` 不依赖 `libmozjs` / `libxul` / 任何 Camoufox 的 `.so`；`ps` 里没有 `camoufox`、`firefox` 进程；server / CLI / MCP 三个角色来自同一个 `fastink-engine` 二进制 | `tools/single-binary-accept.sh`（一条命令：起服务 → `/api/health` → `/stats` → `/render` 诚实 409 + 真实页 → `fastink-engine render` / `fastink-engine mcp` 握手 → `ldd` / `ps`）；也可单独看 `ldd target/release/fastink-engine \| grep -Ei 'mozjs\|xul\|firefox\|camou'` 无输出、渲染期间 `ps -eo comm,args \| grep -Ei 'camoufox\|firefox'`（排除 grep 自身）无输出 |
 | 2 | 内存 | 10 页渲染（10 个不同 profile）PSS：**稳态 ≤110 MB、峰值 ≤110 MB**（重度检测页 CreepJS 单列，见下面内存实测） | `rust/memory_pss.py`（或 `smem -P fastink-engine`）报每实例 PSS，取 10 页的 95 分位；没装 smem 时读 `/proc/<pid>/smaps_rollup` 的 `Pss` 并在输出里标来源 |
 | 3 | CreepJS | **lie < 5**，且 **layout 一项 0 红**（layout 相关条目全绿） | CreepJS 检测页，`policy=economy`，10 个 seed，逐 seed 记录 `lies` 与 layout 段红项数 |
 | 4 | FingerprintJS | **10 个 seed 的指纹哈希两两不同**，且 **同一个 seed 跑 10 次哈希完全一致** | FingerprintJS demo 页，10 seed × 1 次对唯一性，抽 1 个 seed × 10 次对稳定性 |
@@ -168,7 +194,8 @@ fastink mcp [--endpoint http://127.0.0.1:8793] [--policy economy|stealth]
 
 - 引擎 `obscura`：**`e00706ae`**（87,768,144 字节，sha256 `e00706ae1811208d3948830b4f2a55b123e4228c733dc5401fa8fd728592fb74`，Release 资产 `obscura-linux-x64-e00706ae`）
 - 服务端 `fastink-engine`：**`2daa492c`**（19,459,600 字节，sha256 `2daa492c6f0d761da74253b53970d89f224eedc10847d45ab46aeffa20d33820`，Release 资产 `fastink-engine-linux-x64-2daa492c`）
-- GitHub Release：上线包 v4 `obscura-20270102-e9d52df`（<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-e9d52df>，对应 main `e9d52df`）；按新版本命名规则，这条发布线现在是 [`v0.147.0`](https://github.com/Zixuiu/fastink/releases/tag/v0.147.0)。部署步骤见 [rust/docs/deploy-runbook.md](rust/docs/deploy-runbook.md)。
+- GitHub Release：上线包 v4 `obscura-20270102-e9d52df`（<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-e9d52df>，对应 main `e9d52df`）；按新版本命名规则，这条发布线现在是 [`v0.147.0`](https://github.com/Zixuiu/fastink/releases/tag/v0.147.0)（标签打在 PR #96 的合并提交 `fc3ea45`，比当前 `main` 少其后合入的 W0/TLS/runbook 文档与脚本提交，二进制资产未变）。部署步骤见 [rust/docs/deploy-runbook.md](rust/docs/deploy-runbook.md)。
+- 过渡版：`v5-legacy-obscura`（Release `obscura-20270102-4e7efec-legacy`，prerelease，基线 `4e7efec`）仍是外置 `obscura` 进程的旧架构，只作过渡期部署/回滚，未部署到生产，正式版等 W1（CAPY-396）合入后重编；验收（2027-01-02，CAPY-393 实测）：`cargo test 63 passed`、V8 探针 67/67、CreepJS `lies 0`、`rust/memory_pss.py` 稳态 p95 **50.3 MiB**、峰值 p95 **75.9 MiB**（stealth，10 profile 轮转 example.com/example.org）。
 - 本页「基准通过率」与「当前验收数字」两张表里的数字，全部出自 `bench/detection/results/**/*.json` 与 `bench/detection/loop/2027-01-02/raw/v8-economy.json`（由 `scripts/reproduce.sh` 产出），不来自发布说明抄录。Probe 过程记录（CreepJS `chromium:false`、browserleaks fonts、PSS 内存）见 [rust/docs/acceptance.md](rust/docs/acceptance.md)、[rust/docs/memory-gate.md](rust/docs/memory-gate.md)。
 
 ## 已知缺口（known-gap）
@@ -187,7 +214,10 @@ fastink mcp [--endpoint http://127.0.0.1:8793] [--policy economy|stealth]
 | 8 | 可选 `webgl-swiftshader` feature 未单独编译实测 | [#78](https://github.com/Zixuiu/fastink/issues/78) |
 | 9 | AI 检测闭环暂无逐 seed 检测数据 | [#79](https://github.com/Zixuiu/fastink/issues/79) |
 | 10 | 只做 Chrome 身份档（没有 Firefox / Safari profile 档） | [#94](https://github.com/Zixuiu/fastink/issues/94) |
-| 11 | 布局与真 Chrome 的像素级一致率未达标（34 页 golden 只 1 页通过，元素级 17.66%，见 `bench/layout-results/golden-2027-01-02.json`） | [#95](https://github.com/Zixuiu/fastink/issues/95) |
+| 11 | 布局与真 Chrome 的像素级一致率未达标（34 页 golden 只 1 页通过，元素级通过率 17.7%，未达 95%；W4/CAPY-394、CAPY-405，见 `bench/layout-results/golden-2027-01-02.json`） | [#95](https://github.com/Zixuiu/fastink/issues/95) |
+| 12 | W8 内核去外置（`fastink-native` 后端）搁置：`browser_oxide` 与 `wreq` 同链 BoringSSL（`links = "boringssl"`）冲突，无法与现有 `fastink-engine` 链进同一二进制 | [#100](https://github.com/Zixuiu/fastink/issues/100) |
+
+已知缺口指向 issue #100（W8 内核去外置因 BoringSSL links 冲突搁置）。
 
 Kasada / DataDome / Shape 的交互挑战不过，需要真人或商业打码，不在本项目范围。渲染后检测到挑战一律返回干净的 409 `CHALLENGE_DETECTED`（`challenge_detected=true`），不返回假 HTML，也不换引擎。
 
@@ -219,6 +249,8 @@ Kasada / DataDome / Shape 的交互挑战不过，需要真人或商业打码，
 第二轮（稳态进 110 MB）：服务在 /render 响应后把 glibc 释放的空闲页还给系统（`malloc_trim(0)`），引擎进程带上 `MALLOC_TRIM_THRESHOLD_` / `MALLOC_MMAP_THRESHOLD_` / `OBSCURA_COMPACT_CDP=1`（大回复后触发一次 GC + trim）；稳态 95 分位 122.7 → 107.2–107.9 MB。
 
 第三轮（峰值也进 110 MB）：引擎 `serve` 每 25 ms 对自身可执行文件的只读（文件偏移 0）和可执行映射做 `madvise(MADV_DONTNEED)`，把静态 V8 那约 50 MB 被触过的代码/只读页还给系统（下次执行时按需从磁盘重载，`OBSCURA_CODE_RECLAIM_MS` 可调、0 关闭；RELRO 是私有脏页不回收），默认 V8 参数加 `--heap-growing-percent=30` 让老生代更早回收。峰值 95 分位 131.4 → **82.0–89.9 MB**，稳态 115.6 → **63.5–64.1 MB**。无退化：`tools/v8_behavior_probe.py` 50/50、CreepJS `chromium: false` / `headless 0%` / `like headless 0%` / `stealth 0%` / lies 0、browserleaks fonts `4cc91b2b…`（445 fonts / 5 unique metrics）与 Unicode Glyphs `273c4817` 不变、`cargo test --locked --release` 57 passed。构成明细与前后对比见 [rust/docs/memory-gate.md](rust/docs/memory-gate.md)「2027-01-02 阶段 7 第三轮」。
+
+过渡版 `v5-legacy-obscura`（CAPY-393 实测，2027-01-02，临时机 e043b9d7c006，同一把尺子 `rust/memory_pss.py` 但页面轮转 example.com / example.org，非上面 5 个重页口径）：stealth 档 10 profile 稳态 p95 **50.3 MiB**（49.4–50.3）、峰值 p95 **75.9 MiB**（50.3–75.9），都低于门线 110/110；口径与上面的 64.1/82.0–89.9 MB 不同，不能直接对比。记录见 [rust/docs/memory-gate.md](rust/docs/memory-gate.md)「过渡版 v5-legacy-obscura 实测」与 [rust/docs/deploy-runbook.md](rust/docs/deploy-runbook.md)「过渡版」一节。
 
 ### 内存实测（2027-01-01，4 核临时机）
 

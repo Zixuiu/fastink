@@ -1,0 +1,25 @@
+{
+  "schema_version": "1",
+  "seed": "f798d57829087ea05d43b7e509adcfaf81a7e11a70562f31c9891a53a496de40",
+  "policy": "economy",
+  "site": "deviceinfo",
+  "url": "https://www.deviceinfo.me/",
+  "captured_at": "2027-01-02T08:57:57Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "fail",
+  "red_items": [
+    {
+      "id": "deviceinfo.field.canvas_fingerprinting",
+      "label": "Canvas Fingerprinting: Spoofed",
+      "severity": "medium",
+      "detail": null
+    }
+  ],
+  "metrics": {},
+  "artifact": null,
+  "error": null,
+  "notes": "Fingerprinting Resistance=Detected；Canvas Fingerprinting=Spoofed；AudioContext Fingerprinting=Disabled, or blocked by browser setting(s) and/or extension(s), or not supported.；Graphics Card Name / Driver=Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11；HTTP Version=2.0；Operating System=Windows 10 version 10.0 (64-bit), or Windows Server 2016 or 2019 version 10.0 (64-bit)"
+}

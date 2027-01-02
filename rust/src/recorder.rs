@@ -17,7 +17,15 @@ pub async fn compare(service: &Service, reference: &Browser) -> bool {
         "busy",
     ] {
         let actual = service.render(fixture).await;
-        let expected = if ["denied", "challenge", "busy"].contains(&fixture) {
+        let expected = if fixture == "challenge" {
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "error": crate::challenge::CHALLENGE_DETECTED,
+                    "challenge_detected": true,
+                }),
+            )
+        } else if ["denied", "busy"].contains(&fixture) {
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({"error": "The fixture denied access"}),

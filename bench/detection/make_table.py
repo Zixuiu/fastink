@@ -3,12 +3,17 @@
 
 Every number in the table is read from `bench/detection/results/**/*.json`:
 
-  * detection stations  results/<policy>/<seed>/<site>.json   (run_matrix.py)
+  * detection stations  results/<policy>/<seed>/<site>.json     (run_matrix.py)
+  * 126-site corpus     results/corpus/<id>.json + summary.json (run_corpus.py)
   * commercial sites    results/commercial/<policy>/<site>.json (run_commercial.py)
   * Cloudflare targets  results/cloudflare/<policy>/<site>.json (run_cloudflare.py)
 
+Station rows aggregate every seed run that has a result for that station
+(passed / total over all seeds), so a 10-seed matrix shows "10/10".
+
 The table is written into README.md between the two HTML comment markers
-`<!-- BENCH_TABLE:BEGIN -->` and `<!-- BENCH_TABLE:END -->`.
+`<!-- BENCH_TABLE:BEGIN -->` and `<!-- BENCH_TABLE:END -->`, and a compact
+machine-readable roll-up is written to `results/latest.json`.
 
 Usage:
   python3 bench/detection/make_table.py --write
@@ -40,50 +45,64 @@ def load(path: Path):
         return None
 
 
-def latest_seed_docs(results_dir: Path, policy: str, station_ids: set[str]) -> dict[str, dict]:
-    """The station-matrix run for a policy: of all seed directories, take the one
-    that covers the most stations (ties: the newest `captured_at`). Older
-    ai-loop seeds only carry the original five stations and are not this table's
-    source."""
+def station_docs(results_dir: Path, policy: str, station_id: str) -> list[dict]:
+    """Every seed run of one station for one policy, oldest seed directory first."""
     policy_dir = results_dir / policy
     if not policy_dir.is_dir():
-        return {}
-    best = None  # (coverage, captured_at, docs)
+        return []
+    docs = []
     for seed_dir in sorted(p for p in policy_dir.iterdir() if p.is_dir()):
-        docs = {}
-        for path in seed_dir.glob("*.json"):
-            doc = load(path)
-            if isinstance(doc, dict) and doc.get("site") in station_ids:
-                docs[doc["site"]] = doc
-        if not docs:
-            continue
-        stamp = max(str(d.get("captured_at") or "") for d in docs.values())
-        key = (len(docs), stamp)
-        if best is None or key > best[:2]:
-            best = (key[0], key[1], docs)
-    return best[2] if best else {}
+        doc = load(seed_dir / f"{station_id}.json")
+        if isinstance(doc, dict) and doc.get("verdict"):
+            docs.append(doc)
+    return docs
 
 
 def station_rows(results_dir: Path, stations: list[dict]) -> list[dict]:
     rows = []
-    station_ids = {station["id"] for station in stations}
-    latest = {policy: latest_seed_docs(results_dir, policy, station_ids) for policy in POLICIES}
     for station in stations:
         cell = {}
         notes = []
         for policy in POLICIES:
-            doc = latest[policy].get(station["id"])
-            docs = [doc] if doc else []
+            docs = station_docs(results_dir, policy, station["id"])
             passed = sum(1 for d in docs if d.get("verdict") == "pass")
-            total = len(docs)
-            cell[policy] = (passed, total)
+            cell[policy] = (passed, len(docs))
+            red_ids = []
             for item in docs:
+                if item.get("verdict") == "pass":
+                    continue
                 ids = [r.get("id") for r in item.get("red_items") or []]
-                if item.get("verdict") != "pass":
-                    detail = ", ".join(ids) if ids else (item.get("notes") or item.get("verdict"))
-                    notes.append(f"{policy}: {detail}")
-        rows.append({"group": "检测站", "item": station["name"], "cells": cell, "note": "；".join(notes)})
+                for value in ids or [item.get("notes") or item.get("verdict")]:
+                    if value and value not in red_ids:
+                        red_ids.append(value)
+            if red_ids:
+                notes.append(f"{policy}: {', '.join(red_ids[:4])}")
+        rows.append({"group": "检测站", "item": station["name"], "cells": cell, "note": "；".join(notes),
+                     "passed": {p: cell[p][0] for p in POLICIES}, "total": {p: cell[p][1] for p in POLICIES},
+                     "seeds": {p: len(station_docs(results_dir, p, station["id"])) for p in POLICIES}})
     return rows
+
+
+def corpus_summary(results_dir: Path) -> dict | None:
+    return load(results_dir / "corpus" / "summary.json")
+
+
+def corpus_rows(results_dir: Path) -> list[dict]:
+    summary = corpus_summary(results_dir)
+    if not isinstance(summary, dict) or not summary.get("total"):
+        return []
+    total = int(summary.get("total", 0))
+    best = summary.get("best_of") or {}
+    cell = {}
+    for policy in POLICIES:
+        row = (summary.get("policies") or {}).get(policy) or {}
+        cell[policy] = (int(row.get("passed", 0)), total)
+    note = (f"按域名取最优 profile {int(best.get('passed', 0))}/{total}"
+            f"（对标 BrowserOxide 118/126；过线 = HTTP 200 且无挑战且 ≥15KB 真内容）")
+    if summary.get("failed_sites"):
+        note += f"；未过 {len(summary['failed_sites'])} 个"
+    return [{"group": "126 站语料", "item": "商业站语料（按域名选最优 profile）", "cells": cell,
+             "note": note, "corpus": summary}]
 
 
 def commercial_rows(results_dir: Path) -> list[dict]:
@@ -143,7 +162,8 @@ def fmt(cell: tuple[int, int]) -> str:
 
 
 def build_table(results_dir: Path, stations: list[dict]) -> str:
-    rows = station_rows(results_dir, stations) + commercial_rows(results_dir) + cloudflare_rows(results_dir)
+    rows = (station_rows(results_dir, stations) + corpus_rows(results_dir)
+            + commercial_rows(results_dir) + cloudflare_rows(results_dir))
     lines = [
         "| 组 | 检测项 | economy 通过率 | stealth 通过率 | 未通过项 / 说明 |",
         "| --- | --- | --- | --- | --- |",
@@ -174,7 +194,8 @@ def update_readme(readme: Path, table: str, check: bool) -> int:
 
 
 def write_baseline(results_dir: Path, stations: list[dict], out: Path) -> None:
-    rows = station_rows(results_dir, stations) + commercial_rows(results_dir) + cloudflare_rows(results_dir)
+    rows = station_rows(results_dir, stations) + corpus_rows(results_dir) + commercial_rows(results_dir) \
+        + cloudflare_rows(results_dir)
     doc = {
         "schema_version": "1",
         "kind": "benchmark-baseline",
@@ -195,6 +216,54 @@ def write_baseline(results_dir: Path, stations: list[dict], out: Path) -> None:
     print(f"wrote {out}")
 
 
+def write_latest(results_dir: Path, stations: list[dict], out: Path) -> None:
+    station_rows_ = station_rows(results_dir, stations)
+    ledgers = []
+    for path in sorted(results_dir.rglob("*.json")):
+        if path.name == "latest.json":
+            continue
+        doc = load(path)
+        if isinstance(doc, dict) and doc.get("verdict"):
+            ledgers.append({"path": str(path.relative_to(ROOT)), "seed": doc.get("seed"),
+                            "policy": doc.get("policy"), "site": doc.get("site"),
+                            "verdict": doc.get("verdict"), "red_items": len(doc.get("red_items") or [])})
+    seeds = {}
+    for policy in POLICIES:
+        policy_dir = results_dir / policy
+        seeds[policy] = sorted(p.name for p in policy_dir.iterdir() if p.is_dir()) if policy_dir.is_dir() else []
+    doc = {
+        "schema_version": "1",
+        "kind": "latest",
+        "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "source": "bench/detection/results/**/*.json",
+        "station_results": len(ledgers),
+        "seeds": seeds,
+        "seed_counts": {policy: len(seeds[policy]) for policy in POLICIES},
+        "stations": {
+            row["item"]: {
+                "id": station["id"],
+                "passed": row["passed"],
+                "total": row["total"],
+                "note": row["note"],
+            }
+            for row, station in zip(station_rows_, stations)
+        },
+        "corpus": corpus_summary(results_dir),
+        "commercial": {
+            row["item"]: {policy: {"passed": row["cells"][policy][0], "total": row["cells"][policy][1]}
+                          for policy in POLICIES}
+            for row in commercial_rows(results_dir)
+        },
+        "cloudflare": {
+            row["item"]: {policy: {"passed": row["cells"][policy][0], "total": row["cells"][policy][1]}
+                          for policy in POLICIES}
+            for row in cloudflare_rows(results_dir)
+        },
+    }
+    out.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"wrote {out}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--results", default=str(DEFAULT_RESULTS))
@@ -203,6 +272,7 @@ def main() -> int:
     parser.add_argument("--write", action="store_true", help="write the table into README.md")
     parser.add_argument("--check", action="store_true", help="exit 1 if README.md is out of sync")
     parser.add_argument("--baseline", default="", help="write the aggregate baseline JSON to this path")
+    parser.add_argument("--latest", default="", help="write the results roll-up (default: <results>/latest.json with --write)")
     args = parser.parse_args()
 
     results_dir = Path(args.results)
@@ -210,6 +280,8 @@ def main() -> int:
     table = build_table(results_dir, stations)
     if args.baseline:
         write_baseline(results_dir, stations, Path(args.baseline))
+    if args.latest or args.write:
+        write_latest(results_dir, stations, Path(args.latest) if args.latest else results_dir / "latest.json")
     if args.write or args.check:
         return update_readme(Path(args.readme), table, check=args.check)
     print(table)

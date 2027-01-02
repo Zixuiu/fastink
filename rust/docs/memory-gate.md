@@ -172,3 +172,16 @@ python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
   - browserleaks fonts：Font Metrics `4cc91b2b8115b8dca6518f140d92d65d`（445 fonts / 5 unique metrics），Unicode Glyphs `273c4817`（U+20B9 `891,2100`），与上一轮一致。
   - `cargo test --locked --release`：57 passed / 0 failed。
 - 部署只换引擎二进制（`/opt/obscura/obscura`），`fastink-engine` 不用重编；需要临时关闭代码页回收可设 `OBSCURA_CODE_RECLAIM_MS=0`。
+
+## 2027-01-02 过渡版 v5-legacy-obscura 实测（CAPY-393）
+
+过渡版 Release `obscura-20270102-4e7efec-legacy`（基线 `4e7efec`，旧架构外置 `obscura` 进程，见 [deploy-runbook.md](deploy-runbook.md)「过渡版」一节）在临时机 e043b9d7c006 上用同一把尺子（`rust/memory_pss.py`，每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 `Pss`，stealth 档，10 profile）实测：
+
+| 指标 | 实测值（p95） | 区间 |
+| --- | --- | --- |
+| 稳态 PSS | **50.3 MiB** | 49.4–50.3 |
+| 峰值 PSS | **75.9 MiB** | 50.3–75.9 |
+
+- 页面轮转的是 example.com / example.org（不是第三轮那 5 个重页 CreepJS / BrowserLeaks Canvas / FingerprintJS demo / bot.sannysoft / example.com），口径不同，**不能和第三轮的 64.1 / 82.0–89.9 MiB 直接对比**；两组都低于当前门线稳态 ≤110 / 峰值 ≤110。
+- 同轮验收：`cargo test --locked -j4` 63 passed / 0 failed、V8 行为探针 67/67、CreepJS stealth `lies 0`、设备面探针 47/47；browserleaks fonts 本轮两格为空，同机换 v4 复现，判环境因素待低负载复测。
+- 记录出处：Captain artifacts `reports/CAPY-393.md`、[deploy-runbook.md](deploy-runbook.md) 过渡版小节。

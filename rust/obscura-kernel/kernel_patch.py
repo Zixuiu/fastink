@@ -329,6 +329,7 @@ function _obscuraNoiseAudio(buffer) {
   try {
     var noise = __obscuraCore.ops.op_obscura_audio_noise;
     if (typeof noise !== 'function') return;
+    if ((buffer.length || 0) < 4096) return;
     var nch = buffer.numberOfChannels || 1;
     for (var c = 0; c < nch; c++) {
       var ch = buffer.getChannelData(c);
@@ -5960,6 +5961,9 @@ def main():
         rc = apply_skia_canvas(str(root))
         if rc:
             return rc
+        rc = apply_audio_offline(str(root))
+        if rc:
+            return rc
         rc = apply_clean_getimagedata(str(root))
         if rc:
             return rc
@@ -5970,6 +5974,9 @@ def main():
         if rc:
             return rc
         rc = apply_creepjs_navigator_lies(str(root))
+        if rc:
+            return rc
+        rc = apply_blob_local(str(root))
         if rc:
             return rc
         rc = apply_device_profile_consumers(str(root))
@@ -6025,6 +6032,9 @@ def main():
         rc = apply_skia_canvas(str(root))
         if rc:
             return rc
+        rc = apply_audio_offline(str(root))
+        if rc:
+            return rc
         rc = apply_clean_getimagedata(str(root))
         if rc:
             return rc
@@ -6035,6 +6045,9 @@ def main():
         if rc:
             return rc
         rc = apply_creepjs_navigator_lies(str(root))
+        if rc:
+            return rc
+        rc = apply_blob_local(str(root))
         if rc:
             return rc
         rc = apply_device_profile_consumers(str(root))
@@ -9397,6 +9410,99 @@ function _obscuraMarkCanvasNatives() {
 """
 
 
+OFFLINE_AUDIO_NODE_ANCHOR = """const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+OFFLINE_AUDIO_NODE_REPL = """class _BiquadFilterNode extends _OfflineNode {
+  constructor(context, options = {}) {
+    if (!(context instanceof _OfflineAudioContext)) throw new TypeError("Expected an OfflineAudioContext");
+    super(context, 1, 1, options);
+    this.type = 'lowpass';
+    this.frequency = _newAudioParam(context, 350, 0, context.sampleRate / 2);
+    this.detune = _newAudioParam(context, 0, -153600, 153600);
+    this.Q = _newAudioParam(context, 1, 0.0001, 1000);
+    this.gain = _newAudioParam(context, 0, -40, 40);
+  }
+}
+globalThis.BiquadFilterNode = _BiquadFilterNode;
+
+const _OfflineAudioContext = globalThis.OfflineAudioContext = class OfflineAudioContext extends _OfflineEvents {"""
+
+OFFLINE_AUDIO_METHODS_ANCHOR = """  createBufferSource() { return new _AudioBufferSourceNode(this); }
+  async startRendering() {"""
+
+OFFLINE_AUDIO_METHODS_REPL = """  createBufferSource() { return new _AudioBufferSourceNode(this); }
+  createBiquadFilter() { return new _BiquadFilterNode(this); }
+  createStereoPanner() { return new _GainNode(this); }
+  createConvolver() { return new _GainNode(this); }
+  createDelay(maxDelayTime = 1) { return new _GainNode(this); }
+  createWaveShaper() { return new _GainNode(this); }
+  createIIRFilter() { return new _GainNode(this); }
+  createScriptProcessor() { return new _GainNode(this); }
+  createPeriodicWave() { return { _real: new Float32Array(2), _imag: new Float32Array(2) }; }
+  createChannelSplitter(numberOfOutputs = 6) { return new _ChannelSplitter(this, {numberOfOutputs}); }
+  createChannelMerger(numberOfInputs = 6) { return new _ChannelMerger(this, {numberOfInputs}); }
+  get listener() { return this._listener || (this._listener = _obscuraAudioListener(this)); }
+  async startRendering() {"""
+
+
+def apply_audio_offline(src_root):
+    """Complete the offline audio graph surface (biquad filter, listener)."""
+    boot = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    rc = _ensure_patch(boot, "class _BiquadFilterNode extends _OfflineNode",
+                       OFFLINE_AUDIO_NODE_ANCHOR, OFFLINE_AUDIO_NODE_REPL,
+                       "offline biquad node")
+    if rc:
+        return rc
+    rc = _ensure_patch(boot, "createBiquadFilter() { return new _BiquadFilterNode(this); }",
+                       OFFLINE_AUDIO_METHODS_ANCHOR, OFFLINE_AUDIO_METHODS_REPL,
+                       "offline audio graph methods")
+    if rc:
+        return rc
+    rc = _ensure_patch(boot, "node._delayPos",
+                       OFFLINE_COMPRESSOR_DELAY_ANCHOR, OFFLINE_COMPRESSOR_DELAY_REPL,
+                       "offline compressor latency")
+    if rc:
+        return rc
+    rc = _ensure_patch(boot, "node._delay || (node._delay = channels.map",
+                       OFFLINE_COMPRESSOR_DELAY_HEAD_ANCHOR, OFFLINE_COMPRESSOR_DELAY_HEAD_REPL,
+                       "offline compressor delay state")
+    return rc
+
+
+OFFLINE_COMPRESSOR_DELAY_ANCHOR = """          lastGr = gr;
+          const gain = Math.pow(10, -gr / 20) * 27.81;
+          for (const channel of channels) channel[i] *= gain;
+        }
+        node._env = env;
+        node.reduction = -lastGr;"""
+
+OFFLINE_COMPRESSOR_DELAY_REPL = """          lastGr = gr;
+          const gain = Math.pow(10, -gr / 20) * 27.81;
+          for (let c = 0; c < channels.length; c++) {
+            const line = delay[c];
+            const y = channels[c][i] * gain;
+            channels[c][i] = line[delayPos];
+            line[delayPos] = y;
+          }
+          delayPos = (delayPos + 1) & 255;
+        }
+        node._env = env;
+        node.reduction = -lastGr;
+        node._delayPos = delayPos;"""
+
+OFFLINE_COMPRESSOR_DELAY_HEAD_ANCHOR = """        let env = node._env || 0;
+        let lastGr = 0;
+        for (let i = 0; i < size; i++) {"""
+
+OFFLINE_COMPRESSOR_DELAY_HEAD_REPL = """        let env = node._env || 0;
+        let lastGr = 0;
+        // Chrome's DynamicsCompressorNode has ~6 ms of latency: delay the
+        // compressed output by 256 frames (zeros at the start of the render).
+        const delay = node._delay || (node._delay = channels.map(() => new Float32Array(256)));
+        let delayPos = node._delayPos || 0;
+        for (let i = 0; i < size; i++) {"""
+
+
 def apply_forged_noise(src_root):
     """Canvas 2D raster noise, OfflineAudioContext noise and profile fonts."""
     path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
@@ -11551,6 +11657,54 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>) {
     }
     install_network_information(scope);
     ::device_profile::native_bindings::install(scope, &ua_data());
+    install_profile_surfaces(scope);
+}
+
+fn install_profile_surfaces<'s>(scope: &mut v8::PinScope<'s, '_>) {
+    let mime_entry = |m: &MimeData| ::device_profile::native_bindings::MimeEntry {
+        mime_type: m.mime_type.clone(),
+        suffixes: m.suffixes.clone(),
+        description: m.description.clone(),
+    };
+    let surfaces = ::device_profile::native_bindings::SurfacesData {
+        plugins: profile()
+            .map(|p| {
+                p.plugins
+                    .iter()
+                    .map(|pl| ::device_profile::native_bindings::PluginEntry {
+                        name: pl.name.clone(),
+                        filename: pl.filename.clone(),
+                        description: pl.description.clone(),
+                        mime_types: pl.mime_types.iter().map(mime_entry).collect(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        mime_types: profile()
+            .map(|p| p.mime_types.iter().map(mime_entry).collect())
+            .unwrap_or_default(),
+        battery: ::device_profile::native_bindings::BatteryData {
+            charging: profile().map_or(true, |p| p.battery_charging),
+            charging_time: profile().map_or(0.0, |p| p.battery_charging_time),
+            discharging_time: profile().and_then(|p| p.battery_discharging_time),
+            level: profile().map_or(1.0, |p| p.battery_level),
+        },
+        voices: profile()
+            .map(|p| {
+                p.speech_voices
+                    .iter()
+                    .map(|v| ::device_profile::native_bindings::VoiceEntry {
+                        name: v.name.clone(),
+                        lang: v.lang.clone(),
+                        local_service: v.local_service,
+                        default_voice: v.default_voice,
+                        voice_uri: v.voice_uri.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    ::device_profile::native_bindings::install_surfaces(scope, &surfaces);
 }
 """
 
@@ -11595,8 +11749,17 @@ fn op_obscura_canvas_pixel_noise(#[buffer] pixels: &mut [u8], width: u32, height
 
 #[op2(fast)]
 fn op_obscura_audio_noise(#[buffer] samples: &mut [u8], channel: u32) -> bool {
+    // Chrome's DynamicsCompressorNode has a 6 ms (265 samples at 44.1 kHz)
+    // latency: the first samples of an offline render are exact zeros. The
+    // seeded noise starts after that silent region so a detector summing the
+    // first 100 samples sees browser-like silence, and covers the 4096-sample
+    // fingerprint window that follows.
+    const DELAY_BYTES: usize = 256 * 4;
+    if samples.len() <= DELAY_BYTES {
+        return samples.len() % 4 == 0;
+    }
     ::device_profile::noise::audio_channel_noise(
-        samples,
+        &mut samples[DELAY_BYTES..],
         channel,
         crate::device_profile::audio_noise_seed(),
     )
@@ -12225,10 +12388,13 @@ WEBGL_IDENTITY_RUNTIME_REPL = WEBGL_IDENTITY_RUNTIME_ANCHOR + """
                 let value = v8::Boolean::new(scope, true);
                 let _ = global.set(scope, key.into(), value.into());
             }
+            // A build compiled with the webgl-swiftshader feature runs the real
+            // SwiftShader helper by default; OBSCURA_WEBGL_SWIFTSHADER=0 opts
+            // back into the JavaScript software context.
             if cfg!(feature = "webgl-swiftshader")
-                && std::env::var("OBSCURA_WEBGL_SWIFTSHADER")
+                && !std::env::var("OBSCURA_WEBGL_SWIFTSHADER")
                     .ok()
-                    .is_some_and(|value| !value.is_empty() && value != "0")
+                    .is_some_and(|value| value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false"))
             {
                 let key = v8::String::new(scope, "__obscura_webgl_swiftshader").unwrap();
                 let value = v8::Boolean::new(scope, true);
@@ -12326,6 +12492,48 @@ WEBGL_IDENTITY_CREATE_REPL = r"""  // Software WebGL identity. The default build
       MAX_COMBINED_UNIFORM_BLOCKS: 60, MAX_UNIFORM_BUFFER_BINDINGS: 72, MAX_UNIFORM_BLOCK_SIZE: 65536,
       UNIFORM_BUFFER_OFFSET_ALIGNMENT: 256,
     };
+    // Mesa llvmpipe under Chrome 156 + ANGLE (GL): the exact extension and
+    // parameter set `--use-gl=angle --use-angle=gl` reports on a machine with
+    // no GPU. Used whenever the claimed renderer is llvmpipe so the software
+    // identity stays internally consistent (llvmpipe has no ASTC/ETC or
+    // compressed sRGB/BC7 surfaces and different uniform limits).
+    const llvmpipeExtensions = [
+      'ANGLE_instanced_arrays', 'EXT_blend_minmax', 'EXT_clip_control', 'EXT_color_buffer_half_float',
+      'EXT_depth_clamp', 'EXT_disjoint_timer_query', 'EXT_float_blend', 'EXT_frag_depth',
+      'EXT_polygon_offset_clamp', 'EXT_sRGB', 'EXT_shader_texture_lod', 'EXT_texture_compression_bptc',
+      'EXT_texture_compression_rgtc', 'EXT_texture_filter_anisotropic', 'EXT_texture_mirror_clamp_to_edge',
+      'KHR_parallel_shader_compile', 'OES_element_index_uint', 'OES_fbo_render_mipmap',
+      'OES_standard_derivatives', 'OES_texture_float', 'OES_texture_float_linear',
+      'OES_texture_half_float', 'OES_texture_half_float_linear', 'OES_vertex_array_object',
+      'WEBGL_blend_func_extended', 'WEBGL_color_buffer_float', 'WEBGL_compressed_texture_s3tc',
+      'WEBGL_compressed_texture_s3tc_srgb', 'WEBGL_debug_renderer_info', 'WEBGL_debug_shaders',
+      'WEBGL_depth_texture', 'WEBGL_draw_buffers', 'WEBGL_lose_context', 'WEBGL_multi_draw',
+      'WEBGL_polygon_mode',
+    ];
+    const llvmpipeExtensions2 = [
+      'EXT_clip_control', 'EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'EXT_conservative_depth',
+      'EXT_depth_clamp', 'EXT_disjoint_timer_query_webgl2', 'EXT_float_blend', 'EXT_polygon_offset_clamp',
+      'EXT_render_snorm', 'EXT_texture_compression_bptc', 'EXT_texture_compression_rgtc',
+      'EXT_texture_filter_anisotropic', 'EXT_texture_mirror_clamp_to_edge', 'EXT_texture_norm16',
+      'KHR_parallel_shader_compile', 'NV_shader_noperspective_interpolation', 'OES_draw_buffers_indexed',
+      'OES_sample_variables', 'OES_shader_multisample_interpolation', 'OES_texture_float_linear',
+      'OVR_multiview2', 'WEBGL_blend_func_extended', 'WEBGL_clip_cull_distance',
+      'WEBGL_compressed_texture_s3tc', 'WEBGL_compressed_texture_s3tc_srgb', 'WEBGL_debug_renderer_info',
+      'WEBGL_debug_shaders', 'WEBGL_lose_context', 'WEBGL_multi_draw', 'WEBGL_polygon_mode',
+      'WEBGL_provoking_vertex', 'WEBGL_stencil_texturing',
+    ];
+    const llvmpipeParams = {
+      MAX_TEXTURE_SIZE: 16384, MAX_CUBE_MAP_TEXTURE_SIZE: 16384, MAX_RENDERBUFFER_SIZE: 16384,
+      MAX_VIEWPORT_DIMS: [16384, 16384], MAX_TEXTURE_IMAGE_UNITS: 32, MAX_VERTEX_TEXTURE_IMAGE_UNITS: 32,
+      MAX_COMBINED_TEXTURE_IMAGE_UNITS: 64, MAX_VERTEX_ATTRIBS: 16, MAX_VERTEX_UNIFORM_VECTORS: 1024,
+      MAX_FRAGMENT_UNIFORM_VECTORS: 1024, MAX_VARYING_VECTORS: 32, ALIASED_LINE_WIDTH_RANGE: [1, 255],
+      ALIASED_POINT_SIZE_RANGE: [1, 256], MAX_SAMPLES: 4, MAX_COLOR_ATTACHMENTS: 8, MAX_DRAW_BUFFERS: 8,
+      MAX_3D_TEXTURE_SIZE: 2048, MAX_ARRAY_TEXTURE_LAYERS: 2048, MAX_ELEMENT_INDEX: 4294967294,
+      MAX_FRAGMENT_UNIFORM_COMPONENTS: 4096, MAX_VERTEX_UNIFORM_COMPONENTS: 4096,
+      MAX_VARYING_COMPONENTS: 128, MAX_VERTEX_UNIFORM_BLOCKS: 15, MAX_FRAGMENT_UNIFORM_BLOCKS: 15,
+      MAX_COMBINED_UNIFORM_BLOCKS: 45, MAX_UNIFORM_BUFFER_BINDINGS: 72, MAX_UNIFORM_BLOCK_SIZE: 65536,
+      UNIFORM_BUFFER_OFFSET_ALIGNMENT: 16,
+    };
     const base = {
       vendor: 'Google Inc. (Google)',
       renderer: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)',
@@ -12343,15 +12551,27 @@ WEBGL_IDENTITY_CREATE_REPL = r"""  // Software WebGL identity. The default build
       if (typeof raw === 'string' && raw.length) override = JSON.parse(raw);
     } catch (_) { override = null; }
     const merged = Object.assign({}, base, override || {});
-    merged.params = Object.assign({}, params, (override && override.params) || {});
+    let claimedRenderer = merged.renderer;
+    if (typeof globalThis.__obscura_webgl_renderer === 'string' && globalThis.__obscura_webgl_renderer) {
+      merged.renderer = globalThis.__obscura_webgl_renderer;
+      claimedRenderer = merged.renderer;
+    }
     if (typeof globalThis.__obscura_webgl_vendor === 'string' && globalThis.__obscura_webgl_vendor) {
       merged.vendor = globalThis.__obscura_webgl_vendor;
     }
-    if (typeof globalThis.__obscura_webgl_renderer === 'string' && globalThis.__obscura_webgl_renderer) {
-      merged.renderer = globalThis.__obscura_webgl_renderer;
+    // Pick the extension/parameter table that matches the claimed software
+    // renderer, so a profile that says llvmpipe reports llvmpipe's capability
+    // surface and a SwiftShader profile reports SwiftShader's. Never a
+    // discrete-GPU table: the software path only ever claims a software GPU.
+    const software = /llvmpipe/i.test(String(claimedRenderer || ''));
+    merged.extensions = (software ? llvmpipeExtensions : extensions).slice();
+    merged.extensions2 = (software ? llvmpipeExtensions2 : extensions2).slice();
+    merged.params = Object.assign({}, software ? llvmpipeParams : params);
+    if (override) {
+      if (Array.isArray(override.extensions) && override.extensions.length) merged.extensions = override.extensions.slice();
+      if (Array.isArray(override.extensions2) && override.extensions2.length) merged.extensions2 = override.extensions2.slice();
+      if (override.params) merged.params = Object.assign({}, merged.params, override.params);
     }
-    if (!Array.isArray(merged.extensions) || !merged.extensions.length) merged.extensions = extensions.slice();
-    if (!Array.isArray(merged.extensions2) || !merged.extensions2.length) merged.extensions2 = extensions2.slice();
     __swIdentityCache = merged;
     return merged;
   }
@@ -12834,6 +13054,66 @@ def apply_webgl_identity(src_root):
                            "webgl-swiftshader feature")
         if rc:
             return rc
+    rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/src/native_canvas.rs"),
+                       "webgl-swiftshader auto enable",
+                       WEBGL_NATIVE_ENABLE_ANCHOR, WEBGL_NATIVE_ENABLE_REPL,
+                       "webgl-swiftshader auto enable")
+    if rc:
+        return rc
+    rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/src/native_canvas.rs"),
+                       "resolve_webgl_path",
+                       WEBGL_NATIVE_PATH_ANCHOR, WEBGL_NATIVE_PATH_REPL,
+                       "webgl-swiftshader helper discovery")
+
+
+WEBGL_NATIVE_ENABLE_ANCHOR = """        ensure!(
+            std::env::var("OBSCURA_WEBGL_ENABLE").as_deref() == Ok("1"),
+            "native WebGL is disabled"
+        );"""
+
+WEBGL_NATIVE_ENABLE_REPL = """        // A webgl-swiftshader build enables the native helper by default;
+        // OBSCURA_WEBGL_ENABLE=0 keeps it off, and the plain native-webgl
+        // build still requires an explicit OBSCURA_WEBGL_ENABLE=1.
+        let webgl_enabled = std::env::var("OBSCURA_WEBGL_ENABLE").as_deref() == Ok("1")
+            || (cfg!(feature = "webgl-swiftshader")
+                && !std::env::var("OBSCURA_WEBGL_ENABLE").as_deref().is_ok_and(|value| value == "0"));
+        ensure!(webgl_enabled, "native WebGL is disabled");"""
+
+WEBGL_NATIVE_PATH_ANCHOR = """        let helper =
+            std::env::var_os("OBSCURA_WEBGL_HELPER").context("graphics helper not configured")?;
+        let runtime = std::env::var_os("OBSCURA_WEBGL_RUNTIME_DIR")
+            .context("graphics runtime not configured")?;"""
+
+WEBGL_NATIVE_PATH_REPL = """        let resolve_webgl_path = |env_name: &str, candidates: &[&str]| -> Option<std::path::PathBuf> {
+            if let Some(value) = std::env::var_os(env_name) {
+                if !value.is_empty() {
+                    return Some(std::path::PathBuf::from(value));
+                }
+            }
+            let exe = std::env::current_exe().ok()?;
+            let dir = exe.parent()?;
+            for relative in candidates {
+                let path = dir.join(relative);
+                if path.exists() {
+                    return Some(path);
+                }
+            }
+            None
+        };
+        let helper = resolve_webgl_path(
+            "OBSCURA_WEBGL_HELPER",
+            &[
+                "obscura-webgl-helper",
+                "webgl/obscura-webgl-helper",
+                "obscura-webgl/obscura-webgl-helper",
+            ],
+        )
+        .context("graphics helper not configured")?;
+        let runtime = resolve_webgl_path(
+            "OBSCURA_WEBGL_RUNTIME_DIR",
+            &["webgl-runtime", "webgl/runtime", "obscura-webgl/runtime"],
+        )
+        .context("graphics runtime not configured")?;"""
 RESIDUAL_JS = r'''
 /* ---- CAPY-307: residual engine-layer gaps (performance surface, native
  * call disguise, constructor details) ---- */
@@ -13775,6 +14055,292 @@ Object.defineProperties(MimeType.prototype, {
         if name in ("plugin array named properties", "mimetype array named properties") and \
                 "function __obscura_consume_device_profile" in existing_text:
             continue
+        if not _patch_once(path, name, anchor, replacement):
+            return 1
+    return 0
+
+
+BLOB_HELPER_JS = r"""/* ---- obscura blob: local resolution + blob worker base ---- */
+function _obscuraBlobLookupURL(url) {
+  try {
+    if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && __obscuraCore.ops.op_blob_get) {
+      const raw = __obscuraCore.ops.op_blob_get(String(url));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.text === 'string') {
+          return { text: parsed.text, type: parsed.mime || 'application/octet-stream' };
+        }
+      }
+    }
+  } catch (e) {}
+  try {
+    const store = globalThis.__blobStore || (typeof window !== 'undefined' ? window.__blobStore : undefined);
+    if (store && Object.prototype.hasOwnProperty.call(store, url)) {
+      return { text: String(store[url]), type: 'application/octet-stream' };
+    }
+  } catch (e) {}
+  return null;
+}
+function _obscuraWorkerBaseURL(url) {
+  const s = String(url || '');
+  if (s.startsWith('blob:')) {
+    const inner = s.slice(5);
+    try { return new URL(inner).href; } catch (e) { return inner || 'about:blank'; }
+  }
+  return s;
+}
+"""
+
+BLOB_REGISTRY_RS = r"""static BLOB_STORE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
+> = std::sync::OnceLock::new();
+
+fn blob_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, String)>> {
+    BLOB_STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn blob_put(url: &str, text: &str, mime: &str) {
+    if let Ok(mut store) = blob_store().lock() {
+        store.insert(url.to_string(), (mime.to_string(), text.to_string()));
+    }
+}
+
+pub fn blob_lookup(url: &str) -> Option<String> {
+    blob_store()
+        .lock()
+        .ok()
+        .and_then(|store| store.get(url).map(|(_, text)| text.clone()))
+}
+
+pub fn blob_revoke(url: &str) {
+    if let Ok(mut store) = blob_store().lock() {
+        store.remove(url);
+    }
+}
+
+#[op2(fast)]
+fn op_blob_put(#[string] url: String, #[string] text: String, #[string] mime: String) {
+    blob_put(&url, &text, &mime);
+}
+
+#[op2]
+#[string]
+fn op_blob_get(#[string] url: String) -> String {
+    blob_store()
+        .lock()
+        .ok()
+        .and_then(|store| {
+            store.get(&url).map(|(mime, text)| {
+                serde_json::json!({"mime": mime, "text": text}).to_string()
+            })
+        })
+        .unwrap_or_default()
+}
+
+#[op2(fast)]
+fn op_blob_revoke(#[string] url: String) {
+    blob_revoke(&url);
+}
+
+"""
+
+BLOB_SCRIPT_BRANCH_RS = r"""                    if parsed.scheme() == "blob" {
+                        if let Some(body) = obscura_js::ops::blob_lookup(&url) {
+                            let mut headers = std::collections::HashMap::new();
+                            headers.insert("content-type".to_string(), "text/javascript".to_string());
+                            let resp = obscura_net::Response {
+                                url: parsed,
+                                status: 200,
+                                headers,
+                                body: body.into_bytes(),
+                                redirected_from: Vec::new(),
+                            };
+                            return Some((
+                                idx,
+                                nid,
+                                ClassicScriptFetchItem {
+                                    order,
+                                    url,
+                                    result: Ok((None, resp)),
+                                    intercepted_id: None,
+                                    intercepted: false,
+                                },
+                            ));
+                        }
+                    }
+"""
+
+
+def apply_blob_local(src_root):
+    """Resolve blob: URLs inside the engine instead of hitting the network.
+
+    createObjectURL registers the blob text in a Rust-side registry (ops
+    op_blob_put), so a Worker created from a blob URL can fetch(), XHR,
+    importScripts() or load <script src="blob:..."> without a network round
+    trip. Worker relative URLs resolve against the blob's inner URL instead
+    of failing as an opaque-path base.
+    """
+    js_path = os.path.join(src_root, "crates/obscura-js/js/bootstrap.js")
+    ops_path = os.path.join(src_root, "crates/obscura-js/src/ops.rs")
+    page_path = os.path.join(src_root, "crates/obscura-browser/src/page.rs")
+    steps = [
+        (
+            js_path,
+            "blob helper",
+            "const _fetch = (async function _fetch(input, init = {}, resourceType = \"Fetch\", workerHint = '') {",
+            BLOB_HELPER_JS
+            + "const _fetch = (async function _fetch(input, init = {}, resourceType = \"Fetch\", workerHint = '') {",
+        ),
+        (
+            js_path,
+            "blob fetch intercept",
+            "  url = _resolveUrl(url);\n  // Normalize the method to uppercase, matching the Request constructor, so",
+            "  url = _resolveUrl(url);\n"
+            "  if (url.startsWith('blob:')) {\n"
+            "    const _blobLocal = _obscuraBlobLookupURL(url);\n"
+            "    if (_blobLocal) {\n"
+            "      return _createInternalResponse(new TextEncoder().encode(_blobLocal.text), {\n"
+            "        status: 200, statusText: 'OK',\n"
+            "        headers: { 'content-type': _blobLocal.type || 'application/octet-stream' },\n"
+            "        type: 'basic', url: url, redirected: false,\n"
+            "      });\n"
+            "    }\n"
+            "    throw new TypeError('Failed to fetch');\n"
+            "  }\n"
+            "  // Normalize the method to uppercase, matching the Request constructor, so",
+        ),
+        (
+            js_path,
+            "blob dynamic script",
+            "  let body;\n  if (task.url.startsWith('data:')) {",
+            "  let body;\n"
+            "  if (task.url.startsWith('blob:')) {\n"
+            "    const _blobLocal = _obscuraBlobLookupURL(task.url);\n"
+            "    if (!_blobLocal) throw new TypeError('Failed to fetch');\n"
+            "    body = _blobLocal.text;\n"
+            "  } else if (task.url.startsWith('data:')) {",
+        ),
+        (
+            js_path,
+            "blob importScripts",
+            "        for (const url of urls) {\n          if (worker._terminated) return;\n          const raw = __obscuraCore.ops.op_fetch_url_sync(url, 'GET', '{}', _realmFrameId, true);",
+            "        for (const url of urls) {\n"
+            "          if (worker._terminated) return;\n"
+            "          if (url.startsWith('blob:')) {\n"
+            "            const _blobLocal = _obscuraBlobLookupURL(url);\n"
+            "            if (!_blobLocal) throw new DOMException('Failed to fetch worker script', 'NetworkError');\n"
+            "            _workerTimerEvaluator ??= new _workerFunction(\n"
+            "              'with (this) { return function(source) { eval(source); }; }');\n"
+            "            _workerTimerEvaluator.call(scope).call(scope, _blobLocal.text);\n"
+            "            continue;\n"
+            "          }\n"
+            "          const raw = __obscuraCore.ops.op_fetch_url_sync(url, 'GET', '{}', _realmFrameId, true);",
+        ),
+        (
+            js_path,
+            "blob worker fetch base",
+            "          const target = input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href;",
+            "          const target = input instanceof RequestImpl ? input : new URLImpl(input, _obscuraWorkerBaseURL(workerUrl)).href;",
+        ),
+        (
+            js_path,
+            "blob worker Request base",
+            "        super(input instanceof RequestImpl ? input : new URLImpl(input, workerUrl).href, init);",
+            "        super(input instanceof RequestImpl ? input : new URLImpl(input, _obscuraWorkerBaseURL(workerUrl)).href, init);",
+        ),
+        (
+            js_path,
+            "blob worker nested Worker base",
+            "        super(new URLImpl(url, workerUrl).href, ...options);",
+            "        super(new URLImpl(url, _obscuraWorkerBaseURL(workerUrl)).href, ...options);",
+        ),
+        (
+            js_path,
+            "blob worker importScripts base",
+            "          const url = _urlResolveOp(`${value}`, workerUrl);",
+            "          const url = _urlResolveOp(`${value}`, _obscuraWorkerBaseURL(workerUrl));",
+        ),
+        (
+            js_path,
+            "blob createObjectURL registry",
+            "    if (blob._bytes) {\n"
+            "      let text = '';\n"
+            "      try { text = new TextDecoder().decode(blob._bytes); } catch (e) {}\n"
+            "      globalThis.__blobStore[id] = text;\n"
+            "    } else if (typeof blob.text === 'function') {\n"
+            "      blob.text().then(text => { globalThis.__blobStore[id] = text; });\n"
+            "    } else {\n"
+            "      globalThis.__blobStore[id] = '';\n"
+            "    }\n"
+            "    return id;",
+            "    const _blobMime = (blob && typeof blob.type === 'string' && blob.type) || 'application/octet-stream';\n"
+            "    const _blobRegister = (text) => {\n"
+            "      try { globalThis.__blobStore[id] = text; } catch (e) {}\n"
+            "      try {\n"
+            "        if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && __obscuraCore.ops.op_blob_put) {\n"
+            "          __obscuraCore.ops.op_blob_put(id, String(text), String(_blobMime));\n"
+            "        }\n"
+            "      } catch (e) {}\n"
+            "    };\n"
+            "    if (blob._bytes) {\n"
+            "      let text = '';\n"
+            "      try { text = new TextDecoder().decode(blob._bytes); } catch (e) {}\n"
+            "      _blobRegister(text);\n"
+            "    } else if (typeof blob.text === 'function') {\n"
+            "      blob.text().then(text => _blobRegister(text));\n"
+            "    } else {\n"
+            "      _blobRegister('');\n"
+            "    }\n"
+            "    return id;",
+        ),
+        (
+            js_path,
+            "blob revoke registry",
+            "URL.revokeObjectURL = function(url) {\n  delete globalThis.__blobStore[url];\n};",
+            "URL.revokeObjectURL = function(url) {\n"
+            "  delete globalThis.__blobStore[url];\n"
+            "  try {\n"
+            "    if (typeof __obscuraCore !== 'undefined' && __obscuraCore.ops && __obscuraCore.ops.op_blob_revoke) {\n"
+            "      __obscuraCore.ops.op_blob_revoke(url);\n"
+            "    }\n"
+            "  } catch (e) {}\n"
+            "};",
+        ),
+        (
+            js_path,
+            "blob sync XHR",
+            "  #sendSync() {\n    _obscuraSetFetchMeta();\n    const raw = __obscuraCore.ops.op_fetch_url_sync(this.#url, this.#method,",
+            "  #sendSync() {\n"
+            "    _obscuraSetFetchMeta();\n"
+            "    if (String(this.#url).startsWith('blob:')) {\n"
+            "      const _blobLocal = _obscuraBlobLookupURL(this.#url);\n"
+            "      if (!_blobLocal) { this.#readyState = 4; throw new DOMException(\"Failed to load the requested resource\", \"NetworkError\"); }\n"
+            "      this.#status = 200; this.#statusText = 'OK'; this.#responseURL = this.#url;\n"
+            "      this.#responseText = this.#response = _blobLocal.text;\n"
+            "      this._setReadyState(4); this._fireEvent('load'); this._fireEvent('loadend'); return;\n"
+            "    }\n"
+            "    const raw = __obscuraCore.ops.op_fetch_url_sync(this.#url, this.#method,",
+        ),
+        (
+            ops_path,
+            "blob registry",
+            "pub fn build_extension() -> Extension {",
+            BLOB_REGISTRY_RS + "pub fn build_extension() -> Extension {",
+        ),
+        (
+            ops_path,
+            "blob ops registration",
+            "        op_fetch_url(),",
+            "        op_fetch_url(),\n        op_blob_put(),\n        op_blob_get(),\n        op_blob_revoke(),",
+        ),
+        (
+            page_path,
+            "blob script src",
+            "                    if parsed.scheme() == \"data\" {",
+            BLOB_SCRIPT_BRANCH_RS + "                    if parsed.scheme() == \"data\" {",
+        ),
+    ]
+    for path, name, anchor, replacement in steps:
         if not _patch_once(path, name, anchor, replacement):
             return 1
     return 0

@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "marriott-com",
+  "domain": "marriott.com",
+  "url": "https://www.marriott.com/default.mi",
+  "category": "travel",
+  "captured_at": "2027-01-02T08:38:43Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 422,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 112.3,
+      "identity_hash": null,
+      "reason": "HTTP 422: The origin denied access"
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 422,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "passed": false,
+      "elapsed_ms": 192.7,
+      "identity_hash": null,
+      "reason": "HTTP 422: The origin denied access"
+    }
+  },
+  "best_policy": null,
+  "passed": false
+}

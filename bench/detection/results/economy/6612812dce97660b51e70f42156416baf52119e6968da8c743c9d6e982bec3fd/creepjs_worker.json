@@ -1,0 +1,25 @@
+{
+  "schema_version": "1",
+  "seed": "6612812dce97660b51e70f42156416baf52119e6968da8c743c9d6e982bec3fd",
+  "policy": "economy",
+  "site": "creepjs_worker",
+  "url": "https://abrahamjuliot.github.io/creepjs/",
+  "captured_at": "2027-01-02T08:15:35Z",
+  "engine": {
+    "binary": "fastink-engine",
+    "commit": "1685c0d"
+  },
+  "verdict": "fail",
+  "red_items": [
+    {
+      "id": "creepjs_worker.confidence",
+      "label": "confidence: moderate",
+      "severity": "medium",
+      "detail": "Worker 段的置信度不是 high"
+    }
+  ],
+  "metrics": {},
+  "artifact": null,
+  "error": null,
+  "notes": "worker lang/timezone=['en-US (1 US dollar)', 'America/Chicago (360)'], confidence=moderate, gpu=['Google Inc. (Intel)', 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A6) Direct3D11 vs_5_0 ps_5_0, D3D11)']"
+}

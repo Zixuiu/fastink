@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "kind": "corpus",
+  "site": "rightmove-co-uk",
+  "domain": "rightmove.co.uk",
+  "url": "https://www.rightmove.co.uk/",
+  "category": "other",
+  "captured_at": "2027-01-02T08:55:13Z",
+  "threshold_bytes": 15360,
+  "policies": {
+    "economy": {
+      "policy": "economy",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 12838,
+      "passed": false,
+      "elapsed_ms": 5093.5,
+      "identity_hash": "c4b5b645c3aac49cae196e6e741bae46f9c5768b5deb1f6f6019dc960b949ec8",
+      "reason": "内容只有 12838 字节（门线 15360）"
+    },
+    "stealth": {
+      "policy": "stealth",
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 12838,
+      "passed": false,
+      "elapsed_ms": 5021.0,
+      "identity_hash": "96c4335f2de05860d9dfd72e6140608ed43d430d4efc338639950de0096ae5a3",
+      "reason": "内容只有 12838 字节（门线 15360）"
+    }
+  },
+  "best_policy": null,
+  "passed": false
+}

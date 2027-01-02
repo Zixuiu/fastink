@@ -82,9 +82,9 @@ page.backend_used, page.session_id, page.identity_hash, page.challenge_detected
 - 接口在 Rust 侧是同步的；渲染一次就是一次 HTTP 请求。
 - 也可以用 maturin 打包：`cd clients/python && maturin build`（`pyproject.toml` 已配好 manifest 路径）。
 
-## 3. MCP server：`fastink mcp`
+## 3. MCP server：`fastink mcp` / `fastink-engine mcp`
 
-`fastink mcp` 在 stdio 上讲 MCP（JSON-RPC 2.0，按行分隔），只暴露一个工具：
+`fastink mcp` 在 stdio 上讲 MCP（JSON-RPC 2.0，按行分隔），只暴露一个工具。服务端二进制 `fastink-engine` 自己也带同一套 MCP 子命令（`fastink-engine mcp --endpoint http://127.0.0.1:8793`，`--policy` 用进程级全局参数）与 `fastink-engine render <url>`，所以 server / CLI / MCP 可以全部来自同一个二进制；区别只是 `fastink-engine mcp` 返回 `/render` 的 aria 快照文本，而下面的 `fastink` CLI 额外做一次快照 → Markdown 转换。
 
 | 工具 | 参数 | 返回 |
 | --- | --- | --- |
