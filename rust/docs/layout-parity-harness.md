@@ -443,3 +443,102 @@ Linux 专属家族名（DejaVu/Liberation）按 Windows 身份挡掉；DOM 一�
   Unicode Glyphs 表 22 行、hash `✔ 458e40c2`。
 - Obscura：Unicode Glyphs 表同结构生成，hash 同为 `✔ 458e40c2`；**Font Metrics 文本框在 6s 内没填出来**
   （该面板先做字体探测再逐族量宽，还没排到），所以这一项只能算「结构一致、读数需下次复核」。
+
+## 2027-01-02 flex/grid 专项轮（临时机 e8b8efc63863，CAPY-441）
+
+本轮只做 flex / grid（不碰表格自动列宽、百分比 margin、浮动、SVG、文字流，那是 CAPY-412 的线）。
+环境：新临时机全量装依赖后自编 obscura（release-dist，Debian 13，Chromium 156，DejaVu 字体已装），
+34 站口径与 round-5 完全一致（同 UA、Chromium 不隐藏滚动条、1280×800、`--wait-ms 800`、`--timeout-ms 40000`）。
+
+### 测法：把 34 站失败按 flex / grid 分类
+
+量测用的 harness 副本额外收集了 `align-content` / `align-self` / `justify-items` / `justify-self` /
+`flex-grow` / `flex-shrink` / `flex-basis` / `order` / `grid-template-rows` / `grid-auto-flow` /
+`row-gap` / `column-gap`，并把每个元素按「自己的 display 是不是 flex/grid」和
+「父级的 display 是不是 flex/grid」分成 `flex_container` / `flex_item` / `grid_container` /
+`grid_item` / `other` 五桶（一个元素可同时入两桶），逐桶统计 2px 内通过率。
+
+修前基线（本机，DejaVu，Chromium 156）：
+
+| 桶 | 2px 内 / 总数 | 通过率 |
+| --- | ---: | ---: |
+| 全站元素 | 6692 / 15133 | 44.2% |
+| `flex_container` | 467 / 912 | 51.2% |
+| `flex_item` | 818 / 1716 | 47.7% |
+| `grid_container` | 104 / 165 | 63.0% |
+| `grid_item` | 2138 / 2320 | 92.2% |
+| `other` | 3382 / 10463 | 32.3% |
+
+### 引擎侧改动（`layout_patch.py` round-6，marker `__OBSCURA_LAYOUT_PARITY_R6__`，幂等）
+
+**百分比 `gap` 的基准算错了**。原来 `row-gap` / `column-gap` 的百分比统一拿元素
+**包含块（父级内容宽）**当基准解析（`dom.rs` 样式下行里 `inh.cb_width`），于是
+`display:flex; width:500px; gap:5%` 的列间距算成 50px（5% × 1000，父级宽）而不是 24.9px（5% × 498 自身内容宽）。
+按 CSS Box Alignment / Chromium 实测口径：
+
+- `column-gap` 百分比 → 元素**自身内容盒宽**（弹 `padding`/`border` 之后）；
+- `row-gap` 百分比 → 自身内容盒高，高度确定时才有值；不确定时（`flex-direction: column` 且 `height:auto`）为 0；
+- 网格自动高度时 Chromium 用「不含 gap 的各行总高」当基准（本补丁未做这个二次迭代，见剩余差距）。
+
+补丁把两项百分比 gap 的解析挪到 `dom.rs` 里 `child_cb_width` / `child_cb_height` 算完之后，
+分别用 `child_cb_width` 和 `child_cb_height`（仅当本元素高度确定，否则 0）作基准。
+不用百分比的值（`px`/`em`/`rem`/`vw`/`calc`）仍走原来的解析路径。
+
+隔离探针（`tools/layout-diff/flexgrid-probes/`，Chromium 156 当参照、逐元素矩形比 2px）：
+
+| 探针页 | 修前不一致 | 修后不一致 |
+| --- | ---: | ---: |
+| `01-gap-percent.html`（行/列 flex、grid、padding+border 下的百分比 gap） | 1 / 60 | **0 / 60** |
+| `02-flex-grid-edges.html`（baseline、margin:auto、minmax、aspect-ratio、overflow 等） | 2 / 38 | **1 / 38** |
+| `03-inline-flex-wrap.html`（inline-flex 原子在块流里折行） | 1 / 21 | 1 / 21 |
+| `04-mixed-cases.html`（wrap-reverse、order、百分比 basis、grid-auto-flow 等） | 0 / 45 | 0 / 45 |
+
+02 页剩下的 1 项、03 页的 1 项都不是 gap：见下面「剩余差距」。
+
+### 34 站 golden 写前 / 写后
+
+同一台临时机、同一份 Chromium/字体、同一口径，写前 / 写后两个二进制：
+
+| 指标 | 修前（base） | 修后（R6） |
+| --- | ---: | ---: |
+| 页面分类（34） | PASS 1 / FAIL 29 / STRUCT 4 / ERROR 0 | PASS 1 / FAIL 27 / STRUCT 6 / ERROR 0 |
+| 计分页元素-元素对 | 15133（30 计分页） | 13650（28 计分页） |
+| 2px 内元素 | 6692 | 6130 |
+| **元素通过率** | **44.2%** | **44.9%** |
+
+两轮之间 nodejs.org、geeksforgeeks 两页从 FAIL 漂成 STRUCT（页面内容/出口网络漂移，不计分），
+所以整表数字不可直接比。**只取两轮都计分的 28 个页面**对比：
+
+| 指标（共同 28 计分页） | 修前 | 修后 |
+| --- | ---: | ---: |
+| 元素-元素对 | 13647 | 13650 |
+| 2px 内元素 | 6129 | 6130 |
+| 元素通过率 | 44.9% | 44.9% |
+| `flex_container` | 421 / 730 = 57.7% | 421 / 730 = 57.7% |
+| `flex_item` | 742 / 1375 = 54.0% | 742 / 1375 = 54.0% |
+| `grid_container` | 99 / 157 = 63.1% | 99 / 157 = 63.1% |
+| `grid_item` | 2075 / 2235 = 92.8% | 2075 / 2235 = 92.8% |
+
+也就是：**这 34 个站点上没有页面用到百分比 `gap`**，补丁在真站上的 delta 只有 rfc-editor 的 +1 个元素；
+flex/grid 的尺寸算法在这批站点上已经和 Chromium 基本对齐，探针页能证明的 gap 缺陷在真站上不出现。
+结果文件：`bench/layout-results/golden-2027-01-02-fg-base.{json,md}` /
+`golden-2027-01-02-fg-r6.{json,md}`（带上面的分桶统计）。
+
+### 剩余差距分类（本轮实测，按来源归到别的线）
+
+1. **页面级纵向位移（占了 flex/grid 失败的大头）**：danluu 258、mozilla.org 202、MDN 137 等页的 flex/grid
+   失败都是「`rect.y` 整体偏 20–100px」，源头是文字流/行高/浮动/表格在别处的高度差（CAPY-412 的线）；
+   元素自身尺寸和 Chromium 一致。
+2. **SVG 子元素 0 尺寸（rfc-editor 54、nodejs、freebsd）**：`<svg>` 里的 `<path>/<g>` 和
+   flex 项里的 inline `<svg>`（go.dev `Footer-listItem` 宽差 18px、lobste.rs `.upvoter` 宽差 12.2px）
+   都是 SVG 子元素几何没有盒（CAPY-412 的线）。
+3. **行内原子盒（nodejs 页脚 10 个 `inline-flex` 链接）**：引擎把 10 个原子放一行、边距也没算进折行，
+   Chromium 折成两行居中；属于 inline 布局那条线（`inline.rs` 的原子行内盒）。
+4. **CSS 级联没匹配到（MDN 的 `mdn-language-switcher` 宽 260 vs 132.5、`white-space: nowrap` 没继承到；
+   pypi 的 `nav` 读不到 `flex-shrink: 0`）**：是样式匹配/媒体查询那条线，不是 flex 算法。
+5. **flex `align-items: baseline`**：探针 02 里两项字号不同（20px / 10px）时第二项 y 差 4px ——
+   taffy 0.12 的叶节点没有文字基线（`LeafMeasure` 只回尺寸），要在 taffy 里加基线接口才能对齐；
+   这轮没做。
+6. **grid 自动高度下的百分比 `row-gap`**：Chromium 用「不含 gap 的各行总高」当百分比基准（所以
+   `grid-auto-rows` 场景要二次布局才知道），这轮把不确定高度按 0 处理，和 Chromium 在
+   「显式高度或行高固定」时一致，自动高度时会偏小。

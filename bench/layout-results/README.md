@@ -14,6 +14,8 @@ computed style（阈值 >2px）后的结果。
 | `layout-baseline.json` | 门槛基线：总通过率 + 50 个计分站的逐站通过率 |
 | `golden-2027-01-02-r6-fonts.json` / `.md` | 字体回退链对齐后（34 站，装 DejaVu+Liberation）：39.4%（5307/13455，28 计分页） |
 | `golden-2027-01-02-r6-nodejavu.json` / `.md` | 同二进制、fontconfig 只留 Liberation（34 站，不装 DejaVu）：38.4%（5807/15138，30 计分页） |
+| `golden-2027-01-02-fg-base.json` / `.md` | flex/grid 专项修前基线：元素通过率 44.2%（6692/15133，Chromium 156 + DejaVu，临时机 e8b8ef；带 flex/grid 分桶统计） |
+| `golden-2027-01-02-fg-r6.json` / `.md` | flex/grid 专项 round-6（百分比 gap 基准）之后：44.9%（6130/13650，同机同口径；共同 28 计分页 44.9% → 44.9%） |
 
 口径：
 

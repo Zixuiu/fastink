@@ -1,0 +1,2421 @@
+{
+  "config": {
+    "backend_a": "chromium",
+    "endpoint_a": null,
+    "backend_b": "obscura",
+    "endpoint_b": "http://127.0.0.1:42035",
+    "viewport": [
+      1280,
+      800
+    ],
+    "tolerance": 2.0,
+    "wait_ms": 800,
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+    "urls": [
+      "https://example.com/",
+      "https://news.ycombinator.com/",
+      "https://lobste.rs/",
+      "https://www.sqlite.org/index.html",
+      "https://blog.rust-lang.org/",
+      "https://www.rust-lang.org/",
+      "https://docs.python.org/3/",
+      "https://www.python.org/",
+      "https://developer.mozilla.org/en-US/",
+      "https://web.dev/",
+      "https://jvns.ca/",
+      "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+      "https://quotes.toscrape.com/",
+      "https://httpbin.org/html",
+      "https://books.toscrape.com/",
+      "https://www.paulgraham.com/index.html",
+      "https://danluu.com/",
+      "https://www.debian.org/",
+      "https://kernel.org/",
+      "https://www.iana.org/",
+      "https://www.rfc-editor.org/",
+      "https://go.dev/",
+      "https://nodejs.org/en",
+      "https://www.djangoproject.com/",
+      "https://pypi.org/",
+      "https://www.postgresql.org/",
+      "https://nginx.org/",
+      "https://www.apache.org/",
+      "https://lwn.net/",
+      "https://www.freebsd.org/",
+      "https://www.openbsd.org/",
+      "https://www.mozilla.org/en-US/",
+      "https://www.w3schools.com/html/",
+      "https://www.geeksforgeeks.org/"
+    ]
+  },
+  "summary": {
+    "pages": 34,
+    "pass": 1,
+    "fail": 27,
+    "struct": 6,
+    "error": 0,
+    "pages_scored": 28,
+    "elements_compared": 13650,
+    "elements_within": 6130,
+    "element_pass_rate": 0.4491
+  },
+  "pages": [
+    {
+      "page": "https://example.com/",
+      "url": "https://example.com/",
+      "kind": "FAIL",
+      "max_px": 640.69,
+      "elements_compared": 13,
+      "elements_within": 0,
+      "elements_a": 13,
+      "elements_b": 13,
+      "over_threshold": 13,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 9,
+      "per_prop_max": {
+        "clientHeight": 68.0,
+        "offsetHeight": 68.0,
+        "offsetWidth": 44.0,
+        "rect.height": 67.56,
+        "rect.width": 30.8,
+        "rect.x": 640.69,
+        "rect.y": 170.61,
+        "scrollHeight": 68.0,
+        "style.height": 67.56
+      },
+      "categories": {
+        "other": {
+          "total": 13,
+          "within": 0
+        }
+      }
+    },
+    {
+      "page": "https://news.ycombinator.com/",
+      "url": "https://news.ycombinator.com/",
+      "kind": "FAIL",
+      "max_px": 1161.0,
+      "elements_compared": 776,
+      "elements_within": 1,
+      "elements_a": 776,
+      "elements_b": 776,
+      "over_threshold": 775,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 417.0,
+        "clientWidth": 1062.0,
+        "offsetHeight": 30.0,
+        "offsetWidth": 1062.0,
+        "rect.height": 30.0,
+        "rect.width": 1061.64,
+        "rect.x": 632.48,
+        "rect.y": 1161.0,
+        "scrollHeight": 30.0,
+        "scrollWidth": 1062.0,
+        "style.font-size": 2.67,
+        "style.height": 30.0,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 0.0,
+        "style.width": 235.14
+      },
+      "categories": {
+        "other": {
+          "total": 776,
+          "within": 1
+        }
+      }
+    },
+    {
+      "page": "https://lobste.rs/",
+      "url": "https://lobste.rs/",
+      "kind": "FAIL",
+      "max_px": 825.64,
+      "elements_compared": 809,
+      "elements_within": 50,
+      "elements_a": 809,
+      "elements_b": 809,
+      "over_threshold": 759,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 675.0,
+        "clientWidth": 198.0,
+        "offsetHeight": 675.0,
+        "offsetWidth": 198.0,
+        "rect.height": 674.64,
+        "rect.width": 198.3,
+        "rect.x": 825.64,
+        "rect.y": 674.58,
+        "scrollHeight": 675.0,
+        "scrollWidth": 198.0,
+        "style.height": 674.64,
+        "style.padding-left": 0.0,
+        "style.padding-right": 0.0,
+        "style.width": 198.3
+      },
+      "categories": {
+        "flex_container": {
+          "total": 30,
+          "within": 0
+        },
+        "flex_item": {
+          "total": 15,
+          "within": 0
+        },
+        "other": {
+          "total": 767,
+          "within": 50
+        }
+      }
+    },
+    {
+      "page": "https://www.sqlite.org/index.html",
+      "url": "https://www.sqlite.org/index.html",
+      "kind": "FAIL",
+      "max_px": 1264.0,
+      "elements_compared": 202,
+      "elements_within": 86,
+      "elements_a": 202,
+      "elements_b": 202,
+      "over_threshold": 116,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 111.0,
+        "clientWidth": 1264.0,
+        "offsetHeight": 111.0,
+        "offsetWidth": 1264.0,
+        "rect.height": 111.16,
+        "rect.width": 1264.0,
+        "rect.x": 1004.98,
+        "rect.y": 574.81,
+        "scrollHeight": 105.0,
+        "scrollWidth": 1264.0,
+        "style.column-gap": 0.33,
+        "style.font-size": 0.0,
+        "style.gap": 0.33,
+        "style.height": 111.16,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 0.0,
+        "style.margin-left": 0.0,
+        "style.margin-right": 0.0,
+        "style.margin-top": 0.0,
+        "style.padding-bottom": 0.0,
+        "style.padding-left": 0.0,
+        "style.padding-right": 0.0,
+        "style.padding-top": 0.0,
+        "style.row-gap": 0.33,
+        "style.width": 345.0
+      },
+      "categories": {
+        "other": {
+          "total": 202,
+          "within": 86
+        }
+      }
+    },
+    {
+      "page": "https://blog.rust-lang.org/",
+      "url": "https://blog.rust-lang.org/",
+      "kind": "FAIL",
+      "max_px": 731.53,
+      "elements_compared": 1765,
+      "elements_within": 175,
+      "elements_a": 1765,
+      "elements_b": 1765,
+      "over_threshold": 1590,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 215.0,
+        "clientWidth": 30.0,
+        "offsetHeight": 215.0,
+        "offsetWidth": 30.0,
+        "rect.height": 215.34,
+        "rect.width": 30.44,
+        "rect.x": 731.53,
+        "rect.y": 251.21,
+        "scrollHeight": 215.0,
+        "scrollWidth": 30.0,
+        "style.font-size": 0.0,
+        "style.height": 215.3,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 0.0,
+        "style.margin-left": 4.53,
+        "style.margin-right": 0.0,
+        "style.margin-top": 0.0,
+        "style.width": 30.44
+      },
+      "categories": {
+        "flex_container": {
+          "total": 6,
+          "within": 3
+        },
+        "flex_item": {
+          "total": 20,
+          "within": 4
+        },
+        "other": {
+          "total": 1741,
+          "within": 169
+        }
+      }
+    },
+    {
+      "page": "https://www.rust-lang.org/",
+      "url": "https://www.rust-lang.org/",
+      "kind": "FAIL",
+      "max_px": 44.0,
+      "elements_compared": 197,
+      "elements_within": 168,
+      "elements_a": 197,
+      "elements_b": 197,
+      "over_threshold": 29,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 44.0,
+        "clientWidth": 14.0,
+        "offsetHeight": 44.0,
+        "offsetWidth": 18.0,
+        "rect.height": 5.8,
+        "rect.width": 18.0,
+        "rect.x": 10.5,
+        "rect.y": 4.0,
+        "scrollHeight": 44.0,
+        "scrollWidth": 14.0,
+        "style.bottom": 5.8,
+        "style.column-gap": 0.5,
+        "style.font-size": 0.0,
+        "style.gap": 0.5,
+        "style.height": 5.8,
+        "style.line-height": 0.0,
+        "style.right": 14.0,
+        "style.row-gap": 0.5,
+        "style.width": 14.0
+      },
+      "categories": {
+        "flex_container": {
+          "total": 28,
+          "within": 26
+        },
+        "flex_item": {
+          "total": 81,
+          "within": 69
+        },
+        "other": {
+          "total": 108,
+          "within": 91
+        }
+      }
+    },
+    {
+      "page": "https://docs.python.org/3/",
+      "url": "https://docs.python.org/3/",
+      "kind": "FAIL",
+      "max_px": 1504.81,
+      "elements_compared": 450,
+      "elements_within": 231,
+      "elements_a": 450,
+      "elements_b": 450,
+      "over_threshold": 219,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 30.0,
+        "clientWidth": 50.0,
+        "offsetHeight": 30.0,
+        "offsetWidth": 50.0,
+        "rect.height": 30.16,
+        "rect.width": 50.25,
+        "rect.x": 1239.0,
+        "rect.y": 1504.81,
+        "scrollHeight": 30.0,
+        "scrollWidth": 50.0,
+        "style.column-gap": 0.33,
+        "style.font-size": 1.49,
+        "style.gap": 0.33,
+        "style.height": 30.16,
+        "style.line-height": 1.39,
+        "style.margin-bottom": 1.07,
+        "style.margin-left": 0.0,
+        "style.margin-top": 2.24,
+        "style.row-gap": 0.33,
+        "style.width": 50.25
+      },
+      "categories": {
+        "other": {
+          "total": 437,
+          "within": 224
+        },
+        "flex_container": {
+          "total": 5,
+          "within": 3
+        },
+        "flex_item": {
+          "total": 10,
+          "within": 6
+        }
+      }
+    },
+    {
+      "page": "https://www.python.org/",
+      "url": "https://www.python.org/",
+      "kind": "STRUCT",
+      "max_px": 4933.17,
+      "elements_compared": 571,
+      "elements_within": 42,
+      "elements_a": 848,
+      "elements_b": 900,
+      "over_threshold": 529,
+      "missing_in_a": 50,
+      "missing_in_b": 50,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 4933.0,
+        "clientWidth": 908.0,
+        "offsetHeight": 4933.0,
+        "offsetWidth": 908.0,
+        "rect.height": 4933.17,
+        "rect.width": 908.0,
+        "rect.x": 1233.03,
+        "rect.y": 2755.0,
+        "scrollHeight": 4933.0,
+        "scrollWidth": 908.0,
+        "style.border-bottom-width": 3.0,
+        "style.border-left-width": 3.0,
+        "style.border-right-width": 3.0,
+        "style.border-top-width": 3.0,
+        "style.bottom": 4188.0,
+        "style.font-size": 0.0,
+        "style.height": 4933.17,
+        "style.left": 23.34,
+        "style.letter-spacing": 0.0,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 0.0,
+        "style.margin-right": 27.25,
+        "style.padding-bottom": 2.36,
+        "style.padding-left": 3.94,
+        "style.padding-right": 3.94,
+        "style.padding-top": 2.36,
+        "style.right": 8.34,
+        "style.top": 1719.98,
+        "style.width": 908.0
+      },
+      "categories": {
+        "other": {
+          "total": 571,
+          "within": 42
+        }
+      }
+    },
+    {
+      "page": "https://developer.mozilla.org/en-US/",
+      "url": "https://developer.mozilla.org/en-US/",
+      "kind": "FAIL",
+      "max_px": 2414.94,
+      "elements_compared": 655,
+      "elements_within": 314,
+      "elements_a": 655,
+      "elements_b": 655,
+      "over_threshold": 341,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 611.0,
+        "clientWidth": 611.0,
+        "offsetHeight": 560.0,
+        "offsetWidth": 1265.0,
+        "rect.height": 533.02,
+        "rect.width": 1265.0,
+        "rect.x": 1373.12,
+        "rect.y": 2414.94,
+        "scrollHeight": 611.0,
+        "scrollWidth": 1264.0,
+        "style.bottom": 0.41,
+        "style.height": 364.06,
+        "style.letter-spacing": 0.0,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 16.0,
+        "style.margin-left": 40.0,
+        "style.margin-right": 40.0,
+        "style.margin-top": 16.0,
+        "style.max-width": 15.0,
+        "style.padding-right": 0.0,
+        "style.width": 127.5
+      },
+      "categories": {
+        "grid_container": {
+          "total": 67,
+          "within": 45
+        },
+        "grid_item": {
+          "total": 203,
+          "within": 148
+        },
+        "other": {
+          "total": 327,
+          "within": 123
+        },
+        "flex_container": {
+          "total": 40,
+          "within": 10
+        },
+        "flex_item": {
+          "total": 61,
+          "within": 8
+        }
+      }
+    },
+    {
+      "page": "https://web.dev/",
+      "url": "https://web.dev/",
+      "kind": "STRUCT",
+      "max_px": 6822.73,
+      "elements_compared": 177,
+      "elements_within": 141,
+      "elements_a": 812,
+      "elements_b": 796,
+      "over_threshold": 36,
+      "missing_in_a": 50,
+      "missing_in_b": 50,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 155.0,
+        "clientWidth": 170.0,
+        "offsetHeight": 155.0,
+        "offsetWidth": 170.0,
+        "rect.height": 154.73,
+        "rect.width": 170.2,
+        "rect.x": 773.2,
+        "rect.y": 6822.73,
+        "scrollHeight": 155.0,
+        "scrollWidth": 200.0,
+        "style.bottom": 2.0,
+        "style.height": 154.73,
+        "style.left": 170.2,
+        "style.margin-bottom": 64.0,
+        "style.right": 15.0,
+        "style.top": 64.0,
+        "style.width": 170.2
+      },
+      "categories": {
+        "other": {
+          "total": 120,
+          "within": 104
+        },
+        "flex_container": {
+          "total": 40,
+          "within": 27
+        },
+        "flex_item": {
+          "total": 30,
+          "within": 13
+        }
+      }
+    },
+    {
+      "page": "https://jvns.ca/",
+      "url": "https://jvns.ca/",
+      "kind": "FAIL",
+      "max_px": 57.02,
+      "elements_compared": 2047,
+      "elements_within": 2034,
+      "elements_a": 2047,
+      "elements_b": 2047,
+      "over_threshold": 13,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 3.0,
+        "clientWidth": 56.0,
+        "offsetHeight": 3.0,
+        "offsetWidth": 56.0,
+        "rect.height": 2.94,
+        "rect.width": 56.47,
+        "rect.x": 57.02,
+        "rect.y": 1.97,
+        "scrollHeight": 35.0,
+        "scrollWidth": 56.0,
+        "style.height": 2.94,
+        "style.line-height": 0.0,
+        "style.right": 14.88,
+        "style.width": 56.47
+      },
+      "categories": {
+        "other": {
+          "total": 134,
+          "within": 123
+        },
+        "flex_container": {
+          "total": 2,
+          "within": 1
+        },
+        "flex_item": {
+          "total": 3,
+          "within": 2
+        },
+        "grid_container": {
+          "total": 43,
+          "within": 43
+        },
+        "grid_item": {
+          "total": 1865,
+          "within": 1865
+        }
+      }
+    },
+    {
+      "page": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+      "url": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+      "kind": "STRUCT",
+      "max_px": 6435.0,
+      "elements_compared": 3933,
+      "elements_within": 662,
+      "elements_a": 4000,
+      "elements_b": 4000,
+      "over_threshold": 3271,
+      "missing_in_a": 50,
+      "missing_in_b": 50,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 6435.0,
+        "clientWidth": 837.0,
+        "offsetHeight": 6435.0,
+        "offsetWidth": 837.0,
+        "rect.height": 6434.84,
+        "rect.width": 836.88,
+        "rect.x": 888.36,
+        "rect.y": 3042.31,
+        "scrollHeight": 6435.0,
+        "scrollWidth": 837.0,
+        "style.border-bottom-width": 2.0,
+        "style.border-left-width": 2.0,
+        "style.border-right-width": 2.0,
+        "style.border-top-width": 2.0,
+        "style.bottom": 6409.9,
+        "style.font-size": 0.0,
+        "style.height": 6434.8,
+        "style.left": 14.58,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 3.0,
+        "style.margin-left": 4.0,
+        "style.margin-right": 3.0,
+        "style.margin-top": 3.0,
+        "style.max-height": 50.0,
+        "style.padding-bottom": 1.0,
+        "style.padding-left": 2.0,
+        "style.padding-right": 2.0,
+        "style.padding-top": 1.0,
+        "style.right": 15.0,
+        "style.top": 50.0,
+        "style.width": 836.88
+      },
+      "categories": {
+        "other": {
+          "total": 3639,
+          "within": 472
+        },
+        "flex_container": {
+          "total": 135,
+          "within": 90
+        },
+        "flex_item": {
+          "total": 165,
+          "within": 110
+        },
+        "grid_container": {
+          "total": 2,
+          "within": 0
+        },
+        "grid_item": {
+          "total": 7,
+          "within": 0
+        }
+      }
+    },
+    {
+      "page": "https://quotes.toscrape.com/",
+      "url": "https://quotes.toscrape.com/",
+      "kind": "FAIL",
+      "max_px": 334.91,
+      "elements_compared": 135,
+      "elements_within": 3,
+      "elements_a": 135,
+      "elements_b": 135,
+      "over_threshold": 132,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 33,
+      "per_prop_max": {
+        "clientHeight": 114.0,
+        "clientWidth": 2.0,
+        "offsetHeight": 114.0,
+        "offsetWidth": 83.0,
+        "rect.height": 113.66,
+        "rect.width": 83.0,
+        "rect.x": 334.91,
+        "rect.y": 113.66,
+        "scrollHeight": 114.0,
+        "scrollWidth": 2.0,
+        "style.height": 113.66,
+        "style.line-height": 0.0,
+        "style.top": 113.66,
+        "style.width": 1.81
+      },
+      "categories": {
+        "other": {
+          "total": 135,
+          "within": 3
+        }
+      }
+    },
+    {
+      "page": "https://httpbin.org/html",
+      "url": "https://httpbin.org/html",
+      "kind": "PASS",
+      "max_px": 1.0,
+      "elements_compared": 4,
+      "elements_within": 4,
+      "elements_a": 4,
+      "elements_b": 4,
+      "over_threshold": 0,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 0,
+      "per_prop_max": {
+        "clientHeight": 1.0,
+        "offsetHeight": 1.0,
+        "rect.height": 0.56,
+        "rect.y": 0.88,
+        "scrollHeight": 1.0,
+        "style.height": 0.56
+      },
+      "categories": {
+        "other": {
+          "total": 4,
+          "within": 4
+        }
+      }
+    },
+    {
+      "page": "https://books.toscrape.com/",
+      "url": "https://books.toscrape.com/",
+      "kind": "FAIL",
+      "max_px": 368.41,
+      "elements_compared": 522,
+      "elements_within": 127,
+      "elements_a": 522,
+      "elements_b": 522,
+      "over_threshold": 395,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 232.0,
+        "clientWidth": 5.0,
+        "offsetHeight": 232.0,
+        "offsetWidth": 101.0,
+        "rect.height": 232.11,
+        "rect.width": 101.19,
+        "rect.x": 368.41,
+        "rect.y": 232.11,
+        "scrollHeight": 231.0,
+        "scrollWidth": 5.0,
+        "style.font-size": 0.0,
+        "style.height": 232.11,
+        "style.line-height": 0.0,
+        "style.width": 4.67
+      },
+      "categories": {
+        "other": {
+          "total": 522,
+          "within": 127
+        }
+      }
+    },
+    {
+      "page": "https://www.paulgraham.com/index.html",
+      "url": "https://www.paulgraham.com/index.html",
+      "kind": "FAIL",
+      "max_px": 820.0,
+      "elements_compared": 73,
+      "elements_within": 22,
+      "elements_a": 73,
+      "elements_b": 73,
+      "over_threshold": 51,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 76,
+      "per_prop_max": {
+        "clientHeight": 279.0,
+        "clientWidth": 385.0,
+        "offsetHeight": 263.0,
+        "offsetWidth": 385.0,
+        "rect.height": 263.0,
+        "rect.width": 385.0,
+        "rect.x": 820.0,
+        "rect.y": 520.0,
+        "scrollHeight": 279.0,
+        "scrollWidth": 385.0,
+        "style.font-size": 3.0,
+        "style.height": 263.0,
+        "style.width": 385.0
+      },
+      "categories": {
+        "other": {
+          "total": 73,
+          "within": 22
+        }
+      }
+    },
+    {
+      "page": "https://danluu.com/",
+      "url": "https://danluu.com/",
+      "kind": "FAIL",
+      "max_px": 5980.0,
+      "elements_compared": 632,
+      "elements_within": 368,
+      "elements_a": 632,
+      "elements_b": 632,
+      "over_threshold": 264,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 4,
+      "per_prop_max": {
+        "clientHeight": 5980.0,
+        "clientWidth": 16.0,
+        "offsetHeight": 16.0,
+        "offsetWidth": 3.0,
+        "rect.height": 17.0,
+        "rect.width": 2.66,
+        "rect.x": 8.0,
+        "rect.y": 4046.05,
+        "scrollHeight": 32.0,
+        "scrollWidth": 16.0,
+        "style.border-bottom-width": 1.0,
+        "style.border-left-width": 1.0,
+        "style.border-right-width": 1.0,
+        "style.border-top-width": 1.0,
+        "style.height": 16.47,
+        "style.margin-bottom": 8.0,
+        "style.margin-top": 8.0,
+        "style.width": 2.66
+      },
+      "categories": {
+        "other": {
+          "total": 6,
+          "within": 0
+        },
+        "flex_container": {
+          "total": 208,
+          "within": 123
+        },
+        "flex_item": {
+          "total": 418,
+          "within": 245
+        }
+      }
+    },
+    {
+      "page": "https://www.debian.org/",
+      "url": "https://www.debian.org/",
+      "kind": "FAIL",
+      "max_px": 420.0,
+      "elements_compared": 245,
+      "elements_within": 156,
+      "elements_a": 245,
+      "elements_b": 245,
+      "over_threshold": 89,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 159,
+      "per_prop_max": {
+        "clientHeight": 420.0,
+        "clientWidth": 88.0,
+        "offsetHeight": 420.0,
+        "offsetWidth": 88.0,
+        "rect.height": 420.0,
+        "rect.width": 88.44,
+        "rect.x": 88.67,
+        "rect.y": 8.53,
+        "scrollHeight": 5.0,
+        "scrollWidth": 88.0,
+        "style.border-bottom-width": 2.0,
+        "style.border-left-width": 2.0,
+        "style.border-right-width": 2.0,
+        "style.border-top-width": 2.0,
+        "style.bottom": 1.45,
+        "style.column-gap": 0.33,
+        "style.font-size": 0.0,
+        "style.gap": 0.33,
+        "style.height": 420.0,
+        "style.left": 1.62,
+        "style.letter-spacing": 0.0,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 0.0,
+        "style.margin-left": 88.56,
+        "style.margin-right": 3.37,
+        "style.margin-top": 0.0,
+        "style.padding-bottom": 1.0,
+        "style.padding-left": 2.0,
+        "style.padding-right": 2.0,
+        "style.padding-top": 1.0,
+        "style.right": 15.0,
+        "style.row-gap": 0.33,
+        "style.top": 6.32,
+        "style.width": 88.44
+      },
+      "categories": {
+        "other": {
+          "total": 183,
+          "within": 125
+        },
+        "flex_container": {
+          "total": 29,
+          "within": 17
+        },
+        "flex_item": {
+          "total": 60,
+          "within": 29
+        }
+      }
+    },
+    {
+      "page": "https://kernel.org/",
+      "url": "https://kernel.org/",
+      "kind": "FAIL",
+      "max_px": 696.31,
+      "elements_compared": 301,
+      "elements_within": 131,
+      "elements_a": 301,
+      "elements_b": 301,
+      "over_threshold": 170,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 292.0,
+        "clientWidth": 246.0,
+        "offsetHeight": 292.0,
+        "offsetWidth": 246.0,
+        "rect.height": 292.0,
+        "rect.width": 246.44,
+        "rect.x": 696.31,
+        "rect.y": 179.66,
+        "scrollHeight": 178.0,
+        "scrollWidth": 246.0,
+        "style.height": 292.0,
+        "style.margin-bottom": 3.0,
+        "style.margin-left": 4.0,
+        "style.margin-right": 3.0,
+        "style.margin-top": 3.0,
+        "style.width": 246.44
+      },
+      "categories": {
+        "other": {
+          "total": 301,
+          "within": 131
+        }
+      }
+    },
+    {
+      "page": "https://www.iana.org/",
+      "url": "https://www.iana.org/",
+      "kind": "FAIL",
+      "max_px": 266.0,
+      "elements_compared": 175,
+      "elements_within": 89,
+      "elements_a": 175,
+      "elements_b": 175,
+      "over_threshold": 86,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 39.0,
+        "clientWidth": 22.0,
+        "offsetHeight": 44.0,
+        "offsetWidth": 266.0,
+        "rect.height": 44.0,
+        "rect.width": 265.39,
+        "rect.x": 3.23,
+        "rect.y": 51.78,
+        "scrollHeight": 39.0,
+        "scrollWidth": 22.0,
+        "style.height": 39.0,
+        "style.left": 1.8,
+        "style.margin-bottom": 0.0,
+        "style.margin-top": 0.0,
+        "style.right": 13.7,
+        "style.top": 70.0,
+        "style.width": 22.0
+      },
+      "categories": {
+        "other": {
+          "total": 171,
+          "within": 85
+        },
+        "flex_container": {
+          "total": 1,
+          "within": 1
+        },
+        "flex_item": {
+          "total": 3,
+          "within": 3
+        }
+      }
+    },
+    {
+      "page": "https://www.rfc-editor.org/",
+      "url": "https://www.rfc-editor.org/",
+      "kind": "FAIL",
+      "max_px": 1310.87,
+      "elements_compared": 454,
+      "elements_within": 14,
+      "elements_a": 454,
+      "elements_b": 454,
+      "over_threshold": 440,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 59.0,
+        "clientWidth": 40.0,
+        "offsetHeight": 511.0,
+        "offsetWidth": 700.0,
+        "rect.height": 509.1,
+        "rect.width": 700.0,
+        "rect.x": 1232.0,
+        "rect.y": 1310.87,
+        "scrollHeight": 59.0,
+        "scrollWidth": 40.0,
+        "style.bottom": 32.25,
+        "style.grid-template-rows": 19.63,
+        "style.height": 58.78,
+        "style.left": 15.0,
+        "style.line-height": 0.0,
+        "style.margin-left": 0.0,
+        "style.right": 15.41,
+        "style.top": 58.78,
+        "style.width": 39.61
+      },
+      "categories": {
+        "other": {
+          "total": 318,
+          "within": 12
+        },
+        "flex_container": {
+          "total": 49,
+          "within": 0
+        },
+        "flex_item": {
+          "total": 88,
+          "within": 2
+        },
+        "grid_container": {
+          "total": 4,
+          "within": 0
+        },
+        "grid_item": {
+          "total": 14,
+          "within": 0
+        }
+      }
+    },
+    {
+      "page": "https://go.dev/",
+      "url": "https://go.dev/",
+      "kind": "FAIL",
+      "max_px": 3040.12,
+      "elements_compared": 591,
+      "elements_within": 441,
+      "elements_a": 591,
+      "elements_b": 591,
+      "over_threshold": 150,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 3040.0,
+        "clientWidth": 24.0,
+        "offsetHeight": 3040.0,
+        "offsetWidth": 24.0,
+        "rect.height": 3040.12,
+        "rect.width": 24.0,
+        "rect.x": 50.5,
+        "rect.y": 266.4,
+        "scrollHeight": 686.0,
+        "scrollWidth": 864.0,
+        "style.border-right-width": 0.79,
+        "style.bottom": 0.39,
+        "style.column-gap": 1.0,
+        "style.gap": 1.0,
+        "style.height": 3040.12,
+        "style.left": 15.0,
+        "style.line-height": 0.0,
+        "style.margin-left": 0.01,
+        "style.right": 13.32,
+        "style.row-gap": 1.0,
+        "style.top": 0.39,
+        "style.width": 24.0,
+        "style.word-spacing": 3.9
+      },
+      "categories": {
+        "flex_container": {
+          "total": 167,
+          "within": 146
+        },
+        "flex_item": {
+          "total": 207,
+          "within": 171
+        },
+        "other": {
+          "total": 288,
+          "within": 192
+        },
+        "grid_container": {
+          "total": 3,
+          "within": 2
+        },
+        "grid_item": {
+          "total": 27,
+          "within": 22
+        }
+      }
+    },
+    {
+      "page": "https://nodejs.org/en",
+      "url": "https://nodejs.org/en",
+      "kind": "STRUCT",
+      "max_px": 1206.25,
+      "elements_compared": 1086,
+      "elements_within": 551,
+      "elements_a": 1089,
+      "elements_b": 1087,
+      "over_threshold": 535,
+      "missing_in_a": 1,
+      "missing_in_b": 3,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 16.0,
+        "clientWidth": 13.0,
+        "offsetHeight": 601.0,
+        "offsetWidth": 1004.0,
+        "rect.height": 638.65,
+        "rect.width": 1107.58,
+        "rect.x": 1206.25,
+        "rect.y": 775.62,
+        "scrollHeight": 42.0,
+        "scrollWidth": 37.0,
+        "style.height": 16.0,
+        "style.margin-bottom": 3.0,
+        "style.margin-left": 4.0,
+        "style.margin-right": 3.0,
+        "style.margin-top": 3.0,
+        "style.right": 15.0,
+        "style.width": 13.48
+      },
+      "categories": {
+        "other": {
+          "total": 867,
+          "within": 412
+        },
+        "grid_container": {
+          "total": 7,
+          "within": 5
+        },
+        "grid_item": {
+          "total": 79,
+          "within": 63
+        },
+        "flex_container": {
+          "total": 66,
+          "within": 37
+        },
+        "flex_item": {
+          "total": 115,
+          "within": 64
+        }
+      }
+    },
+    {
+      "page": "https://www.djangoproject.com/",
+      "url": "https://www.djangoproject.com/",
+      "kind": "FAIL",
+      "max_px": 1567.58,
+      "elements_compared": 264,
+      "elements_within": 43,
+      "elements_a": 264,
+      "elements_b": 264,
+      "over_threshold": 221,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 237.0,
+        "clientWidth": 24.0,
+        "offsetHeight": 237.0,
+        "offsetWidth": 150.0,
+        "rect.height": 237.0,
+        "rect.width": 131.06,
+        "rect.x": 497.17,
+        "rect.y": 1567.58,
+        "scrollHeight": 122.0,
+        "scrollWidth": 200.0,
+        "style.border-bottom-width": 2.0,
+        "style.border-left-width": 2.0,
+        "style.border-right-width": 2.0,
+        "style.border-top-width": 2.0,
+        "style.bottom": 7.5,
+        "style.height": 237.0,
+        "style.left": 2.72,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 0.0,
+        "style.margin-left": 3.17,
+        "style.margin-right": 1.58,
+        "style.margin-top": 20.0,
+        "style.padding-bottom": 1.0,
+        "style.padding-left": 2.0,
+        "style.padding-right": 2.0,
+        "style.padding-top": 1.0,
+        "style.right": 16.45,
+        "style.top": 7.5,
+        "style.width": 24.12
+      },
+      "categories": {
+        "other": {
+          "total": 217,
+          "within": 19
+        },
+        "flex_container": {
+          "total": 11,
+          "within": 5
+        },
+        "flex_item": {
+          "total": 41,
+          "within": 22
+        }
+      }
+    },
+    {
+      "page": "https://pypi.org/",
+      "url": "https://pypi.org/",
+      "kind": "FAIL",
+      "max_px": 1040.72,
+      "elements_compared": 252,
+      "elements_within": 133,
+      "elements_a": 252,
+      "elements_b": 252,
+      "over_threshold": 119,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 38.0,
+        "clientWidth": 50.0,
+        "offsetHeight": 38.0,
+        "offsetWidth": 405.0,
+        "rect.height": 37.98,
+        "rect.width": 404.5,
+        "rect.x": 1040.72,
+        "rect.y": 32.0,
+        "scrollHeight": 38.0,
+        "scrollWidth": 50.0,
+        "style.bottom": 10.0,
+        "style.grid-template-rows": 5.85,
+        "style.height": 37.98,
+        "style.left": 301.0,
+        "style.line-height": 0.0,
+        "style.right": 301.0,
+        "style.top": 10.0,
+        "style.width": 50.0
+      },
+      "categories": {
+        "flex_container": {
+          "total": 8,
+          "within": 2
+        },
+        "flex_item": {
+          "total": 35,
+          "within": 9
+        },
+        "other": {
+          "total": 207,
+          "within": 122
+        },
+        "grid_container": {
+          "total": 1,
+          "within": 0
+        },
+        "grid_item": {
+          "total": 4,
+          "within": 0
+        }
+      }
+    },
+    {
+      "page": "https://www.postgresql.org/",
+      "url": "https://www.postgresql.org/",
+      "kind": "FAIL",
+      "max_px": 886.0,
+      "elements_compared": 351,
+      "elements_within": 105,
+      "elements_a": 351,
+      "elements_b": 351,
+      "over_threshold": 246,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 24.0,
+        "clientWidth": 16.0,
+        "offsetHeight": 207.0,
+        "offsetWidth": 886.0,
+        "rect.height": 206.95,
+        "rect.width": 886.0,
+        "rect.x": 493.52,
+        "rect.y": 138.45,
+        "scrollHeight": 24.0,
+        "scrollWidth": 148.0,
+        "style.font-size": 0.01,
+        "style.height": 23.69,
+        "style.line-height": 0.01,
+        "style.margin-bottom": 3.0,
+        "style.margin-left": 1.0,
+        "style.margin-right": 3.0,
+        "style.margin-top": 3.0,
+        "style.padding-bottom": 0.02,
+        "style.padding-left": 0.02,
+        "style.padding-right": 0.02,
+        "style.padding-top": 0.02,
+        "style.width": 16.0
+      },
+      "categories": {
+        "other": {
+          "total": 292,
+          "within": 86
+        },
+        "flex_container": {
+          "total": 18,
+          "within": 5
+        },
+        "flex_item": {
+          "total": 44,
+          "within": 15
+        }
+      }
+    },
+    {
+      "page": "https://nginx.org/",
+      "url": "https://nginx.org/",
+      "kind": "FAIL",
+      "max_px": 1151.23,
+      "elements_compared": 168,
+      "elements_within": 16,
+      "elements_a": 168,
+      "elements_b": 168,
+      "over_threshold": 152,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 45.0,
+        "clientWidth": 635.0,
+        "offsetHeight": 45.0,
+        "offsetWidth": 635.0,
+        "rect.height": 44.84,
+        "rect.width": 635.0,
+        "rect.x": 972.5,
+        "rect.y": 1151.23,
+        "scrollHeight": 45.0,
+        "scrollWidth": 635.0,
+        "style.font-size": 0.0,
+        "style.height": 44.84,
+        "style.width": 635.0
+      },
+      "categories": {
+        "other": {
+          "total": 168,
+          "within": 16
+        }
+      }
+    },
+    {
+      "page": "https://www.apache.org/",
+      "url": "https://www.apache.org/",
+      "kind": "FAIL",
+      "max_px": 1140.0,
+      "elements_compared": 560,
+      "elements_within": 295,
+      "elements_a": 560,
+      "elements_b": 560,
+      "over_threshold": 265,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 641.0,
+        "clientWidth": 1140.0,
+        "offsetHeight": 641.0,
+        "offsetWidth": 1140.0,
+        "rect.height": 641.0,
+        "rect.width": 1140.0,
+        "rect.x": 13.52,
+        "rect.y": 639.22,
+        "scrollHeight": 641.0,
+        "scrollWidth": 1140.0,
+        "style.border-bottom-width": 2.0,
+        "style.border-left-width": 2.0,
+        "style.border-right-width": 2.0,
+        "style.border-top-width": 2.0,
+        "style.bottom": 143.91,
+        "style.font-size": 0.0,
+        "style.grid-template-rows": 0.01,
+        "style.height": 641.0,
+        "style.left": 14.41,
+        "style.line-height": 0.0,
+        "style.right": 171.0,
+        "style.top": 14.0,
+        "style.width": 1140.0
+      },
+      "categories": {
+        "other": {
+          "total": 423,
+          "within": 227
+        },
+        "flex_container": {
+          "total": 27,
+          "within": 11
+        },
+        "flex_item": {
+          "total": 88,
+          "within": 30
+        },
+        "grid_container": {
+          "total": 3,
+          "within": 3
+        },
+        "grid_item": {
+          "total": 26,
+          "within": 26
+        }
+      }
+    },
+    {
+      "page": "https://lwn.net/",
+      "url": "https://lwn.net/",
+      "kind": "FAIL",
+      "max_px": 3456.59,
+      "elements_compared": 343,
+      "elements_within": 24,
+      "elements_a": 343,
+      "elements_b": 343,
+      "over_threshold": 319,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 54,
+      "per_prop_max": {
+        "clientHeight": 36.0,
+        "clientWidth": 990.0,
+        "offsetHeight": 164.0,
+        "offsetWidth": 990.0,
+        "rect.height": 164.0,
+        "rect.width": 990.0,
+        "rect.x": 495.0,
+        "rect.y": 3456.59,
+        "scrollHeight": 36.0,
+        "scrollWidth": 990.0,
+        "style.border-bottom-width": 2.0,
+        "style.border-left-width": 2.0,
+        "style.border-right-width": 2.0,
+        "style.border-top-width": 2.0,
+        "style.font-size": 4.8,
+        "style.height": 36.0,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 16.0,
+        "style.margin-left": 40.0,
+        "style.margin-right": 40.0,
+        "style.margin-top": 16.0,
+        "style.right": 0.5,
+        "style.width": 990.0
+      },
+      "categories": {
+        "other": {
+          "total": 337,
+          "within": 24
+        },
+        "flex_container": {
+          "total": 2,
+          "within": 0
+        },
+        "flex_item": {
+          "total": 4,
+          "within": 0
+        }
+      }
+    },
+    {
+      "page": "https://www.freebsd.org/",
+      "url": "https://www.freebsd.org/",
+      "kind": "FAIL",
+      "max_px": 940.41,
+      "elements_compared": 581,
+      "elements_within": 483,
+      "elements_a": 581,
+      "elements_b": 581,
+      "over_threshold": 98,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 24.0,
+        "clientWidth": 130.0,
+        "offsetHeight": 195.0,
+        "offsetWidth": 643.0,
+        "rect.height": 165.62,
+        "rect.width": 448.55,
+        "rect.x": 940.41,
+        "rect.y": 198.1,
+        "scrollHeight": 24.0,
+        "scrollWidth": 130.0,
+        "style.border-bottom-width": 2.0,
+        "style.border-left-width": 2.0,
+        "style.border-right-width": 2.0,
+        "style.border-top-width": 2.0,
+        "style.bottom": 2.45,
+        "style.font-size": 0.0,
+        "style.height": 24.0,
+        "style.left": 8.5,
+        "style.line-height": 0.0,
+        "style.padding-bottom": 1.0,
+        "style.padding-left": 2.0,
+        "style.padding-right": 2.0,
+        "style.padding-top": 1.0,
+        "style.right": 23.5,
+        "style.top": 2.45,
+        "style.width": 130.34
+      },
+      "categories": {
+        "other": {
+          "total": 473,
+          "within": 384
+        },
+        "flex_container": {
+          "total": 41,
+          "within": 38
+        },
+        "flex_item": {
+          "total": 79,
+          "within": 72
+        },
+        "grid_container": {
+          "total": 1,
+          "within": 0
+        },
+        "grid_item": {
+          "total": 6,
+          "within": 6
+        }
+      }
+    },
+    {
+      "page": "https://www.openbsd.org/",
+      "url": "https://www.openbsd.org/",
+      "kind": "FAIL",
+      "max_px": 172.6,
+      "elements_compared": 94,
+      "elements_within": 64,
+      "elements_a": 94,
+      "elements_b": 94,
+      "over_threshold": 30,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 4,
+      "per_prop_max": {
+        "clientHeight": 86.0,
+        "clientWidth": 1.0,
+        "offsetHeight": 86.0,
+        "offsetWidth": 4.0,
+        "rect.height": 85.5,
+        "rect.width": 3.55,
+        "rect.x": 1.58,
+        "rect.y": 172.6,
+        "scrollHeight": 86.0,
+        "scrollWidth": 1.0,
+        "style.border-bottom-width": 1.0,
+        "style.border-left-width": 1.0,
+        "style.border-right-width": 1.0,
+        "style.border-top-width": 1.0,
+        "style.font-size": 0.01,
+        "style.height": 85.5,
+        "style.margin-bottom": 16.0,
+        "style.margin-left": 40.0,
+        "style.margin-right": 40.0,
+        "style.margin-top": 16.0,
+        "style.width": 1.3
+      },
+      "categories": {
+        "other": {
+          "total": 94,
+          "within": 64
+        }
+      }
+    },
+    {
+      "page": "https://www.mozilla.org/en-US/",
+      "url": "https://www.mozilla.org/en-US/",
+      "kind": "FAIL",
+      "max_px": 9999.0,
+      "elements_compared": 991,
+      "elements_within": 553,
+      "elements_a": 991,
+      "elements_b": 991,
+      "over_threshold": 438,
+      "missing_in_a": 0,
+      "missing_in_b": 0,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 558.0,
+        "clientWidth": 677.0,
+        "offsetHeight": 558.0,
+        "offsetWidth": 677.0,
+        "rect.height": 557.98,
+        "rect.width": 677.31,
+        "rect.x": 1113.75,
+        "rect.y": 7058.59,
+        "scrollHeight": 559.0,
+        "scrollWidth": 9999.0,
+        "style.border-bottom-width": 2.0,
+        "style.border-left-width": 2.0,
+        "style.border-right-width": 2.0,
+        "style.border-top-width": 2.0,
+        "style.bottom": 1.0,
+        "style.column-gap": 1.0,
+        "style.gap": 1.0,
+        "style.grid-template-rows": 80.0,
+        "style.height": 557.98,
+        "style.left": 15.0,
+        "style.letter-spacing": 0.0,
+        "style.line-height": 0.0,
+        "style.margin-bottom": 3.0,
+        "style.margin-left": 4.0,
+        "style.margin-right": 5.5,
+        "style.margin-top": 3.0,
+        "style.padding-bottom": 1.0,
+        "style.padding-left": 2.0,
+        "style.padding-right": 2.0,
+        "style.padding-top": 1.0,
+        "style.right": 1.34,
+        "style.row-gap": 1.0,
+        "style.width": 677.31
+      },
+      "categories": {
+        "other": {
+          "total": 731,
+          "within": 461
+        },
+        "flex_container": {
+          "total": 58,
+          "within": 30
+        },
+        "flex_item": {
+          "total": 118,
+          "within": 55
+        },
+        "grid_container": {
+          "total": 35,
+          "within": 6
+        },
+        "grid_item": {
+          "total": 90,
+          "within": 8
+        }
+      }
+    },
+    {
+      "page": "https://www.w3schools.com/html/",
+      "url": "https://www.w3schools.com/html/",
+      "kind": "STRUCT",
+      "max_px": 5245.84,
+      "elements_compared": 8,
+      "elements_within": 2,
+      "elements_a": 3107,
+      "elements_b": 3079,
+      "over_threshold": 6,
+      "missing_in_a": 50,
+      "missing_in_b": 50,
+      "categorical": 32,
+      "per_prop_max": {
+        "clientHeight": 4484.0,
+        "clientWidth": 1280.0,
+        "offsetHeight": 4484.0,
+        "offsetWidth": 1280.0,
+        "rect.height": 4484.25,
+        "rect.width": 1280.0,
+        "rect.y": 5245.84,
+        "scrollHeight": 3568.0,
+        "scrollWidth": 1280.0,
+        "style.border-bottom-width": 1.0,
+        "style.border-left-width": 1.0,
+        "style.border-right-width": 1.0,
+        "style.border-top-width": 1.0,
+        "style.bottom": 662.44,
+        "style.font-size": 1.0,
+        "style.height": 4484.25,
+        "style.left": 507.0,
+        "style.line-height": 1.5,
+        "style.padding-right": 15.0,
+        "style.top": 49.0,
+        "style.width": 980.0
+      },
+      "categories": {
+        "other": {
+          "total": 8,
+          "within": 2
+        }
+      }
+    },
+    {
+      "page": "https://www.geeksforgeeks.org/",
+      "url": "https://www.geeksforgeeks.org/",
+      "kind": "STRUCT",
+      "max_px": 128.0,
+      "elements_compared": 397,
+      "elements_within": 8,
+      "elements_a": 399,
+      "elements_b": 399,
+      "over_threshold": 389,
+      "missing_in_a": 2,
+      "missing_in_b": 2,
+      "categorical": 200,
+      "per_prop_max": {
+        "clientHeight": 112.0,
+        "clientWidth": 55.0,
+        "offsetHeight": 112.0,
+        "offsetWidth": 55.0,
+        "rect.height": 112.27,
+        "rect.width": 54.73,
+        "rect.x": 30.16,
+        "rect.y": 114.77,
+        "scrollHeight": 128.0,
+        "scrollWidth": 55.0,
+        "style.bottom": 42.0,
+        "style.font-size": 8.67,
+        "style.grid-template-rows": 25.79,
+        "style.height": 112.27,
+        "style.left": 6.0,
+        "style.line-height": 0.01,
+        "style.margin-bottom": 32.0,
+        "style.margin-left": 20.0,
+        "style.margin-right": 12.0,
+        "style.margin-top": 32.0,
+        "style.padding-left": 40.0,
+        "style.right": 6.45,
+        "style.width": 54.73
+      },
+      "categories": {
+        "other": {
+          "total": 149,
+          "within": 0
+        },
+        "flex_container": {
+          "total": 116,
+          "within": 6
+        },
+        "flex_item": {
+          "total": 225,
+          "within": 8
+        },
+        "grid_container": {
+          "total": 1,
+          "within": 0
+        },
+        "grid_item": {
+          "total": 6,
+          "within": 0
+        }
+      }
+    }
+  ],
+  "top": [
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:0/a:0",
+      "tag": "a",
+      "id": "",
+      "cls": "bluesky",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "li",
+      "max_px": 9999.0,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 1105,
+          "b": 1253,
+          "delta": 148.0
+        },
+        {
+          "prop": "rect.y",
+          "a": 6861.953125,
+          "b": 7397,
+          "delta": 535.05
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 10023,
+          "b": 24,
+          "delta": 9999.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:1/a:0",
+      "tag": "a",
+      "id": "",
+      "cls": "instagram",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "li",
+      "max_px": 9999.0,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 1133,
+          "b": 1281,
+          "delta": 148.0
+        },
+        {
+          "prop": "rect.y",
+          "a": 6861.953125,
+          "b": 7397,
+          "delta": 535.05
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 10023,
+          "b": 24,
+          "delta": 9999.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:2/a:0",
+      "tag": "a",
+      "id": "",
+      "cls": "linkedin",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "li",
+      "max_px": 9999.0,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 1161,
+          "b": 1309,
+          "delta": 148.0
+        },
+        {
+          "prop": "rect.y",
+          "a": 6861.953125,
+          "b": 7397,
+          "delta": 535.05
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 10023,
+          "b": 24,
+          "delta": 9999.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:3/a:0",
+      "tag": "a",
+      "id": "",
+      "cls": "tiktok",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "li",
+      "max_px": 9999.0,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 1189,
+          "b": 1337,
+          "delta": 148.0
+        },
+        {
+          "prop": "rect.y",
+          "a": 6861.953125,
+          "b": 7397,
+          "delta": 535.05
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 10023,
+          "b": 24,
+          "delta": 9999.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:4/a:0",
+      "tag": "a",
+      "id": "",
+      "cls": "spotify",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "li",
+      "max_px": 9999.0,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 1217,
+          "b": 1365,
+          "delta": 148.0
+        },
+        {
+          "prop": "rect.y",
+          "a": 6861.953125,
+          "b": 7397,
+          "delta": 535.05
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 10023,
+          "b": 24,
+          "delta": 9999.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:1/ul:1/li:0/a:0",
+      "tag": "a",
+      "id": "",
+      "cls": "bluesky",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "li",
+      "max_px": 9999.0,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 1133,
+          "b": 1281,
+          "delta": 148.0
+        },
+        {
+          "prop": "rect.y",
+          "a": 6952.546875,
+          "b": 7488,
+          "delta": 535.45
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 10023,
+          "b": 24,
+          "delta": 9999.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:1/ul:1/li:1/a:0",
+      "tag": "a",
+      "id": "",
+      "cls": "instagram",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "li",
+      "max_px": 9999.0,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 1161,
+          "b": 1309,
+          "delta": 148.0
+        },
+        {
+          "prop": "rect.y",
+          "a": 6952.546875,
+          "b": 7488,
+          "delta": 535.45
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 10023,
+          "b": 24,
+          "delta": 9999.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:1/ul:1/li:2/a:0",
+      "tag": "a",
+      "id": "",
+      "cls": "youtube",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "li",
+      "max_px": 9999.0,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 1189,
+          "b": 1337,
+          "delta": 148.0
+        },
+        {
+          "prop": "rect.y",
+          "a": 6952.546875,
+          "b": 7488,
+          "delta": 535.45
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 10023,
+          "b": 24,
+          "delta": 9999.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:1/ul:1/li:3/a:0",
+      "tag": "a",
+      "id": "",
+      "cls": "tiktok",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "li",
+      "max_px": 9999.0,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 1217,
+          "b": 1365,
+          "delta": 148.0
+        },
+        {
+          "prop": "rect.y",
+          "a": 6952.546875,
+          "b": 7488,
+          "delta": 535.45
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 10023,
+          "b": 24,
+          "delta": 9999.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/aside:0/button:0",
+      "tag": "button",
+      "id": "",
+      "cls": "c-banner-close",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "aside",
+      "max_px": 9991.0,
+      "diffs": [
+        {
+          "prop": "scrollWidth",
+          "a": 10039,
+          "b": 48,
+          "delta": 9991.0
+        },
+        {
+          "prop": "style.left",
+          "a": "1197px",
+          "b": "1212px",
+          "delta": 15.0
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:1/a:0/span:0/svg:0/g:0",
+      "tag": "g",
+      "id": "",
+      "cls": "",
+      "display": "inline",
+      "parent_display": "inline",
+      "parent_tag": "svg",
+      "max_px": 7058.59,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 865.90185546875,
+          "b": 0,
+          "delta": 865.9
+        },
+        {
+          "prop": "rect.y",
+          "a": 7058.59375,
+          "b": 0,
+          "delta": 7058.59
+        },
+        {
+          "prop": "rect.width",
+          "a": 16.02001953125,
+          "b": 0,
+          "delta": 16.02
+        },
+        {
+          "prop": "rect.height",
+          "a": 13.7998046875,
+          "b": 0,
+          "delta": 13.8
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/div:4/footer:1/div:1/div:1/a:0/span:0/svg:0/g:0/path:0",
+      "tag": "path",
+      "id": "",
+      "cls": "",
+      "display": "inline",
+      "parent_display": "inline",
+      "parent_tag": "g",
+      "max_px": 7058.59,
+      "diffs": [
+        {
+          "prop": "rect.x",
+          "a": 865.90185546875,
+          "b": 0,
+          "delta": 865.9
+        },
+        {
+          "prop": "rect.y",
+          "a": 7058.59375,
+          "b": 0,
+          "delta": 7058.59
+        },
+        {
+          "prop": "rect.width",
+          "a": 16.02001953125,
+          "b": 0,
+          "delta": 16.02
+        },
+        {
+          "prop": "rect.height",
+          "a": 13.7998046875,
+          "b": 0,
+          "delta": 13.8
+        }
+      ],
+      "page": "https://www.mozilla.org/en-US/"
+    },
+    {
+      "key": "body:1/devsite-tooltip:5",
+      "tag": "devsite-tooltip",
+      "id": "",
+      "cls": "",
+      "display": "inline",
+      "parent_display": "block",
+      "parent_tag": "body",
+      "max_px": 6822.73,
+      "diffs": [
+        {
+          "prop": "rect.y",
+          "a": 6822.734375,
+          "b": 0,
+          "delta": 6822.73
+        }
+      ],
+      "page": "https://web.dev/"
+    },
+    {
+      "key": "body:1/devsite-heading-link:6",
+      "tag": "devsite-heading-link",
+      "id": "",
+      "cls": "",
+      "display": "inline",
+      "parent_display": "block",
+      "parent_tag": "body",
+      "max_px": 6822.73,
+      "diffs": [
+        {
+          "prop": "rect.y",
+          "a": 6822.734375,
+          "b": 0,
+          "delta": 6822.73
+        }
+      ],
+      "page": "https://web.dev/"
+    },
+    {
+      "key": "body:1/devsite-analytics:7",
+      "tag": "devsite-analytics",
+      "id": "",
+      "cls": "",
+      "display": "inline",
+      "parent_display": "block",
+      "parent_tag": "body",
+      "max_px": 6822.73,
+      "diffs": [
+        {
+          "prop": "rect.y",
+          "a": 6822.734375,
+          "b": 0,
+          "delta": 6822.73
+        }
+      ],
+      "page": "https://web.dev/"
+    },
+    {
+      "key": "body:1",
+      "tag": "body",
+      "id": "",
+      "cls": "mediawiki ltr sitedir-ltr mw-hide-empty-elt action-view skin-vector-2022 ns-0 ns-subject mw-editable page-Rust_programming_language rootpage-Rust_programming_language skin--responsive skin-vector skin-vector-search-vue uls-dialog-sticky-hide",
+      "display": "block",
+      "parent_display": "",
+      "parent_tag": "",
+      "max_px": 6435.0,
+      "diffs": [
+        {
+          "prop": "scrollWidth",
+          "a": 1265,
+          "b": 1500,
+          "delta": 235.0
+        },
+        {
+          "prop": "scrollHeight",
+          "a": 34735,
+          "b": 41170,
+          "delta": 6435.0
+        }
+      ],
+      "page": "https://en.wikipedia.org/wiki/Rust_(programming_language)"
+    },
+    {
+      "key": "body:1/div:3",
+      "tag": "div",
+      "id": "",
+      "cls": "mw-page-container",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "body",
+      "max_px": 6435.0,
+      "diffs": [
+        {
+          "prop": "rect.height",
+          "a": 34669.203125,
+          "b": 41104,
+          "delta": 6434.8
+        },
+        {
+          "prop": "offsetHeight",
+          "a": 34669,
+          "b": 41104,
+          "delta": 6435.0
+        },
+        {
+          "prop": "clientHeight",
+          "a": 34669,
+          "b": 41104,
+          "delta": 6435.0
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 1265,
+          "b": 1500,
+          "delta": 235.0
+        },
+        {
+          "prop": "scrollHeight",
+          "a": 34669,
+          "b": 41104,
+          "delta": 6435.0
+        },
+        {
+          "prop": "style.height",
+          "a": "34669.2px",
+          "b": "41104px",
+          "delta": 6434.8
+        }
+      ],
+      "page": "https://en.wikipedia.org/wiki/Rust_(programming_language)"
+    },
+    {
+      "key": "body:1/div:3/div:0",
+      "tag": "div",
+      "id": "",
+      "cls": "mw-page-container-inner",
+      "display": "grid",
+      "parent_display": "block",
+      "parent_tag": "div",
+      "max_px": 6435.0,
+      "diffs": [
+        {
+          "prop": "rect.height",
+          "a": 34669.15625,
+          "b": 41104,
+          "delta": 6434.84
+        },
+        {
+          "prop": "offsetHeight",
+          "a": 34669,
+          "b": 41104,
+          "delta": 6435.0
+        },
+        {
+          "prop": "clientHeight",
+          "a": 34669,
+          "b": 41104,
+          "delta": 6435.0
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 1177,
+          "b": 1456,
+          "delta": 279.0
+        },
+        {
+          "prop": "scrollHeight",
+          "a": 34669,
+          "b": 41104,
+          "delta": 6435.0
+        },
+        {
+          "prop": "style.height",
+          "a": "34669.2px",
+          "b": "41104px",
+          "delta": 6434.8
+        }
+      ],
+      "page": "https://en.wikipedia.org/wiki/Rust_(programming_language)"
+    },
+    {
+      "key": "body:1/div:3/div:0/div:2/main:0/div:3/div:1",
+      "tag": "div",
+      "id": "mw-content-text",
+      "cls": "mw-body-content",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "div",
+      "max_px": 6432.0,
+      "diffs": [
+        {
+          "prop": "rect.y",
+          "a": 209.390625,
+          "b": 234,
+          "delta": 24.61
+        },
+        {
+          "prop": "rect.height",
+          "a": 34040.421875,
+          "b": 40472,
+          "delta": 6431.58
+        },
+        {
+          "prop": "offsetHeight",
+          "a": 34040,
+          "b": 40472,
+          "delta": 6432.0
+        },
+        {
+          "prop": "clientHeight",
+          "a": 34040,
+          "b": 40472,
+          "delta": 6432.0
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 737,
+          "b": 1236,
+          "delta": 499.0
+        },
+        {
+          "prop": "scrollHeight",
+          "a": 34040,
+          "b": 40472,
+          "delta": 6432.0
+        },
+        {
+          "prop": "style.height",
+          "a": "34040.4px",
+          "b": "40472px",
+          "delta": 6431.6
+        }
+      ],
+      "page": "https://en.wikipedia.org/wiki/Rust_(programming_language)"
+    },
+    {
+      "key": "body:1/div:3/div:0/div:2/main:0/div:3/div:1/div:0",
+      "tag": "div",
+      "id": "",
+      "cls": "mw-content-ltr mw-parser-output",
+      "display": "block",
+      "parent_display": "block",
+      "parent_tag": "div",
+      "max_px": 6432.0,
+      "diffs": [
+        {
+          "prop": "rect.y",
+          "a": 209.390625,
+          "b": 234,
+          "delta": 24.61
+        },
+        {
+          "prop": "rect.height",
+          "a": 34040.421875,
+          "b": 40472,
+          "delta": 6431.58
+        },
+        {
+          "prop": "offsetHeight",
+          "a": 34040,
+          "b": 40472,
+          "delta": 6432.0
+        },
+        {
+          "prop": "clientHeight",
+          "a": 34040,
+          "b": 40472,
+          "delta": 6432.0
+        },
+        {
+          "prop": "scrollWidth",
+          "a": 737,
+          "b": 1236,
+          "delta": 499.0
+        },
+        {
+          "prop": "scrollHeight",
+          "a": 34040,
+          "b": 40472,
+          "delta": 6432.0
+        },
+        {
+          "prop": "style.height",
+          "a": "34040.4px",
+          "b": "40472px",
+          "delta": 6431.6
+        }
+      ],
+      "page": "https://en.wikipedia.org/wiki/Rust_(programming_language)"
+    }
+  ]
+}

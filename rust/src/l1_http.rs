@@ -678,8 +678,13 @@ mod tests {
     #[tokio::test]
     async fn private_and_metadata_targets_are_blocked_before_any_request() {
         let client = client().unwrap();
-        let blocked =
-            fetch_with(&client, "http://169.254.169.254/latest/meta-data/", None, None).await;
+        let blocked = fetch_with(
+            &client,
+            "http://169.254.169.254/latest/meta-data/",
+            None,
+            None,
+        )
+        .await;
         assert!(matches!(blocked, Err(FetchError::Blocked)));
         if !crate::ssrf::Policy::from_env().allows_ip("127.0.0.1".parse().unwrap()) {
             let loopback = fetch_with(&client, "http://127.0.0.1:1/", None, None).await;

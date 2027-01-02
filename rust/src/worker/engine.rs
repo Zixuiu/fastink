@@ -295,18 +295,14 @@ mod tests {
     #[test]
     fn engine_keeps_private_network_guard_on_by_default() {
         let arguments = engine_arguments(4, false, false);
-        assert!(!arguments
-            .iter()
-            .any(|arg| arg == "--allow-private-network"));
+        assert!(!arguments.iter().any(|arg| arg == "--allow-private-network"));
         assert!(arguments.iter().any(|arg| arg == "--max-connections"));
     }
 
     #[test]
     fn engine_only_gets_private_network_access_when_explicitly_opted_in() {
         let arguments = engine_arguments(2, true, true);
-        assert!(arguments
-            .iter()
-            .any(|arg| arg == "--allow-private-network"));
+        assert!(arguments.iter().any(|arg| arg == "--allow-private-network"));
         assert!(arguments.iter().any(|arg| arg == "--stealth"));
     }
 
