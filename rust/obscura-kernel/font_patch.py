@@ -553,6 +553,428 @@ def patch_paint(root: Path):
     return patch(path, [("preload styles", anchor, repl)])
 
 
+# ---------------------------------------------------------------------------
+# __OBSCURA_FONT_CHROMIUM_FALLBACK__
+# Chromium-on-Linux fallback + metric alignment (round 2, 2027-01-02).
+#
+# Measured against Chromium 161 on a stock host (Liberation + DejaVu installed):
+#   sans-serif / Arial / Helvetica  -> Liberation Sans
+#   serif / Times / Times New Roman -> Liberation Serif
+#   monospace                       -> DejaVu Sans Mono (NOT Liberation Mono)
+#   system-ui                       -> DejaVu Sans
+#   any uninstalled name            -> skip the token (stack falls through),
+#                                      default when exhausted: Liberation Serif
+# The previous table aliased uninstalled names onto unrelated faces
+# (Verdana/Tahoma -> DejaVu Sans, Georgia -> DejaVu Serif/Gelasio, Segoe UI ->
+# Carlito, Consolas -> Cousine) and resolved monospace to Liberation Mono, so
+# widths drifted from Chromium. This section replaces both tables with one
+# canonical mapping and bundles the DejaVu faces Chromium actually picks.
+# ---------------------------------------------------------------------------
+FALLBACK_MARKER = "__OBSCURA_FONT_CHROMIUM_FALLBACK__"
+
+FONT_ASSETS = [
+    ("dejavu-sans-mono.ttf", "dejavu-sans-mono.ttf"),
+    ("dejavu-sans-mono-bold.ttf", "dejavu-sans-mono-bold.ttf"),
+    ("dejavu-sans-mono-oblique.ttf", "dejavu-sans-mono-oblique.ttf"),
+    ("dejavu-sans-mono-boldoblique.ttf", "dejavu-sans-mono-boldoblique.ttf"),
+    ("dejavu-serif.ttf", "dejavu-serif.ttf"),
+    ("dejavu-serif-bold.ttf", "dejavu-serif-bold.ttf"),
+]
+
+ASSETS_OLD = """static SYSTEM_R: &[u8] = include_bytes!("../assets/dejavu-sans.ttf");
+static SYSTEM_B: &[u8] = include_bytes!("../assets/dejavu-sans-bold.ttf");
+static EMOJI_R: &[u8] = include_bytes!("../assets/noto-color-emoji.ttf");
+const BUNDLED_TEXT_FONTS: [&[u8]; 14] = [
+    SANS_R, SANS_B, SANS_O, SANS_BO, SERIF_R, SERIF_B, SERIF_O, SERIF_BO,
+    MONO_R, MONO_B, MONO_O, MONO_BO, SYSTEM_R, SYSTEM_B,
+];"""
+
+ASSETS_NEW = """static SYSTEM_R: &[u8] = include_bytes!("../assets/dejavu-sans.ttf");
+static SYSTEM_B: &[u8] = include_bytes!("../assets/dejavu-sans-bold.ttf");
+static DEJAVU_MONO_R: &[u8] = include_bytes!("../assets/dejavu-sans-mono.ttf");
+static DEJAVU_MONO_B: &[u8] = include_bytes!("../assets/dejavu-sans-mono-bold.ttf");
+static DEJAVU_MONO_O: &[u8] = include_bytes!("../assets/dejavu-sans-mono-oblique.ttf");
+static DEJAVU_MONO_BO: &[u8] = include_bytes!("../assets/dejavu-sans-mono-boldoblique.ttf");
+static DEJAVU_SERIF_R: &[u8] = include_bytes!("../assets/dejavu-serif.ttf");
+static DEJAVU_SERIF_B: &[u8] = include_bytes!("../assets/dejavu-serif-bold.ttf");
+static EMOJI_R: &[u8] = include_bytes!("../assets/noto-color-emoji.ttf");
+const BUNDLED_TEXT_FONTS: [&[u8]; 20] = [
+    SANS_R, SANS_B, SANS_O, SANS_BO, SERIF_R, SERIF_B, SERIF_O, SERIF_BO,
+    MONO_R, MONO_B, MONO_O, MONO_BO, SYSTEM_R, SYSTEM_B,
+    DEJAVU_MONO_R, DEJAVU_MONO_B, DEJAVU_MONO_O, DEJAVU_MONO_BO,
+    DEJAVU_SERIF_R, DEJAVU_SERIF_B,
+];"""
+
+BUNDLED_BYTES_OLD = """pub(crate) fn bundled_font_bytes(family: Option<&str>, bold: bool) -> &'static [u8] {
+    match (resolve_font_family(family), bold) {
+        (SYSTEM_FAMILY, true) => SYSTEM_B,
+        (SYSTEM_FAMILY, false) => SYSTEM_R,
+        (SERIF_FAMILY, true) => SERIF_B,
+        (SERIF_FAMILY, false) => SERIF_R,
+        (MONO_FAMILY, true) => MONO_B,
+        (MONO_FAMILY, false) => MONO_R,
+        (_, true) => SANS_B,
+        _ => SANS_R,
+    }
+}"""
+
+BUNDLED_BYTES_NEW = """pub(crate) fn bundled_font_bytes(family: Option<&str>, bold: bool) -> &'static [u8] {
+    match (resolve_font_family(family), bold) {
+        (SYSTEM_FAMILY, true) => SYSTEM_B,
+        (SYSTEM_FAMILY, false) => SYSTEM_R,
+        (SERIF_FAMILY, true) => SERIF_B,
+        (SERIF_FAMILY, false) => SERIF_R,
+        (MONO_FAMILY, true) => MONO_B,
+        (MONO_FAMILY, false) => MONO_R,
+        (MONOSPACE_FAMILY, true) => DEJAVU_MONO_B,
+        (MONOSPACE_FAMILY, false) => DEJAVU_MONO_R,
+        (DEJAVU_SERIF_FAMILY, true) => DEJAVU_SERIF_B,
+        (DEJAVU_SERIF_FAMILY, false) => DEJAVU_SERIF_R,
+        (_, true) => SANS_B,
+        _ => SANS_R,
+    }
+}"""
+
+TOKEN_FN_OLD = """fn bundled_family_for_css_token(token: &str) -> Option<&'static str> {
+    let token = token
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\\'')
+        .trim()
+        .to_ascii_lowercase();
+    if token.is_empty() {
+        return None;
+    }
+    if token == "system-ui" || token == "ui-sans-serif" {
+        return Some(SYSTEM_FAMILY);
+    }
+    if token == "monospace"
+        || token.contains("mono")
+        || token.contains("courier")
+        || token.contains("consol")
+        || token == "menlo"
+        || token == "monaco"
+        || token == "code"
+    {
+        return Some(MONO_FAMILY);
+    }
+    if token == "serif"
+        || token == "georgia"
+        || token.contains("times")
+        || token == "cambria"
+        || token.contains("garamond")
+        || token.contains("liberation serif")
+        || token == "roman"
+    {
+        return Some(SERIF_FAMILY);
+    }
+    if token == "sans-serif"
+        || token.contains("sans")
+        || token == "arial"
+        || token == "helvetica"
+        || token == "helvetica neue"
+        || token == "roboto"
+        || token == "segoe ui"
+        || token == "inter"
+        || token == "verdana"
+        || token == "tahoma"
+    {
+        return Some(FAMILY);
+    }
+    None
+}"""
+
+TOKEN_FN_NEW = """// __OBSCURA_FONT_CHROMIUM_FALLBACK__
+const MONOSPACE_FAMILY: &str = "DejaVu Sans Mono";
+const DEJAVU_SERIF_FAMILY: &str = "DejaVu Serif";
+
+/// Resolve one CSS family token the way Chromium resolves it on a stock Linux
+/// host (Liberation + DejaVu installed, fontconfig metric aliases only).
+/// Uninstalled names resolve to nothing so the stack falls through to its next
+/// token, and an exhausted stack lands on the default serif face.
+pub(crate) fn bundled_family_for_css_token(token: &str) -> Option<&'static str> {
+    let normalized = token
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\\'')
+        .trim()
+        .to_ascii_lowercase();
+    if normalized.is_empty() {
+        return None;
+    }
+    let collapsed: String = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    match collapsed.as_str() {
+        "sans-serif" | "arial" | "helvetica" | "helvetica neue" => Some(FAMILY),
+        "serif" | "times" | "times new roman" => Some(SERIF_FAMILY),
+        "monospace" => Some(MONOSPACE_FAMILY),
+        "courier" | "courier new" => Some(MONO_FAMILY),
+        "system-ui" | "ui-sans-serif" => Some(SYSTEM_FAMILY),
+        "ui-serif" => Some(SERIF_FAMILY),
+        "ui-monospace" => Some(MONOSPACE_FAMILY),
+        "liberation sans" => Some(FAMILY),
+        "liberation serif" => Some(SERIF_FAMILY),
+        "liberation mono" => Some(MONO_FAMILY),
+        "dejavu sans" => Some(SYSTEM_FAMILY),
+        "dejavu serif" => Some(DEJAVU_SERIF_FAMILY),
+        "dejavu sans mono" => Some(MONOSPACE_FAMILY),
+        _ => None,
+    }
+}"""
+
+METRICS_OLD = """fn bundled_face_metrics(family: &str) -> FaceMetrics {
+    let (ascent, descent, line_gap) = match family {
+        SERIF_FAMILY => (1825.0, 443.0, 87.0),
+        MONO_FAMILY => (1705.0, 615.0, 0.0),
+        SYSTEM_FAMILY => (1901.0, 483.0, 0.0),
+        _ => (1854.0, 434.0, 67.0),
+    };"""
+
+METRICS_NEW = """fn bundled_face_metrics(family: &str) -> FaceMetrics {
+    let (ascent, descent, line_gap) = match family {
+        SERIF_FAMILY => (1825.0, 443.0, 87.0),
+        MONO_FAMILY => (1705.0, 615.0, 0.0),
+        MONOSPACE_FAMILY => (1901.0, 483.0, 0.0),
+        DEJAVU_SERIF_FAMILY => (1901.0, 483.0, 0.0),
+        SYSTEM_FAMILY => (1901.0, 483.0, 0.0),
+        _ => (1854.0, 434.0, 67.0),
+    };"""
+
+INPUT_OLD = """    let (average, gutter) = match family {
+        MONO_FAMILY => (0.603, 0.697),
+        SERIF_FAMILY => (0.5714, 2.785),
+        _ => (0.5816, 2.775),
+    };"""
+INPUT_NEW = """    let (average, gutter) = match family {
+        MONO_FAMILY | MONOSPACE_FAMILY => (0.603, 0.697),
+        SERIF_FAMILY | DEJAVU_SERIF_FAMILY => (0.5714, 2.785),
+        _ => (0.5816, 2.775),
+    };"""
+
+AREA_OLD = """        (MONO_FAMILY, _, _) => 1229.0,"""
+AREA_NEW = """        (MONO_FAMILY | MONOSPACE_FAMILY, _, _) => 1229.0,"""
+
+CANDIDATES_OLD = """fn font_family_lookup_candidates(name: &str) -> Vec<String> {
+    let normalized = name.trim().trim_matches(|c| c == '"' || c == '\\'')
+        .trim().to_ascii_lowercase();
+    let mut out = vec![normalized.clone()];
+    let mut push = |s: &str| {
+        let s = s.to_string();
+        if !out.contains(&s) { out.push(s); }
+    };
+    match normalized.as_str() {
+        "sans-serif" => { push("liberation sans"); push("arimo"); push("noto sans"); push("dejavu sans"); }
+        "serif" | "times" => { push("liberation serif"); push("tinos"); push("noto serif"); push("dejavu serif"); }
+        "system-ui" => { push("dejavu sans"); push("liberation sans"); }
+        "monospace" => { push("liberation mono"); push("cousine"); push("dejavu sans mono"); }
+        "helvetica" => { push("nimbus sans"); push("liberation sans"); }
+        "arial" => { push("liberation sans"); push("arimo"); }
+        "times new roman" => { push("liberation serif"); push("tinos"); }
+        "courier new" => { push("liberation mono"); push("cousine"); }
+        "calibri" => push("carlito"),
+        "cambria" => push("caladea"),
+        "georgia" => { push("gelasio"); push("dejavu serif"); }
+        "segoe ui" => { push("selawik"); push("carlito"); }
+        "verdana" | "tahoma" => push("dejavu sans"),
+        "trebuchet ms" => { push("carlito"); push("dejavu sans"); }
+        "comic sans ms" => push("comic neue"),
+        "consolas" => { push("cousine"); push("dejavu sans mono"); }
+        "palatino linotype" | "book antiqua" => { push("caladea"); push("liberation serif"); }
+        "candara" | "corbel" => push("carlito"),
+        "franklin gothic medium" => { push("carlito"); push("liberation sans"); }
+        "impact" => push("liberation sans narrow"),
+        _ => {}
+    }
+    if let Some(family) = bundled_family_for_css_token(&normalized) {
+        push(&family.to_ascii_lowercase());
+    }
+    out
+}"""
+
+CANDIDATES_NEW = """fn font_family_lookup_candidates(name: &str) -> Vec<String> {
+    let normalized = name.trim().trim_matches(|c| c == '"' || c == '\\'')
+        .trim().to_ascii_lowercase();
+    let collapsed: String = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = vec![collapsed.clone()];
+    if let Some(family) = bundled_family_for_css_token(&collapsed) {
+        let family = family.to_ascii_lowercase();
+        if !out.contains(&family) { out.push(family); }
+    }
+    // Metric-compatible host faces fontconfig would substitute when the
+    // canonical face is absent, in Chromium preference order.
+    let extra: &[&str] = match collapsed.as_str() {
+        "sans-serif" => &["arimo", "dejavu sans"],
+        "serif" => &["tinos", "dejavu serif"],
+        "monospace" => &["liberation mono", "cousine"],
+        "helvetica" | "arial" => &["arimo"],
+        "times" | "times new roman" => &["tinos"],
+        "courier" | "courier new" => &["cousine"],
+        "system-ui" => &["liberation sans"],
+        _ => &[],
+    };
+    for candidate in extra {
+        if !out.iter().any(|existing| existing == candidate) {
+            out.push(candidate.to_string());
+        }
+    }
+    out
+}"""
+
+CANVAS_IMPORT_OLD = """use super::super::{FaceMetrics, bundled_font_bytes, canvas_hints::Hints, uses_custom_font_directories};"""
+CANVAS_IMPORT_NEW = """use super::super::{FaceMetrics, bundled_family_for_css_token, bundled_font_bytes, canvas_hints::Hints, uses_custom_font_directories};"""
+
+CANVAS_FAMILY_OLD = """        if !matches!(family, "sans-serif" | "arial" | "helvetica" | "serif" | "monospace" | "system-ui")
+            || !matches!(weight, 400 | 700)"""
+CANVAS_FAMILY_NEW = """        if bundled_family_for_css_token(family).is_none()
+            || !matches!(weight, 400 | 700)"""
+
+
+def apply_edits(path: Path, edits):
+    src = path.read_text(encoding="utf-8")
+    for name, anchor, repl in edits:
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched {name} in {path}")
+    path.write_text(src, encoding="utf-8")
+    return 0
+
+
+def install_font_assets(root: Path):
+    here = Path(__file__).resolve().parent / "fonts"
+    assets = root / "crates/obscura-render/assets"
+    assets.mkdir(parents=True, exist_ok=True)
+    provenance = assets / "FONT-PROVENANCE.md"
+    if provenance.is_file():
+        text = provenance.read_text(encoding="utf-8")
+        if "DejaVu Sans Mono" not in text:
+            text += """
+## DejaVu Sans Mono / DejaVu Serif
+
+- Files: `dejavu-sans-mono*.ttf`, `dejavu-serif*.ttf`
+- Upstream: `dejavu-fonts/dejavu-fonts`
+- License: Bitstream Vera / DejaVu license (permits redistribution)
+- Purpose: Chromium resolves `monospace` to DejaVu Sans Mono on a stock Linux
+  host; the engine bundles the same faces so widths and line boxes match.
+"""
+            provenance.write_text(text, encoding="utf-8")
+    for name, source in FONT_ASSETS:
+        target = assets / name
+        data = (here / source).read_bytes()
+        if not target.is_file() or target.stat().st_size != len(data):
+            target.write_bytes(data)
+
+
+def patch_fallback(root: Path):
+    install_font_assets(root)
+    path = root / "crates/obscura-render/src/inline.rs"
+    src = path.read_text(encoding="utf-8")
+    if FALLBACK_MARKER in src:
+        print(f"already patched: {path}")
+    else:
+        edits = [
+            ("dejavu mono/serif assets", ASSETS_OLD, ASSETS_NEW),
+            ("bundled font bytes", BUNDLED_BYTES_OLD, BUNDLED_BYTES_NEW),
+            ("canonical family token", TOKEN_FN_OLD, TOKEN_FN_NEW),
+            ("bundled face metrics", METRICS_OLD, METRICS_NEW),
+            ("text input width families", INPUT_OLD, INPUT_NEW),
+            ("textarea columns families", AREA_OLD, AREA_NEW),
+            ("lookup candidates", CANDIDATES_OLD, CANDIDATES_NEW),
+        ]
+        rc = apply_edits(path, edits)
+        if rc:
+            return rc
+    canvas = root / "crates/obscura-render/src/inline/canvas_text/bundled.rs"
+    csrc = canvas.read_text(encoding="utf-8")
+    if "bundled_family_for_css_token" not in csrc:
+        rc = patch(canvas, [
+            ("canvas import", CANVAS_IMPORT_OLD, CANVAS_IMPORT_NEW),
+            ("canvas family whitelist", CANVAS_FAMILY_OLD, CANVAS_FAMILY_NEW),
+        ])
+        if rc:
+            return rc
+    print("font fallback patch done")
+    return 0
+
+
+
+STEALTH_MARKER = "__OBSCURA_FONT_STEALTH_PARITY__"
+
+RESTRICT_OLD = """    for (var j = 0; j < allowed.length; j++) {
+      if (allowed[j].toLowerCase() === lower) { kept.push(name); break; }
+    }"""
+
+RESTRICT_NEW = """    var listed = false;
+    for (var j = 0; j < allowed.length; j++) {
+      if (allowed[j].toLowerCase() === lower) { listed = true; break; }
+    }
+    // __OBSCURA_FONT_STEALTH_PARITY__ Keep a family the layout engine can
+    // actually draw. Dropping it here made canvas measureText use a different
+    // face than the element that declares the same font-family.
+    if (listed || _obscuraFontAvailable(name)) kept.push(name);"""
+
+SCALE_OLD = """function _obscuraFontMetricScale(font, values) {
+  try {
+    if (!globalThis.__obscura_stealth) return;
+    const m = /([\\d.]+)px\\s+(.+)$/.exec(String(font || '').trim());
+    if (!m) return;
+    const family = String(m[2]).split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase();
+    const ratio = _obscuraFontMetricRatios[family];
+    if (!ratio || ratio === 1) return;
+    values[0] *= ratio;
+    values[1] *= ratio;
+    values[2] *= ratio;
+  } catch (e) {}
+}"""
+
+SCALE_NEW = """function _obscuraFontMetricScale(font, values) {
+  // __OBSCURA_FONT_STEALTH_PARITY__ Measure what the engine really draws. The
+  // per-family ratio table rewrote canvas widths for faces this host does not
+  // have, so measureText disagreed with DOM text using the same font-family.
+  return;
+}"""
+
+
+def patch_stealth_fonts(root: Path):
+    path = root / "crates/obscura-js/js/bootstrap.js"
+    src = path.read_text(encoding="utf-8")
+    if STEALTH_MARKER in src:
+        print(f"already patched: {path}")
+        return 0
+    for name, anchor, repl in [
+        ("canvas font restriction", RESTRICT_OLD, RESTRICT_NEW),
+        ("canvas font metric ratios", SCALE_OLD, SCALE_NEW),
+    ]:
+        count = src.count(anchor)
+        if count != 1:
+            print(f"FAIL anchor {name} in {path}: found {count} times")
+            return 1
+        src = src.replace(anchor, repl)
+        print(f"patched {name} in {path}")
+    path.write_text(src, encoding="utf-8")
+    return 0
+
+
+
+DEFAULT_FALLBACK_OLD = """    for fallback in ["noto serif", "dejavu serif", "liberation serif"] {"""
+DEFAULT_FALLBACK_NEW = """    // __OBSCURA_FONT_DEFAULT_SERIF__ Chromium's default standard font on
+    // Linux is Times New Roman -> Liberation Serif. Keep it first now that a
+    // metric-deviating DejaVu Serif face is bundled as a last resort only.
+    for fallback in ["liberation serif", "dejavu serif", "noto serif"] {"""
+
+
+def patch_default_serif(root: Path):
+    path = root / "crates/obscura-render/src/inline.rs"
+    src = path.read_text(encoding="utf-8")
+    if "__OBSCURA_FONT_DEFAULT_SERIF__" in src:
+        return 0
+    if src.count(DEFAULT_FALLBACK_OLD) != 1:
+        print("FAIL anchor default serif fallback")
+        return 1
+    path.write_text(src.replace(DEFAULT_FALLBACK_OLD, DEFAULT_FALLBACK_NEW), encoding="utf-8")
+    print(f"patched default serif fallback in {path}")
+    return 0
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: font_patch.py <obscura-source-root>")
@@ -562,6 +984,15 @@ def main():
     if rc:
         return rc
     rc = patch_paint(root)
+    if rc:
+        return rc
+    rc = patch_fallback(root)
+    if rc:
+        return rc
+    rc = patch_default_serif(root)
+    if rc:
+        return rc
+    rc = patch_stealth_fonts(root)
     if rc:
         return rc
     print("font patch done")

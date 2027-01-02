@@ -689,7 +689,7 @@ impl SessionManager {
     fn retire(&self, session: Arc<Session>) {
         self.rebuilds.fetch_add(1, Ordering::Relaxed);
         tokio::spawn(async move {
-            session.engine.shutdown().await;
+            session.engine.retire().await;
         });
     }
 
