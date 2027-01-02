@@ -165,6 +165,8 @@ pub struct Config {
     pub chromium_executable: Option<PathBuf>,
     pub identity: Option<crate::session::Identity>,
     pub proxy: Option<String>,
+    /// Persistent engine storage directory for this session's worker.
+    pub storage_dir: Option<PathBuf>,
 }
 
 pub struct Browser {
@@ -429,6 +431,9 @@ impl Browser {
             // device description instead of a JS spoof layer.
             command.env("FASTINK_DEVICE_PROFILE", identity.device_profile_json());
             command.env("TZ", &identity.timezone);
+        }
+        if let Some(storage) = &config.storage_dir {
+            command.arg("--storage-dir").arg(storage);
         }
         if let Some(proxy) = &config.proxy {
             command.env("FASTINK_PROXY", proxy);

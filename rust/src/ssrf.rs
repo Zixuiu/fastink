@@ -309,6 +309,9 @@ pub fn is_metadata_ip(ip: IpAddr) -> bool {
 /// Default deny-set: loopback, RFC1918, link-local, CGNAT, multicast, document
 /// and benchmark ranges, unspecified/broadcast, IPv6 ULA/link-local/etc.
 pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    if is_metadata_ip(ip) {
+        return true;
+    }
     match unmapped(ip) {
         IpAddr::V4(v4) => {
             let octets = v4.octets();
@@ -408,6 +411,22 @@ mod tests {
         assert!(policy
             .check_url(&url("http://[fd00:ec2::254]/latest/meta-data/"))
             .is_err());
+    }
+
+    #[test]
+    fn wildcard_and_ipv6_entries_keep_metadata_blocked() {
+        let policy = Policy::parse("0.0.0.0/0,::/0,fd00:ec2::254,168.63.129.16");
+        assert!(policy
+            .check_url(&url("http://169.254.169.254/latest/meta-data/"))
+            .is_err());
+        assert!(policy.check_url(&url("http://168.63.129.16/")).is_err());
+        assert!(policy
+            .check_url(&url("http://[fd00:ec2::254]/latest/meta-data/"))
+            .is_err());
+        assert!(policy
+            .check_url(&url("http://[::ffff:169.254.169.254]/"))
+            .is_err());
+        assert!(policy.check_url(&url("http://1.1.1.1/")).is_ok());
     }
 
     #[test]
