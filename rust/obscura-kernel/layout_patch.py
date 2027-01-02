@@ -1485,6 +1485,271 @@ def patch_style_round3(root: Path):
     ], marker=MARKER3)
 
 
+# ---------------------------------------------- round 4: scrollbar + inline boxes
+
+MARKER4 = "__OBSCURA_LAYOUT_PARITY_R4__"
+
+D4_ONCE_SIG_OLD = """    animation_sample: crate::AnimationSample,
+    animation_timeline: &mut crate::AnimationTimelineState,
+) -> (
+    DomLayout,
+    Option<crate::css::ContainerDecisionSignature>,"""
+
+D4_ONCE_SIG_NEW = """    animation_sample: crate::AnimationSample,
+    animation_timeline: &mut crate::AnimationTimelineState,
+    root_gutter: u8,
+) -> (
+    DomLayout,
+    Option<crate::css::ContainerDecisionSignature>,"""
+
+D4_ICB_OLD = """        let initial_cb = initial_containing_block(viewport,
+            styles.get(&root_id).map_or(0, |style| style.scrollbar_gutters));"""
+
+D4_ICB_NEW = """        let initial_cb = initial_containing_block(viewport,
+            styles.get(&root_id).map_or(0, |style| style.scrollbar_gutters).max(root_gutter));"""
+
+D4_PASS_SIG_OLD = """    animation_timeline: &mut crate::AnimationTimelineState,
+    mut query_seed: Option<&mut Option<RetainedStyleMaps>>,
+) -> (DomLayout, ContainerLayoutTelemetry) {"""
+
+D4_PASS_SIG_NEW = """    animation_timeline: &mut crate::AnimationTimelineState,
+    mut query_seed: Option<&mut Option<RetainedStyleMaps>>,
+    root_gutter: u8,
+) -> (DomLayout, ContainerLayoutTelemetry) {"""
+
+D4_ONCE_CALL1_OLD = """            retained,
+            animation_sample,
+            animation_timeline,
+        );"""
+
+D4_ONCE_CALL1_NEW = """            retained,
+            animation_sample,
+            animation_timeline,
+            root_gutter,
+        );"""
+
+D4_ONCE_CALL2_OLD = """                Some(&snapshot),
+                None,
+                animation_sample,
+                animation_timeline,
+            );"""
+
+D4_ONCE_CALL2_NEW = """                Some(&snapshot),
+                None,
+                animation_sample,
+                animation_timeline,
+                root_gutter,
+            );"""
+
+D4_ONCE_CALL3_OLD = """                &shadow_sheets,
+                None,
+                None,
+                animation_sample,
+                animation_timeline,
+            );"""
+
+D4_ONCE_CALL3_NEW = """                &shadow_sheets,
+                None,
+                None,
+                animation_sample,
+                animation_timeline,
+                root_gutter,
+            );"""
+
+D4_QUERY_SEED_CALL_OLD = """    layout_dom_with_web_fonts_pass_limit_and_query_seed(
+        tree, viewport, intrinsic, make_text_engine, None, Some(stylesheet_cache), retained,
+        mutations, media_type, animation_sample, animation_timeline, Some(query_seed),
+    ).0"""
+
+D4_QUERY_SEED_CALL_NEW = """    layout_dom_with_web_fonts_pass_limit_and_query_seed(
+        tree, viewport, intrinsic, make_text_engine, None, Some(stylesheet_cache), retained,
+        mutations, media_type, animation_sample, animation_timeline, Some(query_seed), 0,
+    ).0"""
+
+D4_OUTER_OLD = """    layout_dom_with_web_fonts_pass_limit_and_query_seed(
+        tree, viewport, intrinsic,
+        &mut |_, emoji| crate::inline::TextEngine::new_with_web_fonts_and_emoji(fonts, emoji),
+        pass_limit, stylesheet_cache, retained,
+        mutations, media_type, animation_sample, animation_timeline, None,
+    )
+}"""
+
+D4_OUTER_NEW = """    let mut stylesheet_cache = stylesheet_cache;
+    let mut laid = layout_dom_with_web_fonts_pass_limit_and_query_seed(
+        tree, viewport, intrinsic,
+        &mut |_, emoji| crate::inline::TextEngine::new_with_web_fonts_and_emoji(fonts, emoji),
+        pass_limit, stylesheet_cache.as_deref_mut(), retained,
+        mutations, media_type, animation_sample, animation_timeline, None, 0,
+    );
+    if viewport_reserves_classic_scrollbar(tree, &laid.0, viewport) {
+        laid = layout_dom_with_web_fonts_pass_limit_and_query_seed(
+            tree, viewport, intrinsic,
+            &mut |_, emoji| crate::inline::TextEngine::new_with_web_fonts_and_emoji(fonts, emoji),
+            pass_limit, stylesheet_cache.as_deref_mut(), None,
+            mutations, media_type, animation_sample, animation_timeline, None, 1,
+        );
+    }
+    laid
+}
+
+/// A classic vertical scrollbar narrows the initial containing block by its
+/// 15px gutter whenever the document overflows vertically and the viewport
+/// actually scrolls. Blink re-lays out after the scrollbar appears; mirror
+/// that with a second pass using one reserved root gutter.
+fn viewport_reserves_classic_scrollbar(
+    tree: &DomTree,
+    laid: &DomLayout,
+    viewport: (f32, f32),
+) -> bool {
+    if viewport.0 <= CLASSIC_SCROLLBAR_GUTTER {
+        return false;
+    }
+    let mut root = None;
+    let mut body = None;
+    for id in tree.descendants(tree.document()) {
+        let Some(node) = tree.borrow_node(id) else { continue };
+        let Some(elem) = node.as_element() else { continue };
+        if elem.ns.as_ref() != "http://www.w3.org/1999/xhtml" {
+            continue;
+        }
+        match elem.local.as_ref() {
+            "html" if root.is_none() => root = Some(id),
+            "body" if body.is_none() => body = Some(id),
+            _ => {}
+        }
+        if root.is_some() && body.is_some() {
+            break;
+        }
+    }
+    let Some(root) = root else { return false };
+    let Some(root_style) = laid.styles.get(&root) else { return false };
+    if root_style.scrollbar_gutters > 0 || root_style.clips_overflow_y() {
+        return false;
+    }
+    if let Some(body) = body {
+        if laid.styles.get(&body).is_some_and(|style| style.clips_overflow_y()) {
+            return false;
+        }
+    }
+    laid.scrolling_content_size(tree, viewport).1 > viewport.1 + 0.5
+}"""
+
+D4_INLINE_CALL_OLD = """            inline_fragments = synthesize_ordinary_inline_fragments(&mut rects, &styles, &engine);
+            synthesize_row_rects(tree, &styles, &mut rects);"""
+
+D4_INLINE_CALL_NEW = """            inline_fragments = synthesize_ordinary_inline_fragments(&mut rects, &styles, &engine);
+            synthesize_row_rects(tree, &styles, &mut rects);
+            #[cfg(feature = "paint")]
+            synthesize_flat_inline_rects(tree, root_id, &styles, &text_runs, &engine, &mut rects);"""
+
+D4_INLINE_FN_ANCHOR = """#[cfg(feature = "paint")]
+fn synthesize_shaped_inline_fragments("""
+
+D4_INLINE_FN_NEW = """#[cfg(feature = "paint")]
+fn synthesize_flat_inline_rects(
+    tree: &DomTree,
+    root: NodeId,
+    styles: &HashMap<NodeId, crate::LayoutStyle>,
+    text_runs: &HashMap<NodeId, Vec<(Rect, String)>>,
+    engine: &crate::inline::TextEngine,
+    rects: &mut HashMap<NodeId, Rect>,
+) {
+    let descendants = rendered_descendants(tree, root);
+    for &id in descendants.iter().rev() {
+        let Some(style) = styles.get(&id) else { continue };
+        if style.display != crate::Display::Inline
+            || style.display_contents
+            || style.position.is_some()
+            || style.float.is_some()
+        {
+            continue;
+        }
+        if let Some(existing) = rects.get(&id) {
+            if existing.width > 0.0 || existing.height > 0.0 {
+                continue;
+            }
+        }
+        let mut pieces: Vec<Rect> = Vec::new();
+        let mut stack: Vec<NodeId> = vec![id];
+        while let Some(node) = stack.pop() {
+            if node != id {
+                if let Some(rect) = rects.get(&node) {
+                    if rect.width > 0.0 && rect.height > 0.0
+                        && styles
+                            .get(&node)
+                            .is_some_and(|s| s.display != crate::Display::Inline)
+                    {
+                        pieces.push(*rect);
+                    }
+                }
+            }
+            if let Some(runs) = text_runs.get(&node) {
+                for (rect, _) in runs {
+                    if rect.width > 0.0 && rect.height > 0.0 {
+                        pieces.push(*rect);
+                    }
+                }
+            }
+            for child in rendered_children(tree, node) {
+                stack.push(child);
+            }
+        }
+        if pieces.is_empty() {
+            continue;
+        }
+        let (ascent, descent) = engine.inline_font_box_metrics(style);
+        let font_height = (ascent + descent).max(0.0);
+        let mut left = f32::MAX;
+        let mut top = f32::MAX;
+        let mut right = f32::MIN;
+        let mut bottom = f32::MIN;
+        for rect in &pieces {
+            let height = font_height.min(rect.height).max(font_height);
+            let y = rect.y + ((rect.height - height) * 0.5).max(0.0);
+            left = left.min(rect.x);
+            right = right.max(rect.x + rect.width);
+            top = top.min(y);
+            bottom = bottom.max(y + height);
+        }
+        if !left.is_finite() || !top.is_finite() {
+            continue;
+        }
+        let (left_extra, right_extra, top_extra, bottom_extra) = (
+            style.border.left + style.padding.left,
+            style.border.right + style.padding.right,
+            style.border.top + style.padding.top,
+            style.border.bottom + style.padding.bottom,
+        );
+        let rect = Rect {
+            x: left - left_extra,
+            y: top - top_extra,
+            width: (right - left) + left_extra + right_extra,
+            height: (bottom - top) + top_extra + bottom_extra,
+        };
+        rects.insert(id, rect);
+    }
+}
+
+#[cfg(feature = "paint")]
+fn synthesize_shaped_inline_fragments("""
+
+
+def patch_dom_round4(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("layout_dom_once gutter param", D4_ONCE_SIG_OLD, D4_ONCE_SIG_NEW),
+        ("root gutter in ICB", D4_ICB_OLD, D4_ICB_NEW),
+        ("layout pass gutter param", D4_PASS_SIG_OLD, D4_PASS_SIG_NEW),
+        ("pass layout_dom_once 1", D4_ONCE_CALL1_OLD, D4_ONCE_CALL1_NEW),
+        ("pass layout_dom_once 2", D4_ONCE_CALL2_OLD, D4_ONCE_CALL2_NEW),
+        ("pass layout_dom_once 3", D4_ONCE_CALL3_OLD, D4_ONCE_CALL3_NEW),
+        ("query seed call", D4_QUERY_SEED_CALL_OLD, D4_QUERY_SEED_CALL_NEW),
+        ("scrollbar two-pass wrapper", D4_OUTER_OLD, D4_OUTER_NEW),
+        ("flat inline geometry call", D4_INLINE_CALL_OLD, D4_INLINE_CALL_NEW),
+        ("flat inline geometry fn", D4_INLINE_FN_ANCHOR, D4_INLINE_FN_NEW),
+    ], marker=MARKER4)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: layout_patch.py <obscura-source-root>")
@@ -1493,7 +1758,8 @@ def main():
     for step in (patch_bootstrap, patch_lib, patch_style, patch_paint, patch_inline, patch_dom,
                  patch_dom_round2, patch_inline_round2, patch_taffy_round2,
                  patch_dom_round2_baselines, patch_dom_round2_baselines_fn,
-                 patch_dom_round2_space, patch_bootstrap_round3, patch_style_round3):
+                 patch_dom_round2_space, patch_bootstrap_round3, patch_style_round3,
+                 patch_dom_round4):
         rc = step(root)
         if rc:
             return rc
