@@ -18,10 +18,18 @@ its readable content. The engine renders with one fixed browser identity; \
 challenge pages come back as a tool error instead of content. For interactive \
 work open a session with `page_open`, drive it with `page_navigate`, \
 `page_snapshot`, `page_click`, `page_fill`, `page_type_text`, `page_press_key`, \
-`page_scroll`, `page_screenshot`, `page_upload` and `page_download`, then close it \
-with `page_close`; every step returns an ActionResult with ok, reason and the state change. Use \
-`dom_query` to locate elements on a page by CSS selector, id, text, viewport \
-point or layout box.";
+`page_scroll`, `page_wait`, `page_screenshot`, `page_upload` and `page_download`, then \
+close it with \
+`page_close`; when the worker or browser process dies mid-session, \
+`page_recover` rebuilds the page under the same session_id (reopening the \
+last URL, optionally restoring cookies/localStorage); run a natural-language \
+task with `page_task`; every step returns an ActionResult with ok, reason, \
+attempts and the error class (TimeoutError/Missing/Stale/Crashed/Failure). \
+Any action accepts `wait_for` (selector, text, network_idle or js) to wait for \
+a dynamic page condition; `page_scroll` can scroll a locator into view or \
+scroll to the bottom waiting for lazy content. Use `dom_query` to locate \
+elements on a page by CSS selector, id, text, XPath, ARIA role, snapshot ref, \
+viewport point or layout box.";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -160,7 +168,7 @@ fn dom_query_tool() -> Value {
     json!({
         "name": "dom_query",
         "title": "Locate DOM elements",
-        "description": "Locate elements on a page through the local FastInk engine. Query kinds: {\"kind\":\"css\",\"selector\":\"h1\",\"all\":false}, {\"kind\":\"id\",\"id\":\"go\"}, {\"kind\":\"text\",\"text\":\"Sign in\",\"exact\":false,\"tag\":\"button\"}, {\"kind\":\"point\",\"x\":10,\"y\":20} (elementFromPoint hit-test) and {\"kind\":\"box\",\"selector\":\"h1\"} (layout box). Returns the matching elements with tag, id, classes, text and, on live pages, their rect.",
+        "description": "Locate elements on a page through the local FastInk engine. Query kinds: {\"kind\":\"css\",\"selector\":\"h1\",\"all\":false}, {\"kind\":\"id\",\"id\":\"go\"}, {\"kind\":\"text\",\"text\":\"Sign in\",\"exact\":false,\"tag\":\"button\"}, {\"kind\":\"xpath\",\"expression\":\"//li[@data-kind=\'b\']\",\"all\":false}, {\"kind\":\"role\",\"role\":\"button\",\"name\":\"Submit order\",\"exact\":false}, {\"kind\":\"ref\",\"ref_id\":\"e1\"}, {\"kind\":\"point\",\"x\":10,\"y\":20} (elementFromPoint hit-test) and {\"kind\":\"box\",\"selector\":\"h1\"} (layout box). Returns the matching elements with tag, id, classes, text and, on live pages, their rect.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -207,18 +215,70 @@ fn session_property() -> Value {
     json!({"type": "string", "description": "Session id returned by page_open."})
 }
 
+fn wait_for_property() -> Value {
+    json!({
+        "type": "object",
+        "description": "Condition to wait for: {\"kind\":\"selector\",\"selector\":\"#app\",\"state\":\"present\"|\"absent\"|\"visible\"|\"hidden\"}, {\"kind\":\"text\",\"text\":\"Done\",\"state\":\"present\"|\"absent\"}, {\"kind\":\"network_idle\",\"idle_ms\":500} or {\"kind\":\"js\",\"expression\":\"window.ready === true\"}. Aliases appear/disappear are accepted for present/absent.",
+        "properties": {
+            "kind": {"type": "string", "enum": ["selector", "text", "network_idle", "js"]},
+            "selector": {"type": "string", "description": "CSS selector for kind=selector."},
+            "state": {"type": "string", "enum": ["present", "absent", "visible", "hidden", "appear", "disappear"], "description": "Desired state (default present)."},
+            "text": {"type": "string", "description": "Page text for kind=text."},
+            "idle_ms": {"type": "integer", "description": "Quiet window in ms for kind=network_idle (default 500)."},
+            "expression": {"type": "string", "description": "JS expression for kind=js."}
+        },
+        "required": ["kind"],
+        "additionalProperties": false
+    })
+}
+
+fn scroll_locator_property() -> Value {
+    json!({
+        "type": "object",
+        "description": "Element to scroll into view, using the same locator channels as page_click.",
+        "properties": locator_fields(),
+        "additionalProperties": false
+    })
+}
+
+fn locator_fields() -> Value {
+    json!({
+        "selector": {"type": "string", "description": "CSS selector (alias: css)."},
+        "css": {"type": "string", "description": "CSS selector alias for selector."},
+        "ref": {"type": "string", "description": "Snapshot ref id (e1..eN) from page_snapshot (alias: element_ref)."},
+        "element_ref": {"type": "string", "description": "Snapshot ref alias for ref."},
+        "role": {"type": "string", "description": "ARIA role, e.g. button or link."},
+        "name": {"type": "string", "description": "Accessible name to narrow the role match."},
+        "text": {"type": "string", "description": "Visible text to match."},
+        "exact": {"type": "boolean", "description": "Require exact role name / text match."},
+        "tag": {"type": "string", "description": "Restrict the text channel to this tag name."},
+        "xpath": {"type": "string", "description": "XPath expression."},
+        "x": {"type": "number", "description": "Viewport x coordinate."},
+        "y": {"type": "number", "description": "Viewport y coordinate."},
+        "ambiguity": {"type": "string", "enum": ["error", "first"], "description": "Multi-match policy; default error."},
+        "timeout_ms": {"type": "integer", "description": "Poll until an element appears, at most this many milliseconds."}
+    })
+}
+
 fn locator_property() -> Value {
     json!({
         "type": "object",
-        "description": "Element locator: exactly one of selector (CSS), ref (e1..eN from page_snapshot) or x/y viewport coordinates.",
-        "properties": {
-            "selector": {"type": "string"},
-            "ref": {"type": "string"},
-            "x": {"type": "number"},
-            "y": {"type": "number"}
-        },
+        "description": "Multi-channel locator tried in priority order: ref > selector/css > role > text > xpath > x/y. Existing single-channel locators keep working; mixed channels are allowed.",
+        "properties": locator_fields(),
         "additionalProperties": false
     })
+}
+
+fn with_flat_locator_properties(mut schema: Value) -> Value {
+    if let (Some(properties), Some(fields)) = (
+        schema.get_mut("properties").and_then(Value::as_object_mut),
+        locator_fields().as_object().cloned(),
+    ) {
+        for (key, value) in fields {
+            properties.entry(key).or_insert(value);
+        }
+    }
+    schema
 }
 
 fn page_tools() -> Vec<Value> {
@@ -232,12 +292,14 @@ fn page_tools() -> Vec<Value> {
         page_tool(
             "page_navigate",
             "Navigate a page session",
-            "Navigate an open page session to an http(s) URL and report the resulting state change.",
+            "Navigate an open page session to an http(s) URL and report the resulting state change. Optionally wait for a dynamic condition (wait_for) with timeout_ms before reporting success; SPA pushState routes are reflected in snapshot.",
             json!({
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
-                    "url": {"type": "string", "description": "Absolute http or https URL."}
+                    "url": {"type": "string", "description": "Absolute http or https URL."},
+                    "wait_for": wait_for_property(),
+                    "timeout_ms": {"type": "integer", "description": "Timeout in ms for wait_for (default 10000, max 120000)."}
                 },
                 "required": ["session_id", "url"],
                 "additionalProperties": false
@@ -257,31 +319,31 @@ fn page_tools() -> Vec<Value> {
         page_tool(
             "page_click",
             "Click an element",
-            "Humanized click on the element resolved by selector, aria ref or viewport coordinates.",
-            json!({
+            "Humanized click on the element resolved by the locator priority chain (ref > selector/css > role > text > xpath > x/y). Accepts a nested locator object or flat locator fields.",
+            with_flat_locator_properties(json!({
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
                     "locator": locator_property()
                 },
-                "required": ["session_id", "locator"],
+                "required": ["session_id"],
                 "additionalProperties": false
-            }),
+            })),
         ),
         page_tool(
             "page_fill",
             "Fill a form field",
             "Click the field, replace its content with the given text via real key events and verify the read-back value.",
-            json!({
+            with_flat_locator_properties(json!({
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
                     "locator": locator_property(),
                     "text": {"type": "string"}
                 },
-                "required": ["session_id", "locator", "text"],
+                "required": ["session_id", "text"],
                 "additionalProperties": false
-            }),
+            })),
         ),
         page_tool(
             "page_type_text",
@@ -314,14 +376,35 @@ fn page_tools() -> Vec<Value> {
         page_tool(
             "page_scroll",
             "Scroll the page",
-            "Humanized wheel scroll by delta_px (positive scrolls down) and report the resulting position.",
+            "Scroll the page: humanized wheel scroll by delta_px (positive scrolls down), scroll a locator element into view, or scroll to the bottom waiting for lazy content with to_bottom (bounded by max_steps and timeout_ms).",
             json!({
                 "type": "object",
                 "properties": {
                     "session_id": session_property(),
-                    "delta_px": {"type": "integer"}
+                    "delta_px": {"type": "integer", "description": "Wheel scroll delta; positive scrolls down."},
+                    "locator": scroll_locator_property(),
+                    "to_bottom": {"type": "boolean", "description": "Scroll to the bottom repeatedly, waiting for lazy content."},
+                    "max_steps": {"type": "integer", "description": "Maximum scroll steps for to_bottom (default 10, max 100)."},
+                    "block": {"type": "string", "enum": ["start", "center", "end", "nearest"], "description": "scrollIntoView block for a locator scroll (default center)."},
+                    "timeout_ms": {"type": "integer", "description": "Total timeout in ms for to_bottom (default 10000, max 120000)."},
+                    "wait_for": wait_for_property()
                 },
-                "required": ["session_id", "delta_px"],
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_wait",
+            "Wait for a page condition",
+            "Wait until a page condition holds: a CSS selector appears/disappears, page text appears/disappears, the network stays idle for N ms, or a JS expression is truthy. Times out with a Missing or TimeoutError classification.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "wait_for": wait_for_property(),
+                    "timeout_ms": {"type": "integer", "description": "Timeout in ms (default 10000, max 120000)."}
+                },
+                "required": ["session_id", "wait_for"],
                 "additionalProperties": false
             }),
         ),
@@ -429,6 +512,53 @@ fn page_tools() -> Vec<Value> {
                 "additionalProperties": false
             }),
         ),
+        page_tool(
+            "page_recover",
+            "Recover a crashed page session",
+            "Rebuild the page/context under the existing session_id after the worker or browser process died, reopening its last URL and optionally restoring cookies and localStorage.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "url": {"type": "string", "description": "URL to reopen; defaults to the last URL the session visited."},
+                    "reopen": {"type": "boolean", "description": "Reopen the last URL after rebuilding (default true)."},
+                    "restore": {
+                        "type": "object",
+                        "description": "Cookie pairs (name=value) and localStorage entries to reinstate after recovery.",
+                        "properties": {
+                            "cookies": {"type": "array", "items": {"type": "string"}},
+                            "local_storage": {"type": "object", "additionalProperties": {"type": "string"}}
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["session_id"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_task",
+            "Run a natural-language page task",
+            "Plan and execute a natural-language task against a page (e.g. click a button, fill a field, take a screenshot). Returns every step with its action, resolution, result and error; a locate failure is retried once with a broader strategy. The built-in deterministic planner needs no model; failures fall back to it.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "task": {"type": "string", "description": "Natural-language task such as 点击登录按钮，在搜索框输入 Rust，然后截图."},
+                    "url": {"type": "string", "description": "Optional absolute http(s) URL to navigate to before running the task."},
+                    "limits": {
+                        "type": "object",
+                        "properties": {
+                            "max_steps": {"type": "integer", "minimum": 1, "maximum": 50},
+                            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 600000}
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["task"],
+                "additionalProperties": false
+            }),
+        ),
     ]
 }
 
@@ -487,8 +617,12 @@ async fn call_page_tool(
         .and_then(Value::as_str)
         .or_else(|| body.get("error").and_then(Value::as_str))
         .unwrap_or("action failed");
+    let detail = match body.get("kind").and_then(Value::as_str) {
+        Some(kind) => format!("{kind}: {reason}"),
+        None => reason.to_string(),
+    };
     Ok(tool_error(format!(
-        "{name} failed ({status}): {reason}\n{text}"
+        "{name} failed ({status}): {detail}\n{text}"
     )))
 }
 
@@ -634,16 +768,19 @@ mod tests {
             "page_type_text",
             "page_press_key",
             "page_scroll",
+            "page_wait",
             "page_screenshot",
             "page_cookies",
             "page_state",
             "page_upload",
             "page_download",
             "page_close",
+            "page_recover",
+            "page_task",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
-        assert_eq!(names.len(), 16);
+        assert_eq!(names.len(), 19);
     }
 
     #[test]
@@ -654,16 +791,50 @@ mod tests {
             .find(|tool| tool["name"] == "page_click")
             .unwrap();
         assert_eq!(click["inputSchema"]["required"][0], "session_id");
-        assert_eq!(click["inputSchema"]["required"][1], "locator");
+        assert!(click["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|value| value != "locator"));
         assert_eq!(
             click["inputSchema"]["properties"]["locator"]["properties"]["ref"]["type"],
             "string"
         );
+        for key in ["selector", "ref", "role", "text", "xpath", "x", "y"] {
+            assert!(
+                click["inputSchema"]["properties"].get(key).is_some(),
+                "flat locator property {key} missing"
+            );
+        }
         let navigate = listed
             .iter()
             .find(|tool| tool["name"] == "page_navigate")
             .unwrap();
         assert_eq!(navigate["inputSchema"]["required"][1], "url");
+        assert_eq!(
+            navigate["inputSchema"]["properties"]["wait_for"]["properties"]["kind"]["enum"],
+            json!(["selector", "text", "network_idle", "js"])
+        );
+        let scroll = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_scroll")
+            .unwrap();
+        assert_eq!(scroll["inputSchema"]["required"], json!(["session_id"]));
+        assert!(scroll["inputSchema"]["properties"]["to_bottom"].is_object());
+        let wait = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_wait")
+            .unwrap();
+        assert_eq!(wait["inputSchema"]["required"][1], "wait_for");
+        let task = listed
+            .iter()
+            .find(|tool| tool["name"] == "page_task")
+            .unwrap();
+        assert_eq!(task["inputSchema"]["required"][0], "task");
+        assert_eq!(
+            task["inputSchema"]["properties"]["limits"]["properties"]["max_steps"]["type"],
+            "integer"
+        );
         let cookies = listed
             .iter()
             .find(|tool| tool["name"] == "page_cookies")

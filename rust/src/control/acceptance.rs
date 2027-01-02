@@ -780,15 +780,20 @@ async fn l2_stability_and_performance_acceptance() {
     assert!(nav.ok, "l2 navigate failed: {:?}", nav.reason);
     l2_timings.push(("navigate", step.elapsed().as_millis() as u64));
 
+    let mut dom = crate::worker::page_ops::PageRefs::new(
+        crate::worker::page_ops::PageEvaluator::new(&l2_page),
+        l2_session,
+        l2_session,
+    );
     let step = Instant::now();
-    let snap = crate::worker::page_ops::snapshot(&l2_page, l2_session).await;
+    let snap = crate::worker::page_ops::snapshot(&l2_page, l2_session, &mut dom).await;
     assert!(snap.ok, "l2 snapshot failed: {:?}", snap.reason);
     let refs = snap.data.get("refs").cloned().unwrap_or(Value::Null);
     let find_ref = |name: &str| -> String {
         refs.as_object()
             .and_then(|map| {
                 map.iter().find_map(|(id, entry)| {
-                    (entry.get("name").and_then(Value::as_str) == Some(name)).then(|| id.clone())
+                    (entry.get("text").and_then(Value::as_str) == Some(name)).then(|| id.clone())
                 })
             })
             .unwrap_or_else(|| panic!("no ref named {name}: {refs}"))
@@ -800,14 +805,18 @@ async fn l2_stability_and_performance_acceptance() {
     let locator = |selector: Option<&str>, ref_id: Option<&str>| crate::control::Locator {
         selector: selector.map(String::from),
         ref_id: ref_id.map(String::from),
-        x: None,
-        y: None,
+        ..crate::control::Locator::default()
     };
 
     let step = Instant::now();
-    let click =
-        crate::worker::page_ops::click(&l2_page, l2_session, &locator(None, Some(&go_ref)), &seed)
-            .await;
+    let click = crate::worker::page_ops::click(
+        &l2_page,
+        l2_session,
+        &locator(None, Some(&go_ref)),
+        &seed,
+        &mut dom,
+    )
+    .await;
     assert!(click.ok, "l2 click failed: {:?}", click.reason);
     let out = evaluate_json(&l2_page, "document.getElementById('out').textContent").await;
     assert_eq!(out, json!("1"));
@@ -820,6 +829,7 @@ async fn l2_stability_and_performance_acceptance() {
         &locator(Some("#name"), None),
         "bob",
         &seed,
+        &mut dom,
     )
     .await;
     assert!(fill.ok, "l2 fill failed: {:?}", fill.reason);
@@ -875,6 +885,7 @@ async fn l2_stability_and_performance_acceptance() {
         l2_session,
         &locator(None, Some(&remove_page_ref)),
         &seed,
+        &mut dom,
     )
     .await;
     assert!(!stale_l2.ok, "stale l2 ref must fail");

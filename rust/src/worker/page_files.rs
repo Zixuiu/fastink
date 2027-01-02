@@ -16,19 +16,9 @@ use serde_json::{json, Value};
 use super::page::Page;
 use super::page_ops::{self, Seed};
 use crate::control::file_transfer;
-use crate::control::{ActionResult, Locator, LocatorKind, StateChange};
+use crate::control::{ActionResult, Locator, StateChange};
 
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(35);
-
-fn locator_selector(locator: &Locator) -> Result<String, String> {
-    match locator.kind()? {
-        LocatorKind::Selector(selector) => Ok(selector),
-        LocatorKind::Ref(ref_id) => page_ops::ref_selector(&ref_id),
-        LocatorKind::Coordinates { .. } => {
-            Err("locator needs a selector or ref: file actions cannot use x/y coordinates".into())
-        }
-    }
-}
 
 async fn query_node_id(page: &Page, selector: &str) -> Result<u64, String> {
     let document = page
@@ -62,6 +52,7 @@ pub async fn upload(
     session: &str,
     locator: &Locator,
     files: &[String],
+    dom: &mut page_ops::PageRefs,
 ) -> ActionResult {
     let action = "upload";
     let before = page_ops::digest(page).await;
@@ -107,34 +98,42 @@ pub async fn upload(
             Err(reason) => return fail(reason, before),
         }
     }
-    let selector = match locator_selector(locator) {
-        Ok(selector) => selector,
-        Err(reason) => return fail(reason, before),
+    let resolved_target = match page_ops::resolve(page, locator, dom).await {
+        Ok(resolved) => resolved,
+        Err(error) => return fail(error.to_string(), before),
     };
-    let check_script = format!(
-        r#"(() => {{
-            const el = document.querySelector({selector});
-            if (!el) return {{ ok: false, reason: 'missing' }};
-            if (!(el instanceof HTMLInputElement) || el.type !== 'file') {{
-                return {{ ok: false, reason: 'not-file-input' }};
-            }}
-            return {{ ok: true }};
-        }})()"#,
-        selector = Value::String(selector.clone())
+    let token = format!(
+        "u-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
     );
-    match page.evaluate(&check_script).await {
-        Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {}
-        Ok(value) => {
-            let reason = match value.get("reason").and_then(Value::as_str) {
-                Some("not-file-input") => {
-                    format!("selector `{selector}` is not an <input type=file>")
-                }
-                _ => format!("selector `{selector}` matched no element"),
-            };
-            return fail(reason, before);
+    let handle = match browser_core::dom::script::element_script(&resolved_target.query) {
+        Ok(handle) => handle,
+        Err(error) => return fail(error.to_string(), before),
+    };
+    let tag_script = format!(
+        r#"(() => {{
+            const el = {handle};
+            if (!el) return 'missing';
+            if (!(el instanceof HTMLInputElement) || el.type !== 'file') return 'not-file-input';
+            el.setAttribute('data-fastink-upload-target', {token});
+            return 'ok';
+        }})()"#,
+        handle = handle,
+        token = Value::String(token.clone())
+    );
+    match page.evaluate(&tag_script).await {
+        Ok(Value::String(value)) if value == "ok" => {}
+        Ok(Value::String(value)) if value == "not-file-input" => {
+            return fail("locator target is not an <input type=file>".into(), before)
         }
+        Ok(_) => return fail("locator matched no element".into(), before),
         Err(error) => return fail(format!("target check failed: {error}"), before),
     }
+    let selector = format!("[data-fastink-upload-target=\"{token}\"]");
     let node_id = match query_node_id(page, &selector).await {
         Ok(node_id) => node_id,
         Err(reason) => return fail(reason, before),
@@ -162,11 +161,13 @@ pub async fn upload(
         r#"(() => {{
             const el = document.querySelector({selector});
             if (!el || !el.files) return [];
-            return Array.from(el.files).map(file => ({{
+            const files = Array.from(el.files).map(file => ({{
                 name: file.name,
                 size: file.size,
                 type: file.type || ''
             }}));
+            el.removeAttribute('data-fastink-upload-target');
+            return files;
         }})()"#,
         selector = Value::String(selector.clone())
     );
@@ -229,7 +230,7 @@ pub async fn upload(
             "count": count,
             "files": uploaded,
             "input_files": input_files,
-            "selector": selector,
+            "target": resolved_target.element,
         }))
 }
 
@@ -293,17 +294,17 @@ fn changed_file_after(
     best.map(|(_, path, size)| (path, size))
 }
 
-async fn download_element_info(page: &Page, selector: &str) -> Option<(String, String)> {
+async fn download_element_info(page: &Page, handle: &str) -> Option<(String, String)> {
     let script = format!(
         r#"(() => {{
-            const el = document.querySelector({selector});
+            const el = {handle};
             if (!el) return null;
             const anchor = el.closest ? (el.closest('a') || el) : el;
             const href = anchor && anchor.href ? String(anchor.href) : '';
             const download = el.getAttribute ? String(el.getAttribute('download') || '') : '';
             return {{ href: href, download: download }};
         }})()"#,
-        selector = Value::String(selector.to_string())
+        handle = handle
     );
     match page.evaluate(&script).await {
         Ok(value) if value.is_object() => {
@@ -384,6 +385,7 @@ pub async fn download(
     locator: &Locator,
     save_dir: Option<&str>,
     seed: &Seed,
+    dom: &mut page_ops::PageRefs,
 ) -> ActionResult {
     let action = "download";
     let root = match file_transfer::download_root() {
@@ -394,12 +396,16 @@ pub async fn download(
         Ok(dir) => dir,
         Err(reason) => return ActionResult::failure(action, reason).with_session(session),
     };
-    let selector = match locator_selector(locator) {
-        Ok(selector) => selector,
-        Err(reason) => return ActionResult::failure(action, reason).with_session(session),
-    };
     let max_bytes = file_transfer::max_download_bytes();
-    let element_info = download_element_info(page, &selector).await;
+    let element_info = match page_ops::resolve(page, locator, dom).await {
+        Ok(resolved) => match browser_core::dom::script::element_script(&resolved.query) {
+            Ok(handle) => download_element_info(page, &handle).await,
+            Err(_) => None,
+        },
+        Err(error) => {
+            return ActionResult::failure(action, error.to_string()).with_session(session)
+        }
+    };
     let before_url = page_ops::digest(page).await.map(|digest| digest.url);
     let download_path = target_dir.to_string_lossy().into_owned();
     let mut configured = page
@@ -431,7 +437,7 @@ pub async fn download(
     let baseline = file_snapshot(&target_dir);
     let mut events = page.cdp.subscribe();
     let started_at = SystemTime::now();
-    let clicked = page_ops::click(page, session, locator, seed).await;
+    let clicked = page_ops::click(page, session, locator, seed, dom).await;
     if !clicked.ok {
         return ActionResult::failure(
             action,

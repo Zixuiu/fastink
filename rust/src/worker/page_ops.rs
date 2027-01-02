@@ -3,23 +3,46 @@
 //! step captures the state digest before and after and reports a concrete
 //! failure reason instead of pretending the action landed.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::page::Page;
+use crate::control::scroll::{LazyScrollOptions, ScrollBlock};
+use crate::control::wait::{CancelToken, WaitError, MAX_WAIT_TIMEOUT_MS};
 use crate::control::{
-    ActionResult, ElementRef, Locator, LocatorKind, PageSnapshot, Rect, StateChange, StateDigest,
+    ActionResult, ElementRef, Locator, PageSnapshot, Rect, ScrollOptions, SnapshotItem,
+    StateChange, StateDigest, WaitCondition,
+};
+use browser_core::{
+    locate_target, ChannelKind, DomError, JsEvaluator, LiveRefDom, LocatorQuery, TargetQuery,
 };
 
-/// Ref ids from `refs()` are stamped on the element as `data-fastink-ref` by
-/// the snapshot script, so a ref resolves to the exact element it was issued
-/// for and fails as stale after that element is removed.
-const REF_ATTR: &str = "data-fastink-ref";
-/// Pre-snapshot refs (no stamped token yet) keep the old index lookup.
-const LEGACY_REFS_SELECTOR: &str = "a[href], button";
+/// Adapts `Page::evaluate` to `browser_core::JsEvaluator` for the shared live
+/// locator and versioned ref session.
+#[derive(Clone)]
+pub struct PageEvaluator {
+    page: Page,
+}
+
+impl PageEvaluator {
+    pub fn new(page: &Page) -> Self {
+        Self { page: page.clone() }
+    }
+}
+
+impl JsEvaluator for PageEvaluator {
+    async fn evaluate(&self, expression: &str) -> Result<Value, DomError> {
+        self.page
+            .evaluate(expression)
+            .await
+            .map_err(DomError::Backend)
+    }
+}
+
+pub type PageRefs = LiveRefDom<PageEvaluator>;
 
 const PROBE: &str = r#"(() => ({
     url: location.href,
@@ -36,6 +59,38 @@ const SCROLL_PROBE: &str = r#"(() => ({
     width: document.documentElement ? document.documentElement.scrollWidth : 0,
     viewport: window.innerHeight || 0
 }))()"#;
+
+const ITEMS_JS: &str = r#"(() => {
+    const containers = Array.from(document.querySelectorAll('[role="list"], [role="listbox"], ul, ol'));
+    let best = null;
+    let bestCount = 0;
+    for (const container of containers) {
+        const kids = Array.from(container.children).filter((el) => {
+            const style = window.getComputedStyle(el);
+            return style.display !== 'none' && style.visibility !== 'hidden';
+        });
+        if (kids.length > bestCount) {
+            best = container;
+            bestCount = kids.length;
+        }
+    }
+    if (!best) return [];
+    return Array.from(best.children).map((el, position) => {
+        const style = window.getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        const rawIndex = el.getAttribute('data-index');
+        const index = rawIndex !== null && rawIndex !== '' && !Number.isNaN(Number(rawIndex))
+            ? Number(rawIndex)
+            : position;
+        return {
+            index: index,
+            tag: (el.tagName || '').toLowerCase(),
+            id: el.id || '',
+            text: String(el.innerText || el.textContent || '').trim().slice(0, 200),
+            visible: rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden',
+        };
+    }).slice(0, 1000);
+})()"#;
 
 const ACTIVE_PROBE: &str = r#"(() => {
     const el = document.activeElement;
@@ -128,7 +183,7 @@ pub async fn digest(page: &Page) -> Option<StateDigest> {
     }
 }
 
-pub async fn state(page: &Page) -> Result<PageSnapshot, String> {
+pub async fn state(page: &Page, refs: Value) -> Result<PageSnapshot, String> {
     let probe = page
         .evaluate(PROBE)
         .await
@@ -141,11 +196,12 @@ pub async fn state(page: &Page) -> Result<PageSnapshot, String> {
         .aria_snapshot()
         .await
         .map_err(|_| "accessibility snapshot failed".to_string())?;
-    let refs = page
-        .refs()
-        .await
-        .map_err(|_| "refs extraction failed".to_string())?;
     let visible_text_len = probe.get("text_len").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let items = page
+        .evaluate(ITEMS_JS)
+        .await
+        .map(|value| parse_items(&value))
+        .unwrap_or_default();
     let state_id = {
         let mut hasher = Sha256::new();
         hasher.update(digest.url.as_bytes());
@@ -164,36 +220,110 @@ pub async fn state(page: &Page) -> Result<PageSnapshot, String> {
         refs,
         dom_hash: digest.dom_hash,
         visible_text_len,
+        items,
     })
 }
 
-async fn selector_rect(page: &Page, selector: &str) -> Result<Rect, String> {
-    let document = page
-        .cdp
-        .call("DOM.getDocument", json!({"depth": 0}), Some(&page.session))
-        .await
-        .map_err(|error| format!("DOM.getDocument failed: {error}"))?;
-    let root = document
-        .get("root")
-        .and_then(|root| root.get("nodeId"))
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "DOM.getDocument returned no root".to_string())?;
-    let matched = page
-        .cdp
-        .call(
-            "DOM.querySelector",
-            json!({"nodeId": root, "selector": selector}),
-            Some(&page.session),
-        )
-        .await
-        .map_err(|error| format!("DOM.querySelector failed: {error}"))?;
-    let node_id = matched.get("nodeId").and_then(Value::as_u64).unwrap_or(0);
-    if node_id == 0 {
-        return Err(format!("selector `{selector}` matched no element"));
+fn parse_items(value: &Value) -> Vec<SnapshotItem> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let index = entry
+                .get("index")
+                .and_then(Value::as_i64)
+                .or_else(|| {
+                    entry
+                        .get("index")
+                        .and_then(Value::as_f64)
+                        .map(|number| number as i64)
+                })
+                .unwrap_or(0);
+            Some(SnapshotItem {
+                index,
+                tag: entry
+                    .get("tag")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                id: entry
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                text: entry
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                visible: entry
+                    .get("visible")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+pub struct Resolved {
+    pub element: ElementRef,
+    pub located: browser_core::Located,
+    pub query: LocatorQuery,
+}
+
+fn control_rect(rect: Option<browser_core::Rect>) -> Option<Rect> {
+    rect.filter(|rect| rect.width > 0.0 && rect.height > 0.0)
+        .map(|rect| Rect {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        })
+}
+
+fn channel_kind(channel: ChannelKind) -> &'static str {
+    match channel {
+        ChannelKind::ElementRef => "ref",
+        ChannelKind::Css => "selector",
+        ChannelKind::Role => "role",
+        ChannelKind::Text => "text",
+        ChannelKind::XPath => "xpath",
+        ChannelKind::Point => "coordinates",
     }
+}
+
+fn channel_target(target: &TargetQuery, channel: ChannelKind) -> String {
+    match channel {
+        ChannelKind::ElementRef => target.element_ref.clone().unwrap_or_default(),
+        ChannelKind::Css => target.css.clone().unwrap_or_default(),
+        ChannelKind::Role => target
+            .role
+            .as_ref()
+            .map(|role| match &role.name {
+                Some(name) => format!("role={} name={name}", role.role),
+                None => format!("role={}", role.role),
+            })
+            .unwrap_or_default(),
+        ChannelKind::Text => target
+            .text
+            .as_ref()
+            .map(|text| text.text.clone())
+            .unwrap_or_default(),
+        ChannelKind::XPath => target.xpath.clone().unwrap_or_default(),
+        ChannelKind::Point => target
+            .point
+            .as_ref()
+            .map(|point| format!("{},{}", point.x, point.y))
+            .unwrap_or_default(),
+    }
+}
+
+async fn scroll_and_measure(page: &Page, query: &LocatorQuery) -> Option<Rect> {
+    let handle = browser_core::dom::script::element_script(query).ok()?;
     let script = format!(
         r#"(() => {{
-            const el = document.querySelector({selector});
+            const el = {handle};
             if (!el) return null;
             el.scrollIntoView({{block: 'center', inline: 'center'}});
             let r = el.getBoundingClientRect();
@@ -204,100 +334,77 @@ async fn selector_rect(page: &Page, selector: &str) -> Result<Rect, String> {
                 if (fallback.width > 0 && fallback.height > 0) r = fallback;
             }}
             return {{x: r.left, y: r.top, width: r.width, height: r.height}};
-        }})()"#,
-        selector = Value::String(selector.to_string())
+        }})()"#
     );
-    let value = page
-        .evaluate(&script)
+    let value = page.evaluate(&script).await.ok()?;
+    rect_from_value(&value)
+}
+
+fn resolve_error(target: &TargetQuery, error: DomError) -> DomError {
+    match error {
+        DomError::ElementNotFound => {
+            DomError::InvalidQuery(format!("{} matched no element", target.describe()))
+        }
+        other => other,
+    }
+}
+
+pub async fn resolve(
+    page: &Page,
+    locator: &Locator,
+    dom: &mut PageRefs,
+) -> Result<Resolved, DomError> {
+    let target = locator.target_query().map_err(DomError::InvalidQuery)?;
+    // Clients that use a ref without taking a snapshot first keep the legacy
+    // behaviour: issue refs for the current DOM once, then resolve inside the
+    // registry so later DOM changes still expire them.
+    if target.element_ref.is_some() && dom.registry().is_empty() {
+        dom.snapshot(None).await?;
+    }
+    let located = locate_target(&*dom, &target, Some(dom.registry()))
         .await
-        .map_err(|error| format!("element rect failed: {error}"))?;
-    let rect = rect_from_value(&value)
-        .ok_or_else(|| format!("selector `{selector}` has no layout box"))?;
-    if rect.width <= 0.0 || rect.height <= 0.0 {
-        return Err(format!("selector `{selector}` has a zero-size box"));
+        .map_err(|error| resolve_error(&target, error))?;
+    let mut query = target
+        .channels()
+        .into_iter()
+        .find(|(kind, _)| *kind == located.channel)
+        .map(|(_, query)| query)
+        .unwrap_or_else(|| LocatorQuery::css("body"));
+    if located.channel == ChannelKind::ElementRef {
+        let ref_id = target.element_ref.clone().unwrap_or_default();
+        let token = dom
+            .registry()
+            .resolve(&ref_id, None)
+            .map(|reference| reference.token.clone())
+            .unwrap_or(ref_id);
+        query = LocatorQuery::Ref { ref_id: token };
     }
-    Ok(rect)
-}
-
-pub(crate) fn ref_selector(ref_id: &str) -> Result<String, String> {
-    let digits = ref_id.strip_prefix('e').unwrap_or("");
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(format!("invalid ref `{ref_id}`: expected e1..eN"));
-    }
-    if digits
-        .parse::<usize>()
-        .ok()
-        .filter(|index| *index >= 1)
-        .is_none()
-    {
-        return Err(format!("invalid ref `{ref_id}`: refs start at e1"));
-    }
-    Ok(format!(
-        "[{}={}]",
-        REF_ATTR,
-        Value::String(ref_id.to_string())
-    ))
-}
-
-async fn ref_rect(page: &Page, ref_id: &str) -> Result<Rect, String> {
-    let selector = ref_selector(ref_id)?;
-    let script = format!(
-        r#"(() => {{
-            const id = {id};
-            const state = (typeof window !== 'undefined' && window.__fastinkRefs) || null;
-            const issued = !!(state && state.refs && state.refs[id]);
-            let el = document.querySelector({selector});
-            if (!el && !state) {{
-                const index = parseInt(id.slice(1), 10) - 1;
-                el = Array.from(document.querySelectorAll({legacy}))[index] || null;
-            }}
-            if (!el) return {{ missing: true, stale: issued }};
-            el.scrollIntoView({{block: 'center', inline: 'center'}});
-            let r = el.getBoundingClientRect();
-            if (r.width <= 0 || r.height <= 0) {{
-                const range = document.createRange();
-                range.selectNodeContents(el);
-                const fallback = range.getBoundingClientRect();
-                if (fallback.width > 0 && fallback.height > 0) r = fallback;
-            }}
-            return {{x: r.left, y: r.top, width: r.width, height: r.height}};
-        }})()"#,
-        id = Value::String(ref_id.to_string()),
-        selector = Value::String(selector),
-        legacy = Value::String(LEGACY_REFS_SELECTOR.to_string()),
+    let rect = if located.channel == ChannelKind::Point {
+        target.point.as_ref().map(|point| Rect {
+            x: point.x,
+            y: point.y,
+            width: 0.0,
+            height: 0.0,
+        })
+    } else {
+        match scroll_and_measure(page, &query)
+            .await
+            .filter(|rect| rect.width > 0.0 && rect.height > 0.0)
+        {
+            Some(rect) => Some(rect),
+            None => control_rect(located.element.rect),
+        }
+    };
+    let element = ElementRef::located(
+        channel_kind(located.channel),
+        &channel_target(&target, located.channel),
+        rect,
     );
-    let value = page
-        .evaluate(&script)
-        .await
-        .map_err(|error| format!("ref rect failed: {error}"))?;
-    if value.get("missing").and_then(Value::as_bool) == Some(true) {
-        if value.get("stale").and_then(Value::as_bool) == Some(true) {
-            return Err(format!(
-                "ref `{ref_id}` is stale: element was removed; take a new snapshot"
-            ));
-        }
-        return Err(format!("ref `{ref_id}` does not exist on the page"));
-    }
-    let rect = rect_from_value(&value)
-        .ok_or_else(|| format!("ref `{ref_id}` does not exist on the page"))?;
-    if rect.width <= 0.0 || rect.height <= 0.0 {
-        return Err(format!("ref `{ref_id}` has a zero-size box"));
-    }
-    Ok(rect)
-}
-
-pub async fn resolve(page: &Page, locator: &Locator) -> Result<ElementRef, String> {
-    match locator.kind()? {
-        LocatorKind::Coordinates { x, y } => Ok(ElementRef::coordinates(x, y)),
-        LocatorKind::Selector(selector) => {
-            let rect = selector_rect(page, &selector).await?;
-            Ok(ElementRef::selector(&selector, rect))
-        }
-        LocatorKind::Ref(ref_id) => {
-            let rect = ref_rect(page, &ref_id).await?;
-            Ok(ElementRef::reference(&ref_id, rect))
-        }
-    }
+    Ok(Resolved {
+        element,
+        located,
+        query,
+    })
 }
 
 fn element_center(element: &ElementRef) -> Result<(f64, f64, f64, f64), String> {
@@ -316,24 +423,24 @@ fn element_center(element: &ElementRef) -> Result<(f64, f64, f64, f64), String> 
     ))
 }
 
-fn locate_script(element: &ElementRef) -> Option<String> {
-    match element.kind.as_str() {
-        "selector" => Some(format!(
-            "document.querySelector({})",
-            Value::String(element.target.clone())
-        )),
-        "ref" => {
-            let selector = ref_selector(&element.target).ok()?;
-            let index: usize = element.target.strip_prefix('e')?.parse().ok()?;
-            Some(format!(
-                "(() => {{ const el = document.querySelector({selector}); if (el) return el; if (window.__fastinkRefs && window.__fastinkRefs.refs) return null; return Array.from(document.querySelectorAll({legacy}))[{index}] || null; }})()",
-                selector = Value::String(selector),
-                legacy = Value::String(LEGACY_REFS_SELECTOR.to_string()),
-                index = index.checked_sub(1)?,
-            ))
+fn dom_failure(
+    action: &str,
+    session: &str,
+    error: &DomError,
+    before: Option<StateDigest>,
+) -> ActionResult {
+    let kind = error.kind();
+    let reason = error.to_string();
+    let data = match error {
+        DomError::StaleElementRef { ref_id, reason } => {
+            json!({"error_kind": kind, "ref_id": ref_id, "reason": reason})
         }
-        _ => None,
-    }
+        _ => json!({"error_kind": kind, "reason": reason}),
+    };
+    failed(action, session, reason, before).and_then_data(|result| {
+        result.kind = Some(kind.to_string());
+        result.data = data;
+    })
 }
 
 fn failed(
@@ -376,22 +483,42 @@ pub async fn navigate(
     };
     tokio::time::sleep(Duration::from_millis(60)).await;
     let after = digest(page).await;
+    let current_url = after
+        .as_ref()
+        .map(|digest| digest.url.clone())
+        .unwrap_or_else(|| response.url.clone());
     let change = StateChange::between(before, after);
+    if current_url != response.url {
+        page.record_navigation(&current_url).await;
+    }
     ActionResult::success(action)
         .with_session(session)
         .with_state(change)
         .with_data(json!({
             "status": response.status,
             "url": response.url,
+            "current_url": current_url,
             "body_bytes": response.body.as_ref().map(|body| body.len()).unwrap_or(0),
             "seed": seed.next(),
         }))
 }
 
-pub async fn snapshot(page: &Page, session: &str) -> ActionResult {
+pub async fn snapshot(page: &Page, session: &str, dom: &mut PageRefs) -> ActionResult {
     let action = "snapshot";
     let before = digest(page).await;
-    match state(page).await {
+    let refs = match dom.snapshot(None).await {
+        Ok(refs) => refs,
+        Err(error) => return dom_failure(action, session, &error, before),
+    };
+    let mut refs_map = serde_json::Map::new();
+    for reference in &refs {
+        refs_map.insert(
+            reference.ref_id.clone(),
+            serde_json::to_value(reference).unwrap_or(Value::Null),
+        );
+    }
+    let refs_value = Value::Object(refs_map);
+    match state(page, refs_value).await {
         Ok(state) => {
             let after = Some(StateDigest {
                 url: state.url.clone(),
@@ -400,7 +527,32 @@ pub async fn snapshot(page: &Page, session: &str) -> ActionResult {
                 dom_hash: state.dom_hash.clone(),
             });
             let change = StateChange::between(before, after);
+            let (entries, index) = page.navigation_history().await;
+            let previous_url = entries.get(index).cloned().filter(|url| url != &state.url);
+            let route_changed = previous_url.is_some();
+            if route_changed {
+                // A same-document pushState/replaceState route: record it so
+                // navigation history and later snapshots see the new URL.
+                page.record_navigation(&state.url).await;
+            }
+            let history_length = page
+                .evaluate("Number((window.history && window.history.length) || 0)")
+                .await
+                .ok()
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
             let mut data = serde_json::to_value(&state).unwrap_or(Value::Null);
+            if let Some(map) = data.as_object_mut() {
+                map.insert(
+                    "route".into(),
+                    json!({
+                        "url": state.url,
+                        "previous_url": previous_url,
+                        "changed": route_changed,
+                        "history_length": history_length,
+                    }),
+                );
+            }
             if let Ok(core) = page.page_state().await {
                 if let (Some(map), Ok(core)) = (data.as_object_mut(), serde_json::to_value(&core)) {
                     map.insert("page_state".into(), core);
@@ -415,13 +567,20 @@ pub async fn snapshot(page: &Page, session: &str) -> ActionResult {
     }
 }
 
-pub async fn click(page: &Page, session: &str, locator: &Locator, seed: &Seed) -> ActionResult {
+pub async fn click(
+    page: &Page,
+    session: &str,
+    locator: &Locator,
+    seed: &Seed,
+    dom: &mut PageRefs,
+) -> ActionResult {
     let action = "click";
     let before = digest(page).await;
-    let element = match resolve(page, locator).await {
-        Ok(element) => element,
-        Err(reason) => return failed(action, session, reason, before),
+    let resolved = match resolve(page, locator, dom).await {
+        Ok(resolved) => resolved,
+        Err(error) => return dom_failure(action, session, &error, before),
     };
+    let element = resolved.element.clone();
     let (x, y, width, height) = match element_center(&element) {
         Ok(center) => center,
         Err(reason) => return failed(action, session, reason, before),
@@ -436,7 +595,13 @@ pub async fn click(page: &Page, session: &str, locator: &Locator, seed: &Seed) -
     ActionResult::success(action)
         .with_session(session)
         .with_state(change)
-        .with_data(json!({"element": element}))
+        .with_data(json!({
+            "element": element,
+            "channel": resolved.located.channel.as_str(),
+            "matched": resolved.located.matched,
+            "ambiguous": resolved.located.ambiguous,
+            "note": resolved.located.note,
+        }))
 }
 
 pub async fn fill(
@@ -445,24 +610,30 @@ pub async fn fill(
     locator: &Locator,
     text: &str,
     seed: &Seed,
+    dom: &mut PageRefs,
 ) -> ActionResult {
     let action = "fill";
     let before = digest(page).await;
-    let element = match resolve(page, locator).await {
-        Ok(element) => element,
-        Err(reason) => return failed(action, session, reason, before),
+    let resolved = match resolve(page, locator, dom).await {
+        Ok(resolved) => resolved,
+        Err(error) => return dom_failure(action, session, &error, before),
     };
+    let element = resolved.element.clone();
     let (x, y, width, height) = match element_center(&element) {
         Ok(center) => center,
         Err(reason) => return failed(action, session, reason, before),
     };
-    let Some(target) = locate_script(&element) else {
+    if resolved.located.channel == ChannelKind::Point {
         return failed(
             action,
             session,
-            "fill needs a selector or ref locator",
+            "fill needs an element locator, not coordinates",
             before,
         );
+    }
+    let target = match browser_core::dom::script::element_script(&resolved.query) {
+        Ok(script) => script,
+        Err(error) => return dom_failure(action, session, &error, before),
     };
     let focus = format!(
         r#"(() => {{
@@ -548,7 +719,15 @@ pub async fn fill(
     ActionResult::success(action)
         .with_session(session)
         .with_state(change)
-        .with_data(json!({"element": element, "text": text, "value": actual}))
+        .with_data(json!({
+            "element": element,
+            "text": text,
+            "value": actual,
+            "channel": resolved.located.channel.as_str(),
+            "matched": resolved.located.matched,
+            "ambiguous": resolved.located.ambiguous,
+            "note": resolved.located.note,
+        }))
 }
 
 pub async fn type_text(page: &Page, session: &str, text: &str, seed: &Seed) -> ActionResult {
@@ -768,6 +947,267 @@ pub async fn scroll(page: &Page, session: &str, delta_px: i64, seed: &Seed) -> A
         .with_data(data)
 }
 
+pub async fn wait(
+    page: &Page,
+    session: &str,
+    condition: &WaitCondition,
+    timeout_ms: u64,
+) -> ActionResult {
+    let action = "wait";
+    let before = digest(page).await;
+    if let Err(reason) = condition.validate() {
+        return failed(
+            action,
+            session,
+            format!("invalid wait_for: {reason}"),
+            before,
+        );
+    }
+    let timeout_ms = timeout_ms.clamp(1, MAX_WAIT_TIMEOUT_MS);
+    let timeout = Duration::from_millis(timeout_ms);
+    let cancel = CancelToken::new();
+    let started = Instant::now();
+    match page.wait_for_condition(condition, timeout, &cancel).await {
+        Ok(()) => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let after = digest(page).await;
+            let change = StateChange::between(before, after);
+            ActionResult::success(action)
+                .with_session(session)
+                .with_state(change)
+                .with_data(json!({
+                    "condition": condition,
+                    "label": condition.label(),
+                    "elapsed_ms": elapsed_ms,
+                    "timeout_ms": timeout_ms,
+                }))
+        }
+        Err(WaitError::Timeout {
+            condition: label, ..
+        }) => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let kind = condition.timeout_kind();
+            let after = digest(page).await;
+            let change = StateChange::between(before, after);
+            ActionResult::failure(
+                action,
+                format!("{kind}: timed out after {elapsed_ms}ms waiting for {label}"),
+            )
+            .with_session(session)
+            .with_state(change)
+            .with_data(json!({
+                "error_kind": kind,
+                "condition": condition,
+                "label": label,
+                "elapsed_ms": elapsed_ms,
+                "timeout_ms": timeout_ms,
+            }))
+        }
+        Err(WaitError::Cancelled { condition: label }) => failed(
+            action,
+            session,
+            format!("cancelled while waiting for {label}"),
+            before,
+        ),
+        Err(WaitError::Page(message)) => failed(
+            action,
+            session,
+            format!(
+                "page error while waiting for {}: {message}",
+                condition.label()
+            ),
+            before,
+        )
+        .with_data(json!({
+            "error_kind": "TimeoutError",
+            "condition": condition,
+        })),
+    }
+}
+
+pub async fn scroll_into_view(
+    page: &Page,
+    session: &str,
+    locator: &Locator,
+    block: ScrollBlock,
+    dom: &mut PageRefs,
+) -> ActionResult {
+    let action = "scroll";
+    let before = digest(page).await;
+    let resolved = match resolve(page, locator, dom).await {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            let message = error.to_string();
+            if message.contains("matched no element") {
+                return failed(action, session, format!("Missing: {message}"), before)
+                    .with_data(json!({"error_kind": "Missing"}));
+            }
+            return dom_failure(action, session, &error, before);
+        }
+    };
+    let handle = match browser_core::dom::script::element_script(&resolved.query) {
+        Ok(handle) => handle,
+        Err(error) => return dom_failure(action, session, &error, before),
+    };
+    let described = resolved.element.target.clone();
+    let script = format!(
+        r#"(() => {{
+    const el = {handle};
+    if (!el) return {{ missing: true }};
+    el.scrollIntoView({{ block: {block}, inline: 'nearest' }});
+    const rect = el.getBoundingClientRect();
+    const doc = document.documentElement || document.body;
+    return {{
+        missing: false,
+        x: Number(window.scrollX || 0),
+        y: Number(window.scrollY || 0),
+        height: doc ? Number(doc.scrollHeight || 0) : 0,
+        width: doc ? Number(doc.scrollWidth || 0) : 0,
+        viewport: Number(window.innerHeight || 0),
+        rect: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+        in_viewport: rect.bottom > 0 && rect.top < Number(window.innerHeight || 0)
+            && rect.right > 0 && rect.left < Number(window.innerWidth || 0),
+    }};
+}})()"#,
+        handle = handle,
+        block = Value::String(block.as_str().to_string()),
+    );
+    let value = match page.evaluate(&script).await {
+        Ok(value) => value,
+        Err(error) => return failed(action, session, format!("scroll failed: {error}"), before),
+    };
+    if value.get("missing").and_then(Value::as_bool) == Some(true) {
+        return failed(
+            action,
+            session,
+            format!("Missing: element ({described}) matched no element"),
+            before,
+        )
+        .with_data(json!({"error_kind": "Missing"}));
+    }
+    let after = digest(page).await;
+    let change = StateChange::between(before, after);
+    ActionResult::success(action)
+        .with_session(session)
+        .with_state(change)
+        .with_data(json!({
+            "mode": "into_view",
+            "block": block.as_str(),
+            "channel": resolved.located.channel.as_str(),
+            "matched": resolved.located.matched,
+            "scroll_y": value.get("y").cloned().unwrap_or(Value::Null),
+            "scroll_height": value.get("height").cloned().unwrap_or(Value::Null),
+            "viewport_height": value.get("viewport").cloned().unwrap_or(Value::Null),
+            "rect": value.get("rect").cloned().unwrap_or(Value::Null),
+            "in_viewport": value.get("in_viewport").cloned().unwrap_or(Value::Bool(false)),
+        }))
+}
+
+pub async fn scroll_to_bottom(
+    page: &Page,
+    session: &str,
+    max_steps: u32,
+    timeout_ms: u64,
+) -> ActionResult {
+    let action = "scroll";
+    let before = digest(page).await;
+    let max_steps = max_steps.clamp(1, 100);
+    let timeout_ms = timeout_ms.clamp(1, MAX_WAIT_TIMEOUT_MS);
+    let cancel = CancelToken::new();
+    let options = LazyScrollOptions {
+        max_steps,
+        timeout: Duration::from_millis(timeout_ms),
+        ..LazyScrollOptions::default()
+    };
+    let report = match page.scroll_to_bottom(options, &cancel).await {
+        Ok(report) => report,
+        Err(error) => {
+            return failed(
+                action,
+                session,
+                format!("scroll to bottom failed: {error:?}"),
+                before,
+            )
+        }
+    };
+    let item_count = page
+        .evaluate(ITEMS_JS)
+        .await
+        .map(|value| parse_items(&value).len())
+        .unwrap_or(0);
+    let after = digest(page).await;
+    let change = StateChange::between(before.clone(), after);
+    let data = json!({
+        "mode": "to_bottom",
+        "steps": report.steps,
+        "max_steps": max_steps,
+        "timeout_ms": timeout_ms,
+        "height_before": report.height_before,
+        "height_after": report.height_after,
+        "scroll_y": report.scroll_y,
+        "reached_bottom": report.reached_bottom,
+        "cancelled": report.cancelled,
+        "item_count": item_count,
+    });
+    if report.cancelled {
+        return failed(action, session, "scroll to bottom was cancelled", before).with_data(data);
+    }
+    ActionResult::success(action)
+        .with_session(session)
+        .with_state(change)
+        .with_data(data)
+}
+
+pub fn scroll_block(value: Option<&str>) -> Result<ScrollBlock, String> {
+    match value.map(str::trim).filter(|text| !text.is_empty()) {
+        None => Ok(ScrollBlock::Center),
+        Some(block) => match block.to_ascii_lowercase().as_str() {
+            "start" => Ok(ScrollBlock::Start),
+            "center" => Ok(ScrollBlock::Center),
+            "end" => Ok(ScrollBlock::End),
+            "nearest" => Ok(ScrollBlock::Nearest),
+            other => Err(format!(
+                "unknown scroll block `{other}`; expected start, center, end or nearest"
+            )),
+        },
+    }
+}
+
+pub async fn scroll_with(
+    page: &Page,
+    session: &str,
+    options: &ScrollOptions,
+    seed: &Seed,
+    dom: &mut PageRefs,
+) -> ActionResult {
+    let mode = match options.mode() {
+        Ok(mode) => mode,
+        Err(reason) => {
+            let before = digest(page).await;
+            return failed("scroll", session, reason, before);
+        }
+    };
+    match mode {
+        crate::control::ScrollMode::Wheel => scroll(page, session, options.delta_px, seed).await,
+        crate::control::ScrollMode::IntoView => {
+            let block = match scroll_block(options.block.as_deref()) {
+                Ok(block) => block,
+                Err(reason) => {
+                    let before = digest(page).await;
+                    return failed("scroll", session, reason, before);
+                }
+            };
+            let locator = options.locator.clone().unwrap_or_default();
+            scroll_into_view(page, session, &locator, block, dom).await
+        }
+        crate::control::ScrollMode::ToBottom => {
+            let max_steps = options.max_steps.unwrap_or(10);
+            let timeout_ms = options.timeout_ms.unwrap_or(10_000);
+            scroll_to_bottom(page, session, max_steps, timeout_ms).await
+        }
+    }
+}
+
 pub async fn screenshot(page: &Page, session: &str, full_page: bool) -> ActionResult {
     let action = "screenshot";
     let before = digest(page).await;
@@ -875,37 +1315,6 @@ mod tests {
         assert_eq!(digest.title, "Test");
         assert_eq!(digest.dom_hash.len(), 64);
         assert_ne!(digest.dom_hash, sha256_hex(b"other"));
-    }
-
-    #[test]
-    fn locate_script_maps_each_channel() {
-        let css = ElementRef::selector(
-            "#a",
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 1.0,
-                height: 1.0,
-            },
-        );
-        assert_eq!(
-            locate_script(&css).unwrap(),
-            "document.querySelector(\"#a\")"
-        );
-        let reference = ElementRef::reference(
-            "e2",
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 1.0,
-                height: 1.0,
-            },
-        );
-        let located = locate_script(&reference).unwrap();
-        assert!(located.contains("document.querySelector(\"[data-fastink-ref=\\\"e2\\\"]\")"));
-        assert!(located.contains("a[href], button"));
-        let point = ElementRef::coordinates(1.0, 2.0);
-        assert!(locate_script(&point).is_none());
     }
 
     #[test]

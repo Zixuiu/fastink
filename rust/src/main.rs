@@ -84,7 +84,7 @@ enum Action {
 
 #[derive(clap::Args)]
 struct PageArgs {
-    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, screenshot, cookies, state, upload, download, close.
+    /// Action: open, navigate, snapshot, click, fill, type_text, press_key, scroll, wait, screenshot, cookies, state, upload, download, task, recover, close.
     op: String,
     /// Session id returned by `page open`.
     #[arg(long)]
@@ -104,6 +104,24 @@ struct PageArgs {
     /// Viewport y coordinate locator for `click` / `fill`.
     #[arg(long)]
     y: Option<f64>,
+    /// ARIA role locator channel for `click` / `fill`.
+    #[arg(long)]
+    role: Option<String>,
+    /// Text locator channel (not the fill value; use --text for that).
+    #[arg(long = "match-text")]
+    match_text: Option<String>,
+    /// Require an exact role-name or text match.
+    #[arg(long)]
+    exact: bool,
+    /// Restrict the text locator channel to this tag name.
+    #[arg(long)]
+    tag: Option<String>,
+    /// XPath locator channel for `click` / `fill`.
+    #[arg(long)]
+    xpath: Option<String>,
+    /// Multi-match policy: error (default) or first.
+    #[arg(long)]
+    ambiguity: Option<String>,
     /// Text for `fill` / `type_text`.
     #[arg(long)]
     text: Option<String>,
@@ -113,13 +131,34 @@ struct PageArgs {
     /// Scroll delta in pixels for `scroll`.
     #[arg(long)]
     delta_px: Option<i64>,
+    /// Scroll the document to the bottom, waiting for lazy-loaded content.
+    #[arg(long)]
+    to_bottom: bool,
+    /// Maximum steps for `scroll --to-bottom` (default 10) or `task` (default 12, max 50).
+    #[arg(long)]
+    max_steps: Option<u32>,
+    /// scrollIntoView block for a locator scroll: start, center (default), end or nearest.
+    #[arg(long)]
+    block: Option<String>,
+    /// Wait condition met after the action (or for the `wait` op): JSON object,
+    /// or shorthand selector:<css>, selector-gone:<css>, selector-visible:<css>,
+    /// selector-hidden:<css>, text:<text>, text-gone:<text>, network-idle[:<ms>], js:<expr>.
+    #[arg(long = "wait-for")]
+    wait_for: Option<String>,
+    /// Time limit in milliseconds: `--wait-for` / `--to-bottom` (default 10000, max 120000),
+    /// task total limit (default 30000) or locator poll timeout.
+    #[arg(long = "timeout-ms")]
+    timeout_ms: Option<u64>,
     /// Capture the whole scrollable document for `screenshot`.
     #[arg(long)]
     full_page: bool,
+    /// Natural-language task for `task` (e.g. 点击登录按钮，在搜索框输入 Rust，然后截图).
+    #[arg(long)]
+    task: Option<String>,
     /// Sub-action for `cookies` (get/set/clear) and `state` (save/load/clear).
     #[arg(long)]
     action: Option<String>,
-    /// Cookie name for `cookies --action set` or state name for `state`.
+    /// Cookie/state name, or the accessible name narrowing a role locator.
     #[arg(long)]
     name: Option<String>,
     /// Cookie value for `cookies --action set`.
@@ -149,6 +188,12 @@ struct PageArgs {
     /// Relative subdirectory inside OBSCURA_DOWNLOAD_DIR for `download`.
     #[arg(long)]
     save_dir: Option<String>,
+    /// On `recover`, rebuild the page without reopening the last URL.
+    #[arg(long)]
+    no_reopen: bool,
+    /// Max automatic retries for retryable failures (timeout / crashed); default 1.
+    #[arg(long)]
+    max_retries: Option<u32>,
     /// fastink-engine address (default $FASTINK_ENDPOINT or http://127.0.0.1:8793).
     #[arg(short = 'e', long)]
     endpoint: Option<String>,
@@ -165,8 +210,13 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     if let Some(url) = &args.url {
         payload["url"] = serde_json::json!(url);
     }
-    let locator_given =
-        args.selector.is_some() || args.ref_id.is_some() || args.x.is_some() || args.y.is_some();
+    let locator_given = args.selector.is_some()
+        || args.ref_id.is_some()
+        || args.x.is_some()
+        || args.y.is_some()
+        || args.role.is_some()
+        || args.match_text.is_some()
+        || args.xpath.is_some();
     if locator_given {
         let mut locator = serde_json::json!({});
         if let Some(selector) = &args.selector {
@@ -181,6 +231,30 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
         if let Some(y) = args.y {
             locator["y"] = serde_json::json!(y);
         }
+        if let Some(role) = &args.role {
+            locator["role"] = serde_json::json!(role);
+        }
+        if let Some(name) = &args.name {
+            locator["name"] = serde_json::json!(name);
+        }
+        if let Some(text) = &args.match_text {
+            locator["text"] = serde_json::json!(text);
+        }
+        if args.exact {
+            locator["exact"] = serde_json::json!(true);
+        }
+        if let Some(tag) = &args.tag {
+            locator["tag"] = serde_json::json!(tag);
+        }
+        if let Some(xpath) = &args.xpath {
+            locator["xpath"] = serde_json::json!(xpath);
+        }
+        if let Some(ambiguity) = &args.ambiguity {
+            locator["ambiguity"] = serde_json::json!(ambiguity);
+        }
+        if let Some(timeout_ms) = args.timeout_ms {
+            locator["timeout_ms"] = serde_json::json!(timeout_ms);
+        }
         payload["locator"] = locator;
     }
     if let Some(text) = &args.text {
@@ -192,8 +266,46 @@ fn page_payload(args: &PageArgs) -> serde_json::Value {
     if let Some(delta_px) = args.delta_px {
         payload["delta_px"] = serde_json::json!(delta_px);
     }
+    if args.to_bottom {
+        payload["to_bottom"] = serde_json::json!(true);
+    }
+    if let Some(max_steps) = args.max_steps {
+        payload["max_steps"] = serde_json::json!(max_steps);
+    }
+    if let Some(block) = &args.block {
+        payload["block"] = serde_json::json!(block);
+    }
+    if let Some(wait_for) = &args.wait_for {
+        payload["wait_for"] = serde_json::from_str::<serde_json::Value>(wait_for)
+            .unwrap_or_else(|_| serde_json::json!(wait_for));
+    }
+    if let Some(timeout_ms) = args.timeout_ms {
+        payload["timeout_ms"] = serde_json::json!(timeout_ms);
+    }
     if args.full_page {
         payload["full_page"] = serde_json::json!(true);
+    }
+    if args.no_reopen {
+        payload["reopen"] = serde_json::json!(false);
+    }
+    if let Some(max_retries) = args.max_retries {
+        payload["max_retries"] = serde_json::json!(max_retries);
+    }
+    if let Some(timeout_ms) = args.timeout_ms {
+        payload["timeout_ms"] = serde_json::json!(timeout_ms);
+    }
+    if let Some(task) = &args.task {
+        payload["task"] = serde_json::json!(task);
+    }
+    if args.max_steps.is_some() || args.timeout_ms.is_some() {
+        let mut limits = serde_json::json!({});
+        if let Some(max_steps) = args.max_steps {
+            limits["max_steps"] = serde_json::json!(max_steps);
+        }
+        if let Some(timeout_ms) = args.timeout_ms {
+            limits["timeout_ms"] = serde_json::json!(timeout_ms);
+        }
+        payload["limits"] = limits;
     }
     if let Some(action) = &args.action {
         payload["action"] = serde_json::json!(action);
@@ -256,6 +368,18 @@ struct DomArgs {
     /// Restrict --text to this tag name.
     #[arg(long)]
     tag: Option<String>,
+    /// XPath expression to evaluate (live backend uses document.evaluate; static backend a Rust subset).
+    #[arg(long)]
+    xpath: Option<String>,
+    /// ARIA role to match; combine with --name and --exact.
+    #[arg(long)]
+    role: Option<String>,
+    /// Accessible name narrowing --role.
+    #[arg(long)]
+    name: Option<String>,
+    /// Snapshot ref id ("e1".."eN") stored on the element as data-fastink-ref.
+    #[arg(long = "ref")]
+    ref_id: Option<String>,
     /// Viewport point "x,y" for elementFromPoint hit-testing (live backend).
     #[arg(long)]
     point: Option<String>,
@@ -299,6 +423,19 @@ fn dom_args_query(args: &DomArgs) -> Result<serde_json::Value, String> {
         }
         chosen.push(query);
     }
+    if let Some(xpath) = &args.xpath {
+        chosen.push(serde_json::json!({"kind": "xpath", "expression": xpath}));
+    }
+    if let Some(role) = &args.role {
+        let mut query = serde_json::json!({"kind": "role", "role": role, "exact": args.exact});
+        if let Some(name) = &args.name {
+            query["name"] = serde_json::json!(name);
+        }
+        chosen.push(query);
+    }
+    if let Some(ref_id) = &args.ref_id {
+        chosen.push(serde_json::json!({"kind": "ref", "ref_id": ref_id}));
+    }
     if let Some(point) = &args.point {
         let (x, y) = parse_point(point)?;
         chosen.push(serde_json::json!({"kind": "point", "x": x, "y": y}));
@@ -308,7 +445,8 @@ fn dom_args_query(args: &DomArgs) -> Result<serde_json::Value, String> {
     }
     if chosen.len() != 1 {
         return Err(
-            "give exactly one of --selector, --selector-all, --id, --text, --point, --box".into(),
+            "give exactly one of --selector, --selector-all, --id, --text, --xpath, --role, --ref, --point, --box"
+                .into(),
         );
     }
     Ok(chosen.remove(0))
@@ -668,7 +806,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .and_then(serde_json::Value::as_str)
                 .or_else(|| body.get("error").and_then(serde_json::Value::as_str))
                 .unwrap_or("page action failed");
-            return Err(format!("page {} failed ({status}): {reason}", page_args.op).into());
+            let detail = match body.get("kind").and_then(serde_json::Value::as_str) {
+                Some(kind) => format!("{kind}: {reason}"),
+                None => reason.to_string(),
+            };
+            return Err(format!("page {} failed ({status}): {detail}", page_args.op).into());
         }
         return Ok(());
     }
@@ -1021,6 +1163,10 @@ mod tests {
             text: None,
             exact: false,
             tag: None,
+            xpath: None,
+            role: None,
+            name: None,
+            ref_id: None,
             point: None,
             bounding_box: None,
             backend: None,
@@ -1059,6 +1205,29 @@ mod tests {
         assert_eq!(
             dom_args_query(&args).unwrap(),
             serde_json::json!({"kind": "box", "selector": "main"})
+        );
+
+        let mut args = dom_args();
+        args.xpath = Some("//li[@data-kind='b']".into());
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "xpath", "expression": "//li[@data-kind='b']"})
+        );
+
+        let mut args = dom_args();
+        args.role = Some("button".into());
+        args.name = Some("Submit order".into());
+        args.exact = true;
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "role", "role": "button", "name": "Submit order", "exact": true})
+        );
+
+        let mut args = dom_args();
+        args.ref_id = Some("e1".into());
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "ref", "ref_id": "e1"})
         );
     }
 
@@ -1133,6 +1302,66 @@ mod tests {
         assert_eq!(payload["action"], "save");
         assert_eq!(payload["name"], "alice");
         assert_eq!(payload["session_id"], "p-1");
+    }
+
+    #[test]
+    fn page_wait_scroll_args_map_to_the_http_payload() {
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "navigate",
+            "--session",
+            "p-1",
+            "--url",
+            "http://127.0.0.1:9/spa",
+            "--wait-for",
+            "selector:#about-only",
+            "--timeout-ms",
+            "2500",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        let payload = page_payload(&args);
+        assert_eq!(payload["wait_for"], "selector:#about-only");
+        assert_eq!(payload["timeout_ms"], 2500);
+
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "wait",
+            "--session",
+            "p-1",
+            "--wait-for",
+            r#"{"kind":"js","expression":"window.ready"}"#,
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        assert_eq!(args.op, "wait");
+        let payload = page_payload(&args);
+        assert_eq!(payload["wait_for"]["kind"], "js");
+        assert_eq!(payload["wait_for"]["expression"], "window.ready");
+
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "page",
+            "scroll",
+            "--session",
+            "p-1",
+            "--to-bottom",
+            "--max-steps",
+            "6",
+            "--timeout-ms",
+            "4000",
+        ]);
+        let Some(Action::Page(args)) = parsed.action else {
+            panic!("expected page subcommand");
+        };
+        let payload = page_payload(&args);
+        assert_eq!(payload["to_bottom"], true);
+        assert_eq!(payload["max_steps"], 6);
+        assert_eq!(payload["timeout_ms"], 4000);
     }
 
     #[test]
