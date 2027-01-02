@@ -86,11 +86,7 @@ pub async fn handle(service: &Service, body: &Bytes) -> Response {
     let reply = match l1_http::fetch(&service.client, url, None).await {
         Ok(reply) => reply,
         Err(_) => {
-            return error_response(
-                StatusCode::BAD_GATEWAY,
-                "fetch_failed",
-                "page fetch failed",
-            )
+            return error_response(StatusCode::BAD_GATEWAY, "fetch_failed", "page fetch failed")
         }
     };
     if reply.challenged() {
@@ -173,7 +169,10 @@ fn dom_error_response(error: &DomError) -> Response {
     let status = match error {
         DomError::InvalidQuery(_) | DomError::InvalidSelector(_) => StatusCode::BAD_REQUEST,
         DomError::ElementNotFound => StatusCode::NOT_FOUND,
-        DomError::Unsupported(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        DomError::Unsupported(_) | DomError::Ambiguous { .. } | DomError::Timeout { .. } => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+        DomError::StaleElementRef { .. } => StatusCode::CONFLICT,
         DomError::Backend(_) | DomError::Source(_) => StatusCode::BAD_GATEWAY,
     };
     error_response(status, error.kind(), error.to_string())
