@@ -1,6 +1,9 @@
+mod agent;
 mod browser;
 mod challenge;
+mod control;
 mod dispatch;
+mod dom_query;
 mod extract;
 mod fixtures;
 mod humanize;
@@ -13,6 +16,7 @@ mod recorder;
 mod resilience;
 mod service;
 mod session;
+mod ssrf;
 mod stats;
 mod targets;
 mod worker;
@@ -67,6 +71,89 @@ enum Action {
     Mcp(McpArgs),
     /// Render one URL through a running service and print the snapshot text.
     Render(RenderArgs),
+    /// Locate DOM elements on a page through a running service.
+    Dom(DomArgs),
+}
+
+#[derive(clap::Args)]
+struct DomArgs {
+    /// Absolute http(s) URL of the page to inspect.
+    url: Option<String>,
+    /// Inspect this HTML string instead of fetching a URL.
+    #[arg(long)]
+    html: Option<String>,
+    /// CSS selector, first match (`querySelector`).
+    #[arg(long)]
+    selector: Option<String>,
+    /// CSS selector, every match (`querySelectorAll`).
+    #[arg(long)]
+    selector_all: Option<String>,
+    /// Element id (`getElementById`).
+    #[arg(long)]
+    id: Option<String>,
+    /// Visible text to find.
+    #[arg(long)]
+    text: Option<String>,
+    /// Require the whole element text to match --text.
+    #[arg(long)]
+    exact: bool,
+    /// Restrict --text to this tag name.
+    #[arg(long)]
+    tag: Option<String>,
+    /// Viewport point "x,y" for elementFromPoint hit-testing (live backend).
+    #[arg(long)]
+    point: Option<String>,
+    /// CSS selector whose first match's layout box is returned (live backend).
+    #[arg(long = "box")]
+    bounding_box: Option<String>,
+    /// Query backend: static (pure Rust over the HTML) or live (rendered page).
+    #[arg(long)]
+    backend: Option<String>,
+    /// fastink-engine address (default $FASTINK_ENDPOINT or http://127.0.0.1:8793).
+    #[arg(short = 'e', long)]
+    endpoint: Option<String>,
+    /// Print the raw /dom/query JSON body instead of element lines.
+    #[arg(long)]
+    json: bool,
+}
+
+fn dom_args_query(args: &DomArgs) -> Result<serde_json::Value, String> {
+    let parse_point = |point: &str| -> Result<(f64, f64), String> {
+        let (x, y) = point
+            .split_once(',')
+            .ok_or_else(|| "point must be x,y".to_string())?;
+        let x = x.trim().parse::<f64>().map_err(|_| "bad x".to_string())?;
+        let y = y.trim().parse::<f64>().map_err(|_| "bad y".to_string())?;
+        Ok((x, y))
+    };
+    let mut chosen = Vec::new();
+    if let Some(selector) = &args.selector {
+        chosen.push(serde_json::json!({"kind": "css", "selector": selector}));
+    }
+    if let Some(selector) = &args.selector_all {
+        chosen.push(serde_json::json!({"kind": "css", "selector": selector, "all": true}));
+    }
+    if let Some(id) = &args.id {
+        chosen.push(serde_json::json!({"kind": "id", "id": id}));
+    }
+    if let Some(text) = &args.text {
+        let mut query = serde_json::json!({"kind": "text", "text": text, "exact": args.exact});
+        if let Some(tag) = &args.tag {
+            query["tag"] = serde_json::json!(tag);
+        }
+        chosen.push(query);
+    }
+    if let Some(point) = &args.point {
+        let (x, y) = parse_point(point)?;
+        chosen.push(serde_json::json!({"kind": "point", "x": x, "y": y}));
+    }
+    if let Some(selector) = &args.bounding_box {
+        chosen.push(serde_json::json!({"kind": "box", "selector": selector}));
+    }
+    if chosen.len() != 1 {
+        return Err("give exactly one of --selector, --selector-all, --id, --text, --point, --box".into());
+    }
+    Ok(chosen.remove(0))
 }
 
 #[derive(clap::Args)]
@@ -93,6 +180,42 @@ enum HumanizeKind {
     Mouse,
     Keys,
     Scroll,
+}
+
+fn print_dom_elements(body: &serde_json::Value) {
+    let Some(elements) = body.get("elements").and_then(|value| value.as_array()) else {
+        return;
+    };
+    for (index, element) in elements.iter().enumerate() {
+        let tag = element.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+        let id = element.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let id = if id.is_empty() {
+            String::new()
+        } else {
+            format!("#{id}")
+        };
+        let classes = element
+            .get("classes")
+            .and_then(|v| v.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(|class| format!(".{class}"))
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+        let text = element.get("text").and_then(|v| v.as_str()).unwrap_or("");
+        let rect = element
+            .get("rect")
+            .map(|rect| {
+                format!(
+                    " [{},{},{}x{}]",
+                    rect["x"], rect["y"], rect["width"], rect["height"]
+                )
+            })
+            .unwrap_or_default();
+        println!("{index}: {tag}{id}{classes} \"{text}\"{rect}");
+    }
 }
 
 fn humanize_traces(kind: HumanizeKind, count: usize, seed: u64) -> Vec<serde_json::Value> {
@@ -308,6 +431,37 @@ async fn main() -> Result<(), Box<dyn Error>> {
             policy: args.policy.as_str().to_owned(),
         };
         return mcp::render(&config, &render_args.url, render_args.json).await;
+    }
+    if let Some(Action::Dom(dom_args)) = &args.action {
+        let config = mcp::Config {
+            endpoint: client_endpoint(dom_args.endpoint.as_deref()),
+            policy: args.policy.as_str().to_owned(),
+        };
+        let mut payload = serde_json::json!({"query": dom_args_query(dom_args)?});
+        if let Some(html) = &dom_args.html {
+            payload["html"] = serde_json::json!(html);
+        }
+        if let Some(url) = &dom_args.url {
+            payload["url"] = serde_json::json!(url);
+        }
+        if let Some(backend) = &dom_args.backend {
+            payload["backend"] = serde_json::json!(backend);
+        }
+        let (status, body) = mcp::post_dom_query(&config, &payload).await?;
+        if dom_args.json {
+            println!("{}", serde_json::to_string_pretty(&body)?);
+        }
+        if !status.is_success() {
+            let detail = body
+                .get("error")
+                .and_then(|value| value.as_str())
+                .unwrap_or("dom query failed");
+            return Err(format!("service returned {status}: {detail}").into());
+        }
+        if !dom_args.json {
+            print_dom_elements(&body);
+        }
+        return Ok(());
     }
     if let Some(Action::Humanize {
         kind,
@@ -538,7 +692,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             web_server(args.port, Arc::clone(&service)).await
         }
-        Some(Action::Worker(_)) | Some(Action::Mcp(_)) | Some(Action::Render(_)) => Ok(()),
+        Some(Action::Worker(_))
+        | Some(Action::Mcp(_))
+        | Some(Action::Render(_))
+        | Some(Action::Dom(_)) => Ok(()),
         Some(Action::Humanize { .. }) => Ok(()),
     };
     service.shutdown().await;
@@ -616,4 +773,90 @@ async fn web_server(port: u16, service: Arc<Service>) -> Result<(), Box<dyn Erro
         .await;
     sampler.abort();
     result.map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dom_args() -> DomArgs {
+        DomArgs {
+            url: None,
+            html: None,
+            selector: None,
+            selector_all: None,
+            id: None,
+            text: None,
+            exact: false,
+            tag: None,
+            point: None,
+            bounding_box: None,
+            backend: None,
+            endpoint: None,
+            json: false,
+        }
+    }
+
+    #[test]
+    fn dom_command_builds_one_locator_query() {
+        let mut args = dom_args();
+        args.selector = Some("h1.title".into());
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "css", "selector": "h1.title"})
+        );
+
+        let mut args = dom_args();
+        args.point = Some("12, 34.5".into());
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "point", "x": 12.0, "y": 34.5})
+        );
+
+        let mut args = dom_args();
+        args.text = Some("Sign in".into());
+        args.exact = true;
+        args.tag = Some("button".into());
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "text", "text": "Sign in", "exact": true, "tag": "button"})
+        );
+
+        let mut args = dom_args();
+        args.bounding_box = Some("main".into());
+        assert_eq!(
+            dom_args_query(&args).unwrap(),
+            serde_json::json!({"kind": "box", "selector": "main"})
+        );
+    }
+
+    #[test]
+    fn dom_command_rejects_missing_or_conflicting_queries() {
+        assert!(dom_args_query(&dom_args()).is_err());
+        let mut args = dom_args();
+        args.selector = Some("h1".into());
+        args.id = Some("go".into());
+        assert!(dom_args_query(&args).is_err());
+        let mut args = dom_args();
+        args.point = Some("nope".into());
+        assert!(dom_args_query(&args).is_err());
+    }
+
+    #[test]
+    fn dom_subcommand_parses_from_the_command_line() {
+        let parsed = Args::parse_from([
+            "fastink-engine",
+            "dom",
+            "https://example.com/page",
+            "--selector",
+            "h1",
+            "--json",
+        ]);
+        let Some(Action::Dom(args)) = parsed.action else {
+            panic!("expected dom subcommand");
+        };
+        assert_eq!(args.url.as_deref(), Some("https://example.com/page"));
+        assert_eq!(args.selector.as_deref(), Some("h1"));
+        assert!(args.json);
+    }
 }

@@ -18,6 +18,16 @@ use super::page::{header, NavResponse, Page, PageContext};
 const PAGE_RENDERS: u32 = 4;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(50);
 
+/// Per-render deadline; `FASTINK_RENDER_TIMEOUT_MS` overrides the default.
+fn render_timeout() -> Duration {
+    std::env::var("FASTINK_RENDER_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(RENDER_TIMEOUT)
+}
+
 pub struct Settings {
     pub fixture_port: u16,
     pub contexts: usize,
@@ -255,9 +265,8 @@ impl Runtime {
                             None => true,
                         };
                         if !alive {
-                            if inner.active > 0 {
-                                return Err(WorkerError::Failure("RuntimeError".into()));
-                            }
+                            // A dead engine is replaced on the spot; other
+                            // slots being busy must not turn this into 502.
                             self.stop_slot(&mut inner, index).await;
                         }
                         if inner.slots[index].instance.is_none() {
@@ -412,7 +421,7 @@ impl Runtime {
         let origin = Origin::parse(&origin_url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
-        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+        let outcome = tokio::time::timeout(render_timeout(), async {
             self.fixture_pool_render(&instance, index, &cdp, &url, &origin).await
         })
         .await;
@@ -502,11 +511,41 @@ impl Runtime {
         }
     }
 
+    /// Run an action script (event dispatcher + action engine + verifier +
+    /// recovery) on a fresh page in a worker slot.
+    pub async fn run_actions(
+        self: &Arc<Self>,
+        request: &ActionScriptRequest,
+    ) -> Result<Value, WorkerError> {
+        let (index, instance) = self.acquire().await?;
+        let cdp = instance.cdp();
+        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+            let context = PageContext::new(&cdp).await?;
+            let outcome = async {
+                let page = context.new_page().await?;
+                let handle = TargetPage::cdp(page.clone());
+                let outcome = script_run(&handle, request).await;
+                page.close().await;
+                outcome
+            }
+            .await;
+            context.close().await;
+            outcome
+        })
+        .await;
+        self.note_closed_context(index).await;
+        self.release(index).await;
+        match outcome {
+            Ok(result) => result,
+            Err(_) => Err(WorkerError::Timeout),
+        }
+    }
+
     pub async fn render_target(self: &Arc<Self>, request: &TargetRequest) -> Result<Value, WorkerError> {
         let origin = Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
-        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+        let outcome = tokio::time::timeout(render_timeout(), async {
             let context = PageContext::new(&cdp).await?;
             let outcome = async {
                 let page = context.new_page().await?;
@@ -544,6 +583,75 @@ impl Runtime {
             Ok(result) => result,
             Err(_) => Err(WorkerError::Timeout),
         }
+    }
+
+    /// Navigate a fresh page to `url` and resolve a DOM query on it through
+    /// the page's own JavaScript runtime (selectors, text, `elementFromPoint`
+    /// hit-testing and `getBoundingClientRect` boxes).
+    pub async fn dom_query(
+        self: &Arc<Self>,
+        url: &str,
+        query: &browser_core::LocatorQuery,
+    ) -> Result<Value, WorkerError> {
+        use browser_core::ElementLocator;
+        let origin =
+            Origin::parse(url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
+        let (index, instance) = self.acquire().await?;
+        let cdp = instance.cdp();
+        let outcome = tokio::time::timeout(RENDER_TIMEOUT, async {
+            let context = PageContext::new(&cdp).await?;
+            let outcome = async {
+                let page = context.new_page().await?;
+                let guard = guard::install(
+                    &page,
+                    &origin,
+                    true,
+                    false,
+                    Arc::clone(&self.counters),
+                )
+                .await
+                .ok();
+                let result = async {
+                    page.goto(url, Duration::from_secs(15)).await?;
+                    let dom = browser_core::LiveDom::new(PageEvaluator { page: &page });
+                    dom.locate(query)
+                        .await
+                        .map_err(|_| WorkerError::Failure("ValueError".into()))
+                }
+                .await;
+                if let Some(guard) = guard {
+                    guard.stop(&page).await;
+                }
+                page.close().await;
+                result
+            }
+            .await;
+            context.close().await;
+            outcome
+        })
+        .await;
+        self.note_closed_context(index).await;
+        self.release(index).await;
+        match outcome {
+            Ok(Ok(elements)) => Ok(json!({"count": elements.len(), "elements": elements})),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(WorkerError::Timeout),
+        }
+    }
+}
+
+/// Adapts `Page::evaluate` to `browser_core::JsEvaluator` so the shared
+/// `LiveDom` locator can resolve queries inside a rendered page.
+struct PageEvaluator<'a> {
+    page: &'a Page,
+}
+
+impl browser_core::JsEvaluator for PageEvaluator<'_> {
+    async fn evaluate(&self, expression: &str) -> Result<Value, browser_core::DomError> {
+        self.page
+            .evaluate(expression)
+            .await
+            .map_err(browser_core::DomError::Backend)
     }
 }
 
@@ -644,6 +752,50 @@ impl TargetPage {
     pub async fn close(&self) {
         self.page.close().await
     }
+}
+
+impl crate::agent::PageDriver for TargetPage {
+    fn evaluate<'a>(
+        &'a self,
+        expression: &'a str,
+    ) -> crate::browser::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move { self.page.evaluate(expression).await })
+    }
+
+    fn input<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> crate::browser::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move { self.page.dispatch_input(method, params).await })
+    }
+}
+
+pub struct ActionScriptRequest {
+    pub url: Option<String>,
+    pub steps: Vec<crate::agent::Action>,
+}
+
+async fn script_run(
+    page: &TargetPage,
+    request: &ActionScriptRequest,
+) -> Result<Value, WorkerError> {
+    if let Some(url) = &request.url {
+        page.goto(url, Duration::from_secs(15)).await?;
+    }
+    let engine = crate::agent::ActionEngine::new(Arc::new(page.clone()));
+    let report = engine.script(&request.steps).await;
+    let state = page
+        .evaluate(
+            "({ url: String(location.href || ''), title: String(document.title || ''), \
+             scroll_y: Number(window.scrollY || 0), \
+             text: String(document.body ? document.body.innerText : '').slice(0, 4000) })",
+        )
+        .await
+        .unwrap_or(Value::Null);
+    let mut body = serde_json::to_value(&report).unwrap_or(Value::Null);
+    body["state"] = state;
+    Ok(body)
 }
 
 async fn fixture_snapshot(page: &TargetPage, url: &str) -> Result<Value, WorkerError> {
