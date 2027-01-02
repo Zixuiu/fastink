@@ -24,7 +24,8 @@
   生成 aria 文本，`refs()` 给 e1..eN，DOM 用 sha256 做 `dom_hash`；`data.page_state` 复用
   `control::state::PageState`（视口/文档尺寸、滚动位置、console 错误数、在途请求数）。
 - **click**：locator 三路解析——CSS 走 `DOM.getDocument` + `DOM.querySelector` 校验节点存在，
-  ref 走与 `refs()` 同一列表 `a[href], button` 的下标，坐标直接用 x/y；解析出矩形后调
+  ref 按快照打到元素上的 `data-fastink-ref` 标记解析（快照后元素被移除报 `stale`；没做过快照的
+  旧式调用回退到 `a[href], button` 下标），坐标直接用 x/y；解析出矩形后调
   `Page.human_click`（Fitts 贝塞尔移动 + 按键停顿）。内联元素（如 `<a>`）在引擎布局里
   `getBoundingClientRect` 可能给 0×0，此时回退到 `Range.getBoundingClientRect()` 取文本节点围框。
 - **fill**：解析元素 → JS 聚焦并选中已有内容 → 真点击聚焦 → 清选 → `human_type` 逐字符真键事件
@@ -115,4 +116,7 @@ fastink-engine page close --session p-1-1
   fill、type_text（含无焦点失败）、press_key Enter 提交表单、click 改 DOM、scroll 到底、screenshot PNG、
   多页面隔离、多 Session 隔离、关闭与槽位回收、超时与错误（30s 真超时 + 422/404）、连续操作稳定性、
   3 路并发会话正确性、CLI 与 MCP 入口调用同一 `/page` 核心。没有引擎二进制时测试显式打印 skipped，
-  不伪造通过。
+  不伪造通过。已知：`e03_locate_input_by_selector_and_ref` 依赖 `ref: "e1"`（无快照时回退到首个
+  `a[href]` 内联链接），2027-01-02 临时机实测仍因该链接布局盒 0×0 报 `zero-size box` 失败（15/16）。
+  另一套真引擎验收在 `rust/src/control/acceptance.rs`（`--ignored`），覆盖八动作、stale ref、隔离、
+  回收、PSS 与并发，见 [l2-stability-acceptance.md](l2-stability-acceptance.md)。

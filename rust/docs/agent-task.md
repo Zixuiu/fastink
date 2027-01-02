@@ -1,5 +1,13 @@
 # Agent 任务执行接口 + 元素语义识别（Rust）
 
+> **状态（2027-01-02 按 `main` @ `5878b48` 核对）：接口设计稿，尚未实现。**
+> 当前 `main` 没有 `POST /page/task`、MCP `page_task`、CLI `page task`
+> （`rust/src/service.rs` 的 `/page/*` 只分发 open / navigate / snapshot / click / fill / type_text /
+> press_key / scroll / screenshot / close 十个动作，`rust/src/mcp.rs` 与 `rust/src/main.rs` 也只声明这十个），
+> 也没有 `rust/tests/page_task.rs`。`POST /page/snapshot` 的 `data.refs` 目前仍是 `e1..eN` →
+> `{role, name}` 的简单对象（`rust/src/worker/page.rs` 的 `refs()`），不含第 1 节描述的语义字段。
+> 本文是给实现者的接口契约，落地前不要当作现状文档引用。
+
 把「自然语言网页任务」变成可执行动作序列的入口：`POST /page/task`、MCP `page_task`、
 CLI `fastink-engine page task`。规划器是可插拔的 `Planner` trait：默认内置确定性规划器
 （关键词 + 语义标签，不联网），配置了 OpenAI 兼容或 Ollama 环境变量时可走模型规划，
