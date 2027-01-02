@@ -46,38 +46,38 @@ pub trait Engine: Send + Sync {
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct BrowserStats {
     #[serde(default)]
-    engine: String,
-    launches: u64,
-    running: bool,
-    active_contexts: u64,
-    process_tree_rss_bytes: Option<u64>,
-    peak_rss_bytes: u64,
-    idle_closures: u64,
-    rss_closures: u64,
+    pub(crate) engine: String,
+    pub(crate) launches: u64,
+    pub(crate) running: bool,
+    pub(crate) active_contexts: u64,
+    pub(crate) process_tree_rss_bytes: Option<u64>,
+    pub(crate) peak_rss_bytes: u64,
+    pub(crate) idle_closures: u64,
+    pub(crate) rss_closures: u64,
     #[serde(default)]
-    restart_closures: u64,
+    pub(crate) restart_closures: u64,
     #[serde(default)]
-    cgroup_oom_kills: u64,
+    pub(crate) cgroup_oom_kills: u64,
     #[serde(default)]
-    context_limit: usize,
+    pub(crate) context_limit: usize,
     #[serde(default)]
-    memory_max_bytes: Option<u64>,
+    pub(crate) memory_max_bytes: Option<u64>,
     #[serde(default)]
-    blocked_images: u64,
+    pub(crate) blocked_images: u64,
     #[serde(default)]
-    blocked_media: u64,
+    pub(crate) blocked_media: u64,
     #[serde(default)]
-    blocked_fonts: u64,
+    pub(crate) blocked_fonts: u64,
     #[serde(default)]
-    blocked_trackers: u64,
+    pub(crate) blocked_trackers: u64,
     #[serde(default)]
-    blocked_websockets: u64,
+    pub(crate) blocked_websockets: u64,
     #[serde(default)]
-    blocked_binary: u64,
+    pub(crate) blocked_binary: u64,
     #[serde(default)]
-    blocked_external: u64,
+    pub(crate) blocked_external: u64,
     #[serde(default)]
-    blocked_redirect: u64,
+    pub(crate) blocked_redirect: u64,
 }
 
 impl BrowserStats {

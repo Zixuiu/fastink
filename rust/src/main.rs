@@ -6,6 +6,7 @@ mod fixtures;
 mod l0_cache;
 mod l1_http;
 mod l2_cfsolve;
+mod native;
 mod platform;
 mod recorder;
 mod service;
@@ -37,6 +38,35 @@ const CHROMIUM_BASELINE: &str = include_str!("../../baseline.chromium.json");
 enum Spoof {
     None,
     Identity,
+}
+
+/// Render backend for every session. `fastink-native` renders in-process via
+/// browser_oxide; `cdp` keeps the legacy external CDP worker (opt-in).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum EngineBackend {
+    #[value(name = "fastink-native")]
+    FastinkNative,
+    #[value(name = "cdp")]
+    Cdp,
+}
+
+impl EngineBackend {
+    fn as_str(self) -> &'static str {
+        match self {
+            EngineBackend::FastinkNative => "fastink-native",
+            EngineBackend::Cdp => "cdp",
+        }
+    }
+
+    fn resolve(arg: Option<Self>) -> Self {
+        if let Some(arg) = arg {
+            return arg;
+        }
+        match std::env::var("FASTINK_ENGINE_BACKEND") {
+            Ok(value) => Self::from_str(&value, true).unwrap_or(EngineBackend::FastinkNative),
+            Err(_) => EngineBackend::FastinkNative,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -84,6 +114,9 @@ struct Args {
     /// with a stronger proxy tier. Both run the same fastink-engine binary.
     #[arg(long, value_enum, default_value = "economy", global = true)]
     policy: Policy,
+    /// Render backend: fastink-native (in-process, default) or cdp (legacy external worker).
+    #[arg(long = "engine-backend", value_enum, global = true)]
+    engine_backend: Option<EngineBackend>,
     #[arg(long = "engine-executable", alias = "obscura-executable", global = true)]
     engine_executable: Option<PathBuf>,
     /// Chromium executable used only as the benchmark/recording reference.
@@ -184,12 +217,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await;
     }
     let backend = args.policy.backend();
+    let engine_backend = EngineBackend::resolve(args.engine_backend);
     let rss_mib = args
         .rss_mib
         .unwrap_or(if cfg!(windows) { 512 } else { 256 });
     let engine_executable = match args.engine_executable {
         Some(path) if executable(&path) => Some(path.canonicalize()?),
         Some(_) => return Err("--engine-executable must point to an executable file".into()),
+        None if engine_backend == EngineBackend::FastinkNative => None,
         None => Some(
             find_obscura()
                 .ok_or("fastink-engine requires Obscura in PATH or --engine-executable")?,
@@ -253,9 +288,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let memory_bytes = platform::memory_limit_bytes();
     let slots = session::slot_limit(Some(args.workers as usize), memory_bytes);
     println!(
-        "policy={} backend={} worker_slots={} slot_bytes={} memory_limit_mib={} session_ttl_seconds={}",
+        "policy={} backend={} engine_backend={} worker_slots={} slot_bytes={} memory_limit_mib={} session_ttl_seconds={}",
         args.policy.as_str(),
         backend.as_str(),
+        engine_backend.as_str(),
         slots,
         Backend::Fastink.slot_bytes(),
         memory_bytes.map_or(0, |bytes| bytes / (1024 * 1024)),
@@ -295,7 +331,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 proxy: seed.proxy.clone(),
                 ..launches.clone()
             };
-            Ok(Arc::new(Browser::new(config)) as Arc<dyn Engine>)
+            match engine_backend {
+                EngineBackend::FastinkNative => {
+                    Ok(Arc::new(native::NativeBrowser::new(config)?) as Arc<dyn Engine>)
+                }
+                EngineBackend::Cdp => Ok(Arc::new(Browser::new(config)) as Arc<dyn Engine>),
+            }
         }),
     );
     let l2: Option<Arc<dyn l2_cfsolve::Solver>> = match (args.cfsolve_bin, args.cfsolve_profiles) {

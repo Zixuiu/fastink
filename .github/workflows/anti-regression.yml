@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Guard 3 - rust sources must not spawn camoufox / chromium / google-chrome / chrome / firefox / execve / playwright
+      - name: Guard 3 - rust sources must not spawn camoufox / firefox / obscura / chromium / google-chrome / chrome / execve / playwright
         run: |
           set -euo pipefail
           bash scripts/anti-regression.sh source

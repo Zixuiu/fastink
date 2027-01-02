@@ -22,13 +22,13 @@ fail() {
 
 guard_source() {
   local hits
-  hits="$(grep -rnE 'Command::new\([^)]*(camoufox|chromium|google-chrome|chrome|firefox|playwright)|execve|playwright' rust/src rust/device-profile 2>/dev/null || true)"
+  hits="$(grep -rnE 'Command::new\([^)]*(camoufox|firefox|obscura|chromium|google-chrome|chrome|playwright)|execve|playwright' rust/src rust/device-profile rust/fastink-native 2>/dev/null || true)"
   if [ -n "$hits" ]; then
     echo "$hits"
-    fail "rust/src or rust/device-profile spawns an external browser (camoufox/chromium/google-chrome/chrome/firefox/playwright), calls execve or uses playwright"
+    fail "rust/src, rust/device-profile or rust/fastink-native spawns an external browser (camoufox/firefox/obscura/chromium/google-chrome/chrome/playwright), calls execve or uses playwright"
     return 1
   fi
-  echo "OK    source: rust/src and rust/device-profile clean (no external browser spawn / execve / playwright)"
+  echo "OK    source: rust/src, rust/device-profile and rust/fastink-native clean (no camoufox/firefox/obscura/chromium spawn / execve / playwright)"
 }
 
 guard_package_name() {
