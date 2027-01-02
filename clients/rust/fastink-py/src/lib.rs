@@ -44,7 +44,7 @@ impl Builder {
     fn endpoint(&self, endpoint: &str) -> PyResult<Self> {
         let mut next = self.clone();
         next.endpoint = Some(endpoint.to_owned());
-        next
+        Ok(next)
     }
 
     /// Profile tier: `economy` or `stealth`. Must match the running service.

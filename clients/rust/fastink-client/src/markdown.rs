@@ -321,25 +321,45 @@ fn render_children(nodes: &[Node], out: &mut Vec<String>) {
 
 fn render_list(node: &Node, out: &mut Vec<String>, depth: usize) {
     let pad = "  ".repeat(depth);
+    let mut lines: Vec<String> = Vec::new();
     for child in &node.children {
         let mut inner = Vec::new();
         render_children(&child.children, &mut inner);
-        let content = if inner.is_empty() {
+        let mut inline = Vec::new();
+        let mut nested = Vec::new();
+        for block in inner {
+            if block.starts_with("- ") {
+                nested.push(block);
+            } else {
+                inline.push(block);
+            }
+        }
+        let text = if inline.is_empty() {
             child.label()
         } else {
-            inner.join(" ")
+            inline.join(" ")
         };
-        let content = content.trim();
-        if content.is_empty() {
+        let text = text.trim();
+        if text.is_empty() && nested.is_empty() {
             continue;
         }
-        let mut lines = content.lines();
-        if let Some(first) = lines.next() {
-            out.push(format!("{pad}- {}", first.trim_start()));
+        let mut text_lines = text.lines();
+        if let Some(first) = text_lines.next() {
+            if !first.trim().is_empty() {
+                lines.push(format!("{pad}- {}", first.trim()));
+            }
         }
-        for line in lines {
-            out.push(format!("{pad}  {}", line.trim_start()));
+        for line in text_lines {
+            lines.push(format!("{pad}  {}", line.trim()));
         }
+        for block in nested {
+            for line in block.lines() {
+                lines.push(format!("{pad}  {line}"));
+            }
+        }
+    }
+    if !lines.is_empty() {
+        out.push(lines.join("\n"));
     }
 }
 
@@ -422,7 +442,7 @@ mod tests {
     - StaticText \"second\"
 ";
         let markdown = snapshot_to_markdown(snapshot);
-        assert_eq!(markdown, "- first\n- inner\n\n- second");
+        assert_eq!(markdown, "- first\n  - inner\n- second");
     }
 
     #[test]
