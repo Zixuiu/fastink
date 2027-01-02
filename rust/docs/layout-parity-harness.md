@@ -542,3 +542,48 @@ flex/grid 的尺寸算法在这批站点上已经和 Chromium 基本对齐，探
 6. **grid 自动高度下的百分比 `row-gap`**：Chromium 用「不含 gap 的各行总高」当百分比基准（所以
    `grid-auto-rows` 场景要二次布局才知道），这轮把不确定高度按 0 处理，和 Chromium 在
    「显式高度或行高固定」时一致，自动高度时会偏小。
+
+## 2027-01-02 flex/grid 第 7 轮：flex baseline + grid 自动高度百分比 row-gap（临时机 e8b8efc63863，CAPY-461）
+
+在 round-6（CAPY-441）基础上补齐报告里列出的两个 flex/grid 真缺陷，改动仍是只走引擎侧
+`rust/obscura-kernel/layout_patch.py`（round-7 两段，marker
+`__OBSCURA_LAYOUT_PARITY_R7_BASELINE__` / `__OBSCURA_LAYOUT_PARITY_R7_GRID_GAP__`，幂等）。
+
+### 引擎侧改法
+
+| 缺口 | 修法 |
+| --- | --- |
+| flex `align-items: baseline` 把文本项按底边对齐（探针差 4px） | `vendor/taffy/src/tree/taffy_tree.rs` 给 `LeafMeasure` 增加 `measure_with_baseline` / `measure_with_block_context_and_baseline`；`compute/leaf.rs` 把叶节点第一基线写进 `first_baselines.y`；`compute/block.rs` 把首个 in-flow 文本子块的基线传回块容器；`inline.rs` 用 cosmic-text 第一行 `run.line_y` 作文本叶子的基线（替换元素仍回落到下边框边） |
+| grid 自动高度下百分比 `row-gap` 被当成 0 | `dom.rs` 新增 `apply_grid_percentage_row_gaps()`：第一次布局得到「不含 gap 的行总高」当百分比基准，再把解析出的 gap 写回 taffy 并钉住容器第一遍的 auto 高度重跑布局。与 Chromium 实测一致：`grid-auto-rows:50px` ×3 行、`row-gap:10%` → 行距 15px、容器高仍 150px；显式高度、padding+border、min-content、flex column auto 高度与嵌套 grid 都按同一口径 |
+
+### 隔离探针（Chromium 156 参照，逐元素 2px 内 / 总元素）
+
+新增 `tools/layout-diff/flexgrid-probes/05-grid-rowgap-percent.html` 与 `06-flex-baseline.html`：
+
+| 探针页 | round-6（写前） | round-7（写后） |
+| --- | ---: | ---: |
+| `01-gap-percent.html` | 60 / 60 | 61 / 61 |
+| `02-flex-grid-edges.html` | 37 / 38 | **39 / 39** |
+| `03-inline-flex-wrap.html` | 20 / 21 | 21 / 22 |
+| `04-mixed-cases.html` | 45 / 45 | 46 / 46 |
+| `05-grid-rowgap-percent.html` | 23 / 39 | **39 / 39** |
+| `06-flex-baseline.html` | 5 / 25 | **23 / 25** |
+
+06 页剩 2 项都是 `scrollHeight`（大字号文本行盒比 Chromium 多 5–8px），与 baseline 位置对齐无关。
+
+### 34 站 golden 写前 / 写后
+
+同一台临时机、同一份 Chromium 156 + DejaVu、`--wait-ms 800 --timeout-ms 40000`，
+34 个 URL 取自 CAPY-441 基线 JSON（当前 main 的 `real-sites.txt` 已扩到 94 站，本轮回退用 34 站口径）：
+
+| 指标 | 修前（round-6 二进制） | 修后（round-7 二进制） |
+| --- | ---: | ---: |
+| 页面分类（34） | PASS 1 / FAIL 26 / STRUCT 7 / ERROR 0 | PASS 1 / FAIL 26 / STRUCT 7 / ERROR 0 |
+| 计分页元素-元素对 | 6116 / 13193 = **46.4%** | 6116 / 13190 = **46.4%** |
+| `flex` 桶（同一 27 计分页） | 2878 / 5766 = 49.9% | 2878 / 5763 = 49.9% |
+| `grid` 桶（同一 27 计分页） | 1998 / 2255 = 88.6% | 1998 / 2255 = 88.6% |
+
+两轮没有页面分类漂移；`lobste.rs` 总元素数少 3 个（结构漂移），通过元素数完全相同。
+结论：和 round-6 一样，这 34 个站点没有页面使用 `align-items: baseline` 或自动高度百分比 `row-gap`，
+真站数字不动；隔离探针证明两个缺陷已经修掉。结果文件：
+`bench/layout-results/golden-2027-01-02-fg-r7-base.{json,md}` / `golden-2027-01-02-fg-r7.{json,md}`。
