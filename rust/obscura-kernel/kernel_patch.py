@@ -447,7 +447,6 @@ ANCHOR_GETIMAGEDATA_END = """      data.set(this._buf.subarray(start, start + (r
 
 NEW_GETIMAGEDATA_END = """      data.set(this._buf.subarray(start, start + (right - left) * 4), ((row - y) * w + left - x) * 4);
     }
-    if (globalThis.__obscura_stealth) _obscuraNoisePixels(data, w, h);
     return result;
   }
   putImageData("""
