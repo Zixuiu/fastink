@@ -21,4 +21,4 @@ python3 tools/layout_diff.py --obscura-bin /root/obscura/target/release-dist/obs
 ```
 
 本轮实测（逐页 2px 内元素 / 总元素）：01 从 59/60 → 60/60；02 36/38 → 37/38；
-03 20/21 → 20/21；04 45/45 → 45/45。见 `rust/docs/layout-parity-harness.md` 第六轮。
+03 20/21 → 20/21；04 45/45 → 45/45。见 `rust/docs/layout-parity-harness.md` 的「flex/grid 专项轮」。

@@ -1,0 +1,5407 @@
+{
+ "label": "r6 no-DejaVu host (Liberation only, fontconfig restricted)",
+ "config": {
+  "backend_a": "chromium",
+  "endpoint_a": null,
+  "backend_b": "obscura",
+  "endpoint_b": "http://127.0.0.1:42551",
+  "viewport": [
+   1280,
+   800
+  ],
+  "tolerance": 2.0,
+  "wait_ms": 800,
+  "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+  "urls": [
+   "https://example.com/",
+   "https://news.ycombinator.com/",
+   "https://lobste.rs/",
+   "https://www.sqlite.org/index.html",
+   "https://blog.rust-lang.org/",
+   "https://www.rust-lang.org/",
+   "https://docs.python.org/3/",
+   "https://www.python.org/",
+   "https://developer.mozilla.org/en-US/",
+   "https://web.dev/",
+   "https://jvns.ca/",
+   "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+   "https://quotes.toscrape.com/",
+   "https://httpbin.org/html",
+   "https://books.toscrape.com/",
+   "https://www.paulgraham.com/index.html",
+   "https://danluu.com/",
+   "https://www.debian.org/",
+   "https://kernel.org/",
+   "https://www.iana.org/",
+   "https://www.rfc-editor.org/",
+   "https://go.dev/",
+   "https://nodejs.org/en",
+   "https://www.djangoproject.com/",
+   "https://pypi.org/",
+   "https://www.postgresql.org/",
+   "https://nginx.org/",
+   "https://www.apache.org/",
+   "https://lwn.net/",
+   "https://www.freebsd.org/",
+   "https://www.openbsd.org/",
+   "https://www.mozilla.org/en-US/",
+   "https://www.w3schools.com/html/",
+   "https://www.geeksforgeeks.org/"
+  ]
+ },
+ "summary": {
+  "pages": 34,
+  "pass": 1,
+  "fail": 29,
+  "struct": 4,
+  "error": 0,
+  "pages_scored": 30,
+  "elements_compared": 15138,
+  "elements_within": 5807,
+  "element_pass_rate": 0.3836
+ },
+ "pages": [
+  {
+   "page": "https://example.com/",
+   "url": "https://example.com/",
+   "kind": "FAIL",
+   "max_px": 640.69,
+   "elements_compared": 13,
+   "elements_within": 0,
+   "elements_a": 13,
+   "elements_b": 13,
+   "over_threshold": 13,
+   "categorical": 9,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 68.0,
+    "offsetHeight": 68.0,
+    "offsetWidth": 44.0,
+    "rect.height": 67.56,
+    "rect.width": 30.8,
+    "rect.x": 640.69,
+    "rect.y": 170.61,
+    "scrollHeight": 68.0,
+    "style.height": 67.56
+   },
+   "worst": [
+    {
+     "key": "body:1/svg:1/g:1/use:1",
+     "max_px": 640.69,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 640.6854248046875,
+       "b": 0,
+       "delta": 640.69
+      },
+      {
+       "prop": "rect.y",
+       "a": 170.0575714111328,
+       "b": 0,
+       "delta": 170.06
+      },
+      {
+       "prop": "rect.width",
+       "a": 4.72021484375,
+       "b": 0,
+       "delta": 4.72
+      }
+     ]
+    },
+    {
+     "key": "body:1/svg:1/g:1",
+     "max_px": 635.43,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 635.4343872070312,
+       "b": 0,
+       "delta": 635.43
+      },
+      {
+       "prop": "rect.y",
+       "a": 170.0575714111328,
+       "b": 0,
+       "delta": 170.06
+      },
+      {
+       "prop": "rect.width",
+       "a": 9.97125244140625,
+       "b": 0,
+       "delta": 9.97
+      }
+     ]
+    },
+    {
+     "key": "body:1/svg:1/g:1/path:0",
+     "max_px": 635.43,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 635.4343872070312,
+       "b": 0,
+       "delta": 635.43
+      },
+      {
+       "prop": "rect.y",
+       "a": 170.60948181152344,
+       "b": 0,
+       "delta": 170.61
+      },
+      {
+       "prop": "rect.width",
+       "a": 4.72015380859375,
+       "b": 0,
+       "delta": 4.72
+      }
+     ]
+    },
+    {
+     "key": "body:1/svg:1/path:0",
+     "max_px": 617.1,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 617.0999755859375,
+       "b": 0,
+       "delta": 617.1
+      },
+      {
+       "prop": "rect.y",
+       "a": 160.39999389648438,
+       "b": 0,
+       "delta": 160.4
+      },
+      {
+       "prop": "rect.width",
+       "a": 30.800048828125,
+       "b": 0,
+       "delta": 30.8
+      }
+     ]
+    },
+    {
+     "key": "body:1/p:5",
+     "max_px": 74.06,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 451.9375,
+       "b": 526,
+       "delta": 74.06
+      },
+      {
+       "prop": "rect.height",
+       "a": 89.5625,
+       "b": 22,
+       "delta": 67.56
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 90,
+       "b": 22,
+       "delta": 68.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://news.ycombinator.com/",
+   "url": "https://news.ycombinator.com/",
+   "kind": "FAIL",
+   "max_px": 1161.0,
+   "elements_compared": 776,
+   "elements_within": 2,
+   "elements_a": 776,
+   "elements_b": 776,
+   "over_threshold": 774,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 387.0,
+    "clientWidth": 16.0,
+    "offsetHeight": 15.0,
+    "offsetWidth": 4.0,
+    "rect.height": 15.33,
+    "rect.width": 4.0,
+    "rect.x": 632.48,
+    "rect.y": 1161.0,
+    "scrollHeight": 31.0,
+    "scrollWidth": 16.0,
+    "style.font-size": 2.67,
+    "style.height": 15.33,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 0.0,
+    "style.width": 3.14
+   },
+   "worst": [
+    {
+     "key": "body:1/center:0/table:0/tbody:0/tr:4/td:0/center:5/br:2",
+     "max_px": 1161.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 632.484375,
+       "b": 0,
+       "delta": 632.48
+      },
+      {
+       "prop": "rect.y",
+       "a": 1161,
+       "b": 0,
+       "delta": 1161.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 15,
+       "b": 0,
+       "delta": 15.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/center:0/table:0/tbody:0/tr:4/td:0/br:4",
+     "max_px": 1134.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 101.671875,
+       "b": 0,
+       "delta": 101.67
+      },
+      {
+       "prop": "rect.y",
+       "a": 1134,
+       "b": 0,
+       "delta": 1134.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 15,
+       "b": 0,
+       "delta": 15.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/center:0/table:0/tbody:0/tr:4/td:0/br:2",
+     "max_px": 1104.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 101.671875,
+       "b": 0,
+       "delta": 101.67
+      },
+      {
+       "prop": "rect.y",
+       "a": 1104,
+       "b": 0,
+       "delta": 1104.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 15,
+       "b": 0,
+       "delta": 15.0
+      }
+     ]
+    },
+    {
+     "key": "body:1",
+     "max_px": 387.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 1202.328125,
+       "b": 1187,
+       "delta": 15.33
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 1202,
+       "b": 1187,
+       "delta": 15.0
+      },
+      {
+       "prop": "clientWidth",
+       "a": 1265,
+       "b": 1249,
+       "delta": 16.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/center:0/table:0/tbody:0/tr:4/td:0/center:5/br:1",
+     "max_px": 17.3,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 1159,
+       "b": 1141.697021484375,
+       "delta": 17.3
+      },
+      {
+       "prop": "rect.height",
+       "a": 0,
+       "b": 15,
+       "delta": 15.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://lobste.rs/",
+   "url": "https://lobste.rs/",
+   "kind": "FAIL",
+   "max_px": 825.64,
+   "elements_compared": 809,
+   "elements_within": 50,
+   "elements_a": 809,
+   "elements_b": 809,
+   "over_threshold": 759,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 675.0,
+    "clientWidth": 198.0,
+    "offsetHeight": 675.0,
+    "offsetWidth": 198.0,
+    "rect.height": 674.64,
+    "rect.width": 198.3,
+    "rect.x": 825.64,
+    "rect.y": 674.58,
+    "scrollHeight": 675.0,
+    "scrollWidth": 198.0,
+    "style.height": 674.64,
+    "style.padding-left": 0.0,
+    "style.padding-right": 0.0,
+    "style.width": 198.3
+   },
+   "worst": [
+    {
+     "key": "body:1/main:1/ol:0/li:21/div:0/div:1/a:2",
+     "max_px": 825.64,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1021.640625,
+       "b": 196,
+       "delta": 825.64
+      },
+      {
+       "prop": "rect.y",
+       "a": 1306.375,
+       "b": 1866,
+       "delta": 559.62
+      }
+     ]
+    },
+    {
+     "key": "body:1/main:1/ol:0",
+     "max_px": 675.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 156.5,
+       "b": 164,
+       "delta": 7.5
+      },
+      {
+       "prop": "rect.height",
+       "a": 1464.359375,
+       "b": 2139,
+       "delta": 674.64
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 1464,
+       "b": 2139,
+       "delta": 675.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/main:1/nav:1/a:0",
+     "max_px": 674.58,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 188.5,
+       "b": 196,
+       "delta": 7.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 1558.5625,
+       "b": 2233.14697265625,
+       "delta": 674.58
+      },
+      {
+       "prop": "rect.width",
+       "a": 74.734375,
+       "b": 51.5859375,
+       "delta": 23.15
+      }
+     ]
+    },
+    {
+     "key": "body:1/main:1/nav:1",
+     "max_px": 674.44,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 188.5,
+       "b": 196,
+       "delta": 7.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 1555.5625,
+       "b": 2230,
+       "delta": 674.44
+      },
+      {
+       "prop": "rect.width",
+       "a": 74.734375,
+       "b": 52,
+       "delta": 22.73
+      }
+     ]
+    },
+    {
+     "key": "body:1/main:1",
+     "max_px": 674.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 188.5,
+       "b": 196,
+       "delta": 7.5
+      },
+      {
+       "prop": "rect.height",
+       "a": 1511.5625,
+       "b": 2139,
+       "delta": 627.44
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 1512,
+       "b": 2139,
+       "delta": 627.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.sqlite.org/index.html",
+   "url": "https://www.sqlite.org/index.html",
+   "kind": "FAIL",
+   "max_px": 1264.0,
+   "elements_compared": 202,
+   "elements_within": 170,
+   "elements_a": 202,
+   "elements_b": 202,
+   "over_threshold": 32,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 133.0,
+    "clientWidth": 1264.0,
+    "offsetHeight": 133.0,
+    "offsetWidth": 1264.0,
+    "rect.height": 133.16,
+    "rect.width": 1264.0,
+    "rect.x": 1004.98,
+    "rect.y": 574.81,
+    "scrollHeight": 106.0,
+    "scrollWidth": 1264.0,
+    "style.font-size": 0.0,
+    "style.gap": 0.33,
+    "style.height": 133.16,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 0.0,
+    "style.margin-left": 0.0,
+    "style.margin-right": 0.0,
+    "style.margin-top": 0.0,
+    "style.padding-bottom": 0.0,
+    "style.padding-left": 0.0,
+    "style.padding-right": 0.0,
+    "style.padding-top": 0.0,
+    "style.width": 318.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:0/div:1",
+     "max_px": 1264.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 8,
+       "b": 0,
+       "delta": 8.0
+      },
+      {
+       "prop": "rect.width",
+       "a": 1264,
+       "b": 0,
+       "delta": 1264.0
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 1264,
+       "b": 0,
+       "delta": 1264.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:2/ul:1/a:4",
+     "max_px": 1004.98,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1004.984375,
+       "b": 0,
+       "delta": 1004.98
+      },
+      {
+       "prop": "rect.y",
+       "a": 277.703125,
+       "b": 0,
+       "delta": 277.7
+      }
+     ]
+    },
+    {
+     "key": "body:1/br:16",
+     "max_px": 574.81,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 8,
+       "b": 0,
+       "delta": 8.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 574.8125,
+       "b": 0,
+       "delta": 574.81
+      },
+      {
+       "prop": "rect.height",
+       "a": 17,
+       "b": 0,
+       "delta": 17.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/a:12",
+     "max_px": 414.28,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 8,
+       "b": 0,
+       "delta": 8.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 414.28125,
+       "b": 0,
+       "delta": 414.28
+      }
+     ]
+    },
+    {
+     "key": "body:1/p:3",
+     "max_px": 318.0,
+     "diffs": [
+      {
+       "prop": "rect.width",
+       "a": 1264,
+       "b": 946,
+       "delta": 318.0
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 1264,
+       "b": 946,
+       "delta": 318.0
+      },
+      {
+       "prop": "clientWidth",
+       "a": 1264,
+       "b": 946,
+       "delta": 318.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://blog.rust-lang.org/",
+   "url": "https://blog.rust-lang.org/",
+   "kind": "FAIL",
+   "max_px": 28350.21,
+   "elements_compared": 1765,
+   "elements_within": 14,
+   "elements_a": 1765,
+   "elements_b": 1765,
+   "over_threshold": 1751,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 28349.0,
+    "clientWidth": 756.0,
+    "offsetHeight": 28349.0,
+    "offsetWidth": 756.0,
+    "rect.height": 28349.45,
+    "rect.width": 756.0,
+    "rect.x": 9.56,
+    "rect.y": 28350.21,
+    "scrollHeight": 28349.0,
+    "scrollWidth": 756.0,
+    "style.font-size": 0.0,
+    "style.height": 28349.5,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 0.0,
+    "style.margin-left": 0.01,
+    "style.margin-right": 0.0,
+    "style.margin-top": 0.0,
+    "style.width": 756.0
+   },
+   "worst": [
+    {
+     "key": "body:1/footer:3/div:0/div:0/div:2/ul:3/li:1/a:0",
+     "max_px": 28350.21,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 29433.21875,
+       "b": 57783.4296875,
+       "delta": 28350.21
+      }
+     ]
+    },
+    {
+     "key": "body:1/section:2/div:0/table:0/tbody:0/tr:419/td:1/a:0",
+     "max_px": 28350.1,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 239.5625,
+       "b": 230,
+       "delta": 9.56
+      },
+      {
+       "prop": "rect.y",
+       "a": 29049.546875,
+       "b": 57399.64453125,
+       "delta": 28350.1
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:3/div:0/div:0/div:2/ul:3/li:0/a:0",
+     "max_px": 28350.01,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 29392.421875,
+       "b": 57742.4296875,
+       "delta": 28350.01
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:3/div:0/div:0/div:1/ul:1/li:2/a:0",
+     "max_px": 28349.96,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 29357.46875,
+       "b": 57707.4296875,
+       "delta": 28349.96
+      },
+      {
+       "prop": "rect.width",
+       "a": 238,
+       "b": 235.11599731445312,
+       "delta": 2.88
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 238,
+       "b": 235,
+       "delta": 3.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:3/div:0/div:0/div:2/ul:3/li:1",
+     "max_px": 28349.78,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 29430.21875,
+       "b": 57780,
+       "delta": 28349.78
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.rust-lang.org/",
+   "url": "https://www.rust-lang.org/",
+   "kind": "FAIL",
+   "max_px": 133.0,
+   "elements_compared": 197,
+   "elements_within": 162,
+   "elements_a": 197,
+   "elements_b": 197,
+   "over_threshold": 35,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 44.0,
+    "clientWidth": 14.0,
+    "offsetHeight": 44.0,
+    "offsetWidth": 133.0,
+    "rect.height": 29.19,
+    "rect.width": 132.67,
+    "rect.x": 15.87,
+    "rect.y": 32.73,
+    "scrollHeight": 44.0,
+    "scrollWidth": 14.0,
+    "style.bottom": 5.8,
+    "style.font-size": 0.0,
+    "style.gap": 0.5,
+    "style.height": 29.19,
+    "style.line-height": 0.0,
+    "style.right": 14.0,
+    "style.width": 14.0
+   },
+   "worst": [
+    {
+     "key": "body:1/footer:2/div:0/div:0/div:0/ul:1/li:1/a:0",
+     "max_px": 133.0,
+     "diffs": [
+      {
+       "prop": "rect.width",
+       "a": 195,
+       "b": 327.67193603515625,
+       "delta": 132.67
+      },
+      {
+       "prop": "rect.height",
+       "a": 50.796875,
+       "b": 22,
+       "delta": 28.8
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 195,
+       "b": 328,
+       "delta": 133.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/main:1/header:0/div:0/div:0/h2:1/br:0",
+     "max_px": 44.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 624.5,
+       "b": 628.1879272460938,
+       "delta": 3.69
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 0,
+       "b": 44,
+       "delta": 44.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 0,
+       "b": 44,
+       "delta": 44.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:2/div:0/div:0/div:0/div:2/div:0/select:1",
+     "max_px": 32.73,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 92.5,
+       "b": 103,
+       "delta": 10.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 3276.734375,
+       "b": 3244,
+       "delta": 32.73
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:2/div:0/div:0/div:0/ul:1",
+     "max_px": 29.19,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 151.1875,
+       "b": 122,
+       "delta": 29.19
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 151,
+       "b": 122,
+       "delta": 29.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 151,
+       "b": 122,
+       "delta": 29.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:2/div:0/div:0/div:0/ul:1/li:1",
+     "max_px": 29.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 57.59375,
+       "b": 29,
+       "delta": 28.59
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 58,
+       "b": 29,
+       "delta": 29.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 58,
+       "b": 29,
+       "delta": 29.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://docs.python.org/3/",
+   "url": "https://docs.python.org/3/",
+   "kind": "FAIL",
+   "max_px": 1504.81,
+   "elements_compared": 450,
+   "elements_within": 231,
+   "elements_a": 450,
+   "elements_b": 450,
+   "over_threshold": 219,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 30.0,
+    "clientWidth": 50.0,
+    "offsetHeight": 30.0,
+    "offsetWidth": 50.0,
+    "rect.height": 30.16,
+    "rect.width": 50.25,
+    "rect.x": 1239.0,
+    "rect.y": 1504.81,
+    "scrollHeight": 30.0,
+    "scrollWidth": 50.0,
+    "style.font-size": 1.49,
+    "style.gap": 0.33,
+    "style.height": 30.16,
+    "style.line-height": 1.39,
+    "style.margin-bottom": 1.07,
+    "style.margin-left": 0.0,
+    "style.margin-top": 2.24,
+    "style.width": 50.25
+   },
+   "worst": [
+    {
+     "key": "body:1/div:4/br:9",
+     "max_px": 1504.81,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1239,
+       "b": 0,
+       "delta": 1239.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 1504.8125,
+       "b": 0,
+       "delta": 1504.81
+      },
+      {
+       "prop": "rect.height",
+       "a": 14,
+       "b": 0,
+       "delta": 14.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/br:6",
+     "max_px": 1468.81,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1239,
+       "b": 0,
+       "delta": 1239.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 1468.8125,
+       "b": 0,
+       "delta": 1468.81
+      },
+      {
+       "prop": "rect.height",
+       "a": 14,
+       "b": 0,
+       "delta": 14.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:3/ul:1/li:5",
+     "max_px": 1362.36,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 478.828125,
+       "b": 0,
+       "delta": 478.83
+      },
+      {
+       "prop": "rect.y",
+       "a": 1362.359375,
+       "b": 0,
+       "delta": 1362.36
+      },
+      {
+       "prop": "rect.height",
+       "a": 16,
+       "b": 0,
+       "delta": 16.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:3/ul:1/li:7",
+     "max_px": 1362.36,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 629.265625,
+       "b": 0,
+       "delta": 629.27
+      },
+      {
+       "prop": "rect.y",
+       "a": 1362.359375,
+       "b": 0,
+       "delta": 1362.36
+      },
+      {
+       "prop": "rect.height",
+       "a": 16,
+       "b": 0,
+       "delta": 16.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:3/ul:1/li:7/a:0",
+     "max_px": 1362.36,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 629.265625,
+       "b": 0,
+       "delta": 629.27
+      },
+      {
+       "prop": "rect.y",
+       "a": 1362.359375,
+       "b": 0,
+       "delta": 1362.36
+      },
+      {
+       "prop": "rect.height",
+       "a": 16,
+       "b": 0,
+       "delta": 16.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.python.org/",
+   "url": "https://www.python.org/",
+   "kind": "STRUCT",
+   "max_px": 4532.17,
+   "elements_compared": 571,
+   "elements_within": 42,
+   "elements_a": 848,
+   "elements_b": 900,
+   "over_threshold": 529,
+   "categorical": 200,
+   "missing_in_a": 50,
+   "missing_in_b": 50,
+   "per_prop_max": {
+    "clientHeight": 4532.0,
+    "clientWidth": 908.0,
+    "offsetHeight": 4532.0,
+    "offsetWidth": 908.0,
+    "rect.height": 4532.17,
+    "rect.width": 908.0,
+    "rect.x": 1237.42,
+    "rect.y": 2755.0,
+    "scrollHeight": 4532.0,
+    "scrollWidth": 908.0,
+    "style.border-bottom-width": 3.0,
+    "style.border-left-width": 3.0,
+    "style.border-right-width": 3.0,
+    "style.border-top-width": 3.0,
+    "style.bottom": 3787.0,
+    "style.font-size": 0.0,
+    "style.height": 4532.17,
+    "style.left": 23.38,
+    "style.letter-spacing": 0.0,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 0.0,
+    "style.margin-right": 5.0,
+    "style.padding-bottom": 2.36,
+    "style.padding-left": 3.94,
+    "style.padding-right": 3.94,
+    "style.padding-top": 2.36,
+    "style.right": 8.38,
+    "style.top": 1719.98,
+    "style.width": 908.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:0/header:2/div:0/nav:2",
+     "max_px": 4532.17,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 48.5,
+       "b": -260,
+       "delta": 308.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 160.765625,
+       "b": 0,
+       "delta": 160.77
+      },
+      {
+       "prop": "rect.width",
+       "a": 1168,
+       "b": 260,
+       "delta": 908.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/div:1/nav:0/div:0",
+     "max_px": 3787.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 31.5,
+       "b": 39,
+       "delta": 7.5
+      },
+      {
+       "prop": "style.right",
+       "a": "1233.5px",
+       "b": "1241px",
+       "delta": 7.5
+      },
+      {
+       "prop": "style.bottom",
+       "a": "801px",
+       "b": "4588px",
+       "delta": 3787.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/header:2/div:0/div:1/div:1/form:1/fieldset:0/label:1",
+     "max_px": 3766.97,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 783.625,
+       "b": 807,
+       "delta": 23.38
+      },
+      {
+       "prop": "rect.y",
+       "a": 132.96875,
+       "b": 153,
+       "delta": 20.03
+      },
+      {
+       "prop": "style.top",
+       "a": "133.969px",
+       "b": "154px",
+       "delta": 20.03
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/header:2/div:0/nav:2/ul:0/li:6/ul:1/li:4",
+     "max_px": 2755.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 0,
+       "b": -259,
+       "delta": 259.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 0,
+       "b": 2755,
+       "delta": 2755.0
+      },
+      {
+       "prop": "rect.width",
+       "a": 0,
+       "b": 258,
+       "delta": 258.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/header:2/div:0/nav:2/ul:0/li:6/ul:1/li:4/a:0",
+     "max_px": 2755.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 0,
+       "b": -259,
+       "delta": 259.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 0,
+       "b": 2755,
+       "delta": 2755.0
+      },
+      {
+       "prop": "rect.width",
+       "a": 0,
+       "b": 258,
+       "delta": 258.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://developer.mozilla.org/en-US/",
+   "url": "https://developer.mozilla.org/en-US/",
+   "kind": "FAIL",
+   "max_px": 2754.94,
+   "elements_compared": 655,
+   "elements_within": 312,
+   "elements_a": 655,
+   "elements_b": 655,
+   "over_threshold": 343,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 611.0,
+    "clientWidth": 611.0,
+    "offsetHeight": 560.0,
+    "offsetWidth": 560.0,
+    "rect.height": 533.01,
+    "rect.width": 533.01,
+    "rect.x": 1370.91,
+    "rect.y": 2754.94,
+    "scrollHeight": 611.0,
+    "scrollWidth": 1296.0,
+    "style.bottom": 0.41,
+    "style.height": 24.06,
+    "style.letter-spacing": 0.0,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 16.0,
+    "style.margin-left": 40.0,
+    "style.margin-right": 40.0,
+    "style.margin-top": 16.0,
+    "style.max-width": 15.0,
+    "style.padding-right": 0.0,
+    "style.width": 129.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:4/footer:1/div:1/a:0/svg:0/path:1",
+     "max_px": 2754.94,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 15.824999809265137,
+       "b": 0,
+       "delta": 15.82
+      },
+      {
+       "prop": "rect.y",
+       "a": 2754.9375,
+       "b": 0,
+       "delta": 2754.94
+      },
+      {
+       "prop": "rect.width",
+       "a": 128.28500366210938,
+       "b": 0,
+       "delta": 128.29
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/footer:1/div:0/div:0/a:0/svg:0/path:1",
+     "max_px": 2459.94,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 16.1200008392334,
+       "b": 0,
+       "delta": 16.12
+      },
+      {
+       "prop": "rect.y",
+       "a": 2459.9375,
+       "b": 0,
+       "delta": 2459.94
+      },
+      {
+       "prop": "rect.width",
+       "a": 82.87999725341797,
+       "b": 0,
+       "delta": 82.88
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:3/main:0/div:2/div:0/section:0/div:0/a:3/span:1/svg:0/path:0",
+     "max_px": 2299.08,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 349.2708435058594,
+       "b": 0,
+       "delta": 349.27
+      },
+      {
+       "prop": "rect.y",
+       "a": 2299.083251953125,
+       "b": 0,
+       "delta": 2299.08
+      },
+      {
+       "prop": "rect.width",
+       "a": 10.20831298828125,
+       "b": 0,
+       "delta": 10.21
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:3/main:0/div:0/div:0/div:2/div:0/svg:0/text:2/textpath:0/tspan:20",
+     "max_px": 1370.91,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1370.91162109375,
+       "b": 0,
+       "delta": 1370.91
+      },
+      {
+       "prop": "rect.y",
+       "a": 327.90008544921875,
+       "b": 0,
+       "delta": 327.9
+      },
+      {
+       "prop": "rect.width",
+       "a": 29.0955810546875,
+       "b": 0,
+       "delta": 29.1
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:3/main:0/div:0/div:0/div:2/div:0/svg:0/text:2/textpath:0/tspan:19",
+     "max_px": 1368.71,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1368.707763671875,
+       "b": 0,
+       "delta": 1368.71
+      },
+      {
+       "prop": "rect.y",
+       "a": 292.451171875,
+       "b": 0,
+       "delta": 292.45
+      },
+      {
+       "prop": "rect.width",
+       "a": 29.760498046875,
+       "b": 0,
+       "delta": 29.76
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://web.dev/",
+   "url": "https://web.dev/",
+   "kind": "STRUCT",
+   "max_px": 7071.5,
+   "elements_compared": 177,
+   "elements_within": 139,
+   "elements_a": 812,
+   "elements_b": 803,
+   "over_threshold": 38,
+   "categorical": 200,
+   "missing_in_a": 50,
+   "missing_in_b": 50,
+   "per_prop_max": {
+    "clientHeight": 404.0,
+    "clientWidth": 170.0,
+    "offsetHeight": 404.0,
+    "offsetWidth": 170.0,
+    "rect.height": 403.5,
+    "rect.width": 169.91,
+    "rect.x": 773.5,
+    "rect.y": 7071.5,
+    "scrollHeight": 404.0,
+    "scrollWidth": 200.0,
+    "style.bottom": 2.0,
+    "style.height": 403.5,
+    "style.left": 169.91,
+    "style.margin-bottom": 64.0,
+    "style.right": 15.0,
+    "style.top": 64.0,
+    "style.width": 169.91
+   },
+   "worst": [
+    {
+     "key": "body:1/devsite-tooltip:5",
+     "max_px": 7071.5,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 7071.5,
+       "b": 0,
+       "delta": 7071.5
+      }
+     ]
+    },
+    {
+     "key": "body:1/devsite-heading-link:6",
+     "max_px": 7071.5,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 7071.5,
+       "b": 0,
+       "delta": 7071.5
+      }
+     ]
+    },
+    {
+     "key": "body:1/devsite-analytics:7",
+     "max_px": 7071.5,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 7071.5,
+       "b": 0,
+       "delta": 7071.5
+      }
+     ]
+    },
+    {
+     "key": "body:1/section:2/devsite-header:1/div:0/div:0/div:0/div:0/div:2/devsite-search:1/form:0/div:0/div:1/div:1/svg:0/g:0",
+     "max_px": 773.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 773.5,
+       "b": 0,
+       "delta": 773.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 12.999999046325684,
+       "b": 0,
+       "delta": 13.0
+      },
+      {
+       "prop": "rect.width",
+       "a": 20,
+       "b": 0,
+       "delta": 20.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/section:2/devsite-header:1/div:0/div:0/div:0/div:0/div:2/devsite-search:1/form:0/div:0/div:1/div:1/svg:0/g:0/path:0",
+     "max_px": 773.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 773.5,
+       "b": 0,
+       "delta": 773.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 12.999999046325684,
+       "b": 0,
+       "delta": 13.0
+      },
+      {
+       "prop": "rect.width",
+       "a": 20,
+       "b": 0,
+       "delta": 20.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://jvns.ca/",
+   "url": "https://jvns.ca/",
+   "kind": "FAIL",
+   "max_px": 57.02,
+   "elements_compared": 2047,
+   "elements_within": 1472,
+   "elements_a": 2047,
+   "elements_b": 2047,
+   "over_threshold": 575,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 3.0,
+    "clientWidth": 56.0,
+    "offsetHeight": 3.0,
+    "offsetWidth": 56.0,
+    "rect.height": 2.94,
+    "rect.width": 56.47,
+    "rect.x": 57.02,
+    "rect.y": 1.97,
+    "scrollHeight": 35.0,
+    "scrollWidth": 56.0,
+    "style.height": 2.94,
+    "style.line-height": 0.0,
+    "style.right": 14.88,
+    "style.width": 56.47
+   },
+   "worst": [
+    {
+     "key": "body:1/div:1/nav:1/ul:0/li:1",
+     "max_px": 57.02,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 716.984375,
+       "b": 774,
+       "delta": 57.02
+      },
+      {
+       "prop": "rect.width",
+       "a": 54.859375,
+       "b": 36,
+       "delta": 18.86
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 55,
+       "b": 36,
+       "delta": 19.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/nav:1/ul:0",
+     "max_px": 56.97,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 623.03125,
+       "b": 680,
+       "delta": 56.97
+      },
+      {
+       "prop": "rect.width",
+       "a": 299.46875,
+       "b": 243,
+       "delta": 56.47
+      },
+      {
+       "prop": "rect.height",
+       "a": 22.9375,
+       "b": 20,
+       "delta": 2.94
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/nav:1/ul:0/li:0",
+     "max_px": 56.97,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 623.03125,
+       "b": 680,
+       "delta": 56.97
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/nav:1/ul:0/li:0/a:0",
+     "max_px": 56.97,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 623.03125,
+       "b": 680,
+       "delta": 56.97
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/nav:1/ul:0/li:1/a:0",
+     "max_px": 38.16,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 747.84375,
+       "b": 786,
+       "delta": 38.16
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+   "url": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+   "kind": "STRUCT",
+   "max_px": 43734.5,
+   "elements_compared": 3933,
+   "elements_within": 661,
+   "elements_a": 4000,
+   "elements_b": 4000,
+   "over_threshold": 3272,
+   "categorical": 200,
+   "missing_in_a": 50,
+   "missing_in_b": 50,
+   "per_prop_max": {
+    "clientHeight": 9075.0,
+    "clientWidth": 837.0,
+    "offsetHeight": 9075.0,
+    "offsetWidth": 837.0,
+    "rect.height": 9074.84,
+    "rect.width": 836.88,
+    "rect.x": 888.36,
+    "rect.y": 3044.31,
+    "scrollHeight": 9075.0,
+    "scrollWidth": 837.0,
+    "style.border-bottom-width": 2.0,
+    "style.border-left-width": 2.0,
+    "style.border-right-width": 2.0,
+    "style.border-top-width": 2.0,
+    "style.bottom": 43734.5,
+    "style.font-size": 0.0,
+    "style.height": 9074.8,
+    "style.left": 945.5,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 3.0,
+    "style.margin-left": 4.0,
+    "style.margin-right": 3.0,
+    "style.margin-top": 3.0,
+    "style.max-height": 50.0,
+    "style.padding-bottom": 1.0,
+    "style.padding-left": 2.0,
+    "style.padding-right": 2.0,
+    "style.padding-top": 1.0,
+    "style.right": 287.5,
+    "style.top": 88.5,
+    "style.width": 836.88
+   },
+   "worst": [
+    {
+     "key": "body:1/div:3/div:0/div:2/main:0/div:1/div:0/div:1/nav:0/div:0/div:0/ul:0/li:3/a:0/span:1",
+     "max_px": 43734.5,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 145.140625,
+       "b": 170,
+       "delta": 24.86
+      },
+      {
+       "prop": "style.top",
+       "a": "16.5px",
+       "b": "105px",
+       "delta": 88.5
+      },
+      {
+       "prop": "style.right",
+       "a": "16.5px",
+       "b": "304px",
+       "delta": 287.5
+      }
+     ]
+    },
+    {
+     "key": "body:1",
+     "max_px": 9075.0,
+     "diffs": [
+      {
+       "prop": "scrollWidth",
+       "a": 1265,
+       "b": 1500,
+       "delta": 235.0
+      },
+      {
+       "prop": "scrollHeight",
+       "a": 34846,
+       "b": 43921,
+       "delta": 9075.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:3",
+     "max_px": 9075.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 34780.203125,
+       "b": 43855,
+       "delta": 9074.8
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 34780,
+       "b": 43855,
+       "delta": 9075.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 34780,
+       "b": 43855,
+       "delta": 9075.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:3/div:0",
+     "max_px": 9075.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 34780.15625,
+       "b": 43855,
+       "delta": 9074.84
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 34780,
+       "b": 43855,
+       "delta": 9075.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 34780,
+       "b": 43855,
+       "delta": 9075.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:3/div:0/div:2/main:0/div:3/div:1",
+     "max_px": 9072.0,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 209.390625,
+       "b": 234,
+       "delta": 24.61
+      },
+      {
+       "prop": "rect.height",
+       "a": 34151.421875,
+       "b": 43223,
+       "delta": 9071.58
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 34151,
+       "b": 43223,
+       "delta": 9072.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://quotes.toscrape.com/",
+   "url": "https://quotes.toscrape.com/",
+   "kind": "FAIL",
+   "max_px": 334.5,
+   "elements_compared": 135,
+   "elements_within": 3,
+   "elements_a": 135,
+   "elements_b": 135,
+   "over_threshold": 132,
+   "categorical": 33,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 114.0,
+    "clientWidth": 1.0,
+    "offsetHeight": 114.0,
+    "offsetWidth": 83.0,
+    "rect.height": 113.66,
+    "rect.width": 83.0,
+    "rect.x": 334.5,
+    "rect.y": 113.66,
+    "scrollHeight": 114.0,
+    "scrollWidth": 1.0,
+    "style.height": 113.66,
+    "style.line-height": 0.0,
+    "style.top": 113.66,
+    "style.width": 1.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:0/div:1/div:0/nav:10/ul:0/li:0",
+     "max_px": 334.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 395.5,
+       "b": 730,
+       "delta": 334.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 1604.8125,
+       "b": 1599,
+       "delta": 5.81
+      },
+      {
+       "prop": "rect.width",
+       "a": 0,
+       "b": 83,
+       "delta": 83.0
+      }
+     ]
+    },
+    {
+     "key": "body:1",
+     "max_px": 114.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 1739.65625,
+       "b": 1626,
+       "delta": 113.66
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 1740,
+       "b": 1626,
+       "delta": 114.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 1740,
+       "b": 1626,
+       "delta": 114.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0",
+     "max_px": 114.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 1739.65625,
+       "b": 1626,
+       "delta": 113.66
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 1740,
+       "b": 1626,
+       "delta": 114.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 1740,
+       "b": 1626,
+       "delta": 114.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:1",
+     "max_px": 113.66,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 1703.65625,
+       "b": 1590,
+       "delta": 113.66
+      },
+      {
+       "prop": "style.top",
+       "a": "1703.66px",
+       "b": "1590px",
+       "delta": 113.66
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:1/div:0/p:0",
+     "max_px": 113.66,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 1723.65625,
+       "b": 1610,
+       "delta": 113.66
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://httpbin.org/html",
+   "url": "https://httpbin.org/html",
+   "kind": "PASS",
+   "max_px": 1.0,
+   "elements_compared": 4,
+   "elements_within": 4,
+   "elements_a": 4,
+   "elements_b": 4,
+   "over_threshold": 0,
+   "categorical": 0,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 1.0,
+    "offsetHeight": 1.0,
+    "rect.height": 0.56,
+    "rect.y": 0.88,
+    "scrollHeight": 1.0,
+    "style.height": 0.56
+   },
+   "worst": []
+  },
+  {
+   "page": "https://books.toscrape.com/",
+   "url": "https://books.toscrape.com/",
+   "kind": "FAIL",
+   "max_px": 368.41,
+   "elements_compared": 522,
+   "elements_within": 127,
+   "elements_a": 522,
+   "elements_b": 522,
+   "over_threshold": 395,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 232.0,
+    "clientWidth": 5.0,
+    "offsetHeight": 232.0,
+    "offsetWidth": 101.0,
+    "rect.height": 232.11,
+    "rect.width": 101.19,
+    "rect.x": 368.41,
+    "rect.y": 232.11,
+    "scrollHeight": 231.0,
+    "scrollWidth": 5.0,
+    "style.font-size": 0.0,
+    "style.height": 232.11,
+    "style.line-height": 0.0,
+    "style.width": 4.67
+   },
+   "worst": [
+    {
+     "key": "body:1/div:1/div:0/div:1/div:1/section:4/div:1/div:1/ul:0/li:1",
+     "max_px": 368.41,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 794.59375,
+       "b": 1163,
+       "delta": 368.41
+      },
+      {
+       "prop": "rect.y",
+       "a": 2489.109375,
+       "b": 2315,
+       "delta": 174.11
+      },
+      {
+       "prop": "rect.width",
+       "a": 0,
+       "b": 57,
+       "delta": 57.0
+      }
+     ]
+    },
+    {
+     "key": "body:1",
+     "max_px": 232.11,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 2569.109375,
+       "b": 2337,
+       "delta": 232.11
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 2569,
+       "b": 2337,
+       "delta": 232.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 2569,
+       "b": 2337,
+       "delta": 232.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:2",
+     "max_px": 232.11,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 2569.109375,
+       "b": 2337,
+       "delta": 232.11
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1",
+     "max_px": 232.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 2440,
+       "b": 2208,
+       "delta": 232.0
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 2440,
+       "b": 2208,
+       "delta": 232.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 2440,
+       "b": 2208,
+       "delta": 232.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:0",
+     "max_px": 232.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 2440,
+       "b": 2208,
+       "delta": 232.0
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 2440,
+       "b": 2208,
+       "delta": 232.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 2440,
+       "b": 2208,
+       "delta": 232.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.paulgraham.com/index.html",
+   "url": "https://www.paulgraham.com/index.html",
+   "kind": "FAIL",
+   "max_px": 820.0,
+   "elements_compared": 73,
+   "elements_within": 22,
+   "elements_a": 73,
+   "elements_b": 73,
+   "over_threshold": 51,
+   "categorical": 61,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 279.0,
+    "clientWidth": 385.0,
+    "offsetHeight": 263.0,
+    "offsetWidth": 385.0,
+    "rect.height": 263.0,
+    "rect.width": 385.0,
+    "rect.x": 820.0,
+    "rect.y": 520.0,
+    "scrollHeight": 279.0,
+    "scrollWidth": 385.0,
+    "style.font-size": 3.0,
+    "style.height": 263.0,
+    "style.width": 385.0
+   },
+   "worst": [
+    {
+     "key": "body:1/table:0/tbody:0/tr:0/td:2/font:0/br:2",
+     "max_px": 820.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 103,
+       "b": 923,
+       "delta": 820.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/table:0/tbody:0/tr:0/td:2/font:0/br:5",
+     "max_px": 820.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 103,
+       "b": 923,
+       "delta": 820.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/table:0/tbody:0/tr:0/td:2/font:0/br:9",
+     "max_px": 520.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 103,
+       "b": 0,
+       "delta": 103.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 520,
+       "b": 0,
+       "delta": 520.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 15,
+       "b": 0,
+       "delta": 15.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/table:0/tbody:0/tr:0/td:2/font:0/table:8/tbody:0/tr:0/td:0/font:0/br:0",
+     "max_px": 493.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 103,
+       "b": 0,
+       "delta": 103.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 493,
+       "b": 0,
+       "delta": 493.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 15,
+       "b": 0,
+       "delta": 15.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/table:0/tbody:0/tr:0/td:2/font:0/br:7",
+     "max_px": 477.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 103,
+       "b": 0,
+       "delta": 103.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 477,
+       "b": 0,
+       "delta": 477.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 15,
+       "b": 0,
+       "delta": 15.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://danluu.com/",
+   "url": "https://danluu.com/",
+   "kind": "FAIL",
+   "max_px": 5980.0,
+   "elements_compared": 632,
+   "elements_within": 368,
+   "elements_a": 632,
+   "elements_b": 632,
+   "over_threshold": 264,
+   "categorical": 4,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 5980.0,
+    "clientWidth": 16.0,
+    "offsetHeight": 16.0,
+    "offsetWidth": 3.0,
+    "rect.height": 17.0,
+    "rect.width": 2.66,
+    "rect.x": 8.0,
+    "rect.y": 4046.05,
+    "scrollHeight": 32.0,
+    "scrollWidth": 16.0,
+    "style.border-bottom-width": 1.0,
+    "style.border-left-width": 1.0,
+    "style.border-right-width": 1.0,
+    "style.border-top-width": 1.0,
+    "style.height": 16.47,
+    "style.margin-bottom": 8.0,
+    "style.margin-top": 8.0,
+    "style.width": 2.66
+   },
+   "worst": [
+    {
+     "key": "body:1",
+     "max_px": 5980.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 6796.46875,
+       "b": 6780,
+       "delta": 16.47
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 6796,
+       "b": 6780,
+       "delta": 16.0
+      },
+      {
+       "prop": "clientWidth",
+       "a": 1265,
+       "b": 1249,
+       "delta": 16.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/ul:0/br:125",
+     "max_px": 4046.05,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 8,
+       "b": 0,
+       "delta": 8.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 4046.046875,
+       "b": 0,
+       "delta": 4046.05
+      },
+      {
+       "prop": "rect.height",
+       "a": 17,
+       "b": 0,
+       "delta": 17.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/ul:0/li:129",
+     "max_px": 17.22,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 4161.21875,
+       "b": 4144,
+       "delta": 17.22
+      }
+     ]
+    },
+    {
+     "key": "body:1/ul:0/li:129/d:0",
+     "max_px": 17.22,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 4161.21875,
+       "b": 4144,
+       "delta": 17.22
+      }
+     ]
+    },
+    {
+     "key": "body:1/ul:0/li:129/a:1",
+     "max_px": 17.22,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 4161.21875,
+       "b": 4144,
+       "delta": 17.22
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.debian.org/",
+   "url": "https://www.debian.org/",
+   "kind": "FAIL",
+   "max_px": 420.0,
+   "elements_compared": 245,
+   "elements_within": 156,
+   "elements_a": 245,
+   "elements_b": 245,
+   "over_threshold": 89,
+   "categorical": 121,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 420.0,
+    "clientWidth": 88.0,
+    "offsetHeight": 420.0,
+    "offsetWidth": 88.0,
+    "rect.height": 420.0,
+    "rect.width": 88.44,
+    "rect.x": 88.67,
+    "rect.y": 8.53,
+    "scrollHeight": 5.0,
+    "scrollWidth": 88.0,
+    "style.border-bottom-width": 2.0,
+    "style.border-left-width": 2.0,
+    "style.border-right-width": 2.0,
+    "style.border-top-width": 2.0,
+    "style.bottom": 1.45,
+    "style.font-size": 0.0,
+    "style.gap": 0.33,
+    "style.height": 420.0,
+    "style.left": 1.62,
+    "style.letter-spacing": 0.0,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 0.0,
+    "style.margin-left": 88.56,
+    "style.margin-right": 3.37,
+    "style.margin-top": 0.0,
+    "style.padding-bottom": 1.0,
+    "style.padding-left": 2.0,
+    "style.padding-right": 2.0,
+    "style.padding-top": 1.0,
+    "style.right": 15.0,
+    "style.top": 6.32,
+    "style.width": 88.44
+   },
+   "worst": [
+    {
+     "key": "body:1/section:1/div:1/div:0/div:0/div:2/div:6/div:0",
+     "max_px": 420.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 0,
+       "b": 420,
+       "delta": 420.0
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 0,
+       "b": 420,
+       "delta": 420.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 0,
+       "b": 420,
+       "delta": 420.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/section:1/div:3/div:0/div:6/div:1/a:1",
+     "max_px": 88.67,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 468.671875,
+       "b": 380,
+       "delta": 88.67
+      },
+      {
+       "prop": "rect.y",
+       "a": 1830.4375,
+       "b": 1821.90625,
+       "delta": 8.53
+      }
+     ]
+    },
+    {
+     "key": "body:1/section:1/div:3/div:0/div:1",
+     "max_px": 88.56,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 204.4375,
+       "b": 116,
+       "delta": 88.44
+      },
+      {
+       "prop": "rect.width",
+       "a": 1039.5625,
+       "b": 1128,
+       "delta": 88.44
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 1040,
+       "b": 1128,
+       "delta": 88.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/section:1/div:3/div:0/div:2",
+     "max_px": 88.56,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 204.4375,
+       "b": 116,
+       "delta": 88.44
+      },
+      {
+       "prop": "rect.width",
+       "a": 1039.5625,
+       "b": 1128,
+       "delta": 88.44
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 1040,
+       "b": 1128,
+       "delta": 88.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/section:1/div:3/div:0/div:3",
+     "max_px": 88.56,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 204.4375,
+       "b": 116,
+       "delta": 88.44
+      },
+      {
+       "prop": "rect.width",
+       "a": 1039.5625,
+       "b": 1128,
+       "delta": 88.44
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 1040,
+       "b": 1128,
+       "delta": 88.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://kernel.org/",
+   "url": "https://kernel.org/",
+   "kind": "FAIL",
+   "max_px": 703.69,
+   "elements_compared": 301,
+   "elements_within": 57,
+   "elements_a": 301,
+   "elements_b": 301,
+   "over_threshold": 244,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 292.0,
+    "clientWidth": 693.0,
+    "offsetHeight": 292.0,
+    "offsetWidth": 693.0,
+    "rect.height": 292.0,
+    "rect.width": 693.0,
+    "rect.x": 703.69,
+    "rect.y": 364.36,
+    "scrollHeight": 182.0,
+    "scrollWidth": 693.0,
+    "style.height": 292.0,
+    "style.margin-bottom": 3.0,
+    "style.margin-left": 4.0,
+    "style.margin-right": 3.0,
+    "style.margin-top": 3.0,
+    "style.width": 693.0
+   },
+   "worst": [
+    {
+     "key": "body:1/aside:2/article:0/table:2/tbody:0/tr:0/td:9",
+     "max_px": 703.69,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 936.6875,
+       "b": 233,
+       "delta": 703.69
+      },
+      {
+       "prop": "rect.y",
+       "a": 387.984375,
+       "b": 206,
+       "delta": 181.98
+      },
+      {
+       "prop": "rect.width",
+       "a": 95.8125,
+       "b": 2,
+       "delta": 93.81
+      }
+     ]
+    },
+    {
+     "key": "body:1/aside:2/article:0/table:2/tbody:0/tr:1/td:9",
+     "max_px": 703.69,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 936.6875,
+       "b": 233,
+       "delta": 703.69
+      },
+      {
+       "prop": "rect.y",
+       "a": 410.78125,
+       "b": 206,
+       "delta": 204.78
+      },
+      {
+       "prop": "rect.width",
+       "a": 95.8125,
+       "b": 88,
+       "delta": 7.81
+      }
+     ]
+    },
+    {
+     "key": "body:1/aside:2/article:0/table:2/tbody:0/tr:2/td:9",
+     "max_px": 703.69,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 936.6875,
+       "b": 233,
+       "delta": 703.69
+      },
+      {
+       "prop": "rect.y",
+       "a": 433.578125,
+       "b": 206,
+       "delta": 227.58
+      },
+      {
+       "prop": "rect.width",
+       "a": 95.8125,
+       "b": 88,
+       "delta": 7.81
+      }
+     ]
+    },
+    {
+     "key": "body:1/aside:2/article:0/table:2/tbody:0/tr:3/td:9",
+     "max_px": 703.69,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 936.6875,
+       "b": 233,
+       "delta": 703.69
+      },
+      {
+       "prop": "rect.y",
+       "a": 456.375,
+       "b": 206,
+       "delta": 250.38
+      },
+      {
+       "prop": "rect.width",
+       "a": 95.8125,
+       "b": 88,
+       "delta": 7.81
+      }
+     ]
+    },
+    {
+     "key": "body:1/aside:2/article:0/table:2/tbody:0/tr:4/td:9",
+     "max_px": 703.69,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 936.6875,
+       "b": 233,
+       "delta": 703.69
+      },
+      {
+       "prop": "rect.y",
+       "a": 479.171875,
+       "b": 206,
+       "delta": 273.17
+      },
+      {
+       "prop": "rect.width",
+       "a": 95.8125,
+       "b": 88,
+       "delta": 7.81
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.iana.org/",
+   "url": "https://www.iana.org/",
+   "kind": "FAIL",
+   "max_px": 265.0,
+   "elements_compared": 175,
+   "elements_within": 83,
+   "elements_a": 175,
+   "elements_b": 175,
+   "over_threshold": 92,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 39.0,
+    "clientWidth": 22.0,
+    "offsetHeight": 44.0,
+    "offsetWidth": 265.0,
+    "rect.height": 44.0,
+    "rect.width": 264.67,
+    "rect.x": 9.66,
+    "rect.y": 51.78,
+    "scrollHeight": 39.0,
+    "scrollWidth": 22.0,
+    "style.height": 39.0,
+    "style.left": 1.8,
+    "style.margin-bottom": 0.0,
+    "style.margin-top": 0.0,
+    "style.right": 13.7,
+    "style.top": 19.0,
+    "style.width": 22.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:0/header:0/div:1/p:0/a:0",
+     "max_px": 265.0,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 249,
+       "b": 205.2080078125,
+       "delta": 43.79
+      },
+      {
+       "prop": "rect.width",
+       "a": 92,
+       "b": 356.671875,
+       "delta": 264.67
+      },
+      {
+       "prop": "rect.height",
+       "a": 22,
+       "b": 66,
+       "delta": 44.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/footer:2/div:0/table:0/tbody:0/tr:0/td:0/a:0",
+     "max_px": 51.78,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 814.375,
+       "b": 866.156005859375,
+       "delta": 51.78
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/footer:2/div:0/table:0/tbody:0/tr:1/td:0/a:0",
+     "max_px": 51.78,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 841.375,
+       "b": 893.156005859375,
+       "delta": 51.78
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/footer:2/div:0/table:0/tbody:0/tr:2/td:0/a:0",
+     "max_px": 51.78,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 868.375,
+       "b": 920.156005859375,
+       "delta": 51.78
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/footer:2/div:0/table:0/tbody:0/tr:3/td:0/a:0",
+     "max_px": 51.78,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 895.375,
+       "b": 947.156005859375,
+       "delta": 51.78
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.rfc-editor.org/",
+   "url": "https://www.rfc-editor.org/",
+   "kind": "FAIL",
+   "max_px": 1332.48,
+   "elements_compared": 454,
+   "elements_within": 13,
+   "elements_a": 454,
+   "elements_b": 454,
+   "over_threshold": 441,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 80.0,
+    "clientWidth": 50.0,
+    "offsetHeight": 511.0,
+    "offsetWidth": 700.0,
+    "rect.height": 509.1,
+    "rect.width": 1265.0,
+    "rect.x": 1232.0,
+    "rect.y": 1332.48,
+    "scrollHeight": 80.0,
+    "scrollWidth": 50.0,
+    "style.bottom": 32.25,
+    "style.height": 80.39,
+    "style.left": 15.0,
+    "style.line-height": 0.0,
+    "style.margin-left": 0.0,
+    "style.right": 15.41,
+    "style.top": 80.39,
+    "style.width": 50.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:1/div:2/div:0/main:1/div:1/ul:7/li:0/div:0/div:0/h3:0/a:0/svg:1/path:0",
+     "max_px": 1332.48,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 292.0426940917969,
+       "b": 0,
+       "delta": 292.04
+      },
+      {
+       "prop": "rect.y",
+       "a": 1332.4840087890625,
+       "b": 0,
+       "delta": 1332.48
+      },
+      {
+       "prop": "rect.width",
+       "a": 8.41461181640625,
+       "b": 0,
+       "delta": 8.41
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:2/div:0/main:1/div:1/ul:7/li:1/div:0/div:0/h3:0/a:0/svg:1/path:0",
+     "max_px": 1332.48,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 600.292724609375,
+       "b": 0,
+       "delta": 600.29
+      },
+      {
+       "prop": "rect.y",
+       "a": 1332.4840087890625,
+       "b": 0,
+       "delta": 1332.48
+      },
+      {
+       "prop": "rect.width",
+       "a": 8.41455078125,
+       "b": 0,
+       "delta": 8.41
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:2/div:0/main:1/div:1/ul:7/li:2/div:0/div:0/h3:0/a:0/svg:1/path:0",
+     "max_px": 1332.48,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 908.542724609375,
+       "b": 0,
+       "delta": 908.54
+      },
+      {
+       "prop": "rect.y",
+       "a": 1332.4840087890625,
+       "b": 0,
+       "delta": 1332.48
+      },
+      {
+       "prop": "rect.width",
+       "a": 8.41455078125,
+       "b": 0,
+       "delta": 8.41
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:2/div:0/main:1/div:1/ul:7/li:3/div:0/div:0/h3:0/a:0/svg:1/path:0",
+     "max_px": 1332.48,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1216.792724609375,
+       "b": 0,
+       "delta": 1216.79
+      },
+      {
+       "prop": "rect.y",
+       "a": 1332.4840087890625,
+       "b": 0,
+       "delta": 1332.48
+      },
+      {
+       "prop": "rect.width",
+       "a": 8.41455078125,
+       "b": 0,
+       "delta": 8.41
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:0",
+     "max_px": 1265.0,
+     "diffs": [
+      {
+       "prop": "rect.width",
+       "a": 0,
+       "b": 1265,
+       "delta": 1265.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://go.dev/",
+   "url": "https://go.dev/",
+   "kind": "FAIL",
+   "max_px": 3040.12,
+   "elements_compared": 591,
+   "elements_within": 443,
+   "elements_a": 591,
+   "elements_b": 591,
+   "over_threshold": 148,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 3040.0,
+    "clientWidth": 24.0,
+    "offsetHeight": 3040.0,
+    "offsetWidth": 24.0,
+    "rect.height": 3040.12,
+    "rect.width": 24.0,
+    "rect.x": 50.5,
+    "rect.y": 266.4,
+    "scrollHeight": 686.0,
+    "scrollWidth": 864.0,
+    "style.border-right-width": 0.79,
+    "style.bottom": 0.39,
+    "style.gap": 1.0,
+    "style.height": 3040.12,
+    "style.left": 15.0,
+    "style.line-height": 0.0,
+    "style.margin-left": 0.01,
+    "style.right": 13.32,
+    "style.top": 0.39,
+    "style.width": 24.0,
+    "style.word-spacing": 3.9
+   },
+   "worst": [
+    {
+     "key": "body:1",
+     "max_px": 3040.12,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 3840.125,
+       "b": 800,
+       "delta": 3040.12
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 3840,
+       "b": 800,
+       "delta": 3040.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 3840,
+       "b": 800,
+       "delta": 3040.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/aside:2/nav:0/ul:1/li:0",
+     "max_px": 686.0,
+     "diffs": [
+      {
+       "prop": "scrollWidth",
+       "a": 416,
+       "b": 856,
+       "delta": 440.0
+      },
+      {
+       "prop": "scrollHeight",
+       "a": 41,
+       "b": 727,
+       "delta": 686.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/aside:2/nav:0/ul:1/li:2",
+     "max_px": 604.0,
+     "diffs": [
+      {
+       "prop": "scrollWidth",
+       "a": 416,
+       "b": 856,
+       "delta": 440.0
+      },
+      {
+       "prop": "scrollHeight",
+       "a": 41,
+       "b": 645,
+       "delta": 604.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/aside:2/nav:0",
+     "max_px": 521.0,
+     "diffs": [
+      {
+       "prop": "scrollWidth",
+       "a": 432,
+       "b": 864,
+       "delta": 432.0
+      },
+      {
+       "prop": "scrollHeight",
+       "a": 279,
+       "b": 800,
+       "delta": 521.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/aside:2/nav:0/ul:1",
+     "max_px": 521.0,
+     "diffs": [
+      {
+       "prop": "scrollWidth",
+       "a": 432,
+       "b": 864,
+       "delta": 432.0
+      },
+      {
+       "prop": "scrollHeight",
+       "a": 206,
+       "b": 727,
+       "delta": 521.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://nodejs.org/en",
+   "url": "https://nodejs.org/en",
+   "kind": "FAIL",
+   "max_px": 1206.25,
+   "elements_compared": 1089,
+   "elements_within": 551,
+   "elements_a": 1089,
+   "elements_b": 1089,
+   "over_threshold": 538,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 16.0,
+    "clientWidth": 18.0,
+    "offsetHeight": 601.0,
+    "offsetWidth": 1004.0,
+    "rect.height": 638.65,
+    "rect.width": 1107.58,
+    "rect.x": 1206.25,
+    "rect.y": 775.62,
+    "scrollHeight": 42.0,
+    "scrollWidth": 47.0,
+    "style.height": 16.0,
+    "style.margin-bottom": 3.0,
+    "style.margin-left": 4.0,
+    "style.margin-right": 3.0,
+    "style.margin-top": 3.0,
+    "style.right": 15.0,
+    "style.width": 18.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:2/div:0/nav:1/div:0/div:2/div:1/a:3/svg:0/path:0",
+     "max_px": 1206.25,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1206.25,
+       "b": 0,
+       "delta": 1206.25
+      },
+      {
+       "prop": "rect.y",
+       "a": 23.25,
+       "b": 0,
+       "delta": 23.25
+      },
+      {
+       "prop": "rect.width",
+       "a": 17.5,
+       "b": 0,
+       "delta": 17.5
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:2/footer:2/div:0/div:0/div:1/div:0/a:5/span:0/svg:0/path:0",
+     "max_px": 1202.67,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1202.6666259765625,
+       "b": 0,
+       "delta": 1202.67
+      },
+      {
+       "prop": "rect.y",
+       "a": 766.6666870117188,
+       "b": 0,
+       "delta": 766.67
+      },
+      {
+       "prop": "rect.width",
+       "a": 16.666748046875,
+       "b": 0,
+       "delta": 16.67
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:2/footer:2/div:0/div:0/div:1/div:0/a:4/span:0/svg:0/path:0",
+     "max_px": 1163.62,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1163.625,
+       "b": 0,
+       "delta": 1163.62
+      },
+      {
+       "prop": "rect.y",
+       "a": 766.9144897460938,
+       "b": 0,
+       "delta": 766.91
+      },
+      {
+       "prop": "rect.width",
+       "a": 7.4990234375,
+       "b": 0,
+       "delta": 7.5
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:2/footer:2/div:0/div:0/div:1/div:0/a:4/span:0/svg:0/path:2",
+     "max_px": 1163.62,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1163.625,
+       "b": 0,
+       "delta": 1163.62
+      },
+      {
+       "prop": "rect.y",
+       "a": 775.625,
+       "b": 0,
+       "delta": 775.62
+      },
+      {
+       "prop": "rect.width",
+       "a": 7.49951171875,
+       "b": 0,
+       "delta": 7.5
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:2/div:0/nav:1/div:0/div:2/div:1/button:2/svg:0/path:0",
+     "max_px": 1163.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1163.5,
+       "b": 0,
+       "delta": 1163.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 24.5,
+       "b": 0,
+       "delta": 24.5
+      },
+      {
+       "prop": "rect.width",
+       "a": 15,
+       "b": 0,
+       "delta": 15.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.djangoproject.com/",
+   "url": "https://www.djangoproject.com/",
+   "kind": "FAIL",
+   "max_px": 1567.58,
+   "elements_compared": 264,
+   "elements_within": 43,
+   "elements_a": 264,
+   "elements_b": 264,
+   "over_threshold": 221,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 259.0,
+    "clientWidth": 45.0,
+    "offsetHeight": 259.0,
+    "offsetWidth": 150.0,
+    "rect.height": 259.0,
+    "rect.width": 131.06,
+    "rect.x": 497.17,
+    "rect.y": 1567.58,
+    "scrollHeight": 138.0,
+    "scrollWidth": 200.0,
+    "style.border-bottom-width": 2.0,
+    "style.border-left-width": 2.0,
+    "style.border-right-width": 2.0,
+    "style.border-top-width": 2.0,
+    "style.bottom": 7.5,
+    "style.height": 259.0,
+    "style.left": 2.5,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 0.0,
+    "style.margin-left": 3.17,
+    "style.margin-right": 1.58,
+    "style.margin-top": 20.0,
+    "style.padding-bottom": 1.0,
+    "style.padding-left": 2.0,
+    "style.padding-right": 2.0,
+    "style.padding-top": 1.0,
+    "style.right": 15.42,
+    "style.top": 7.5,
+    "style.width": 24.12
+   },
+   "worst": [
+    {
+     "key": "body:1/div:4/main:0/div:1/div:1/a:0/div:0/div:0/svg:0/path:0",
+     "max_px": 1567.58,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 140.203125,
+       "b": 0,
+       "delta": 140.2
+      },
+      {
+       "prop": "rect.y",
+       "a": 1567.578125,
+       "b": 0,
+       "delta": 1567.58
+      },
+      {
+       "prop": "rect.width",
+       "a": 125,
+       "b": 0,
+       "delta": 125.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/main:0/div:1/div:1/a:1/div:0/div:0/svg:0/path:0",
+     "max_px": 1555.08,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 497.1741027832031,
+       "b": 0,
+       "delta": 497.17
+      },
+      {
+       "prop": "rect.y",
+       "a": 1555.078125,
+       "b": 0,
+       "delta": 1555.08
+      },
+      {
+       "prop": "rect.width",
+       "a": 131.05801391601562,
+       "b": 0,
+       "delta": 131.06
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/div:2/div:3",
+     "max_px": 259.0,
+     "diffs": [
+      {
+       "prop": "rect.height",
+       "a": 40,
+       "b": 299,
+       "delta": 259.0
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 40,
+       "b": 299,
+       "delta": 259.0
+      },
+      {
+       "prop": "clientHeight",
+       "a": 40,
+       "b": 299,
+       "delta": 259.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/div:2/h3:4",
+     "max_px": 238.58,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 692.421875,
+       "b": 931,
+       "delta": 238.58
+      },
+      {
+       "prop": "rect.height",
+       "a": 177.5625,
+       "b": 40,
+       "delta": 137.56
+      },
+      {
+       "prop": "offsetHeight",
+       "a": 178,
+       "b": 40,
+       "delta": 138.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:5/div:1/div:0/ul:1/li:1/a:1",
+     "max_px": 200.0,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 3160.578125,
+       "b": 3263,
+       "delta": 102.42
+      },
+      {
+       "prop": "scrollWidth",
+       "a": 294,
+       "b": 94,
+       "delta": 200.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://pypi.org/",
+   "url": "https://pypi.org/",
+   "kind": "FAIL",
+   "max_px": 1039.5,
+   "elements_compared": 252,
+   "elements_within": 65,
+   "elements_a": 252,
+   "elements_b": 252,
+   "over_threshold": 187,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 547.0,
+    "clientWidth": 726.0,
+    "offsetHeight": 547.0,
+    "offsetWidth": 726.0,
+    "rect.height": 547.06,
+    "rect.width": 726.0,
+    "rect.x": 1039.5,
+    "rect.y": 548.1,
+    "scrollHeight": 547.0,
+    "scrollWidth": 726.0,
+    "style.bottom": 10.0,
+    "style.height": 547.06,
+    "style.left": 301.0,
+    "style.line-height": 0.0,
+    "style.right": 301.0,
+    "style.top": 10.0,
+    "style.width": 726.0
+   },
+   "worst": [
+    {
+     "key": "body:1/header:5/div:0/div:0/div:1/div:0/nav:0/ul:0/li:3",
+     "max_px": 1039.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1039.5,
+       "b": 0,
+       "delta": 1039.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 32,
+       "b": 0,
+       "delta": 32.0
+      },
+      {
+       "prop": "rect.width",
+       "a": 85,
+       "b": 0,
+       "delta": 85.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/header:5/div:0/div:0/div:1/div:0/nav:0/ul:0/li:2",
+     "max_px": 965.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 965.5,
+       "b": 0,
+       "delta": 965.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 32,
+       "b": 0,
+       "delta": 32.0
+      },
+      {
+       "prop": "rect.width",
+       "a": 74,
+       "b": 0,
+       "delta": 74.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/header:5/div:0/div:0/div:1/div:0/nav:0/ul:0/li:1",
+     "max_px": 899.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 899.5,
+       "b": 0,
+       "delta": 899.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 32,
+       "b": 0,
+       "delta": 32.0
+      },
+      {
+       "prop": "rect.width",
+       "a": 66,
+       "b": 0,
+       "delta": 66.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/header:5/div:0/div:0/div:1/div:0/nav:0/ul:0/li:0",
+     "max_px": 836.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 836.5,
+       "b": 0,
+       "delta": 836.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 32,
+       "b": 0,
+       "delta": 32.0
+      },
+      {
+       "prop": "rect.width",
+       "a": 63,
+       "b": 0,
+       "delta": 63.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/main:6/div:2/div:0",
+     "max_px": 726.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 132.5,
+       "b": 496,
+       "delta": 363.5
+      },
+      {
+       "prop": "rect.width",
+       "a": 1000,
+       "b": 274,
+       "delta": 726.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 173.3125,
+       "b": 720,
+       "delta": 546.69
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.postgresql.org/",
+   "url": "https://www.postgresql.org/",
+   "kind": "FAIL",
+   "max_px": 886.0,
+   "elements_compared": 351,
+   "elements_within": 26,
+   "elements_a": 351,
+   "elements_b": 351,
+   "over_threshold": 325,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 26.0,
+    "clientWidth": 16.0,
+    "offsetHeight": 207.0,
+    "offsetWidth": 886.0,
+    "rect.height": 206.95,
+    "rect.width": 886.0,
+    "rect.x": 493.5,
+    "rect.y": 140.45,
+    "scrollHeight": 26.0,
+    "scrollWidth": 148.0,
+    "style.font-size": 0.01,
+    "style.height": 26.27,
+    "style.line-height": 0.01,
+    "style.margin-bottom": 3.0,
+    "style.margin-left": 1.0,
+    "style.margin-right": 3.0,
+    "style.margin-top": 3.0,
+    "style.padding-bottom": 0.02,
+    "style.padding-left": 0.02,
+    "style.padding-right": 0.02,
+    "style.padding-top": 0.02,
+    "style.width": 16.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:5/div:2/div:0/a:0",
+     "max_px": 886.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 77.5,
+       "b": 521,
+       "delta": 443.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 3914.484375,
+       "b": 3918,
+       "delta": 3.52
+      },
+      {
+       "prop": "rect.width",
+       "a": 1110,
+       "b": 224,
+       "delta": 886.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/div:0/div:0/p:2/a:0",
+     "max_px": 522.21,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 2716.046875,
+       "b": 2690.444091796875,
+       "delta": 25.6
+      },
+      {
+       "prop": "rect.width",
+       "a": 110,
+       "b": 632.2071533203125,
+       "delta": 522.21
+      },
+      {
+       "prop": "rect.height",
+       "a": 20,
+       "b": 42.994140625,
+       "delta": 22.99
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/div:0/div:0/p:6/a:2",
+     "max_px": 516.0,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 3119.046875,
+       "b": 3090.444091796875,
+       "delta": 28.6
+      },
+      {
+       "prop": "rect.width",
+       "a": 65,
+       "b": 580.8817138671875,
+       "delta": 515.88
+      },
+      {
+       "prop": "rect.height",
+       "a": 20,
+       "b": 42.994140625,
+       "delta": 22.99
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:0/div:1/div:0/a:1",
+     "max_px": 493.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 634.5,
+       "b": 1128,
+       "delta": 493.5
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:2/div:0/div:1/div:2/p:4/a:0",
+     "max_px": 398.07,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 1115.359375,
+       "b": 1089.444091796875,
+       "delta": 25.92
+      },
+      {
+       "prop": "rect.width",
+       "a": 101,
+       "b": 499.069580078125,
+       "delta": 398.07
+      },
+      {
+       "prop": "rect.height",
+       "a": 20,
+       "b": 42.994140625,
+       "delta": 22.99
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://nginx.org/",
+   "url": "https://nginx.org/",
+   "kind": "FAIL",
+   "max_px": 1151.23,
+   "elements_compared": 168,
+   "elements_within": 16,
+   "elements_a": 168,
+   "elements_b": 168,
+   "over_threshold": 152,
+   "categorical": 193,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 45.0,
+    "clientWidth": 635.0,
+    "offsetHeight": 45.0,
+    "offsetWidth": 635.0,
+    "rect.height": 44.84,
+    "rect.width": 635.0,
+    "rect.x": 972.5,
+    "rect.y": 1151.23,
+    "scrollHeight": 45.0,
+    "scrollWidth": 635.0,
+    "style.font-size": 0.0,
+    "style.height": 44.84,
+    "style.width": 635.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:1/div:1/div:7/table:2/tbody:0/tr:1/td:0/br:0",
+     "max_px": 1151.23,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 131.5,
+       "b": 0,
+       "delta": 131.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 1151.234375,
+       "b": 0,
+       "delta": 1151.23
+      },
+      {
+       "prop": "rect.height",
+       "a": 17,
+       "b": 0,
+       "delta": 17.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:1/div:7/table:1/tbody:0/tr:1/td:0/br:0",
+     "max_px": 1051.61,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 131.5,
+       "b": 0,
+       "delta": 131.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 1051.609375,
+       "b": 0,
+       "delta": 1051.61
+      },
+      {
+       "prop": "rect.height",
+       "a": 17,
+       "b": 0,
+       "delta": 17.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:0/nav:2/div:1/ul:0/li:2/br:0",
+     "max_px": 972.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 972.5,
+       "b": 0,
+       "delta": 972.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 167.109375,
+       "b": 0,
+       "delta": 167.11
+      },
+      {
+       "prop": "rect.height",
+       "a": 17,
+       "b": 0,
+       "delta": 17.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:0/nav:2/div:1/ul:0/li:12/br:0",
+     "max_px": 972.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 972.5,
+       "b": 0,
+       "delta": 972.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 391.171875,
+       "b": 0,
+       "delta": 391.17
+      },
+      {
+       "prop": "rect.height",
+       "a": 17,
+       "b": 0,
+       "delta": 17.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1/div:0/nav:2/div:1/ul:0/li:16/br:0",
+     "max_px": 972.5,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 972.5,
+       "b": 0,
+       "delta": 972.5
+      },
+      {
+       "prop": "rect.y",
+       "a": 480.796875,
+       "b": 0,
+       "delta": 480.8
+      },
+      {
+       "prop": "rect.height",
+       "a": 17,
+       "b": 0,
+       "delta": 17.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.apache.org/",
+   "url": "https://www.apache.org/",
+   "kind": "FAIL",
+   "max_px": 1140.0,
+   "elements_compared": 560,
+   "elements_within": 285,
+   "elements_a": 560,
+   "elements_b": 560,
+   "over_threshold": 275,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 641.0,
+    "clientWidth": 1140.0,
+    "offsetHeight": 641.0,
+    "offsetWidth": 1140.0,
+    "rect.height": 641.0,
+    "rect.width": 1140.0,
+    "rect.x": 105.68,
+    "rect.y": 639.22,
+    "scrollHeight": 641.0,
+    "scrollWidth": 1140.0,
+    "style.border-bottom-width": 2.0,
+    "style.border-left-width": 2.0,
+    "style.border-right-width": 2.0,
+    "style.border-top-width": 2.0,
+    "style.bottom": 143.91,
+    "style.font-size": 0.0,
+    "style.height": 641.0,
+    "style.left": 14.0,
+    "style.line-height": 0.0,
+    "style.right": 171.0,
+    "style.top": 14.0,
+    "style.width": 1140.0
+   },
+   "worst": [
+    {
+     "key": "body:1/main:2/section:8/div:0/div:1/div:0/img:0",
+     "max_px": 1140.0,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 5057.609375,
+       "b": 5067,
+       "delta": 9.39
+      },
+      {
+       "prop": "rect.width",
+       "a": 0,
+       "b": 1140,
+       "delta": 1140.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 0,
+       "b": 641,
+       "delta": 641.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:4/div:0/div:0/div:0/div:4",
+     "max_px": 639.22,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 5992.78125,
+       "b": 6632,
+       "delta": 639.22
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:4/div:0/div:0/div:0/p:1",
+     "max_px": 639.06,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 5731.9375,
+       "b": 6371,
+       "delta": 639.06
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:4/div:0/div:0/div:0/p:2",
+     "max_px": 639.06,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 5815.9375,
+       "b": 6455,
+       "delta": 639.06
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:4/div:0/div:0/div:0/div:3",
+     "max_px": 639.06,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 5899.9375,
+       "b": 6539,
+       "delta": 639.06
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://lwn.net/",
+   "url": "https://lwn.net/",
+   "kind": "FAIL",
+   "max_px": 3456.59,
+   "elements_compared": 343,
+   "elements_within": 24,
+   "elements_a": 343,
+   "elements_b": 343,
+   "over_threshold": 319,
+   "categorical": 51,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 36.0,
+    "clientWidth": 990.0,
+    "offsetHeight": 164.0,
+    "offsetWidth": 990.0,
+    "rect.height": 164.0,
+    "rect.width": 990.0,
+    "rect.x": 495.0,
+    "rect.y": 3456.59,
+    "scrollHeight": 36.0,
+    "scrollWidth": 990.0,
+    "style.border-bottom-width": 2.0,
+    "style.border-left-width": 2.0,
+    "style.border-right-width": 2.0,
+    "style.border-top-width": 2.0,
+    "style.font-size": 4.8,
+    "style.height": 36.0,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 16.0,
+    "style.margin-left": 40.0,
+    "style.margin-right": 40.0,
+    "style.margin-top": 16.0,
+    "style.right": 0.5,
+    "style.width": 990.0
+   },
+   "worst": [
+    {
+     "key": "body:1/br:5",
+     "max_px": 3456.59,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 8,
+       "b": 0,
+       "delta": 8.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 3456.59375,
+       "b": 0,
+       "delta": 3456.59
+      },
+      {
+       "prop": "rect.height",
+       "a": 17,
+       "b": 0,
+       "delta": 17.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/center:6/p:0",
+     "max_px": 990.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 8,
+       "b": 503,
+       "delta": 495.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 3490.59375,
+       "b": 3487,
+       "delta": 3.59
+      },
+      {
+       "prop": "rect.width",
+       "a": 1249,
+       "b": 259,
+       "delta": 990.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/div:0/div:1/main:0/div:2/div:1/div:19/p:2/a:2",
+     "max_px": 452.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 618.546875,
+       "b": 642.546875,
+       "delta": 24.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 3338.59375,
+       "b": 3245.3984375,
+       "delta": 93.2
+      },
+      {
+       "prop": "rect.width",
+       "a": 31.21875,
+       "b": 482.546875,
+       "delta": 451.33
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/div:0/div:1/main:0/div:2/div:1/div:19/p:2/a:2/tt:0",
+     "max_px": 452.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 618.546875,
+       "b": 642.546875,
+       "delta": 24.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 3341.59375,
+       "b": 3245.3984375,
+       "delta": 96.2
+      },
+      {
+       "prop": "rect.width",
+       "a": 31.21875,
+       "b": 482.546875,
+       "delta": 451.33
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/div:0/div:1/main:0/div:2/div:1/div:19/p:2/a:1",
+     "max_px": 408.46,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 3266.59375,
+       "b": 3245.3984375,
+       "delta": 21.2
+      },
+      {
+       "prop": "rect.width",
+       "a": 84.890625,
+       "b": 493.3515625,
+       "delta": 408.46
+      },
+      {
+       "prop": "rect.height",
+       "a": 17,
+       "b": 107,
+       "delta": 90.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.freebsd.org/",
+   "url": "https://www.freebsd.org/",
+   "kind": "FAIL",
+   "max_px": 940.41,
+   "elements_compared": 581,
+   "elements_within": 483,
+   "elements_a": 581,
+   "elements_b": 581,
+   "over_threshold": 98,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 24.0,
+    "clientWidth": 130.0,
+    "offsetHeight": 195.0,
+    "offsetWidth": 643.0,
+    "rect.height": 165.62,
+    "rect.width": 448.55,
+    "rect.x": 940.41,
+    "rect.y": 198.1,
+    "scrollHeight": 24.0,
+    "scrollWidth": 130.0,
+    "style.border-bottom-width": 2.0,
+    "style.border-left-width": 2.0,
+    "style.border-right-width": 2.0,
+    "style.border-top-width": 2.0,
+    "style.bottom": 2.45,
+    "style.font-size": 0.0,
+    "style.height": 24.0,
+    "style.left": 8.5,
+    "style.line-height": 0.0,
+    "style.padding-bottom": 1.0,
+    "style.padding-left": 2.0,
+    "style.padding-right": 2.0,
+    "style.padding-top": 1.0,
+    "style.right": 23.5,
+    "style.top": 2.45,
+    "style.width": 130.34
+   },
+   "worst": [
+    {
+     "key": "body:1/div:0/main:2/div:0/div:0/div:0/svg:0/g:3/path:8",
+     "max_px": 940.41,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 940.4073486328125,
+       "b": 0,
+       "delta": 940.41
+      },
+      {
+       "prop": "rect.y",
+       "a": 173.169677734375,
+       "b": 0,
+       "delta": 173.17
+      },
+      {
+       "prop": "rect.width",
+       "a": 9.01568603515625,
+       "b": 0,
+       "delta": 9.02
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/main:2/div:0/div:0/div:0/svg:0/g:3/path:1",
+     "max_px": 885.25,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 885.2518310546875,
+       "b": 0,
+       "delta": 885.25
+      },
+      {
+       "prop": "rect.y",
+       "a": 173.11386108398438,
+       "b": 0,
+       "delta": 173.11
+      },
+      {
+       "prop": "rect.width",
+       "a": 64.3297119140625,
+       "b": 0,
+       "delta": 64.33
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/main:2/div:0/div:0/div:0/svg:0/g:3/path:2",
+     "max_px": 826.19,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 826.188720703125,
+       "b": 0,
+       "delta": 826.19
+      },
+      {
+       "prop": "rect.y",
+       "a": 172.89614868164062,
+       "b": 0,
+       "delta": 172.9
+      },
+      {
+       "prop": "rect.width",
+       "a": 50.28179931640625,
+       "b": 0,
+       "delta": 50.28
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/main:2/div:0/div:0/div:0/svg:0/g:3/path:0",
+     "max_px": 760.32,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 760.3238525390625,
+       "b": 0,
+       "delta": 760.32
+      },
+      {
+       "prop": "rect.y",
+       "a": 172.81427001953125,
+       "b": 0,
+       "delta": 172.81
+      },
+      {
+       "prop": "rect.width",
+       "a": 61.3311767578125,
+       "b": 0,
+       "delta": 61.33
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/main:2/div:0/div:0/div:0/svg:0/g:3/path:5",
+     "max_px": 689.33,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 689.3319091796875,
+       "b": 0,
+       "delta": 689.33
+      },
+      {
+       "prop": "rect.y",
+       "a": 198.10147094726562,
+       "b": 0,
+       "delta": 198.1
+      },
+      {
+       "prop": "rect.width",
+       "a": 60.06658935546875,
+       "b": 0,
+       "delta": 60.07
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.openbsd.org/",
+   "url": "https://www.openbsd.org/",
+   "kind": "FAIL",
+   "max_px": 172.6,
+   "elements_compared": 94,
+   "elements_within": 64,
+   "elements_a": 94,
+   "elements_b": 94,
+   "over_threshold": 30,
+   "categorical": 4,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 86.0,
+    "clientWidth": 1.0,
+    "offsetHeight": 86.0,
+    "offsetWidth": 4.0,
+    "rect.height": 85.5,
+    "rect.width": 3.55,
+    "rect.x": 1.58,
+    "rect.y": 172.6,
+    "scrollHeight": 86.0,
+    "scrollWidth": 1.0,
+    "style.border-bottom-width": 1.0,
+    "style.border-left-width": 1.0,
+    "style.border-right-width": 1.0,
+    "style.border-top-width": 1.0,
+    "style.font-size": 0.01,
+    "style.height": 85.5,
+    "style.margin-bottom": 16.0,
+    "style.margin-left": 40.0,
+    "style.margin-right": 40.0,
+    "style.margin-top": 16.0,
+    "style.width": 1.3
+   },
+   "worst": [
+    {
+     "key": "body:1/footer:1/aside:1/a:1",
+     "max_px": 172.6,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 778,
+       "b": 605.3984375,
+       "delta": 172.6
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:1/aside:1/a:2",
+     "max_px": 172.6,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 778,
+       "b": 605.3984375,
+       "delta": 172.6
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:1/aside:1/a:3",
+     "max_px": 172.6,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 778,
+       "b": 605.3984375,
+       "delta": 172.6
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:1/aside:1/a:4",
+     "max_px": 172.6,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 778,
+       "b": 605.3984375,
+       "delta": 172.6
+      }
+     ]
+    },
+    {
+     "key": "body:1/footer:1/aside:1/a:5",
+     "max_px": 172.6,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 778,
+       "b": 605.3984375,
+       "delta": 172.6
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.mozilla.org/en-US/",
+   "url": "https://www.mozilla.org/en-US/",
+   "kind": "FAIL",
+   "max_px": 9999.0,
+   "elements_compared": 991,
+   "elements_within": 553,
+   "elements_a": 991,
+   "elements_b": 991,
+   "over_threshold": 438,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 558.0,
+    "clientWidth": 677.0,
+    "offsetHeight": 558.0,
+    "offsetWidth": 677.0,
+    "rect.height": 557.98,
+    "rect.width": 677.0,
+    "rect.x": 1113.98,
+    "rect.y": 7058.59,
+    "scrollHeight": 559.0,
+    "scrollWidth": 9999.0,
+    "style.border-bottom-width": 2.0,
+    "style.border-left-width": 2.0,
+    "style.border-right-width": 2.0,
+    "style.border-top-width": 2.0,
+    "style.bottom": 1.0,
+    "style.gap": 1.0,
+    "style.height": 557.98,
+    "style.left": 15.0,
+    "style.letter-spacing": 0.0,
+    "style.line-height": 0.0,
+    "style.margin-bottom": 3.0,
+    "style.margin-left": 4.0,
+    "style.margin-right": 5.5,
+    "style.margin-top": 3.0,
+    "style.padding-bottom": 1.0,
+    "style.padding-left": 2.0,
+    "style.padding-right": 2.0,
+    "style.padding-top": 1.0,
+    "style.right": 1.0,
+    "style.width": 677.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:0/a:0",
+     "max_px": 9999.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1105,
+       "b": 1253,
+       "delta": 148.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 6861.953125,
+       "b": 7397,
+       "delta": 535.05
+      },
+      {
+       "prop": "scrollWidth",
+       "a": 10023,
+       "b": 24,
+       "delta": 9999.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:1/a:0",
+     "max_px": 9999.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1133,
+       "b": 1281,
+       "delta": 148.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 6861.953125,
+       "b": 7397,
+       "delta": 535.05
+      },
+      {
+       "prop": "scrollWidth",
+       "a": 10023,
+       "b": 24,
+       "delta": 9999.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:2/a:0",
+     "max_px": 9999.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1161,
+       "b": 1309,
+       "delta": 148.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 6861.953125,
+       "b": 7397,
+       "delta": 535.05
+      },
+      {
+       "prop": "scrollWidth",
+       "a": 10023,
+       "b": 24,
+       "delta": 9999.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:3/a:0",
+     "max_px": 9999.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1189,
+       "b": 1337,
+       "delta": 148.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 6861.953125,
+       "b": 7397,
+       "delta": 535.05
+      },
+      {
+       "prop": "scrollWidth",
+       "a": 10023,
+       "b": 24,
+       "delta": 9999.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:4/footer:1/div:1/div:0/div:0/div:1/div:0/ul:1/li:4/a:0",
+     "max_px": 9999.0,
+     "diffs": [
+      {
+       "prop": "rect.x",
+       "a": 1217,
+       "b": 1365,
+       "delta": 148.0
+      },
+      {
+       "prop": "rect.y",
+       "a": 6861.953125,
+       "b": 7397,
+       "delta": 535.05
+      },
+      {
+       "prop": "scrollWidth",
+       "a": 10023,
+       "b": 24,
+       "delta": 9999.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.w3schools.com/html/",
+   "url": "https://www.w3schools.com/html/",
+   "kind": "STRUCT",
+   "max_px": 5269.84,
+   "elements_compared": 7,
+   "elements_within": 1,
+   "elements_a": 3104,
+   "elements_b": 3078,
+   "over_threshold": 6,
+   "categorical": 29,
+   "missing_in_a": 50,
+   "missing_in_b": 50,
+   "per_prop_max": {
+    "clientHeight": 4487.0,
+    "clientWidth": 1280.0,
+    "offsetHeight": 4487.0,
+    "offsetWidth": 1280.0,
+    "rect.height": 4487.25,
+    "rect.width": 1280.0,
+    "rect.y": 5269.84,
+    "scrollHeight": 3571.0,
+    "scrollWidth": 1280.0,
+    "style.border-bottom-width": 1.0,
+    "style.border-left-width": 1.0,
+    "style.border-right-width": 1.0,
+    "style.border-top-width": 1.0,
+    "style.bottom": 683.44,
+    "style.font-size": 1.0,
+    "style.height": 4487.25,
+    "style.left": 507.0,
+    "style.line-height": 1.5,
+    "style.padding-right": 15.0,
+    "style.top": 49.0,
+    "style.width": 980.0
+   },
+   "worst": [
+    {
+     "key": "body:1/div:12",
+     "max_px": 5269.84,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 0.15625,
+       "b": 5270,
+       "delta": 5269.84
+      },
+      {
+       "prop": "rect.width",
+       "a": 1250,
+       "b": 1280,
+       "delta": 30.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 4587.25,
+       "b": 100,
+       "delta": 4487.25
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:1",
+     "max_px": 1280.0,
+     "diffs": [
+      {
+       "prop": "rect.width",
+       "a": 0,
+       "b": 1280,
+       "delta": 1280.0
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 0,
+       "b": 1280,
+       "delta": 1280.0
+      },
+      {
+       "prop": "clientWidth",
+       "a": 0,
+       "b": 1280,
+       "delta": 1280.0
+      }
+     ]
+    },
+    {
+     "key": "body:1",
+     "max_px": 683.44,
+     "diffs": [
+      {
+       "prop": "rect.width",
+       "a": 1265,
+       "b": 1280,
+       "delta": 15.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 4687.5625,
+       "b": 5371,
+       "delta": 683.44
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 1265,
+       "b": 1280,
+       "delta": 15.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:8",
+     "max_px": 162.0,
+     "diffs": [
+      {
+       "prop": "rect.width",
+       "a": 1265,
+       "b": 1280,
+       "delta": 15.0
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 1265,
+       "b": 1280,
+       "delta": 15.0
+      },
+      {
+       "prop": "clientWidth",
+       "a": 1265,
+       "b": 1280,
+       "delta": 15.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:18",
+     "max_px": 15.0,
+     "diffs": [
+      {
+       "prop": "rect.width",
+       "a": 1265,
+       "b": 1280,
+       "delta": 15.0
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 1265,
+       "b": 1280,
+       "delta": 15.0
+      },
+      {
+       "prop": "clientWidth",
+       "a": 1265,
+       "b": 1280,
+       "delta": 15.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "page": "https://www.geeksforgeeks.org/",
+   "url": "https://www.geeksforgeeks.org/",
+   "kind": "FAIL",
+   "max_px": 128.0,
+   "elements_compared": 399,
+   "elements_within": 8,
+   "elements_a": 399,
+   "elements_b": 399,
+   "over_threshold": 391,
+   "categorical": 200,
+   "missing_in_a": 0,
+   "missing_in_b": 0,
+   "per_prop_max": {
+    "clientHeight": 112.0,
+    "clientWidth": 55.0,
+    "offsetHeight": 112.0,
+    "offsetWidth": 55.0,
+    "rect.height": 112.27,
+    "rect.width": 54.73,
+    "rect.x": 30.16,
+    "rect.y": 114.77,
+    "scrollHeight": 128.0,
+    "scrollWidth": 55.0,
+    "style.bottom": 42.0,
+    "style.font-size": 8.67,
+    "style.height": 112.27,
+    "style.left": 6.0,
+    "style.line-height": 0.01,
+    "style.margin-bottom": 32.0,
+    "style.margin-left": 20.0,
+    "style.margin-right": 12.0,
+    "style.margin-top": 32.0,
+    "style.padding-left": 40.0,
+    "style.right": 12.0,
+    "style.top": 112.27,
+    "style.width": 54.73
+   },
+   "worst": [
+    {
+     "key": "body:1",
+     "max_px": 128.0,
+     "diffs": [
+      {
+       "prop": "rect.width",
+       "a": 1277,
+       "b": 1265,
+       "delta": 12.0
+      },
+      {
+       "prop": "rect.height",
+       "a": 3645.734375,
+       "b": 3758,
+       "delta": 112.27
+      },
+      {
+       "prop": "offsetWidth",
+       "a": 1277,
+       "b": 1265,
+       "delta": 12.0
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/div:0/div:1/div:0/div:3/footer:0/div:1/div:0",
+     "max_px": 114.77,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 3615.234375,
+       "b": 3730,
+       "delta": 114.77
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/div:0/div:1/div:0/div:3/footer:0/div:1/div:1",
+     "max_px": 113.77,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 3626.234375,
+       "b": 3740,
+       "delta": 113.77
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/div:0/div:1/div:0/div:3/footer:0/div:1/div:0/a:0",
+     "max_px": 113.59,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 3616.234375,
+       "b": 3729.82421875,
+       "delta": 113.59
+      }
+     ]
+    },
+    {
+     "key": "body:1/div:0/div:0/div:1/div:0/div:3/footer:0/div:1/div:0/a:1",
+     "max_px": 113.59,
+     "diffs": [
+      {
+       "prop": "rect.y",
+       "a": 3616.234375,
+       "b": 3729.82421875,
+       "delta": 113.59
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "top": [
+  {
+   "key": "body:1/div:3/div:0/div:2/main:0/div:1/div:0/div:1/nav:0/div:0/div:0/ul:0/li:3/a:0/span:1",
+   "tag": "span",
+   "id": "",
+   "cls": "",
+   "max_px": 43734.5,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 145.140625,
+     "b": 170,
+     "delta": 24.86
+    },
+    {
+     "prop": "style.top",
+     "a": "16.5px",
+     "b": "105px",
+     "delta": 88.5
+    },
+    {
+     "prop": "style.right",
+     "a": "16.5px",
+     "b": "304px",
+     "delta": 287.5
+    },
+    {
+     "prop": "style.bottom",
+     "a": "16.5px",
+     "b": "43751px",
+     "delta": 43734.5
+    },
+    {
+     "prop": "style.left",
+     "a": "16.5px",
+     "b": "962px",
+     "delta": 945.5
+    }
+   ],
+   "page": "https://en.wikipedia.org/wiki/Rust_(programming_language)"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:2/ul:3/li:1/a:0",
+   "tag": "a",
+   "id": "",
+   "cls": "",
+   "max_px": 28350.21,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29433.21875,
+     "b": 57783.4296875,
+     "delta": 28350.21
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/section:2/div:0/table:0/tbody:0/tr:419/td:1/a:0",
+   "tag": "a",
+   "id": "",
+   "cls": "",
+   "max_px": 28350.1,
+   "diffs": [
+    {
+     "prop": "rect.x",
+     "a": 239.5625,
+     "b": 230,
+     "delta": 9.56
+    },
+    {
+     "prop": "rect.y",
+     "a": 29049.546875,
+     "b": 57399.64453125,
+     "delta": 28350.1
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:2/ul:3/li:0/a:0",
+   "tag": "a",
+   "id": "",
+   "cls": "",
+   "max_px": 28350.01,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29392.421875,
+     "b": 57742.4296875,
+     "delta": 28350.01
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:1/ul:1/li:2/a:0",
+   "tag": "a",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.96,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29357.46875,
+     "b": 57707.4296875,
+     "delta": 28349.96
+    },
+    {
+     "prop": "rect.width",
+     "a": 238,
+     "b": 235.11599731445312,
+     "delta": 2.88
+    },
+    {
+     "prop": "offsetWidth",
+     "a": 238,
+     "b": 235,
+     "delta": 3.0
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:2/ul:3/li:1",
+   "tag": "li",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.78,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29430.21875,
+     "b": 57780,
+     "delta": 28349.78
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:0/ul:1/li:1/a:0",
+   "tag": "a",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.76,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29316.671875,
+     "b": 57666.4296875,
+     "delta": 28349.76
+    },
+    {
+     "prop": "rect.width",
+     "a": 187,
+     "b": 182.86199951171875,
+     "delta": 4.14
+    },
+    {
+     "prop": "offsetWidth",
+     "a": 187,
+     "b": 183,
+     "delta": 4.0
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:1/ul:1/li:1/a:0",
+   "tag": "a",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.76,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29316.671875,
+     "b": 57666.4296875,
+     "delta": 28349.76
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:2/h4:2",
+   "tag": "h4",
+   "id": "",
+   "cls": "mt4 mb3",
+   "max_px": 28349.72,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29348.28125,
+     "b": 57698,
+     "delta": 28349.72
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:2/ul:3",
+   "tag": "ul",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.58,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29389.421875,
+     "b": 57739,
+     "delta": 28349.58
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:2/ul:3/li:0",
+   "tag": "li",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.58,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29389.421875,
+     "b": 57739,
+     "delta": 28349.58
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:0/ul:1/li:0/a:0",
+   "tag": "a",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.55,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29275.875,
+     "b": 57625.4296875,
+     "delta": 28349.55
+    },
+    {
+     "prop": "rect.width",
+     "a": 129,
+     "b": 125.98199462890625,
+     "delta": 3.02
+    },
+    {
+     "prop": "offsetWidth",
+     "a": 129,
+     "b": 126,
+     "delta": 3.0
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:1/ul:1/li:0/a:0",
+   "tag": "a",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.55,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29275.875,
+     "b": 57625.4296875,
+     "delta": 28349.55
+    },
+    {
+     "prop": "rect.width",
+     "a": 138,
+     "b": 134.45999145507812,
+     "delta": 3.54
+    },
+    {
+     "prop": "offsetWidth",
+     "a": 138,
+     "b": 134,
+     "delta": 4.0
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/footer:3/div:0/div:0/div:1/ul:1/li:2",
+   "tag": "li",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.53,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29354.46875,
+     "b": 57704,
+     "delta": 28349.53
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/section:2",
+   "tag": "section",
+   "id": "posts",
+   "cls": "posts",
+   "max_px": 28349.5,
+   "diffs": [
+    {
+     "prop": "rect.height",
+     "a": 28910.546875,
+     "b": 57260,
+     "delta": 28349.45
+    },
+    {
+     "prop": "offsetHeight",
+     "a": 28911,
+     "b": 57260,
+     "delta": 28349.0
+    },
+    {
+     "prop": "clientHeight",
+     "a": 28911,
+     "b": 57260,
+     "delta": 28349.0
+    },
+    {
+     "prop": "scrollHeight",
+     "a": 28911,
+     "b": 57260,
+     "delta": 28349.0
+    },
+    {
+     "prop": "style.height",
+     "a": "28910.5px",
+     "b": "57260px",
+     "delta": 28349.5
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/section:2/div:0",
+   "tag": "div",
+   "id": "",
+   "cls": "w-100 mw-none ph3 mw8-m mw9-l center f3",
+   "max_px": 28349.5,
+   "diffs": [
+    {
+     "prop": "rect.height",
+     "a": 28790.546875,
+     "b": 57140,
+     "delta": 28349.45
+    },
+    {
+     "prop": "offsetHeight",
+     "a": 28791,
+     "b": 57140,
+     "delta": 28349.0
+    },
+    {
+     "prop": "clientHeight",
+     "a": 28791,
+     "b": 57140,
+     "delta": 28349.0
+    },
+    {
+     "prop": "scrollHeight",
+     "a": 28791,
+     "b": 57140,
+     "delta": 28349.0
+    },
+    {
+     "prop": "style.height",
+     "a": "28790.5px",
+     "b": "57140px",
+     "delta": 28349.5
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/section:2/div:0/table:0",
+   "tag": "table",
+   "id": "",
+   "cls": "post-list collapse w-100 f2-l f2-m f3-s",
+   "max_px": 28349.5,
+   "diffs": [
+    {
+     "prop": "rect.width",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "rect.height",
+     "a": 28790.546875,
+     "b": 57140,
+     "delta": 28349.45
+    },
+    {
+     "prop": "offsetWidth",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "offsetHeight",
+     "a": 28791,
+     "b": 57140,
+     "delta": 28349.0
+    },
+    {
+     "prop": "clientWidth",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "clientHeight",
+     "a": 28791,
+     "b": 57140,
+     "delta": 28349.0
+    },
+    {
+     "prop": "scrollWidth",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "scrollHeight",
+     "a": 28791,
+     "b": 57140,
+     "delta": 28349.0
+    },
+    {
+     "prop": "style.width",
+     "a": "1128px",
+     "b": "372px",
+     "delta": 756.0
+    },
+    {
+     "prop": "style.height",
+     "a": "28790.5px",
+     "b": "57140px",
+     "delta": 28349.5
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/section:2/div:0/table:0/tbody:0",
+   "tag": "tbody",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.5,
+   "diffs": [
+    {
+     "prop": "rect.width",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "rect.height",
+     "a": 28790.546875,
+     "b": 57140,
+     "delta": 28349.45
+    },
+    {
+     "prop": "offsetWidth",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "offsetHeight",
+     "a": 28791,
+     "b": 57140,
+     "delta": 28349.0
+    },
+    {
+     "prop": "clientWidth",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "clientHeight",
+     "a": 28791,
+     "b": 57140,
+     "delta": 28349.0
+    },
+    {
+     "prop": "scrollWidth",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "scrollHeight",
+     "a": 28791,
+     "b": 57140,
+     "delta": 28349.0
+    },
+    {
+     "prop": "style.width",
+     "a": "1128px",
+     "b": "372px",
+     "delta": 756.0
+    },
+    {
+     "prop": "style.height",
+     "a": "28790.5px",
+     "b": "57140px",
+     "delta": 28349.5
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/section:2/div:0/table:0/tbody:0/tr:419",
+   "tag": "tr",
+   "id": "",
+   "cls": "",
+   "max_px": 28349.45,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29032.546875,
+     "b": 57382,
+     "delta": 28349.45
+    },
+    {
+     "prop": "rect.width",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "offsetWidth",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "clientWidth",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "scrollWidth",
+     "a": 1128,
+     "b": 372,
+     "delta": 756.0
+    },
+    {
+     "prop": "style.width",
+     "a": "1128px",
+     "b": "372px",
+     "delta": 756.0
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  },
+  {
+   "key": "body:1/section:2/div:0/table:0/tbody:0/tr:419/td:0",
+   "tag": "td",
+   "id": "",
+   "cls": "tr o-60 pr4 pr5-l bn",
+   "max_px": 28349.45,
+   "diffs": [
+    {
+     "prop": "rect.y",
+     "a": 29032.546875,
+     "b": 57382,
+     "delta": 28349.45
+    },
+    {
+     "prop": "rect.width",
+     "a": 156.0625,
+     "b": 146,
+     "delta": 10.06
+    },
+    {
+     "prop": "offsetWidth",
+     "a": 156,
+     "b": 146,
+     "delta": 10.0
+    },
+    {
+     "prop": "clientWidth",
+     "a": 156,
+     "b": 146,
+     "delta": 10.0
+    },
+    {
+     "prop": "scrollWidth",
+     "a": 156,
+     "b": 146,
+     "delta": 10.0
+    },
+    {
+     "prop": "style.width",
+     "a": "156.062px",
+     "b": "146px",
+     "delta": 10.06
+    }
+   ],
+   "page": "https://blog.rust-lang.org/"
+  }
+ ]
+}

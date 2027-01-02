@@ -6210,6 +6210,433 @@ def apply_ssrf_allowlist(src_root):
     return 0
 
 
+WEBAPI_HEADERS_ANCHOR = '''if (typeof Headers === "undefined") {
+  globalThis.Headers = class Headers {
+    constructor(init={}) { this._h={}; if(init) { if(init instanceof Headers) { init.forEach((v,k)=>{this._h[k]=v;}); } else if(typeof init==="object") { for(const[k,v]of Object.entries(init)) this._h[k.toLowerCase()]=String(v); } } }
+    get(n) { return this._h[n.toLowerCase()]??null; }
+    set(n,v) { n=String(n).toLowerCase(); v=String(v); if(!_requestHeaderGuards.has(this)||!_isForbiddenRequestHeader(n,v)) this._h[n]=v; }
+    has(n) { return n.toLowerCase() in this._h; } delete(n) { delete this._h[n.toLowerCase()]; }
+    append(n,v) { n=String(n).toLowerCase(); v=String(v); if(!_requestHeaderGuards.has(this)||!_isForbiddenRequestHeader(n,v)) this._h[n]=v; }
+    forEach(cb) { for(const[k,v] of Object.entries(this._h)) cb(v,k,this); }
+    entries() { return Object.entries(this._h)[Symbol.iterator](); }
+    keys() { return Object.keys(this._h)[Symbol.iterator](); }
+    values() { return Object.values(this._h)[Symbol.iterator](); }
+    [Symbol.iterator]() { return this.entries(); }
+  };
+}'''
+
+WEBAPI_HEADERS_REPL = '''if (typeof Headers === "undefined") {
+  globalThis.Headers = class Headers {
+    constructor(init=undefined) {
+      this._h = {};
+      if (init == null) return;
+      const add = (k, v) => {
+        const name = String(k).toLowerCase();
+        const value = String(v);
+        if (_requestHeaderGuards.has(this) && _isForbiddenRequestHeader(name, value)) return;
+        if (Object.prototype.hasOwnProperty.call(this._h, name)) this._h[name] += ", " + value;
+        else this._h[name] = value;
+      };
+      if (init instanceof Headers) { init.forEach((v, k) => add(k, v)); return; }
+      if (typeof init !== "object") throw new TypeError("Failed to construct 'Headers': The provided value is not of type '(sequence<sequence<ByteString>> or record<ByteString, ByteString>)'.");
+      if (typeof init[Symbol.iterator] === "function" && typeof init !== "string") {
+        for (const pair of init) {
+          const kv = Array.from(pair);
+          if (kv.length !== 2) throw new TypeError("Failed to construct 'Headers': Invalid header pair.");
+          add(kv[0], kv[1]);
+        }
+        return;
+      }
+      for (const k of Object.keys(init)) add(k, init[k]);
+    }
+    get(n) { const k = String(n).toLowerCase(); return Object.prototype.hasOwnProperty.call(this._h, k) ? this._h[k] : null; }
+    set(n,v) { n=String(n).toLowerCase(); v=String(v); if(!_requestHeaderGuards.has(this)||!_isForbiddenRequestHeader(n,v)) this._h[n]=v; }
+    has(n) { return Object.prototype.hasOwnProperty.call(this._h, String(n).toLowerCase()); }
+    delete(n) { delete this._h[String(n).toLowerCase()]; }
+    append(n,v) {
+      n=String(n).toLowerCase(); v=String(v);
+      if(_requestHeaderGuards.has(this)&&_isForbiddenRequestHeader(n,v)) return;
+      if(Object.prototype.hasOwnProperty.call(this._h,n)) this._h[n] += ", " + v;
+      else this._h[n] = v;
+    }
+    getSetCookie() {
+      const raw = this._h["set-cookie"];
+      return raw ? raw.split(", ") : [];
+    }
+    forEach(cb) { for(const[k,v] of Object.entries(this._h)) cb(v,k,this); }
+    entries() { return Object.entries(this._h)[Symbol.iterator](); }
+    keys() { return Object.keys(this._h)[Symbol.iterator](); }
+    values() { return Object.values(this._h)[Symbol.iterator](); }
+    [Symbol.iterator]() { return this.entries(); }
+  };
+}'''
+
+WEBAPI_SC_ANCHOR = '''globalThis.structuredClone = globalThis.structuredClone || ((v, options) => {
+  if (options?.transfer !== undefined && Array.from(options.transfer).length) {
+    throw new DOMException("Failed to execute 'structuredClone': unsupported transfer.", "DataCloneError");
+  }
+  return _structuredClone(v, new Map());
+});'''
+
+WEBAPI_SC_REPL = '''globalThis.structuredClone = globalThis.structuredClone || ((v, options) => {
+  const transfer = options?.transfer !== undefined ? options.transfer : undefined;
+  if (transfer === undefined) return _structuredClone(v, new Map());
+  if (transfer === null || typeof transfer[Symbol.iterator] !== "function") {
+    throw new TypeError("Failed to execute 'structuredClone': The provided value is not of type 'sequence<Transferable>'.");
+  }
+  const map = new Map();
+  const detach = [];
+  const items = Array.from(transfer);
+  for (const item of items) {
+    if (ArrayBuffer.isView(item) || (typeof SharedArrayBuffer !== "undefined" && item instanceof SharedArrayBuffer)) {
+      throw new DOMException("Value being cloned is not transferable.", "DataCloneError");
+    }
+    if (__obscuraCore.isArrayBuffer(item)) {
+      let moved;
+      try {
+        moved = new Uint8Array(new Uint8Array(item)).buffer;
+      } catch (e) {
+        throw new DOMException("Failed to execute 'structuredClone': ArrayBuffer could not be transferred.", "DataCloneError");
+      }
+      map.set(item, moved);
+      detach.push(item);
+    } else if (typeof _messagePortState !== "undefined" && _messagePortState.has(item)) {
+      map.set(item, item);
+    } else {
+      throw new DOMException("Failed to execute 'structuredClone': Value being cloned is not transferable.", "DataCloneError");
+    }
+  }
+  const previous = _activeTransferMap;
+  _activeTransferMap = map;
+  let cloned;
+  try {
+    cloned = _structuredClone(v, new Map());
+  } finally {
+    _activeTransferMap = previous;
+  }
+  for (const item of detach) {
+    try {
+      if (typeof item.transfer === "function") item.transfer();
+      else if (typeof ArrayBuffer.prototype.detach === "function") ArrayBuffer.prototype.detach.call(item);
+    } catch (_) {}
+  }
+  return cloned;
+});'''
+
+WEBAPI_SC_HOOK_ANCHOR = '''  if (value === null || typeof value !== "object") return value;
+  if (_messagePortState.has(value)) {
+    throw new DOMException("Failed to execute 'structuredClone': MessagePort requires transfer.", "DataCloneError");
+  }
+  if (seen.has(value)) return seen.get(value);'''
+
+WEBAPI_SC_HOOK_REPL = '''  if (value === null || typeof value !== "object") return value;
+  if (typeof _activeTransferMap !== "undefined" && _activeTransferMap && _activeTransferMap.has(value)) {
+    return _activeTransferMap.get(value);
+  }
+  if (_messagePortState.has(value)) {
+    throw new DOMException("Failed to execute 'structuredClone': MessagePort requires transfer.", "DataCloneError");
+  }
+  if (seen.has(value)) return seen.get(value);'''
+
+WEBAPI_SC_VAR_ANCHOR = '''function _structuredClone(value, seen, crossRealm = false) {'''
+
+WEBAPI_SC_VAR_REPL = '''let _activeTransferMap = null;
+// Views whose backing buffer is transferred must point at the moved buffer.
+function _structuredClone(value, seen, crossRealm = false) {
+  if (typeof _activeTransferMap !== "undefined" && _activeTransferMap && _activeTransferMap.has(value)) {
+    return _activeTransferMap.get(value);
+  }'''
+
+WEBAPI_SC_VIEW_ANCHOR = '''  if (ArrayBuffer.isView(value)) {
+    if (value instanceof DataView || tag === '[object DataView]') {'''
+
+WEBAPI_SC_VIEW_REPL = '''  if (ArrayBuffer.isView(value)) {
+    if (typeof _activeTransferMap !== "undefined" && _activeTransferMap && _activeTransferMap.has(value.buffer)) {
+      const moved = _activeTransferMap.get(value.buffer);
+      const isView = value instanceof DataView || tag === '[object DataView]';
+      let copy;
+      if (isView) copy = new DataView(moved, value.byteOffset, Math.min(value.byteLength, Math.max(0, moved.byteLength - value.byteOffset)));
+      else copy = new value.constructor(moved, value.byteOffset, Math.min(value.length, Math.max(0, moved.byteLength - value.byteOffset) / (value.BYTES_PER_ELEMENT || 1)));
+      seen.set(value, copy);
+      return copy;
+    }
+    if (value instanceof DataView || tag === '[object DataView]') {'''
+
+WEBAPI_CODEC_JS = '''
+// ---- webapi gap: CompressionStream / DecompressionStream ----
+if (typeof CompressionStream === "undefined" || typeof DecompressionStream === "undefined") {
+  const codecBytes = (chunk) => {
+    if (chunk instanceof Uint8Array) return chunk;
+    if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk.slice(0));
+    if (ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength));
+    if (typeof chunk === "string") return new TextEncoder().encode(chunk);
+    return new Uint8Array(0);
+  };
+  const makeCodec = (kind, format) => {
+    const fmt = String(format).toLowerCase();
+    if (fmt !== "gzip" && fmt !== "deflate" && fmt !== "deflate-raw") {
+      throw new TypeError("Failed to construct '" + (kind === "compress" ? "CompressionStream" : "DecompressionStream") + "': Unsupported format: " + format);
+    }
+    let parts = [], total = 0;
+    const ts = new TransformStream({
+      transform(chunk, controller) {
+        const b = codecBytes(chunk);
+        const copy = new Uint8Array(b);
+        parts.push(copy);
+        total += copy.length;
+      },
+      flush(controller) {
+        const all = new Uint8Array(total);
+        let off = 0;
+        for (const p of parts) { all.set(p, off); off += p.length; }
+        const res = __obscuraCore.ops.op_stream_codec(kind, fmt, all);
+        controller.enqueue(res instanceof Uint8Array ? res : new Uint8Array(res || []));
+      },
+    });
+    this.readable = ts.readable;
+    this.writable = ts.writable;
+  };
+  if (typeof CompressionStream === "undefined") {
+    globalThis.CompressionStream = class CompressionStream {
+      constructor(format) { makeCodec.call(this, "compress", format); }
+    };
+  }
+  if (typeof DecompressionStream === "undefined") {
+    globalThis.DecompressionStream = class DecompressionStream {
+      constructor(format) { makeCodec.call(this, "decompress", format); }
+    };
+  }
+}
+
+// ---- webapi gap: Blob.stream, ReadableStream.from, HTMLDocument ----
+(function () {
+  if (typeof Blob === "function" && !Blob.prototype.stream) {
+    Blob.prototype.stream = (typeof _markNative === "function" ? _markNative : (x) => x)(function stream() {
+      const bytes = this._bytes || new Uint8Array(0);
+      return new ReadableStream({
+        start(controller) {
+          if (bytes.length) controller.enqueue(new Uint8Array(bytes));
+          controller.close();
+        },
+      });
+    });
+  }
+  if (typeof ReadableStream === "function" && !ReadableStream.from) {
+    ReadableStream.from = (typeof _markNative === "function" ? _markNative : (x) => x)(function from(iterable) {
+      return new ReadableStream({
+        async start(controller) {
+          try {
+            for await (const chunk of iterable) controller.enqueue(chunk);
+            controller.close();
+          } catch (error) {
+            controller.error(error);
+          }
+        },
+      });
+    });
+  }
+  if (typeof HTMLDocument === "undefined") {
+    globalThis.HTMLDocument = class HTMLDocument extends Document {
+      static [Symbol.hasInstance](value) {
+        if (typeof XMLDocument === "function" && value instanceof XMLDocument) return false;
+        try { return value instanceof Document; } catch (e) { return false; }
+      }
+    };
+  }
+})();
+
+// ---- webapi gap: XML DOMParser builds a real XMLDocument tree ----
+(function () {
+  if (typeof DOMParser !== "function") return;
+  const originalParse = DOMParser.prototype.parseFromString;
+  if (originalParse.__obscuraXmlPatched) return;
+  const decodeXml = (text) => String(text)
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&#(\\d+);/g, (m, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&amp;/g, "&");
+  function parseXmlDocument(source, mimeType) {
+    const src = String(source == null ? "" : source);
+    const doc = document.implementation.createDocument(null, null, null);
+    try { doc._contentType = mimeType; } catch (e) {}
+    const stack = [doc];
+    const top = () => stack[stack.length - 1];
+    const appendText = (raw) => {
+      if (!raw) return;
+      const parent = top();
+      if (parent === doc && !raw.trim()) return;
+      parent.appendChild(doc.createTextNode(decodeXml(raw)));
+    };
+    let i = 0;
+    while (i < src.length) {
+      const lt = src.indexOf("<", i);
+      if (lt < 0) { appendText(src.slice(i)); break; }
+      if (lt > i) appendText(src.slice(i, lt));
+      if (src.startsWith("<!--", lt)) {
+        const end = src.indexOf("-->", lt + 4);
+        const text = src.slice(lt + 4, end < 0 ? src.length : end);
+        top().appendChild(doc.createComment(text));
+        i = end < 0 ? src.length : end + 3;
+        continue;
+      }
+      if (src.startsWith("<![CDATA[", lt)) {
+        const end = src.indexOf("]]>", lt + 9);
+        const raw = src.slice(lt + 9, end < 0 ? src.length : end);
+        const parent = top();
+        try { parent.appendChild(doc.createCDATASection(raw)); }
+        catch (e) { parent.appendChild(doc.createTextNode(raw)); }
+        i = end < 0 ? src.length : end + 3;
+        continue;
+      }
+      if (src.startsWith("<?", lt)) { const end = src.indexOf("?>", lt + 2); i = end < 0 ? src.length : end + 2; continue; }
+      if (src.startsWith("<!", lt)) { const end = src.indexOf(">", lt + 2); i = end < 0 ? src.length : end + 1; continue; }
+      let j = lt + 1, quote = null;
+      while (j < src.length) {
+        const c = src[j];
+        if (quote) { if (c === quote) quote = null; }
+        else if (c === '"' || c === "'") quote = c;
+        else if (c === ">") break;
+        j++;
+      }
+      if (j >= src.length) break;
+      const raw = src.slice(lt + 1, j);
+      i = j + 1;
+      if (raw.startsWith("/")) {
+        if (stack.length > 1) stack.pop();
+        continue;
+      }
+      const selfClosing = /\\/\\s*$/.test(raw);
+      const body = selfClosing ? raw.replace(/\\/\\s*$/, "") : raw;
+      const nameMatch = /^\\s*([^\\s\\/]+)/.exec(body);
+      if (!nameMatch) continue;
+      const name = nameMatch[1];
+      const element = doc.createElementNS(null, name);
+      const rest = body.slice(nameMatch[0].length);
+      const attrRe = /\\s*([^\\s=\\/>]+)\\s*=\\s*(?:"([^"]*)"|'([^']*)')/g;
+      let m;
+      while ((m = attrRe.exec(rest)) !== null) {
+        try { element.setAttribute(m[1], decodeXml(m[2] !== undefined ? m[2] : m[3])); } catch (e) {}
+      }
+      top().appendChild(element);
+      if (!selfClosing) stack.push(element);
+    }
+    return doc;
+  }
+  const patched = function parseFromString(source, mimeType) {
+    const isXml = typeof mimeType === "string" && /xml/i.test(mimeType);
+    if (!isXml) return originalParse.call(this, source, mimeType);
+    const original = originalParse.call(this, source, mimeType);
+    if (original && original.querySelector && original.querySelector("parsererror")) return original;
+    try { return parseXmlDocument(source, mimeType); }
+    catch (e) { return original; }
+  };
+  patched.__obscuraXmlPatched = true;
+  DOMParser.prototype.parseFromString = (typeof _markNative === "function" ? _markNative : (x) => x)(patched);
+})();
+'''
+
+WEBAPI_RS_OP = '''
+/// Gzip/DEFLATE codec backing CompressionStream / DecompressionStream.
+#[op2]
+#[buffer]
+fn op_stream_codec(#[string] kind: &str, #[string] format: &str, #[buffer] data: &[u8]) -> Vec<u8> {
+    use std::io::{Read, Write};
+    let compress = kind == "compress";
+    let mut out: Vec<u8> = Vec::new();
+    let res: std::io::Result<()> = (|| {
+        match format {
+            "gzip" => {
+                if compress {
+                    let mut enc = flate2::write::GzEncoder::new(&mut out, flate2::Compression::default());
+                    enc.write_all(data)?;
+                    enc.finish()?;
+                } else {
+                    let mut dec = flate2::read::GzDecoder::new(data);
+                    dec.read_to_end(&mut out)?;
+                }
+            }
+            "deflate" => {
+                if compress {
+                    let mut enc = flate2::write::ZlibEncoder::new(&mut out, flate2::Compression::default());
+                    enc.write_all(data)?;
+                    enc.finish()?;
+                } else {
+                    let mut dec = flate2::read::ZlibDecoder::new(data);
+                    dec.read_to_end(&mut out)?;
+                }
+            }
+            "deflate-raw" => {
+                if compress {
+                    let mut enc = flate2::write::DeflateEncoder::new(&mut out, flate2::Compression::default());
+                    enc.write_all(data)?;
+                    enc.finish()?;
+                } else {
+                    let mut dec = flate2::read::DeflateDecoder::new(data);
+                    dec.read_to_end(&mut out)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    })();
+    match res {
+        Ok(()) => out,
+        Err(_) => Vec::new(),
+    }
+}
+
+'''
+
+
+def _append_once(path, marker, text):
+    with open(path, "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if marker in src:
+        return 0
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src + text)
+    return 0
+
+
+def apply_webapi_gaps(src_root):
+    root = Path(src_root)
+    boot = root / "crates/obscura-js/js/bootstrap.js"
+    ops_pre = root / "crates/obscura-js/src/ops.rs"
+    cargo_pre = root / "crates/obscura-js/Cargo.toml"
+    before = tuple(p.read_text(encoding="utf-8") for p in (boot, ops_pre, cargo_pre))
+    rc = _ensure_patch(str(boot), "getSetCookie()", WEBAPI_HEADERS_ANCHOR, WEBAPI_HEADERS_REPL, "Headers constructor/append")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(boot), "let _activeTransferMap = null;", WEBAPI_SC_VAR_ANCHOR, WEBAPI_SC_VAR_REPL, "structuredClone transfer variable")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(boot), "_activeTransferMap && _activeTransferMap.has(value)) {\n    return _activeTransferMap.get(value);", WEBAPI_SC_HOOK_ANCHOR, WEBAPI_SC_HOOK_REPL, "structuredClone transfer lookup")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(boot), "_activeTransferMap.has(value.buffer)", WEBAPI_SC_VIEW_ANCHOR, WEBAPI_SC_VIEW_REPL, "structuredClone transferred view")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(boot), "ArrayBuffer could not be transferred.", WEBAPI_SC_ANCHOR, WEBAPI_SC_REPL, "structuredClone transfer")
+    if rc:
+        return rc
+    _append_once(str(boot), "// ---- webapi gap: CompressionStream / DecompressionStream ----", WEBAPI_CODEC_JS)
+    ops = root / "crates/obscura-js/src/ops.rs"
+    rc = _ensure_patch(str(ops), "fn op_stream_codec", "#[op2]\n#[buffer]\nfn op_subtle_digest(", WEBAPI_RS_OP + "#[op2]\n#[buffer]\nfn op_subtle_digest(", "stream codec op")
+    if rc:
+        return rc
+    rc = _ensure_patch(str(ops), "op_stream_codec(),", "        op_subtle_digest(),", "        op_subtle_digest(),\n        op_stream_codec(),", "stream codec op registration")
+    if rc:
+        return rc
+    cargo = root / "crates/obscura-js/Cargo.toml"
+    rc = _ensure_patch(str(cargo), 'flate2 = { version = "1"', 'getrandom = "0.2"', 'getrandom = "0.2"\nflate2 = { version = "1", default-features = false, features = ["rust_backend"] }', "flate2 dep")
+    if rc:
+        return rc
+    after = tuple(p.read_text(encoding="utf-8") for p in (boot, ops_pre, cargo_pre))
+    if after != before:
+        print("webapi gap patches applied")
+    return 0
+
+
 def main():
     if len(sys.argv) > 1 and Path(sys.argv[1]).is_dir():
         root = Path(sys.argv[1]).resolve()
@@ -6286,6 +6713,9 @@ def main():
         rc = apply_device_profile_consumers(str(root))
         if rc:
             return rc
+        rc = apply_webapi_gaps(str(root))
+        if rc:
+            return rc
     elif len(sys.argv) > 1:
         rc = legacy_main(sys.argv)
         if rc:
@@ -6358,6 +6788,9 @@ def main():
         if rc:
             return rc
         rc = apply_device_profile_consumers(str(root))
+        if rc:
+            return rc
+        rc = apply_webapi_gaps(str(root))
         if rc:
             return rc
     else:
@@ -13373,7 +13806,7 @@ def apply_webgl_identity(src_root):
         if rc:
             return rc
     rc = _ensure_patch(os.path.join(src_root, "crates/obscura-js/src/native_canvas.rs"),
-                       "webgl-swiftshader auto enable",
+                       "A webgl-swiftshader build enables the native helper by default",
                        WEBGL_NATIVE_ENABLE_ANCHOR, WEBGL_NATIVE_ENABLE_REPL,
                        "webgl-swiftshader auto enable")
     if rc:

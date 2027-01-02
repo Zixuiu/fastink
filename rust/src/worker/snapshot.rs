@@ -40,7 +40,11 @@ fn render_node(
     depth: usize,
     lines: &mut Vec<String>,
 ) {
-    if node.get("ignored").and_then(Value::as_bool).unwrap_or(false) {
+    if node
+        .get("ignored")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         for child in children(node, by_id) {
             render_node(child, by_id, links, depth, lines);
         }
@@ -81,7 +85,11 @@ fn render_node(
             if !text.is_empty() {
                 text_parts.push(text);
             }
-        } else if child.get("ignored").and_then(Value::as_bool).unwrap_or(false) {
+        } else if child
+            .get("ignored")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             collect_text(child, by_id, &mut text_parts);
         } else {
             element_children.push(child);

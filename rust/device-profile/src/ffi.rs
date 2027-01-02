@@ -103,6 +103,7 @@ pub extern "C" fn device_profile_compat_json_alloc(seed: u64, os: *const c_char)
 /// Release a string returned by `device_profile_json_alloc` or
 /// `device_profile_compat_json_alloc`. Null is a no-op.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn device_profile_string_free(ptr: *mut c_char) {
     if !ptr.is_null() {
         unsafe {

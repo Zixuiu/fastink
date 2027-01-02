@@ -77,10 +77,7 @@ async fn handle_response_stage(
             .await;
         return;
     }
-    let content_type = headers
-        .get("content-type")
-        .cloned()
-        .unwrap_or_default();
+    let content_type = headers.get("content-type").cloned().unwrap_or_default();
     let content_length = headers
         .get("content-length")
         .and_then(|value| value.trim().parse::<u64>().ok());
@@ -106,7 +103,12 @@ async fn handle_response_stage(
             .await
         {
             let bytes = match result.get("body").and_then(Value::as_str) {
-                Some(body) if result.get("base64Encoded").and_then(Value::as_bool).unwrap_or(false) => {
+                Some(body)
+                    if result
+                        .get("base64Encoded")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false) =>
+                {
                     base64::engine::general_purpose::STANDARD
                         .decode(body)
                         .unwrap_or_default()
@@ -170,12 +172,7 @@ fn response_headers(value: Option<&Value>) -> HashMap<String, String> {
 }
 
 fn is_binary_content_type(value: &str) -> bool {
-    let media = value
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_lowercase();
+    let media = value.split(';').next().unwrap_or("").trim().to_lowercase();
     if media.is_empty() {
         return false;
     }
@@ -192,7 +189,10 @@ fn is_large_binary(content_type: &str, content_length: Option<u64>) -> bool {
         .unwrap_or("")
         .trim()
         .to_lowercase();
-    if TEXTUAL_CONTENT_TYPES.iter().any(|prefix| media.starts_with(prefix)) {
+    if TEXTUAL_CONTENT_TYPES
+        .iter()
+        .any(|prefix| media.starts_with(prefix))
+    {
         return false;
     }
     content_length.is_some_and(|length| length > BINARY_SIZE_LIMIT)
@@ -603,8 +603,7 @@ fn is_tracker_url(url: &Url) -> bool {
     {
         return true;
     }
-    host.split('.')
-        .any(|label| TRACKER_LABELS.contains(&label))
+    host.split('.').any(|label| TRACKER_LABELS.contains(&label))
 }
 
 fn wants_binary(headers: Option<&Value>) -> bool {
