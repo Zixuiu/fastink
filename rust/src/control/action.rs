@@ -480,7 +480,7 @@ impl PageRequest {
         match self {
             PageRequest::Open => "open",
             PageRequest::Navigate { .. } => "navigate",
-            PageRequest::Snapshot => "snapshot",
+            PageRequest::Snapshot { .. } => "snapshot",
             PageRequest::Click { .. } => "click",
             PageRequest::Fill { .. } => "fill",
             PageRequest::TypeText { .. } => "type_text",
@@ -649,6 +649,7 @@ mod tests {
                 ..Locator::default()
             },
             text: "hello".into(),
+            tab_id: None,
         };
         let wire = serde_json::to_value(&request).unwrap();
         assert_eq!(wire["op"], "fill");
@@ -673,6 +674,7 @@ mod tests {
     fn cookie_requests_round_trip_on_the_wire() {
         let get = PageRequest::Cookies {
             request: CookieRequest::Get,
+            tab_id: None,
         };
         let wire = serde_json::to_value(&get).unwrap();
         assert_eq!(wire["op"], "cookies");
@@ -695,6 +697,7 @@ mod tests {
         match &set {
             PageRequest::Cookies {
                 request: CookieRequest::Set { cookie },
+                ..
             } => {
                 assert_eq!(cookie.name, "session");
                 assert_eq!(cookie.value, "abc");
@@ -722,7 +725,8 @@ mod tests {
         assert_eq!(
             clear,
             PageRequest::Cookies {
-                request: CookieRequest::Clear
+                request: CookieRequest::Clear,
+                tab_id: None,
             }
         );
     }
@@ -736,6 +740,7 @@ mod tests {
                     action: StateAction::Save {
                         name: "alice".into(),
                     },
+                    tab_id: None,
                 },
             ),
             (
@@ -744,6 +749,7 @@ mod tests {
                     action: StateAction::Load {
                         name: "alice".into(),
                     },
+                    tab_id: None,
                 },
             ),
             (
@@ -752,6 +758,7 @@ mod tests {
                     action: StateAction::Clear {
                         name: "alice".into(),
                     },
+                    tab_id: None,
                 },
             ),
         ] {
@@ -763,7 +770,8 @@ mod tests {
             PageRequest::State {
                 action: StateAction::Save {
                     name: "alice".into()
-                }
+                },
+                tab_id: None,
             }
             .action_name(),
             "state"

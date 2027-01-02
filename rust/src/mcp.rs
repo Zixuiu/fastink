@@ -737,11 +737,13 @@ mod tests {
             tab["inputSchema"]["properties"]["action"]["enum"],
             json!(["list", "new", "switch", "close"])
         );
-        assert_eq!(
-            tab["inputSchema"]["properties"]["tab_id"]["type"],
-            "string"
-        );
-        for name in ["page_navigate", "page_snapshot", "page_click", "page_screenshot"] {
+        assert_eq!(tab["inputSchema"]["properties"]["tab_id"]["type"], "string");
+        for name in [
+            "page_navigate",
+            "page_snapshot",
+            "page_click",
+            "page_screenshot",
+        ] {
             let tool = listed.iter().find(|tool| tool["name"] == name).unwrap();
             assert_eq!(
                 tool["inputSchema"]["properties"]["tab_id"]["type"], "string",

@@ -161,10 +161,7 @@ async fn open(harness: &Harness) -> (String, String) {
     let (status, body) = post_page(harness, "open", json!({})).await;
     assert_eq!(status, 200, "open failed: {body}");
     assert_eq!(body["ok"], true, "open not ok: {body}");
-    let session = body["session_id"]
-        .as_str()
-        .expect("session id")
-        .to_string();
+    let session = body["session_id"].as_str().expect("session id").to_string();
     let tab = body["data"]["tab_id"].as_str().expect("tab id").to_string();
     (session, tab)
 }
@@ -319,7 +316,10 @@ async fn tabs_open_navigate_switch_close_and_report_codes() {
     assert_eq!(status, 422, "{gone}");
     assert_eq!(gone["ok"], false);
     assert_eq!(gone["code"], "tab_closed");
-    assert!(gone["reason"].as_str().unwrap_or_default().contains("closed"));
+    assert!(gone["reason"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("closed"));
 
     let (status, gone_switch) = tab(
         &harness,
@@ -340,11 +340,7 @@ async fn tabs_open_navigate_switch_close_and_report_codes() {
     let snap = snapshot(&harness, &session, None).await;
     assert_eq!(snap["data"]["title"], "Tab A");
 
-    let (status, missing) = tab(
-        &harness,
-        json!({"session_id": session, "action": "switch"}),
-    )
-    .await;
+    let (status, missing) = tab(&harness, json!({"session_id": session, "action": "switch"})).await;
     assert_eq!(status, 422, "{missing}");
     assert_eq!(missing["code"], "tab_id_required");
 
@@ -372,15 +368,15 @@ async fn sessions_isolate_tabs_and_release_slots_on_close() {
 
     let (_, created) = tab(&harness, json!({"session_id": alpha, "action": "new"})).await;
     assert_eq!(created["ok"], true, "{created}");
-    let alpha_second = created["data"]["tab_id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let alpha_second = created["data"]["tab_id"].as_str().unwrap().to_string();
     navigate(&harness, &alpha, Some(&alpha_second), "/b").await;
 
     let (_, alpha_list) = tab(&harness, json!({"session_id": alpha, "action": "list"})).await;
     assert_eq!(alpha_list["data"]["count"], 2);
-    assert_eq!(tab_ids(&alpha_list), vec![alpha_first.clone(), alpha_second.clone()]);
+    assert_eq!(
+        tab_ids(&alpha_list),
+        vec![alpha_first.clone(), alpha_second.clone()]
+    );
     let (_, beta_list) = tab(&harness, json!({"session_id": beta, "action": "list"})).await;
     assert_eq!(beta_list["data"]["count"], 1);
     assert_eq!(tab_ids(&beta_list), vec![beta_first.clone()]);

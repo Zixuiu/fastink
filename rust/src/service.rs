@@ -1401,9 +1401,7 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                     .get("full_page")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                service
-                    .screenshot(&session, full_page, tab_of)
-                    .await
+                service.screenshot(&session, full_page, tab_of).await
             }
         }
         "cookies" => {
@@ -2879,7 +2877,7 @@ mod tests {
             None,
         );
         let result = service
-            .navigate("p-1", "http://169.254.169.254/latest/meta-data/")
+            .navigate("p-1", "http://169.254.169.254/latest/meta-data/", None)
             .await;
         assert!(!result.ok);
         assert!(

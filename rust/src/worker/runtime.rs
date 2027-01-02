@@ -837,11 +837,13 @@ impl Runtime {
         match request.action {
             TabOp::List => {
                 let tabs = tab_entries(&set).await;
-                ActionResult::success("tab").with_session(id).with_data(json!({
-                    "active_tab_id": set.active,
-                    "count": set.tabs.len(),
-                    "tabs": tabs,
-                }))
+                ActionResult::success("tab")
+                    .with_session(id)
+                    .with_data(json!({
+                        "active_tab_id": set.active,
+                        "count": set.tabs.len(),
+                        "tabs": tabs,
+                    }))
             }
             TabOp::New => {
                 if let Some(url) = request.url.as_deref() {
@@ -890,12 +892,14 @@ impl Runtime {
                     }
                 }
                 let tabs = tab_entries(&set).await;
-                ActionResult::success("tab").with_session(id).with_data(json!({
-                    "tab_id": tab_id,
-                    "active_tab_id": set.active,
-                    "count": set.tabs.len(),
-                    "tabs": tabs,
-                }))
+                ActionResult::success("tab")
+                    .with_session(id)
+                    .with_data(json!({
+                        "tab_id": tab_id,
+                        "active_tab_id": set.active,
+                        "count": set.tabs.len(),
+                        "tabs": tabs,
+                    }))
             }
             TabOp::Switch => {
                 let Some(wanted) = request
@@ -920,11 +924,13 @@ impl Runtime {
                     }
                 }
                 let tabs = tab_entries(&set).await;
-                ActionResult::success("tab").with_session(id).with_data(json!({
-                    "active_tab_id": set.active,
-                    "count": set.tabs.len(),
-                    "tabs": tabs,
-                }))
+                ActionResult::success("tab")
+                    .with_session(id)
+                    .with_data(json!({
+                        "active_tab_id": set.active,
+                        "count": set.tabs.len(),
+                        "tabs": tabs,
+                    }))
             }
             TabOp::Close => {
                 let Some(wanted) = request
@@ -967,12 +973,14 @@ impl Runtime {
                     set.active = set.tabs[next].id.clone();
                 }
                 let tabs = tab_entries(&set).await;
-                ActionResult::success("tab").with_session(id).with_data(json!({
-                    "closed_tab_id": wanted,
-                    "active_tab_id": set.active,
-                    "count": set.tabs.len(),
-                    "tabs": tabs,
-                }))
+                ActionResult::success("tab")
+                    .with_session(id)
+                    .with_data(json!({
+                        "closed_tab_id": wanted,
+                        "active_tab_id": set.active,
+                        "count": set.tabs.len(),
+                        "tabs": tabs,
+                    }))
             }
         }
     }
@@ -1017,10 +1025,7 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
     let action = request.action_name();
     let wanted = request.tab_id().map(str::to_string);
     let set = session.tabs.lock().await;
-    let tab = match wanted
-        .as_deref()
-        .filter(|wanted| !wanted.trim().is_empty())
-    {
+    let tab = match wanted.as_deref().filter(|wanted| !wanted.trim().is_empty()) {
         Some(wanted) => match tab_lookup(&set, wanted.trim()) {
             Ok(tab) => tab,
             Err((code, reason)) => {
@@ -1048,9 +1053,7 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
         }
         PageRequest::TypeText { text, .. } => page_ops::type_text(page, id, &text, &seed).await,
         PageRequest::PressKey { key, .. } => page_ops::press_key(page, id, &key, &seed).await,
-        PageRequest::Scroll { delta_px, .. } => {
-            page_ops::scroll(page, id, delta_px, &seed).await
-        }
+        PageRequest::Scroll { delta_px, .. } => page_ops::scroll(page, id, delta_px, &seed).await,
         PageRequest::Screenshot { full_page, .. } => {
             page_ops::screenshot(page, id, full_page).await
         }
