@@ -1,6 +1,6 @@
 # 本地验收数据与平台说明
 
-以下数据于 2026-12-30 在 Windows x86_64 本机用 release 二进制和仓库内置样本测得，命令为 `python -B measure_stats.py`（不传二进制时按平台取 `./target/release/camoufox-replay[.exe]`）。这是本地固定样本（含本地 mock Camoufox worker），不是真实线上流量，命中率和比例不代表部署后的真实表现。性能与通过率基线按 [benchmark.md](benchmark.md) 的三组数（检测站组 / 反爬站组 / 内存实测）用 `benchmark.py` 测量。
+以下数据于 2026-12-30 在 Windows x86_64 本机用 release 二进制和仓库内置样本测得，命令为 `python -B measure_stats.py`（不传二进制时按平台取 `./target/release/fastink-engine[.exe]`）。这是本地固定样本（含本地 mock Camoufox worker），不是真实线上流量，命中率和比例不代表部署后的真实表现。性能与通过率基线按 [benchmark.md](benchmark.md) 的三组数（检测站组 / 反爬站组 / 内存实测）用 `benchmark.py` 测量。
 
 ## 本地样本 `/stats` 结果
 
@@ -16,7 +16,7 @@
 
 Camoufox 改走路径（本地 mock worker，非真实 Camoufox）：`requests=2`、`obscura_renders=2`、`camoufox_renders=1`、`camoufox_share=0.5`，RSS 字段同样为 0。
 
-RSS 采样在 Linux 读取 `/proc/*/status`，在 Windows 改用 ToolHelp 进程快照配合 `GetProcessMemoryInfo` 读取工作集，因此 Windows 上 `avg_rss_mb`、`peak_rss_mb`、`peak_rss_with_l4_mb`、`backend_peak_rss_mb` 不再恒为 0。上面记录的 Windows 历史数据是在该修复之前采集的；最新内存水位可用 `python3 -B measure_stats.py ./target/release/camoufox-replay` 复测。
+RSS 采样在 Linux 读取 `/proc/*/status`，在 Windows 改用 ToolHelp 进程快照配合 `GetProcessMemoryInfo` 读取工作集，因此 Windows 上 `avg_rss_mb`、`peak_rss_mb`、`peak_rss_with_l4_mb`、`backend_peak_rss_mb` 不再恒为 0。上面记录的 Windows 历史数据是在该修复之前采集的；最新内存水位可用 `python3 -B measure_stats.py ./target/release/fastink-engine` 复测。
 
 ## aarch64 可编译性
 

@@ -401,7 +401,7 @@ pub fn json_string(s: &str) -> String {
 
 pub fn status_json() -> String {
     let mut services = String::new();
-    for (i, (port, name)) in [(8793u16, "camoufox-replay"), (8792u16, "mvp")].iter().enumerate() {
+    for (i, (port, name)) in [(8793u16, "fastink-engine"), (8792u16, "mvp")].iter().enumerate() {
         let addr = SocketAddr::from(([127, 0, 0, 1], *port));
         let alive = TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok();
         if i > 0 {

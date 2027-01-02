@@ -43,10 +43,10 @@
 
 ```sh
 cd rust && cargo build --locked --release
-python3 -B bench_render.py ./target/release/camoufox-replay --engine obscura \
+python3 -B bench_render.py ./target/release/fastink-engine --engine obscura \
   --obscura-executable /root/work/rel/obscura --routes dynamic \
   --service-arg=--worker-slots --service-arg=1 --json /tmp/bench-ctx1.json
-python3 -B bench_render.py ./target/release/camoufox-replay --engine obscura \
+python3 -B bench_render.py ./target/release/fastink-engine --engine obscura \
   --obscura-executable /root/work/rel/obscura --routes dynamic \
   --service-arg=--worker-slots --service-arg=4 --json /tmp/bench-ctx4.json
 ```

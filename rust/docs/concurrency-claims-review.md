@@ -98,13 +98,13 @@ cd rust
 cargo build --locked --release -j 4
 
 # A. 同一 URL 的动态样本：串行 / 并发（旧口径，注意是 single-flight 排队；并发档已改用互不相同的 URL）
-python3 -B bench_concurrency.py ./target/release/camoufox-replay --engine obscura \
+python3 -B bench_concurrency.py ./target/release/fastink-engine --engine obscura \
   --obscura-executable /path/to/obscura --contexts 1,4,8 --tiers 2:12,4:12,8:16 \
   --service-arg=--worker --service-arg=rust --service-arg=--obscura-stealth \
   --service-arg=--spoof --service-arg=camoufox --out /tmp/conc
 
 # B. 跨 URL 并发（绕过 缓存 single-flight）
-python3 -B bench_targets_concurrency.py ./target/release/camoufox-replay \
+python3 -B bench_targets_concurrency.py ./target/release/fastink-engine \
   --obscura-executable /path/to/obscura --contexts 4 --concurrency 1,2,4,8 --kind sleep
 
 # C. CDP 层：同一连接多 context vs 多连接

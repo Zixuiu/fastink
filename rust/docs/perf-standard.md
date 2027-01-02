@@ -31,7 +31,7 @@
 
 ```sh
 # 自己拉起二进制（临时端口）
-python3 rust/benchmark.py --binary rust/target/release/camoufox-replay \
+python3 rust/benchmark.py --binary rust/target/release/fastink-engine \
   --service-arg=--engine --service-arg=obscura \
   --service-arg=--obscura-executable --service-arg=/opt/obscura/obscura \
   --out /tmp/benchmark.json

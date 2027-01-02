@@ -12,7 +12,7 @@
 - `--obscura-stealth`：启动 Obscura 时加 `--stealth`（需要带 stealth 特性的 Obscura build，例如发布包 `obscura-x86_64-windows-stealth`）。
 
 ```sh
-./target/release/camoufox-replay --port 8792 \
+./target/release/fastink-engine --port 8792 \
   --engine obscura --obscura-executable /path/to/obscura \
   --obscura-stealth --spoof camoufox
 ```

@@ -22,7 +22,7 @@
 | 机器 | 临时机 `9ec3a8bd7188`（x86_64 Debian 13，容器 cgroup 配额 **1.5 核**，宿主机 load 80–100，与其它线程共享） |
 | 出口 IP | `89.38.99.219`（临时机 9ec3a8bd7188 的出口；单一 IP，全程无代理轮换。incolumitas 页把它识别成 WorldStream B.V. / AS49981 / 荷兰 Naaldwijk） |
 | 时间 | 2027-01-01 16:33–17:30 UTC |
-| FastInk Obscura | FastInk v0.1.0 release 的 `bin/obscura`（sha256 `0febdb22…5ea2`）+ `--stealth` + `spoof="camoufox"`（每 context 随机自洽身份，`browser_runtime.launch`，与 `camoufox-replay --obscura-stealth --spoof camoufox` 的 Obscura worker 同一条路径） |
+| FastInk Obscura | FastInk v0.1.0 release 的 `bin/obscura`（sha256 `0febdb22…5ea2`）+ `--stealth` + `spoof="camoufox"`（每 context 随机自洽身份，`browser_runtime.launch`，与 `fastink-engine --obscura-stealth --spoof camoufox` 的 Obscura worker 同一条路径） |
 | FastInk Camoufox | `camoucat-bin` 159.0-beta.54（sha256 `9fb97577…56cd`），`browser_runtime.launch(camoufox_executable=…)`：`AsyncNewBrowser(os="linux", geoip=False, exclude_addons=[UBO], headless=True)` + `AsyncNewContext(os="linux")`，即 `--policy stealth` 起服务时走的那条路径 |
 | Camoufox 单独 | `camoufox` 0.5.11 / camoucore 0.10.0：`AsyncNewBrowser(headless=True, geoip=True)` + `browser.new_context()`，默认配置 |
 | 轮数 | Obscura ×5；Camoufox ×3；Camoufox ×3（每轮新进程/新 context，新身份；高负载下减到 3 轮） |

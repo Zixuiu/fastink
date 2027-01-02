@@ -7,7 +7,7 @@ optionally writes the raw JSON per config.
 
 Example:
   python3 -B bench_concurrency.py ./target/release/camoufox-replay \
-    --engine obscura --obscura-executable /path/to/obscura \
+    --engine obscura --engine-executable /path/to/obscura \
     --contexts 1,2,4,8 --tiers 2:16,4:16,8:16 --out /tmp/conc
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ def run_one(args, contexts):
     for extra in args.service_arg:
         cmd.append(f"--service-arg={extra}")
     if args.obscura_executable:
-        cmd += ["--service-arg=--obscura-executable", f"--service-arg={args.obscura_executable}"]
+        cmd += ["--service-arg=--engine-executable", f"--service-arg={args.obscura_executable}"]
     if out:
         out.parent.mkdir(parents=True, exist_ok=True)
         cmd += ["--json", str(out)]
