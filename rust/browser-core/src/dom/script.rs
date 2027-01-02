@@ -252,6 +252,96 @@ pub fn query_script(query: &LocatorQuery) -> Result<String, DomError> {
     }
 }
 
+/// JavaScript that evaluates to the first matching DOM element (or `null`)
+/// for `query`. Used by control actions that need to scroll, focus or read
+/// back the located element, not just describe it.
+pub fn element_script(query: &LocatorQuery) -> Result<String, DomError> {
+    match query {
+        LocatorQuery::Css { selector, .. } => {
+            let selector = require_selector(selector)?;
+            let selector = literal(&selector);
+            Ok(format!(
+                "(() => {{ const el = document.querySelector({selector}); return el || null; }})()"
+            ))
+        }
+        LocatorQuery::Id { id } => {
+            let trimmed = id.trim();
+            if trimmed.is_empty() {
+                return Err(DomError::InvalidQuery("id is empty".into()));
+            }
+            let id = literal(trimmed);
+            Ok(format!(
+                "(() => {{ const el = document.getElementById({id}); return el || null; }})()"
+            ))
+        }
+        LocatorQuery::Text { text, exact, tag } => {
+            if text.trim().is_empty() {
+                return Err(DomError::InvalidQuery("text is empty".into()));
+            }
+            let needle = literal(text);
+            let exact = if *exact { "true" } else { "false" };
+            let tag = match tag {
+                Some(tag) if !tag.trim().is_empty() => literal(&tag.trim().to_lowercase()),
+                _ => "null".to_owned(),
+            };
+            Ok(format!(
+                "(() => {{ const normalize = (value) => ((value || '') + '').replace(/\\s+/g, ' ').trim().toLowerCase(); const needle = normalize({needle}); const exact = {exact}; const tag = {tag}; const candidates = []; for (const el of Array.from(document.querySelectorAll('*'))) {{ if (tag && (el.tagName || '').toLowerCase() !== tag) continue; const value = normalize(el.textContent || ''); if (exact ? value === needle : value.includes(needle)) candidates.push(el); }} const match = candidates.find(el => !candidates.some(other => other !== el && el.contains(other))); return match || null; }})()"
+            ))
+        }
+        LocatorQuery::XPath { expression, .. } => {
+            let trimmed = expression.trim();
+            if trimmed.is_empty() {
+                return Err(DomError::InvalidQuery("xpath expression is empty".into()));
+            }
+            let expression = literal(trimmed);
+            Ok(format!(
+                "(() => {{ try {{ const node = document.evaluate({expression}, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; return node && node.nodeType === 1 ? node : null; }} catch (error) {{ return null; }} }})()"
+            ))
+        }
+        LocatorQuery::Role { role, name, exact } => {
+            let wanted = role.trim().to_ascii_lowercase();
+            if wanted.is_empty() {
+                return Err(DomError::InvalidQuery("role is empty".into()));
+            }
+            let wanted = literal(&wanted);
+            let name = match name {
+                Some(name) if !name.trim().is_empty() => literal(&name.trim().to_lowercase()),
+                _ => "null".to_owned(),
+            };
+            let exact = if *exact { "true" } else { "false" };
+            Ok(format!(
+                "(() => {{ {ROLE_HELPER} const wanted = {wanted}; const wantedName = {name}; const exact = {exact}; for (const el of Array.from(document.querySelectorAll('*'))) {{ if (__fi_role(el) !== wanted) continue; if (wantedName !== null) {{ const actual = __fi_norm(__fi_name(el)).toLowerCase(); if (exact ? actual !== wantedName : !actual.includes(wantedName)) continue; }} return el; }} return null; }})()"
+            ))
+        }
+        LocatorQuery::Ref { ref_id } => {
+            let trimmed = ref_id.trim();
+            if trimmed.is_empty() {
+                return Err(DomError::InvalidQuery("ref id is empty".into()));
+            }
+            let selector = literal(&format!(
+                "[data-fastink-ref=\"{}\"]",
+                trimmed.replace('\\', "\\\\").replace('"', "\\\"")
+            ));
+            Ok(format!(
+                "(() => {{ const el = document.querySelector({selector}); return el || null; }})()"
+            ))
+        }
+        LocatorQuery::Point { x, y } => {
+            require_finite(*x, *y)?;
+            Ok(format!(
+                "(() => {{ let el = document.elementFromPoint({x}, {y}); let depth = 0; while (el && el.shadowRoot && depth < 5) {{ let inner = null; try {{ inner = el.shadowRoot.elementFromPoint({x}, {y}); }} catch (error) {{}} if (!inner || inner === el) break; el = inner; depth += 1; }} return el || null; }})()"
+            ))
+        }
+        LocatorQuery::BoxModel { selector } => {
+            let selector = require_selector(selector)?;
+            let selector = literal(&selector);
+            Ok(format!(
+                "(() => {{ const el = document.querySelector({selector}); return el || null; }})()"
+            ))
+        }
+    }
+}
+
 /// JavaScript that marks snapshot candidates with versioned ref attributes
 /// and installs the document token + mutation observer used to expire them.
 pub fn ref_snapshot_script(
@@ -375,6 +465,29 @@ mod tests {
         assert!(reference.contains("document.querySelector(\"[data-fastink-ref=\\\"e3\\\"]\")"));
         assert!(matches!(
             query_script(&LocatorQuery::Ref { ref_id: "".into() }),
+            Err(DomError::InvalidQuery(_))
+        ));
+    }
+
+    #[test]
+    fn element_script_returns_the_element_for_every_channel() {
+        let css = element_script(&LocatorQuery::css("#go")).unwrap();
+        assert!(css.contains("document.querySelector(\"#go\")"));
+        let xpath = element_script(&LocatorQuery::xpath("//li[@data-kind='b']")).unwrap();
+        assert!(xpath.contains("XPathResult.FIRST_ORDERED_NODE_TYPE"));
+        assert!(xpath.contains("document.evaluate(\"//li[@data-kind='b']\""));
+        let role = element_script(&LocatorQuery::role("button", Some("Submit".into()))).unwrap();
+        assert!(role.contains("__fi_role(el) !== wanted"));
+        assert!(role.contains("const wanted = \"button\""));
+        let reference = element_script(&LocatorQuery::Ref {
+            ref_id: "e1#d1v1".into(),
+        })
+        .unwrap();
+        assert!(reference.contains("data-fastink-ref=\\\"e1#d1v1\\\""));
+        let point = element_script(&LocatorQuery::Point { x: 1.0, y: 2.0 }).unwrap();
+        assert!(point.contains("document.elementFromPoint(1, 2)"));
+        assert!(matches!(
+            element_script(&LocatorQuery::xpath("  ")),
             Err(DomError::InvalidQuery(_))
         ));
     }

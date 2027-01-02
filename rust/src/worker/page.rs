@@ -1113,13 +1113,7 @@ impl Page {
                 .and_then(Value::as_str)
                 .map(String::from)
                 .unwrap_or_else(|| format!("e{}", index + 1));
-            map.insert(
-                id,
-                json!({
-                    "role": entry.get("role").cloned().unwrap_or(Value::Null),
-                    "name": entry.get("name").cloned().unwrap_or(Value::Null),
-                }),
-            );
+            map.insert(id, entry.clone());
         }
         Ok(Value::Object(map))
     }

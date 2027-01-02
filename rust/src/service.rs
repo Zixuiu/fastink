@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
@@ -13,7 +13,8 @@ use tokio::time::timeout;
 
 use crate::browser::Reply;
 use crate::control::{
-    decode_reply, ActionResult, BrowserPage, CookieRequest, Locator, PageRequest, StateAction,
+    decode_reply, ActionResult, BrowserPage, CookieRequest, ErrorKind, Locator, PageRequest,
+    RecoverOptions, StateAction,
 };
 use crate::dispatch::{
     after_fetch, is_blocked_challenge, is_challenge_detected, HttpStep, BLOCKED_CHALLENGE,
@@ -71,8 +72,27 @@ pub struct Service {
     flight: Flight,
     baseline: BTreeMap<String, Sample>,
     thin_bytes: usize,
+    /// Page sessions the parent has seen: last URL, crash flag. The worker is
+    /// the owner of the live page; this is the recovery ledger.
+    pages: StdMutex<HashMap<String, PageTrack>>,
     pool: Arc<WorkerPool>,
     scheduler: Scheduler,
+}
+
+#[derive(Clone, Debug, Default)]
+struct PageTrack {
+    last_url: Option<String>,
+    crashed: bool,
+}
+
+/// Default retry count for retryable page failures; `FASTINK_PAGE_MAX_RETRIES`
+/// overrides it and a request body may override it per call.
+fn page_max_retries() -> u32 {
+    std::env::var("FASTINK_PAGE_MAX_RETRIES")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(1)
+        .min(5)
 }
 
 pub struct Settings {
@@ -174,6 +194,7 @@ impl Service {
             flight: Flight::new(),
             baseline: settings.baseline,
             thin_bytes: settings.thin_bytes,
+            pages: StdMutex::new(HashMap::new()),
             pool: WorkerPool::new(
                 PoolConfig::new(settings.worker_slots).with_queue_capacity(settings.queue_capacity),
             ),
@@ -1063,35 +1084,234 @@ impl Service {
         request: PageRequest,
     ) -> ActionResult {
         let action = request.action_name();
+        if let Some(id) = session.as_deref() {
+            if !matches!(action, "open" | "close" | "recover") {
+                let crashed = self
+                    .pages
+                    .lock()
+                    .unwrap()
+                    .get(id)
+                    .is_some_and(|track| track.crashed);
+                if crashed {
+                    return ActionResult::failure(
+                        action,
+                        format!("session `{id}` crashed; call /page/recover to rebuild it"),
+                    )
+                    .with_session(id);
+                }
+            }
+        }
         let active = match self.sessions.acquire().await {
             Ok(active) => active,
             Err(error) => {
                 return ActionResult::failure(action, format!("session unavailable: {error}"))
             }
         };
-        let (status, body) = active.engine.page(session, request).await;
-        decode_reply(action, status.as_u16(), body)
+        let (status, body) = active.engine.page(session.clone(), request).await;
+        let mut result = decode_reply(action, status.as_u16(), body);
+        self.note_page_result(session.as_deref(), action, &mut result);
+        result
+    }
+
+    /// Keep the recovery ledger in step with the worker: remember the last
+    /// URL, flag a session whose worker lost it as crashed, and clear the flag
+    /// once it is rebuilt.
+    fn note_page_result(&self, session: Option<&str>, action: &str, result: &mut ActionResult) {
+        let mut pages = self.pages.lock().unwrap();
+        if !result.ok {
+            let Some(id) = session else { return };
+            if action == "close" {
+                pages.remove(id);
+                return;
+            }
+            let Some(track) = pages.get_mut(id) else {
+                return;
+            };
+            let lost = result
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("not found"));
+            if result.error_kind == Some(ErrorKind::Crashed) || lost {
+                result.error_kind = Some(ErrorKind::Crashed);
+                track.crashed = true;
+            }
+            return;
+        }
+        match action {
+            "open" => {
+                if let Some(id) = result.session_id.clone() {
+                    let last_url = result
+                        .data
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .filter(|url| !url.is_empty() && *url != "about:blank")
+                        .map(str::to_string);
+                    pages.insert(
+                        id,
+                        PageTrack {
+                            last_url,
+                            crashed: false,
+                        },
+                    );
+                }
+            }
+            "close" => {
+                if let Some(id) = session {
+                    pages.remove(id);
+                }
+            }
+            "recover" => {
+                if let Some(id) = session {
+                    let track = pages.entry(id.to_string()).or_default();
+                    track.crashed = false;
+                    if let Some(url) = result
+                        .data
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .filter(|url| !url.is_empty())
+                    {
+                        track.last_url = Some(url.to_string());
+                    }
+                }
+            }
+            _ => {
+                if let Some(id) = session {
+                    let url = result
+                        .state_change
+                        .as_ref()
+                        .and_then(|change| change.after.as_ref())
+                        .map(|digest| digest.url.clone())
+                        .filter(|url| !url.is_empty() && url != "about:blank")
+                        .or_else(|| {
+                            result
+                                .data
+                                .get("url")
+                                .and_then(Value::as_str)
+                                .filter(|url| !url.is_empty() && *url != "about:blank")
+                                .map(str::to_string)
+                        });
+                    if let Some(track) = pages.get_mut(id) {
+                        track.crashed = false;
+                        if let Some(url) = url {
+                            track.last_url = Some(url);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Rebuild a page/context under the session id a crashed worker lost and
+    /// reopen its last URL (optionally restoring cookie/localStorage state).
+    async fn recover_page(&self, session: &str, options: RecoverOptions) -> ActionResult {
+        let action = "recover";
+        if session.is_empty() {
+            return ActionResult::failure(action, "session_id is required");
+        }
+        let tracked = self.pages.lock().unwrap().get(session).cloned();
+        let Some(track) = tracked else {
+            return ActionResult::failure(
+                action,
+                format!("session `{session}` is unknown; open a new session first"),
+            )
+            .with_session(session);
+        };
+        let target = options
+            .url
+            .clone()
+            .filter(|url| !url.is_empty())
+            .or_else(|| track.last_url.clone());
+        if let Some(url) = &target {
+            if let Ok(parsed) = url::Url::parse(url) {
+                if matches!(parsed.scheme(), "http" | "https") {
+                    if let Err(blocked) = crate::ssrf::check_url_async(&parsed).await {
+                        return ActionResult::failure(action, format!("BlockedBySSRF: {blocked}"))
+                            .with_session(session);
+                    }
+                }
+            }
+        }
+        let reopen = if options.reopen { target } else { None };
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Recover {
+                url: reopen,
+                restore: options.restore,
+            },
+        )
+        .await
+    }
+
+    async fn navigate_with(
+        &self,
+        session: &str,
+        url: &str,
+        timeout_ms: Option<u64>,
+    ) -> ActionResult {
+        if url.trim().is_empty() {
+            return ActionResult::failure("navigate", "navigate needs a non-empty url")
+                .with_session(session);
+        }
+        if let Ok(parsed) = url::Url::parse(url) {
+            if matches!(parsed.scheme(), "http" | "https") {
+                if let Err(blocked) = crate::ssrf::check_url_async(&parsed).await {
+                    return ActionResult::failure("navigate", format!("BlockedBySSRF: {blocked}"))
+                        .with_session(session);
+                }
+            }
+        }
+        self.run_page_request(
+            Some(session.to_string()),
+            PageRequest::Navigate {
+                url: url.to_string(),
+                timeout_ms,
+            },
+        )
+        .await
     }
 }
 
 fn service_locator(action: &str, session: &str, payload: &Value) -> Result<Locator, ActionResult> {
-    let locator = if let Some(value) = payload.get("locator") {
-        serde_json::from_value::<Locator>(value.clone())
-            .map_err(|error| ActionResult::failure(action, format!("invalid locator: {error}")))
-    } else if ["selector", "ref", "x", "y"]
-        .iter()
-        .any(|key| payload.get(*key).is_some())
-    {
-        serde_json::from_value::<Locator>(payload.clone())
-            .map_err(|error| ActionResult::failure(action, format!("invalid locator: {error}")))
+    let value = if let Some(value) = payload.get("locator") {
+        value.clone()
+    } else if Locator::has_flat_fields(payload, action != "fill") {
+        let include_text = action != "fill";
+        let mut map = serde_json::Map::new();
+        for key in [
+            "selector",
+            "css",
+            "ref",
+            "element_ref",
+            "role",
+            "name",
+            "exact",
+            "tag",
+            "xpath",
+            "x",
+            "y",
+            "ambiguity",
+            "timeout_ms",
+        ] {
+            if let Some(value) = payload.get(key) {
+                map.insert(key.to_string(), value.clone());
+            }
+        }
+        if include_text {
+            if let Some(value) = payload.get("text") {
+                map.insert("text".into(), value.clone());
+            }
+        }
+        Value::Object(map)
     } else {
-        Err(ActionResult::failure(
+        return Err(ActionResult::failure(
             action,
-            "action needs a `locator` object with selector, ref or x/y",
-        ))
-    }?;
+            "action needs a `locator` object with selector, ref, role, text, xpath or x/y",
+        ));
+    };
+    let locator = serde_json::from_value::<Locator>(value)
+        .map_err(|error| ActionResult::failure(action, format!("invalid locator: {error}")))?;
     locator
-        .kind()
+        .validate()
         .map_err(|reason| ActionResult::failure(action, reason))?;
     if session.is_empty() {
         return Err(ActionResult::failure(action, "session_id is required"));
@@ -1121,25 +1341,7 @@ impl BrowserPage for Service {
     }
 
     async fn navigate(&self, session: &str, url: &str) -> ActionResult {
-        if url.trim().is_empty() {
-            return ActionResult::failure("navigate", "navigate needs a non-empty url")
-                .with_session(session);
-        }
-        if let Ok(parsed) = url::Url::parse(url) {
-            if matches!(parsed.scheme(), "http" | "https") {
-                if let Err(blocked) = crate::ssrf::check_url_async(&parsed).await {
-                    return ActionResult::failure("navigate", format!("BlockedBySSRF: {blocked}"))
-                        .with_session(session);
-                }
-            }
-        }
-        self.run_page_request(
-            Some(session.to_string()),
-            PageRequest::Navigate {
-                url: url.to_string(),
-            },
-        )
-        .await
+        self.navigate_with(session, url, None).await
     }
 
     async fn snapshot(&self, session: &str) -> ActionResult {
@@ -1148,7 +1350,7 @@ impl BrowserPage for Service {
     }
 
     async fn click(&self, session: &str, locator: &Locator) -> ActionResult {
-        if let Err(reason) = locator.kind() {
+        if let Err(reason) = locator.validate() {
             return ActionResult::failure("click", reason).with_session(session);
         }
         self.run_page_request(
@@ -1161,7 +1363,7 @@ impl BrowserPage for Service {
     }
 
     async fn fill(&self, session: &str, locator: &Locator, text: &str) -> ActionResult {
-        if let Err(reason) = locator.kind() {
+        if let Err(reason) = locator.validate() {
             return ActionResult::failure("fill", reason).with_session(session);
         }
         self.run_page_request(
@@ -1231,6 +1433,10 @@ impl BrowserPage for Service {
         self.run_page_request(Some(session.to_string()), PageRequest::Close)
             .await
     }
+
+    async fn recover(&self, session: &str, options: RecoverOptions) -> ActionResult {
+        self.recover_page(session, options).await
+    }
 }
 
 async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> Response {
@@ -1269,37 +1475,79 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let max_retries = payload
+        .get("max_retries")
+        .and_then(Value::as_u64)
+        .map(|value| value.min(5) as u32)
+        .unwrap_or_else(page_max_retries);
+    let mut attempts = 0u32;
+    let result = loop {
+        attempts += 1;
+        let result = match dispatch_page(service, &op, &session, &payload).await {
+            PageDispatch::Action(result) => result,
+            PageDispatch::Unknown(other) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    [(header::CACHE_CONTROL, "no-store")],
+                    Json(json!({"error": format!("unknown page endpoint /page/{other}")})),
+                )
+                    .into_response()
+            }
+        };
+        let result = result.with_attempts(attempts);
+        let retryable = !result.ok && result.error_kind.is_some_and(|kind| kind.retryable());
+        if !retryable || attempts > max_retries {
+            break result;
+        }
+    };
+    page_reply(result)
+}
+
+enum PageDispatch {
+    Action(ActionResult),
+    Unknown(String),
+}
+
+async fn dispatch_page(
+    service: &Service,
+    op: &str,
+    session: &str,
+    payload: &Value,
+) -> PageDispatch {
     let missing_session = |action: &str| ActionResult::failure(action, "session_id is required");
-    let result = match op.as_str() {
+    let result = match op {
         "open" => service.open().await,
-        "navigate" => match action_text("navigate", &session, &payload, "url") {
-            Ok(url) => service.navigate(&session, &url).await,
+        "navigate" => match action_text("navigate", session, payload, "url") {
+            Ok(url) => {
+                let timeout_ms = payload.get("timeout_ms").and_then(Value::as_u64);
+                service.navigate_with(session, &url, timeout_ms).await
+            }
             Err(failure) => failure,
         },
         "snapshot" => {
             if session.is_empty() {
                 missing_session("snapshot")
             } else {
-                service.snapshot(&session).await
+                service.snapshot(session).await
             }
         }
-        "click" => match service_locator("click", &session, &payload) {
-            Ok(locator) => service.click(&session, &locator).await,
+        "click" => match service_locator("click", session, payload) {
+            Ok(locator) => service.click(session, &locator).await,
             Err(failure) => failure,
         },
         "fill" => match (
-            service_locator("fill", &session, &payload),
-            action_text("fill", &session, &payload, "text"),
+            service_locator("fill", session, payload),
+            action_text("fill", session, payload, "text"),
         ) {
-            (Ok(locator), Ok(text)) => service.fill(&session, &locator, &text).await,
+            (Ok(locator), Ok(text)) => service.fill(session, &locator, &text).await,
             (Err(failure), _) | (_, Err(failure)) => failure,
         },
-        "type_text" => match action_text("type_text", &session, &payload, "text") {
-            Ok(text) => service.type_text(&session, &text).await,
+        "type_text" => match action_text("type_text", session, payload, "text") {
+            Ok(text) => service.type_text(session, &text).await,
             Err(failure) => failure,
         },
-        "press_key" => match action_text("press_key", &session, &payload, "key") {
-            Ok(key) => service.press_key(&session, &key).await,
+        "press_key" => match action_text("press_key", session, payload, "key") {
+            Ok(key) => service.press_key(session, &key).await,
             Err(failure) => failure,
         },
         "scroll" => match payload.get("delta_px").and_then(Value::as_i64) {
@@ -1307,7 +1555,7 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                 if session.is_empty() {
                     missing_session("scroll")
                 } else {
-                    service.scroll(&session, delta_px).await
+                    service.scroll(session, delta_px).await
                 }
             }
             None => ActionResult::failure("scroll", "scroll needs an integer `delta_px`"),
@@ -1320,7 +1568,7 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
                     .get("full_page")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                service.screenshot(&session, full_page).await
+                service.screenshot(session, full_page).await
             }
         }
         "cookies" => {
@@ -1351,19 +1599,58 @@ async fn page_http(service: &Service, path: &str, body: &axum::body::Bytes) -> R
             if session.is_empty() {
                 missing_session("close")
             } else {
-                service.close(&session).await
+                service.close(session).await
             }
         }
-        other => {
-            return (
-                StatusCode::NOT_FOUND,
-                [(header::CACHE_CONTROL, "no-store")],
-                Json(json!({"error": format!("unknown page endpoint /page/{other}")})),
-            )
-                .into_response()
+        "recover" => {
+            if session.is_empty() {
+                missing_session("recover")
+            } else {
+                let reopen = payload
+                    .get("reopen")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let url = payload
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let restore = match payload.get("restore") {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(value) => {
+                        serde_json::from_value::<crate::control::PageRestore>(value.clone())
+                            .map(Some)
+                            .map_err(|error| {
+                                ActionResult::failure(
+                                    "recover",
+                                    format!("invalid restore: {error}"),
+                                )
+                            })
+                    }
+                };
+                match restore {
+                    Ok(restore) => {
+                        service
+                            .recover(
+                                session,
+                                RecoverOptions {
+                                    url,
+                                    reopen,
+                                    restore,
+                                },
+                            )
+                            .await
+                    }
+                    Err(failure) => failure,
+                }
+            }
         }
+        "task" => match crate::control::task::TaskRequest::from_payload(&payload) {
+            Ok(request) => crate::control::task::execute(service, request).await,
+            Err(reason) => ActionResult::failure("task", reason),
+        },
+        other => return PageDispatch::Unknown(other.to_string()),
     };
-    page_reply(result)
+    PageDispatch::Action(result)
 }
 
 fn page_reply(result: ActionResult) -> Response {
