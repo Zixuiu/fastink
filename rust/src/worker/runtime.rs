@@ -153,6 +153,7 @@ struct PageSession {
     page: Page,
     seed: page_ops::Seed,
     lock: Mutex<()>,
+    refs: Mutex<page_ops::PageRefs>,
 }
 
 impl Runtime {
@@ -643,7 +644,7 @@ impl Runtime {
                     .ok();
                 let result = async {
                     page.goto(url, Duration::from_secs(15)).await?;
-                    let dom = browser_core::LiveDom::new(PageEvaluator { page: &page });
+                    let dom = browser_core::LiveDom::new(page_ops::PageEvaluator::new(&page));
                     dom.locate(query)
                         .await
                         .map_err(|_| WorkerError::Failure("ValueError".into()))
@@ -667,21 +668,6 @@ impl Runtime {
             Ok(Err(error)) => Err(error),
             Err(_) => Err(WorkerError::Timeout),
         }
-    }
-}
-
-/// Adapts `Page::evaluate` to `browser_core::JsEvaluator` so the shared
-/// `LiveDom` locator can resolve queries inside a rendered page.
-struct PageEvaluator<'a> {
-    page: &'a Page,
-}
-
-impl browser_core::JsEvaluator for PageEvaluator<'_> {
-    async fn evaluate(&self, expression: &str) -> Result<Value, browser_core::DomError> {
-        self.page
-            .evaluate(expression)
-            .await
-            .map_err(browser_core::DomError::Backend)
     }
 }
 
@@ -825,6 +811,8 @@ impl Runtime {
             serial.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17) ^ (instance.pid as u64),
         );
         let probe = page_ops::digest(&page).await;
+        let refs =
+            page_ops::PageRefs::new(page_ops::PageEvaluator::new(&page), id.clone(), id.clone());
         let session = Arc::new(PageSession {
             slot,
             instance: Arc::clone(&instance),
@@ -832,6 +820,7 @@ impl Runtime {
             page: page.clone(),
             seed,
             lock: Mutex::new(()),
+            refs: Mutex::new(refs),
         });
         self.pages
             .lock()
@@ -945,17 +934,22 @@ async fn restore_storage(page: &Page, entries: &std::collections::BTreeMap<Strin
 async fn run_page_request(session: &PageSession, id: &str, request: PageRequest) -> ActionResult {
     let page = &session.page;
     let seed = &session.seed;
+    let mut dom = session.refs.lock().await;
     match request {
         PageRequest::Navigate { url, timeout_ms } => {
             let timeout = timeout_ms
                 .map(|ms| Duration::from_millis(ms.clamp(50, 44_000)))
                 .unwrap_or_else(|| Duration::from_secs(30));
-            page_ops::navigate(page, id, &url, timeout, seed).await
+            let result = page_ops::navigate(page, id, &url, timeout, seed).await;
+            if result.ok {
+                dom.on_navigation();
+            }
+            result
         }
-        PageRequest::Snapshot => page_ops::snapshot(page, id).await,
-        PageRequest::Click { locator } => page_ops::click(page, id, &locator, seed).await,
+        PageRequest::Snapshot => page_ops::snapshot(page, id, &mut dom).await,
+        PageRequest::Click { locator } => page_ops::click(page, id, &locator, seed, &mut dom).await,
         PageRequest::Fill { locator, text } => {
-            page_ops::fill(page, id, &locator, &text, seed).await
+            page_ops::fill(page, id, &locator, &text, seed, &mut dom).await
         }
         PageRequest::TypeText { text } => page_ops::type_text(page, id, &text, seed).await,
         PageRequest::PressKey { key } => page_ops::press_key(page, id, &key, seed).await,
