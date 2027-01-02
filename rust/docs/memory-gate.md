@@ -88,3 +88,47 @@ python3 memory_gate.py --from-json results/rerun-20261230/obscura-stealth.json
 - 所以 worker 改成**一个槽位一个引擎进程（单 V8 isolate）**：`--obscura-workers` 仍然按 cgroup 内存自动裁，但每个槽位预留 110 MiB（`session::Backend::slot_bytes`，原来 90 MiB）。
 - 引擎侧另加 `rust/obscura-kernel/memory_patch.py`（幂等，`build.sh --patch` 自动应用）：V8 keepalive 线程栈 8 MiB → 2 MiB，`RenderResourceCache` 每文档上限 64 MiB → 16 MiB。
 - 复跑：`python3 rust/memory_pss.py --profiles 10 --pages <5 个页面>`（每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 Pss，没装 smem 时标来源 `smaps_rollup`）。10 个 profile 实测稳态 68.8–120.5 MiB（95 分位 120.5）、峰值 69.2–131.1 MiB（95 分位 131.1）；最重的是 CreepJS。峰值没有压进 110 MiB，README 的线如实写成「稳态 60–110 / 峰值 ≤180」。
+
+## 2027-01-02 阶段 7 第二轮：PSS 构成拆解与压到 110 MiB 以内
+
+同一把尺子（`python3 rust/memory_pss.py --profiles 10 --pages <CreepJS,BrowserLeaks Canvas,FingerprintJS demo,bot.sannysoft,example.com>`，每 50 ms 读 `/proc/<pid>/smaps_rollup` 的 Pss，4 核临时机 e043b9d7c006）。
+
+### 优化前（基线，2027-01-02）
+
+10 个 profile：稳态 68.7–122.7 MiB（**95 分位 122.7**）、峰值 68.1–131.9 MiB（**95 分位 131.9**）。CreepJS 两个 profile 稳态 121.6 / 122.7、峰值 131.6 / 131.9；其余四页稳态 97.2–110.5 / 峰值 97.3–112.0。
+
+最重的 CreepJS 实例（稳态服务树 122.4 MiB）按进程和 `smaps` 映射类别拆开：
+
+| 进程 | PSS | 构成 |
+| --- | --- | --- |
+| `fastink-engine` 服务主进程 | 21.3 MiB | glibc malloc arena 12.9、自身 `.text` 4.4、`.rodata` 1.9、共享库 0.8、栈/其它 0.9 —— 渲染前只有 10.8 MiB，渲染这次请求把它顶到 21.3 |
+| `fastink-engine worker` 子进程 | 6.3 MiB | `.text` 2.7 + `.rodata` 1.4 + anon 0.5 + 共享库 0.8 |
+| `obscura` 引擎进程 | 94.8 MiB | `.text` 32.2 + `.rodata` 17.6（静态链接 V8 后的代码/只读段约 50）；V8 堆：256 KiB 匿名页 ×81 ≈ 19.8 + 单个 21 MiB 匿名块 20.8；512 MiB 线程栈 ×2 只驻留 1.1；其它约 1.4 |
+
+要点：
+
+- **代码/只读段是最大固定开销（引擎约 50 MiB，占引擎 52%）**，是静态链接 V8 的 `release-dist` 二进制（87.8 MB 文件里 `.text` 86 MB）被触到的页。
+- **Skia `RenderResourceCache` 已封顶 16 MiB、线程栈已从 8 MiB 降到 2 MiB**，CreepJS 没有图片资源，缓存这一项在实测里基本没分配；线程栈两条 512 MiB 是虚拟保留，驻留只有 1.1 MiB。这两项不是本轮大头。
+- **glibc 释放后不还页**是能立竿见影的一项：服务主进程渲染前后多出来的 10.5 MiB 里，virtually 12.9 MiB 的匿名 arena 绝大多数是已释放的空闲块。
+- 引擎侧 glibc 参数换成 `MALLOC_TRIM_THRESHOLD_=65536` / `MALLOC_MMAP_THRESHOLD_=131072` 时，引擎进程从 95.3 降到 90.9 MiB（局部实测）。
+- 试过但**没采用**的 V8 参数（10 profile 同尺子）：`--memory-reducer-for-small-heaps` 稳态 121.9 / 峰值 132.1（无效）；`--no-sparkplug` 110.2 / 134.1（更差）；`--no-turbofan --no-maglev` 101.1 / 125.9（省得多，但等于关掉优化 JIT，风险不在内存面，不采用）；`--max-old-space-size=64` 峰值几乎不变（178.6 vs 181.4）。
+
+### 改了什么
+
+- `rust/src/service.rs`：`/render` 响应构造完成后 `libc::malloc_trim(0)`，把这次渲染的 JSON/CDP 缓冲还回系统。
+- `rust/src/worker/engine.rs`：启动 `obscura serve` 时带 `MALLOC_TRIM_THRESHOLD_=65536`、`MALLOC_MMAP_THRESHOLD_=131072`、`OBSCURA_COMPACT_CDP=1`（后者是引擎自带的开关：大 CDP 回复后做一次 GC + allocator trim）。
+- 没有改任何指纹行为：`tools/v8_behavior_probe.py --base-url … --policy economy` 仍 **48/50**（红的还是 `prototype.navigator-own-count`、`date.epoch-to-string`）；CreepJS 直连引擎复测 `chromium: false`、like headless 0% / headless 0% / stealth 0%，WebGL params 78 / exts 66 / SwiftShader GPU，与改动前记录一致。
+
+### 优化后
+
+同一组 10 个 profile、同一把尺子，连跑两轮：
+
+| 轮次 | 稳态 PSS | 峰值 PSS |
+| --- | --- | --- |
+| 第 1 轮 | 68.0–107.2 MiB，95 分位 **107.2** | 68.1–126.6 MiB，95 分位 **126.6** |
+| 第 2 轮 | 67.6–107.9 MiB，95 分位 **107.9** | 74.2–130.1 MiB，95 分位 **130.1** |
+
+- 稳态 95 分位 122.7 → **107.2–107.9 MiB**（−14.8 MiB），落在 60–110 MB 门线内。
+- 峰值 131.9 → 126.6–130.1 MiB：峰值的大头是 CreepJS 计算期间临时涨起来的 V8 堆（GC 前的 130 MB 级尖峰），不是常驻的那部分，门线仍写「峰值 ≤180 MiB」。
+- 优化后 CreepJS 实例的稳态构成：服务主进程 12.0（arena 3.7）、worker 5.8、引擎 90.3 → 合计 108.1 MiB，和 `memory_pss.py` 读数一致。
+- `cargo test --locked --release`：57 passed / 0 failed。
