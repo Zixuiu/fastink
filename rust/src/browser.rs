@@ -481,7 +481,7 @@ async fn run_worker(
     let mut output =
         BufReader::new(child.stdout.take().expect("piped browser worker stdout")).lines();
     let mut next_id = 0_u64;
-    let mut replies = HashMap::new();
+    let mut replies: HashMap<u64, PendingReply> = HashMap::new();
     let history = stats.lock().unwrap().clone();
     let mut reap = tokio::time::interval(Duration::from_millis(250));
     loop {
