@@ -56,6 +56,38 @@ Chrome 大版本要跟 **UA / TLS / Client Hints** 三张表同步：
 - 历史标签 `v0.1.0` 与 `obscura-<日期>-<sha>` / `fastink-engine-<日期>-<sha>` 保留不动；新发布一律用 `v0.<chrome_ver>.x`。
 - 改版本号的 PR 同时要更新 README「版本策略」里写的当前发布线。
 
+## 多路并行的 orchestrator 硬规则
+
+多路施工（一波一个 worker，同时改不同子系统）时，下面的规则由 orchestrator 强制，违反的 PR 不合并。
+
+### 一波一分支
+
+- 每一波只在自己的分支上干活：`wave/w0` … `wave/w9`，**一个 wave 一条分支**，不从别人的 wave 分支拉分支、不往别人的 wave 分支推。
+- PR 从 `wave/wN` 开向 `main`，必须先 `git fetch origin main` 把最新 `main` 合进自己的分支，确认 mergeable 干净再开。
+- 每波只动自己名下的文件/目录。**根 `Cargo.toml` 只有 orchestrator 能改**；`rust/docs/acceptance-matrix.md` 不许动；不许改其他 wave 的目录或文件（需要别人改的地方在 PR 描述里写清交给谁）。
+- 不许为了「达标」改验收口径：`rust/docs/acceptance-matrix.md` 的措辞、门线数字、基准口径一律只读；不许硬编码期望值让检查变绿；没过就如实写「不过」「0%」「未实测」，不假装过 Kasada / DataDome（诚实的 409 就是合格）。
+- 合入流程：推 `wave/wN` → 用 GitHub REST 开 PR → 等 `source-guard` 与 `binary-guard`（以及下面的 `lang-gate`）绿 → 自合；PR 描述必须写清改前数、改后数、复现命令、已知缺口。
+
+### 三道门
+
+每波交付前都要过这三道门，PR 描述里贴出门的实测输出（命令 + 关键数字）。
+
+| 门 | 判什么 | 判定命令（仓库根目录跑） | 合格线 |
+| --- | --- | --- | --- |
+| `lang-gate` | 仓库语言条以 Rust 为主、工作区卫生 | `bash scripts/lang-gate.sh local`；合并后 `bash scripts/lang-gate.sh api`（= `curl -s https://api.github.com/repos/Zixuiu/fastink/languages`） | Rust ≥ 90%；`rust/src/worker` 里没有 `Command::new("python")` |
+| `repro-gate` | 行为基线不回退 | `bash scripts/anti-regression.sh source && bash scripts/anti-regression.sh package-name`；`cd rust && flock /tmp/cargo-build.lock -c 'cargo test --locked -j4'`；`python3 tools/v8_behavior_probe.py --base-url http://127.0.0.1:8793`（en-US 与 en-AU 各一遍；直接起引擎二进制跑要带 `FASTINK_DEVICE_PROFILE` 与 `TZ`）；CreepJS 探针（`tools/detection-panel`） | source/package 两条 OK；`cargo test` 63 passed / 0 failed；v8 行为探针 67/67（en-US、en-AU 都是 67/67）；CreepJS `chromium: false`、`% headless` / `% like headless` / `% stealth` 全 0%、`lies 0` |
+| `perf-gate` | 速度与内存不超线 | `rust/memory_pss.py --profiles 10 --pages <5 个页面>`（或 `python3 tools/fingerprint-baseline/memory_gate.py --engine obscura --binary <engine> --runs 5 --public`）；`scripts/reproduce.sh` | 内存 PSS 稳态 ≤ 110 MB、峰值 ≤ 110 MB（10 页 95 分位）；静态页 p50 < 150 ms、JS 页 p50 < 400 ms；检测站矩阵见 `bench/detection/README.md` |
+
+门线数字只以本表与 README「验收线」为准，改了任何一项必须在同一个 PR 里同步改动并贴 diff。
+
+### 证据门
+
+- 每个数字都要有**同一次构建**上跑出来的实测输出（命令 + 原始输出节选），没有跑过的不写、不猜、不用「参考量级」。
+- 运行时进程证据：渲染期间 `ps -eo comm | grep -E 'python|camoufox|firefox|chromium'` 必须为空（渲染进程只能是 `fastink-engine` 及其自己的引擎进程），PR 描述里贴 `ps` 输出。
+- 产物与临时机：改动随时推到 GitHub 分支；临时机 12 小时清空，只留在临时机上的东西视为没交付。
+- 编译纪律：一台机同一时间只放一路编译，用 `flock /tmp/cargo-build.lock -c 'cargo build ... -j4'`；永久机不编译。
+- 没过的检查照实写；修掉再开 PR，不许用改测试或改口径的方式让红变绿。
+
 ## 诚实边界与 known-gap
 
 - 对外文档、PR 描述、benchmark 里的「过 / 不过」一律按 [THREAT_MODEL.md](THREAT_MODEL.md)：没过就写「不过」写 0%，没实测就写「未实测」，不美化、不删行。
