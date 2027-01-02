@@ -444,7 +444,8 @@ impl Runtime {
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
         let outcome = tokio::time::timeout(render_timeout(), async {
-            self.fixture_pool_render(&instance, index, &cdp, &url, &origin).await
+            self.fixture_pool_render(&instance, index, &cdp, &url, &origin)
+                .await
         })
         .await;
         self.note_closed_context(index).await;
@@ -563,8 +564,12 @@ impl Runtime {
         }
     }
 
-    pub async fn render_target(self: &Arc<Self>, request: &TargetRequest) -> Result<Value, WorkerError> {
-        let origin = Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
+    pub async fn render_target(
+        self: &Arc<Self>,
+        request: &TargetRequest,
+    ) -> Result<Value, WorkerError> {
+        let origin =
+            Origin::parse(&request.url).map_err(|_| WorkerError::Failure("ValueError".into()))?;
         let (index, instance) = self.acquire().await?;
         let cdp = instance.cdp();
         let outcome = tokio::time::timeout(render_timeout(), async {

@@ -156,8 +156,16 @@ pub fn device_memory_weights() -> Vec<(u32, f64)> {
     let table = font_table();
     let mut rows: BTreeMap<u32, f64> = BTreeMap::new();
     for (raw, count) in &table.device_memory {
-        let Ok(value) = raw.parse::<u32>() else { continue };
-        let clamped = if value >= 16 { 16 } else if value >= 8 { 8 } else { 4 };
+        let Ok(value) = raw.parse::<u32>() else {
+            continue;
+        };
+        let clamped = if value >= 16 {
+            16
+        } else if value >= 8 {
+            8
+        } else {
+            4
+        };
         *rows.entry(clamped).or_insert(0.0) += *count as f64;
     }
     if rows.is_empty() {

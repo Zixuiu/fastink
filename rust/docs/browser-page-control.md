@@ -21,10 +21,12 @@
 
 - **navigate**：`Page.goto`（`Page.navigate` + 网络/DOM 就绪等待），返回 HTTP 状态、最终 URL、body 字节数。
 - **snapshot**：`Runtime.evaluate` 取 url/title/readyState/outerHTML/正文长度，`Accessibility.getFullAXTree`
-  生成 aria 文本，`refs()` 给 e1..eN，DOM 用 sha256 做 `dom_hash`。
+  生成 aria 文本，`refs()` 给 e1..eN，DOM 用 sha256 做 `dom_hash`；`data.page_state` 复用
+  `control::state::PageState`（视口/文档尺寸、滚动位置、console 错误数、在途请求数）。
 - **click**：locator 三路解析——CSS 走 `DOM.getDocument` + `DOM.querySelector` 校验节点存在，
   ref 走与 `refs()` 同一列表 `a[href], button` 的下标，坐标直接用 x/y；解析出矩形后调
-  `Page.human_click`（Fitts 贝塞尔移动 + 按键停顿）。
+  `Page.human_click`（Fitts 贝塞尔移动 + 按键停顿）。内联元素（如 `<a>`）在引擎布局里
+  `getBoundingClientRect` 可能给 0×0，此时回退到 `Range.getBoundingClientRect()` 取文本节点围框。
 - **fill**：解析元素 → JS 聚焦并选中已有内容 → 真点击聚焦 → 清选 → `human_type` 逐字符真键事件
   → 读回字段值，和传入文本不一致就返回 `ok=false`（不假装成功）。
 - **type_text**：先确认 `document.activeElement` 可编辑，否则失败；再用 `human_type`。
@@ -77,6 +79,8 @@ POST /page/close       {"session_id":".."}
 ```
 
 `locator` 必须且只能是三路之一；混用、缺字段、ref 不是 `e<数字>` 都会直接被拒。
+`navigate` 与 `/render` 共用 SSRF 守卫：私网/元数据地址不在 `OBSCURA_SSRF_ALLOWLIST` 里会被
+直接拒绝（`BlockedBySSRF`），请求不会进 worker。
 
 ## 依赖
 

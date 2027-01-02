@@ -546,7 +546,10 @@ fn unavailable() -> Reply {
 }
 
 fn retired() -> Reply {
-    (StatusCode::SERVICE_UNAVAILABLE, json!({"error": "SessionRetired"}))
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"error": "SessionRetired"}),
+    )
 }
 
 async fn run_worker(

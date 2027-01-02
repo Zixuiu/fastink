@@ -193,7 +193,13 @@ async fn selector_rect(page: &Page, selector: &str) -> Result<Rect, String> {
             const el = document.querySelector({selector});
             if (!el) return null;
             el.scrollIntoView({{block: 'center', inline: 'center'}});
-            const r = el.getBoundingClientRect();
+            let r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) {{
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                const fallback = range.getBoundingClientRect();
+                if (fallback.width > 0 && fallback.height > 0) r = fallback;
+            }}
             return {{x: r.left, y: r.top, width: r.width, height: r.height}};
         }})()"#,
         selector = Value::String(selector.to_string())
@@ -223,7 +229,13 @@ async fn ref_rect(page: &Page, ref_id: &str) -> Result<Rect, String> {
             const el = Array.from(document.querySelectorAll({selector}))[{index}];
             if (!el) return null;
             el.scrollIntoView({{block: 'center', inline: 'center'}});
-            const r = el.getBoundingClientRect();
+            let r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) {{
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                const fallback = range.getBoundingClientRect();
+                if (fallback.width > 0 && fallback.height > 0) r = fallback;
+            }}
             return {{x: r.left, y: r.top, width: r.width, height: r.height}};
         }})()"#,
         selector = Value::String(REFS_SELECTOR.to_string()),
@@ -353,10 +365,16 @@ pub async fn snapshot(page: &Page, session: &str) -> ActionResult {
                 dom_hash: state.dom_hash.clone(),
             });
             let change = StateChange::between(before, after);
+            let mut data = serde_json::to_value(&state).unwrap_or(Value::Null);
+            if let Ok(core) = page.page_state().await {
+                if let (Some(map), Ok(core)) = (data.as_object_mut(), serde_json::to_value(&core)) {
+                    map.insert("page_state".into(), core);
+                }
+            }
             ActionResult::success(action)
                 .with_session(session)
                 .with_state(change)
-                .with_data(serde_json::to_value(&state).unwrap_or(Value::Null))
+                .with_data(data)
         }
         Err(reason) => failed(action, session, reason, before),
     }
