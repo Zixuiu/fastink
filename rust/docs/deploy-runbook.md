@@ -190,7 +190,16 @@ ps -eo pid,args | grep 'fastink-engine worker' | grep -- '--obscura-executable'
 - `l3_browser.engine` 也应是 `obscura`，`l4_camoufox` 在没走 L4 时保持 0 增长。
 - 进程参数里 worker 带 `--obscura-executable /opt/obscura/obscura`，说明换的就是这个文件。
 
-## 从 Release 取二进制手工部署（obscura-20270102-6e81ea6，最新）
+## 从 Release 取二进制手工部署（obscura-20270102-57a5c3d，最新）
+
+这一版基于 main `57a5c3d`（合并 `dac08a9`），在 `6e81ea6` 之上修掉 CAPY-358 身份一致性：页面里的 screen / availHeight / dpr / hardwareConcurrency / deviceMemory / WebGL GPU 都改读 `FASTINK_DEVICE_PROFILE`，和 `identity_hash` 对齐；CreepJS like headless 从 13% 降到 0%。
+
+- Release：<https://github.com/Zixuiu/fastink/releases/tag/obscura-20270102-57a5c3d>
+- 资产 1（引擎）：`obscura-linux-x64-e43e6e1b`（87,776,336 字节），sha256 `e43e6e1b05e61beaef0617de49eef0b49c9d2248fd9f727e916cd00addf13189`
+- 资产 2（fastink-engine）：`fastink-engine-linux-x64-efe32fd4`（19,513,600 字节），sha256 `efe32fd4326bfc83e791c89c363949b05482b974f4f0b97dad69c675a175e24f`（`device_profile_json` 与 `worker_override` 带上了 `webglVendor`/`webglRenderer`/`screen_avail_height`，要和引擎一起换上）
+- 下载/校验/替换步骤与下面一节完全相同，把 Release tag 和资产名换成本节的即可；`scripts/deploy-engine.sh --release-tag obscura-20270102-57a5c3d --asset obscura-linux-x64-e43e6e1b --dry-run` 也可以直接用。
+
+## 从 Release 取二进制手工部署（obscura-20270102-6e81ea6，上一版）
 
 临时机编好、还没走 `deploy-engine.sh` 时，可以按这一节手工把二进制放到 `/opt/obscura/obscura`。这一版基于 main `6e81ea6`，在上一版之上加了 CAPY-352（WebIDL `Illegal invocation`、JS 版 Canvas/FontFace 方法的原生 `toString`、`navigator.connection` 移到原型）。
 
