@@ -50,9 +50,12 @@ impl Page {
 }
 ```
 
-- `reload`/`back` mark the old document (`window.__fastinkControlMarker`) and
-  settle when the new document is `complete` with the marker gone (or, for
+- `reload` marks the old document (`window.__fastinkControlMarker`) and settles
+  when the new document is `complete` with the marker gone (or, for
   same-document history navigations, the URL changed).
+- The engine's `Page.navigate` does not create `window.history` entries, so
+  `Page` records every successful `goto` URL in a control-layer history stack;
+  `back` navigates to the previous recorded entry and moves the stack index.
 - Waits poll every 25 ms, honour the timeout, and return `Cancelled` within one
   poll interval after `CancelToken::cancel()`.
 

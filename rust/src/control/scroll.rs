@@ -76,8 +76,8 @@ const POSITION_JS: &str = r#"(() => {
 fn scroll_to_js(left: f64, top: f64) -> String {
     format!(
         r#"((left, top) => {{
-    window.scrollTo({{ left: left, top: top, behavior: 'instant' }});
-    {POSITION_JS}
+    window.scrollTo(left, top);
+    return {POSITION_JS};
 }})({}, {})"#,
         json!(left),
         json!(top)
@@ -87,8 +87,8 @@ fn scroll_to_js(left: f64, top: f64) -> String {
 fn scroll_by_js(dx: f64, dy: f64) -> String {
     format!(
         r#"((dx, dy) => {{
-    window.scrollBy({{ left: dx, top: dy, behavior: 'instant' }});
-    {POSITION_JS}
+    window.scrollBy(dx, dy);
+    return {POSITION_JS};
 }})({}, {})"#,
         json!(dx),
         json!(dy)
@@ -101,7 +101,7 @@ fn scroll_into_view_js(selector: &str, block: ScrollBlock) -> String {
     const element = document.querySelector(selector);
     if (!element) return null;
     element.scrollIntoView({{ block: block, inline: 'nearest' }});
-    {POSITION_JS}
+    return {POSITION_JS};
 }})({}, {})"#,
         json!(selector),
         json!(block.as_str())

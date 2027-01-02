@@ -16,8 +16,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// reload/back can tell the new document from the old one.
 const SET_MARKER: &str = "window.__fastinkControlMarker = 'fastink-control'; true";
 const MARKER_JS: &str = "({ marker: typeof window.__fastinkControlMarker, url: String(location.href), ready: String(document.readyState) })";
-const HISTORY_LENGTH: &str = "Number(window.history.length || 0)";
-const HISTORY_BACK: &str = "window.history.back(); true";
 
 /// Whether a reload/back wait is satisfied by the probe result.
 pub fn navigation_settled(value: &Value, previous_url: &str, same_document_ok: bool) -> bool {
@@ -125,7 +123,9 @@ impl Page {
             .map_err(|error| WaitError::Page(format!("{error:?}")))
     }
 
-    /// Go back one entry in session history and return the resulting state.
+    /// Go back one entry in the control-layer navigation history and return
+    /// the resulting state. The engine's `Page.navigate` does not create
+    /// `window.history` entries, so the stack recorded by `goto` is used.
     pub async fn back(
         &self,
         timeout: Duration,
@@ -136,26 +136,15 @@ impl Page {
                 condition: "back".into(),
             });
         }
-        let length = self
-            .evaluate(HISTORY_LENGTH)
-            .await
-            .map_err(WaitError::Page)?
-            .as_u64()
-            .unwrap_or(0);
-        if length <= 1 {
+        let (entries, index) = self.navigation_history().await;
+        if index == 0 || entries.len() < 2 {
             return Err(WaitError::Page("no history entry to go back to".into()));
         }
-        let previous_url = self
-            .evaluate("String(location.href)")
+        let target = entries[index - 1].clone();
+        self.goto(&target, timeout)
             .await
-            .map_err(WaitError::Page)?
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-        let _ = self.evaluate(SET_MARKER).await;
-        self.evaluate(HISTORY_BACK).await.map_err(WaitError::Page)?;
-        self.wait_for_replacement(&previous_url, timeout, cancel, "history back")
-            .await?;
+            .map_err(|error| WaitError::Page(format!("{error:?}")))?;
+        self.restore_navigation_history(entries, index - 1).await;
         self.page_state()
             .await
             .map_err(|error| WaitError::Page(format!("{error:?}")))
