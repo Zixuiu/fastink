@@ -5166,6 +5166,7 @@ def apply_skia_canvas(src_root):
 
     ops = root / "crates/obscura-js/src/ops.rs"
     src = ops.read_text()
+    ops_before = src
     if "pub(crate) canvas_skia:" not in src:
         anchor = '    #[cfg(feature = "render")]\n    pub(crate) canvas_surfaces: HashMap<NodeId, CanvasBackingSurface>,\n'
         if src.count(anchor) != 1:
@@ -5249,8 +5250,9 @@ fn op_canvas_skia_glyph_path(
 
 '''
         src = src.replace(anchor, glyph_op + anchor, 1)
-    ops.write_text(src)
-    print(f"patched canvas_skia ops in {ops}")
+    if src != ops_before:
+        ops.write_text(src)
+        print(f"patched canvas_skia ops in {ops}")
 
     cargo = root / "crates/obscura-js/Cargo.toml"
     src = cargo.read_text()
