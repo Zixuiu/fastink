@@ -18,7 +18,8 @@ its readable content. The engine renders with one fixed browser identity; \
 challenge pages come back as a tool error instead of content. For interactive \
 work open a session with `page_open`, drive it with `page_navigate`, \
 `page_snapshot`, `page_click`, `page_fill`, `page_type_text`, `page_press_key`, \
-`page_scroll`, `page_wait` and `page_screenshot`, then close it with \
+`page_scroll`, `page_wait`, `page_screenshot`, `page_upload` and `page_download`, then \
+close it with \
 `page_close`; when the worker or browser process dies mid-session, \
 `page_recover` rebuilds the page under the same session_id (reopening the \
 last URL, optionally restoring cookies/localStorage); run a natural-language \
@@ -464,6 +465,43 @@ fn page_tools() -> Vec<Value> {
             }),
         ),
         page_tool(
+            "page_upload",
+            "Upload files into a file input",
+            "Set an <input type=file> to server-side files inside OBSCURA_UPLOAD_DIR via CDP DOM.setFileInputFiles and verify input.files read-back. Path policy: no `..` traversal or symlink escape, extension denylist and size caps; returns path, size and sha256 per file. Fails with 422 when OBSCURA_UPLOAD_DIR is unset.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "locator": locator_property(),
+                    "files": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Server-side file paths inside OBSCURA_UPLOAD_DIR (absolute or relative to it)."
+                    }
+                },
+                "required": ["session_id", "locator", "files"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
+            "page_download",
+            "Download a file from the page",
+            "Click the element resolved by selector or ref, capture the browser download into OBSCURA_DOWNLOAD_DIR (optional relative save_dir) and return the absolute path, byte size and sha256. Fails with 422 when OBSCURA_DOWNLOAD_DIR is unset or save_dir escapes it.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session_id": session_property(),
+                    "locator": locator_property(),
+                    "save_dir": {
+                        "type": "string",
+                        "description": "Optional relative subdirectory inside OBSCURA_DOWNLOAD_DIR."
+                    }
+                },
+                "required": ["session_id", "locator"],
+                "additionalProperties": false
+            }),
+        ),
+        page_tool(
             "page_close",
             "Close a page session",
             "Close the page session and release its browser slot.",
@@ -734,13 +772,15 @@ mod tests {
             "page_screenshot",
             "page_cookies",
             "page_state",
+            "page_upload",
+            "page_download",
             "page_close",
             "page_recover",
             "page_task",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
-        assert_eq!(names.len(), 17);
+        assert_eq!(names.len(), 19);
     }
 
     #[test]

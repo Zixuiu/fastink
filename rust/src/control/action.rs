@@ -683,6 +683,15 @@ pub enum PageRequest {
         #[serde(flatten)]
         action: StateAction,
     },
+    Upload {
+        locator: Locator,
+        files: Vec<String>,
+    },
+    Download {
+        locator: Locator,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        save_dir: Option<String>,
+    },
     Close,
     /// Rebuild a crashed page/context under the same session id, optionally
     /// reopening a URL and restoring cookie/localStorage state.
@@ -709,6 +718,8 @@ impl PageRequest {
             PageRequest::Screenshot { .. } => "screenshot",
             PageRequest::Cookies { .. } => "cookies",
             PageRequest::State { .. } => "state",
+            PageRequest::Upload { .. } => "upload",
+            PageRequest::Download { .. } => "download",
             PageRequest::Close => "close",
             PageRequest::Recover { .. } => "recover",
         }
@@ -753,6 +764,19 @@ pub trait BrowserPage: Send + Sync {
             "state",
             "session state persistence unsupported by this engine",
         )
+    }
+    async fn upload(&self, session: &str, locator: &Locator, files: &[String]) -> ActionResult {
+        let _ = (session, locator, files);
+        ActionResult::failure("upload", "file upload unsupported by this engine")
+    }
+    async fn download(
+        &self,
+        session: &str,
+        locator: &Locator,
+        save_dir: Option<&str>,
+    ) -> ActionResult {
+        let _ = (session, locator, save_dir);
+        ActionResult::failure("download", "file download unsupported by this engine")
     }
     async fn recover(&self, session: &str, options: RecoverOptions) -> ActionResult {
         let _ = (session, options);

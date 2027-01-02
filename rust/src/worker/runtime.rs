@@ -978,6 +978,13 @@ async fn run_page_request(session: &PageSession, id: &str, request: PageRequest)
         PageRequest::Screenshot { full_page } => page_ops::screenshot(page, id, full_page).await,
         PageRequest::Cookies { request } => super::page_cookies::cookies(page, id, &request).await,
         PageRequest::State { action } => super::page_cookies::state(page, id, &action).await,
+        PageRequest::Upload { locator, files } => {
+            super::page_files::upload(page, id, &locator, &files, &mut dom).await
+        }
+        PageRequest::Download { locator, save_dir } => {
+            super::page_files::download(page, id, &locator, save_dir.as_deref(), seed, &mut dom)
+                .await
+        }
         PageRequest::Open | PageRequest::Close | PageRequest::Recover { .. } => {
             ActionResult::failure("page", "unexpected operation").with_session(id)
         }
