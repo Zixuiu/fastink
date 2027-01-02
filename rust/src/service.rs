@@ -2996,7 +2996,15 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["ok"], false);
-        assert!(body["reason"].as_str().unwrap().contains("exactly one"));
+        let reason = body["reason"].as_str().unwrap();
+        assert!(
+            !reason.contains("exactly one"),
+            "mixed locator channels are resolved by the priority chain: {reason}"
+        );
+        assert!(
+            reason.contains("unsupported"),
+            "mixed locator passed validation and reached the engine: {reason}"
+        );
 
         let (status, body) = page_body(
             page_http(
