@@ -16,6 +16,7 @@ mod recorder;
 mod resilience;
 mod service;
 mod session;
+mod ssrf;
 mod stats;
 mod targets;
 mod worker;

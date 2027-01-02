@@ -106,6 +106,7 @@ impl Reply {
 #[derive(Debug)]
 pub enum FetchError {
     Transport,
+    Blocked,
 }
 
 pub type Client = wreq::Client;
@@ -114,9 +115,21 @@ pub type Client = wreq::Client;
 /// HTTP_PROXY, ALL_PROXY and NO_PROXY (and their lowercase forms) from the
 /// environment at build time, so the client follows the egress proxy.
 pub fn client() -> Result<Client, wreq::Error> {
+    let redirect = wreq::redirect::Policy::custom(|attempt| {
+        if attempt.previous.len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        match reqwest::Url::parse(attempt.uri.to_string().as_str()) {
+            Ok(url) => match crate::ssrf::Policy::from_env().check_url(&url) {
+                Ok(()) => attempt.follow(),
+                Err(blocked) => attempt.error(format!("SSRF blocked redirect: {blocked}")),
+            },
+            Err(error) => attempt.error(format!("SSRF blocked redirect: {error}")),
+        }
+    });
     Client::builder()
         .emulation(wreq_util::Emulation::Chrome147)
-        .redirect(wreq::redirect::Policy::limited(10))
+        .redirect(redirect)
         .timeout(Duration::from_secs(8))
         .build()
 }
@@ -248,6 +261,10 @@ pub async fn fetch_with(
     validators: Option<&Validators>,
     options: Option<&RequestOptions>,
 ) -> Result<Reply, FetchError> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| FetchError::Transport)?;
+    crate::ssrf::check_url_async(&parsed)
+        .await
+        .map_err(|_| FetchError::Blocked)?;
     let mut request = client.get(url);
     if let Some(validators) = validators {
         if let Some(etag) = &validators.etag {
@@ -605,6 +622,8 @@ mod tests {
         env.set("HTTP_PROXY", &proxy_url);
         let client = client().unwrap();
         drop(env);
+        let previous_allowlist = std::env::var(crate::ssrf::ALLOWLIST_ENV).ok();
+        std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1");
 
         let reply = fetch_on_current_thread(&client, "http://proxy-check.invalid/hello").unwrap();
         let head = proxy_requests
@@ -618,6 +637,10 @@ mod tests {
         );
         assert_eq!(reply.status, StatusCode::OK);
         assert!(String::from_utf8_lossy(&reply.body).contains("via proxy"));
+        match previous_allowlist {
+            Some(value) => std::env::set_var(crate::ssrf::ALLOWLIST_ENV, value),
+            None => std::env::remove_var(crate::ssrf::ALLOWLIST_ENV),
+        }
     }
 
     #[test]
@@ -633,6 +656,8 @@ mod tests {
         env.set("NO_PROXY", "127.0.0.1");
         let client = client().unwrap();
         drop(env);
+        let previous_allowlist = std::env::var(crate::ssrf::ALLOWLIST_ENV).ok();
+        std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1");
 
         let url = format!("{origin_url}/direct");
         let reply = fetch_on_current_thread(&client, &url).unwrap();
@@ -648,5 +673,37 @@ mod tests {
             "unexpected origin request head: {head}"
         );
         assert!(String::from_utf8_lossy(&reply.body).contains("direct origin"));
+        match previous_allowlist {
+            Some(value) => std::env::set_var(crate::ssrf::ALLOWLIST_ENV, value),
+            None => std::env::remove_var(crate::ssrf::ALLOWLIST_ENV),
+        }
+    }
+
+    #[tokio::test]
+    async fn private_and_metadata_targets_are_blocked_before_any_request() {
+        let client = client().unwrap();
+        let blocked =
+            fetch_with(&client, "http://169.254.169.254/latest/meta-data/", None, None).await;
+        assert!(matches!(blocked, Err(FetchError::Blocked)));
+        if !crate::ssrf::Policy::from_env().allows_ip("127.0.0.1".parse().unwrap()) {
+            let loopback = fetch_with(&client, "http://127.0.0.1:1/", None, None).await;
+            assert!(matches!(loopback, Err(FetchError::Blocked)));
+        }
+    }
+
+    #[tokio::test]
+    async fn allowlisted_private_target_passes_the_client_check() {
+        let _guard = crate::ssrf::ENV_LOCK.lock().unwrap();
+        let previous = std::env::var(crate::ssrf::ALLOWLIST_ENV).ok();
+        std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1");
+        let client = client().unwrap();
+        let attempted = fetch_with(&client, "http://127.0.0.1:1/", None, None).await;
+        assert!(matches!(attempted, Err(FetchError::Transport)));
+        let metadata = fetch_with(&client, "http://169.254.169.254/", None, None).await;
+        assert!(matches!(metadata, Err(FetchError::Blocked)));
+        match previous {
+            Some(value) => std::env::set_var(crate::ssrf::ALLOWLIST_ENV, value),
+            None => std::env::remove_var(crate::ssrf::ALLOWLIST_ENV),
+        }
     }
 }
