@@ -405,6 +405,11 @@ mod tests {
 
     #[tokio::test]
     async fn url_queries_fetch_the_page_and_match_nothing_as_an_empty_list() {
+        // The test page listens on loopback; the SSRF policy blocks private
+        // destinations unless they are listed in the allowlist.
+        if std::env::var_os(crate::ssrf::ALLOWLIST_ENV).is_none() {
+            std::env::set_var(crate::ssrf::ALLOWLIST_ENV, "127.0.0.1,::1");
+        }
         let page = Router::new().route(
             "/page",
             get(|| async {
