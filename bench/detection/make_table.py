@@ -40,26 +40,47 @@ def load(path: Path):
         return None
 
 
+def latest_seed_docs(results_dir: Path, policy: str) -> dict[str, dict]:
+    """The most recent station run for a policy: the seed directory whose newest
+    result carries the latest `captured_at`."""
+    policy_dir = results_dir / policy
+    if not policy_dir.is_dir():
+        return {}
+    best_dir, best_stamp = None, ""
+    for seed_dir in sorted(p for p in policy_dir.iterdir() if p.is_dir()):
+        stamps = []
+        for path in seed_dir.glob("*.json"):
+            doc = load(path)
+            if isinstance(doc, dict) and doc.get("captured_at"):
+                stamps.append(str(doc["captured_at"]))
+        if stamps and max(stamps) > best_stamp:
+            best_dir, best_stamp = seed_dir, max(stamps)
+    if best_dir is None:
+        return {}
+    docs = {}
+    for path in best_dir.glob("*.json"):
+        doc = load(path)
+        if isinstance(doc, dict) and doc.get("site"):
+            docs[doc["site"]] = doc
+    return docs
+
+
 def station_rows(results_dir: Path, stations: list[dict]) -> list[dict]:
     rows = []
+    latest = {policy: latest_seed_docs(results_dir, policy) for policy in POLICIES}
     for station in stations:
         cell = {}
         notes = []
         for policy in POLICIES:
-            policy_dir = results_dir / policy
-            docs = []
-            if policy_dir.is_dir():
-                for seed_dir in sorted(p for p in policy_dir.iterdir() if p.is_dir()):
-                    doc = load(seed_dir / f"{station['id']}.json")
-                    if isinstance(doc, dict) and doc.get("site") == station["id"]:
-                        docs.append(doc)
+            doc = latest[policy].get(station["id"])
+            docs = [doc] if doc else []
             passed = sum(1 for d in docs if d.get("verdict") == "pass")
             total = len(docs)
             cell[policy] = (passed, total)
-            for doc in docs:
-                ids = [r.get("id") for r in doc.get("red_items") or []]
-                if doc.get("verdict") != "pass":
-                    detail = ", ".join(ids) if ids else (doc.get("notes") or doc.get("verdict"))
+            for item in docs:
+                ids = [r.get("id") for r in item.get("red_items") or []]
+                if item.get("verdict") != "pass":
+                    detail = ", ".join(ids) if ids else (item.get("notes") or item.get("verdict"))
                     notes.append(f"{policy}: {detail}")
         rows.append({"group": "检测站", "item": station["name"], "cells": cell, "note": "；".join(notes)})
     return rows

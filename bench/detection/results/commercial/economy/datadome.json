@@ -6,7 +6,7 @@
   "site": "datadome",
   "label": "DataDome demo",
   "url": "https://datadome.co/bot-management/",
-  "captured_at": "2027-01-02T05:57:48Z",
+  "captured_at": "2027-01-02T06:10:17Z",
   "runs": 3,
   "passed": 0,
   "pass_rate_pct": 0.0,
@@ -21,7 +21,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": true,
-      "elapsed_ms": 1439.8,
+      "elapsed_ms": 114.7,
       "error": "CHALLENGE_DETECTED"
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": true,
-      "elapsed_ms": 173.2,
+      "elapsed_ms": 37.8,
       "error": "CHALLENGE_DETECTED"
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": true,
-      "elapsed_ms": 784.8,
+      "elapsed_ms": 47.2,
       "error": "CHALLENGE_DETECTED"
     }
   ]

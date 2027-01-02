@@ -6,7 +6,7 @@
   "site": "recaptcha_v3",
   "label": "reCAPTCHA v3 demo",
   "url": "https://www.google.com/recaptcha/api2/demo",
-  "captured_at": "2027-01-02T05:57:56Z",
+  "captured_at": "2027-01-02T06:10:18Z",
   "runs": 3,
   "passed": 3,
   "pass_rate_pct": 100.0,
@@ -17,31 +17,31 @@
     {
       "status": 200,
       "challenge_detected": false,
-      "content_bytes": 571,
+      "content_bytes": 546,
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 2601.2,
+      "elapsed_ms": 276.7,
       "error": null
     },
     {
       "status": 200,
       "challenge_detected": false,
-      "content_bytes": 571,
+      "content_bytes": 546,
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 3298.2,
+      "elapsed_ms": 327.9,
       "error": null
     },
     {
       "status": 200,
       "challenge_detected": false,
-      "content_bytes": 571,
+      "content_bytes": 546,
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 2129.2,
+      "elapsed_ms": 457.8,
       "error": null
     }
   ]

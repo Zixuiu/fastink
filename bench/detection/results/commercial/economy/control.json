@@ -6,7 +6,7 @@
   "site": "control",
   "label": "普通站对照",
   "url": "https://example.com/",
-  "captured_at": "2027-01-02T05:58:01Z",
+  "captured_at": "2027-01-02T06:10:19Z",
   "runs": 3,
   "passed": 3,
   "pass_rate_pct": 100.0,
@@ -21,7 +21,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 1491.8,
+      "elapsed_ms": 519.2,
       "error": null
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 1713.8,
+      "elapsed_ms": 398.5,
       "error": null
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 1704.8,
+      "elapsed_ms": 253.7,
       "error": null
     }
   ]

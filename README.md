@@ -13,6 +13,37 @@ fastink = 缓存 + 单一会话渲染服务：**一个可执行文件 `fastink-e
 ## 基准通过率（policy × 检测项）
 
 <!-- BENCH_TABLE:BEGIN -->
+| 组 | 检测项 | economy 通过率 | stealth 通过率 | 未通过项 / 说明 |
+| --- | --- | --- | --- | --- |
+| 检测站 | CreepJS | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | CreepJS Worker 段 | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | BrowserScan | 0/1 · 0.0% | 0/1 · 0.0% | economy: browserscan.deduction.incognito_mode；stealth: browserscan.authenticity, browserscan.deduction.incognito_mode |
+| 检测站 | FingerprintJS demo | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 检测站 | bot.sannysoft | 0/1 · 0.0% | 0/1 · 0.0% | economy: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new；stealth: sannysoft.table.webdriver_new, sannysoft.table.webdriver_advanced, sannysoft.table.chrome_new |
+| 检测站 | AmIUnique | 0/1 · 0.0% | 0/1 · 0.0% | economy: AmIUnique 指纹属性表只有 0 行，页面没算完；stealth: AmIUnique 指纹属性表只有 0 行，页面没算完 |
+| 检测站 | Pixelscan | 0/1 · 0.0% | 0/1 · 0.0% | economy: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论；stealth: Pixelscan 停在 Collecting Data…，扫描没完成，拿不到结论 |
+| 检测站 | DeviceInfo | 0/1 · 0.0% | 1/1 · 100.0% | economy: deviceinfo.field.canvas_fingerprinting |
+| 检测站 | iphey | 0/1 · 0.0% | 0/1 · 0.0% | economy: iphey 一直停在 Analyzing / MX Score 0，测试没跑完；stealth: iphey 一直停在 Analyzing / MX Score 0，测试没跑完 |
+| 检测站 | ipleak | 1/1 · 100.0% | 1/1 · 100.0% | — |
+| 商业站 | Amazon | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
+| 商业站 | BBC | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Booking.com | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 502, 502]；stealth 未过：HTTP [502, 502, 502] |
+| 商业站 | Cloudflare Turnstile demo | 0/3 · 0.0% | 3/3 · 100.0% | economy 未过：HTTP [409, 409, 409] |
+| 商业站 | 普通站对照 | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | DataDome demo | 0/3 · 0.0% | 0/3 · 0.0% | 诚实标红（已知过不了） |
+| 商业站 | GitHub | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [502, 504, 504]；stealth 未过：HTTP [502, 502, 502] |
+| 商业站 | Hacker News | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Kasada demo | 0/3 · 0.0% | 0/3 · 0.0% | 诚实标红（已知过不了） |
+| 商业站 | MDN | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | python.org | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | reCAPTCHA v3 demo | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Reddit | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [422, 422, 422]；stealth 未过：HTTP [422, 422, 422] |
+| 商业站 | Stack Overflow | 0/3 · 0.0% | 0/3 · 0.0% | economy 未过：HTTP [409, 409, 409]；stealth 未过：HTTP [409, 409, 409] |
+| 商业站 | Walmart | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Wikipedia (Web browser) | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| 商业站 | Zillow | 3/3 · 100.0% | 3/3 · 100.0% | — |
+| Cloudflare | Cloudflare full-page interstitial (nopecha.com/demo/cloudflare) | 0/20 · 0.0% | 0/20 · 0.0% | economy: challenge_detected=20；stealth: challenge_detected=20 |
+| Cloudflare | Cloudflare Turnstile demo (demo.turnstile.workers.dev) | 0/20 · 0.0% | 20/20 · 100.0% | economy: challenge_detected=20；stealth: token=20 |
 <!-- BENCH_TABLE:END -->
 
 表里每个数字都由 `bench/detection/make_table.py` 从 `bench/detection/results/**/*.json` 生成（不许手写）：检测站 10 项、商业站矩阵（`rust/bench_sites.json` 的 antibot + commercial 组，3 轮/站）、Cloudflare Turnstile demo 与整页 interstitial（20 轮）。口径与复现步骤见 [bench/detection/README.md](bench/detection/README.md)，一条命令复现：`scripts/reproduce.sh`。

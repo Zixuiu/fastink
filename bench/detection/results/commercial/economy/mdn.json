@@ -6,24 +6,14 @@
   "site": "mdn",
   "label": "MDN",
   "url": "https://developer.mozilla.org/en-US/",
-  "captured_at": "2027-01-02T06:02:53Z",
+  "captured_at": "2027-01-02T06:14:00Z",
   "runs": 3,
-  "passed": 2,
-  "pass_rate_pct": 66.7,
+  "passed": 3,
+  "pass_rate_pct": 100.0,
   "threshold_bytes": 15360,
   "criterion": "200 且无 challenge 且（快照 ≥15KB 真内容 或 命中业务关键词）",
   "honest_red": false,
   "samples": [
-    {
-      "status": 502,
-      "challenge_detected": false,
-      "content_bytes": 0,
-      "marker_hit": false,
-      "passed": false,
-      "honest_red": false,
-      "elapsed_ms": 19943.4,
-      "error": "URLError"
-    },
     {
       "status": 200,
       "challenge_detected": false,
@@ -31,7 +21,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 10559.2,
+      "elapsed_ms": 7097.4,
       "error": null
     },
     {
@@ -41,7 +31,17 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 5041.1,
+      "elapsed_ms": 3926.9,
+      "error": null
+    },
+    {
+      "status": 200,
+      "challenge_detected": false,
+      "content_bytes": 12814,
+      "marker_hit": true,
+      "passed": true,
+      "honest_red": false,
+      "elapsed_ms": 3041.4,
       "error": null
     }
   ]

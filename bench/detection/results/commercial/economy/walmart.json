@@ -6,7 +6,7 @@
   "site": "walmart",
   "label": "Walmart",
   "url": "https://www.walmart.com/",
-  "captured_at": "2027-01-02T06:04:17Z",
+  "captured_at": "2027-01-02T06:15:28Z",
   "runs": 3,
   "passed": 3,
   "pass_rate_pct": 100.0,
@@ -21,7 +21,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 11278.5,
+      "elapsed_ms": 13488.6,
       "error": null
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 11494.5,
+      "elapsed_ms": 11201.0,
       "error": null
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 9516.8,
+      "elapsed_ms": 8992.8,
       "error": null
     }
   ]

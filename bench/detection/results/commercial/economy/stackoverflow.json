@@ -6,7 +6,7 @@
   "site": "stackoverflow",
   "label": "Stack Overflow",
   "url": "https://stackoverflow.com/questions",
-  "captured_at": "2027-01-02T06:03:16Z",
+  "captured_at": "2027-01-02T06:14:37Z",
   "runs": 3,
   "passed": 0,
   "pass_rate_pct": 0.0,
@@ -21,7 +21,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 350.7,
+      "elapsed_ms": 511.2,
       "error": "CHALLENGE_DETECTED"
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 483.2,
+      "elapsed_ms": 171.5,
       "error": "CHALLENGE_DETECTED"
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 103.7,
+      "elapsed_ms": 98.7,
       "error": "CHALLENGE_DETECTED"
     }
   ]

@@ -6,7 +6,7 @@
   "site": "booking",
   "label": "Booking.com",
   "url": "https://www.booking.com/",
-  "captured_at": "2027-01-02T06:03:38Z",
+  "captured_at": "2027-01-02T06:14:54Z",
   "runs": 3,
   "passed": 0,
   "pass_rate_pct": 0.0,
@@ -21,7 +21,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 1069.0,
+      "elapsed_ms": 283.3,
       "error": "Expected a 200 HTML response"
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 964.2,
+      "elapsed_ms": 100.6,
       "error": "Expected a 200 HTML response"
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 1825.0,
+      "elapsed_ms": 102.7,
       "error": "Expected a 200 HTML response"
     }
   ]

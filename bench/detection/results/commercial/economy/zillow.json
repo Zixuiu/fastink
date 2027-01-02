@@ -6,7 +6,7 @@
   "site": "zillow",
   "label": "Zillow",
   "url": "https://www.zillow.com/",
-  "captured_at": "2027-01-02T06:04:39Z",
+  "captured_at": "2027-01-02T06:15:51Z",
   "runs": 3,
   "passed": 3,
   "pass_rate_pct": 100.0,
@@ -21,7 +21,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 8389.7,
+      "elapsed_ms": 5882.8,
       "error": null
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 6056.7,
+      "elapsed_ms": 5092.6,
       "error": null
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 7407.0,
+      "elapsed_ms": 11052.1,
       "error": null
     }
   ]

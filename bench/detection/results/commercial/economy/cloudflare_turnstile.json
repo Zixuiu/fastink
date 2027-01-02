@@ -6,7 +6,7 @@
   "site": "cloudflare_turnstile",
   "label": "Cloudflare Turnstile demo",
   "url": "https://demo.turnstile.workers.dev/",
-  "captured_at": "2027-01-02T05:57:24Z",
+  "captured_at": "2027-01-02T06:09:59Z",
   "runs": 3,
   "passed": 0,
   "pass_rate_pct": 0.0,
@@ -21,7 +21,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 1120.7,
+      "elapsed_ms": 5108.7,
       "error": "CHALLENGE_DETECTED"
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 716.4,
+      "elapsed_ms": 1893.1,
       "error": "CHALLENGE_DETECTED"
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 672.5,
+      "elapsed_ms": 2673.3,
       "error": "CHALLENGE_DETECTED"
     }
   ]

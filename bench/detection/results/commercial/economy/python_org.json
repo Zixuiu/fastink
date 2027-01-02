@@ -6,7 +6,7 @@
   "site": "python_org",
   "label": "python.org",
   "url": "https://www.python.org/",
-  "captured_at": "2027-01-02T06:03:15Z",
+  "captured_at": "2027-01-02T06:14:36Z",
   "runs": 3,
   "passed": 3,
   "pass_rate_pct": 100.0,
@@ -21,7 +21,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 7555.7,
+      "elapsed_ms": 12788.4,
       "error": null
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 6574.2,
+      "elapsed_ms": 10737.0,
       "error": null
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 7944.5,
+      "elapsed_ms": 12031.5,
       "error": null
     }
   ]

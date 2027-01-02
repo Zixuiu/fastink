@@ -37,12 +37,14 @@ TARGETS = {
     "turnstile": {
         "label": "Cloudflare Turnstile demo (demo.turnstile.workers.dev)",
         "url": "https://demo.turnstile.workers.dev/",
-        "success_markers": ["success", "verified"],
+        "ok_step": "token",
+        "success_markers": [],
         "challenge_markers": ["verify you are human", "just a moment", "attention required"],
     },
     "interstitial": {
         "label": "Cloudflare full-page interstitial (nopecha.com/demo/cloudflare)",
         "url": "https://nopecha.com/demo/cloudflare",
+        "ok_step": "passed",
         "success_markers": [],
         "challenge_markers": ["just a moment", "performing security verification", "verify you are human"],
     },
@@ -90,7 +92,7 @@ def classify(status, payload: dict, error, snapshot: str, target: dict) -> tuple
     if status == 200 and not challenge:
         markers = target.get("success_markers") or []
         if not markers or any(m in low for m in markers):
-            return True, "token"
+            return True, target.get("ok_step", "token")
         if any(m in low for m in target.get("challenge_markers", [])):
             return False, "challenge_page_200"
         return False, "no_token_marker"

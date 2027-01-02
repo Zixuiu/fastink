@@ -6,7 +6,7 @@
   "site": "bbc",
   "label": "BBC",
   "url": "https://www.bbc.com/",
-  "captured_at": "2027-01-02T06:03:34Z",
+  "captured_at": "2027-01-02T06:14:53Z",
   "runs": 3,
   "passed": 3,
   "pass_rate_pct": 100.0,
@@ -21,7 +21,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 5199.1,
+      "elapsed_ms": 5276.0,
       "error": null
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 4806.1,
+      "elapsed_ms": 3876.2,
       "error": null
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 8513.1,
+      "elapsed_ms": 6524.0,
       "error": null
     }
   ]

@@ -6,7 +6,7 @@
   "site": "github",
   "label": "GitHub",
   "url": "https://github.com/",
-  "captured_at": "2027-01-02T06:02:16Z",
+  "captured_at": "2027-01-02T06:13:46Z",
   "runs": 3,
   "passed": 0,
   "pass_rate_pct": 0.0,
@@ -15,13 +15,23 @@
   "honest_red": false,
   "samples": [
     {
+      "status": 502,
+      "challenge_detected": false,
+      "content_bytes": 0,
+      "marker_hit": false,
+      "passed": false,
+      "honest_red": false,
+      "elapsed_ms": 41564.0,
+      "error": "TimeoutError"
+    },
+    {
       "status": 504,
       "challenge_detected": false,
       "content_bytes": 0,
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 51420.3,
+      "elapsed_ms": 51636.1,
       "error": "Render timed out"
     },
     {
@@ -31,17 +41,7 @@
       "marker_hit": false,
       "passed": false,
       "honest_red": false,
-      "elapsed_ms": 52754.6,
-      "error": "Render timed out"
-    },
-    {
-      "status": 504,
-      "challenge_detected": false,
-      "content_bytes": 0,
-      "marker_hit": false,
-      "passed": false,
-      "honest_red": false,
-      "elapsed_ms": 86029.7,
+      "elapsed_ms": 51909.0,
       "error": "Render timed out"
     }
   ]

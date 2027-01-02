@@ -6,7 +6,7 @@
   "site": "wikipedia",
   "label": "Wikipedia (Web browser)",
   "url": "https://en.wikipedia.org/wiki/Web_browser",
-  "captured_at": "2027-01-02T05:58:56Z",
+  "captured_at": "2027-01-02T06:11:07Z",
   "runs": 3,
   "passed": 3,
   "pass_rate_pct": 100.0,
@@ -21,7 +21,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 20031.6,
+      "elapsed_ms": 11551.0,
       "error": null
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 18567.0,
+      "elapsed_ms": 14076.0,
       "error": null
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": true,
       "passed": true,
       "honest_red": false,
-      "elapsed_ms": 16911.7,
+      "elapsed_ms": 21878.2,
       "error": null
     }
   ]

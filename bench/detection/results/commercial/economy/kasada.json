@@ -6,7 +6,7 @@
   "site": "kasada",
   "label": "Kasada demo",
   "url": "https://www.kasada.io/",
-  "captured_at": "2027-01-02T05:57:45Z",
+  "captured_at": "2027-01-02T06:10:17Z",
   "runs": 3,
   "passed": 0,
   "pass_rate_pct": 0.0,
@@ -21,7 +21,7 @@
       "marker_hit": true,
       "passed": false,
       "honest_red": true,
-      "elapsed_ms": 9624.8,
+      "elapsed_ms": 12399.8,
       "error": null
     },
     {
@@ -31,7 +31,7 @@
       "marker_hit": true,
       "passed": false,
       "honest_red": true,
-      "elapsed_ms": 5542.7,
+      "elapsed_ms": 3132.4,
       "error": null
     },
     {
@@ -41,7 +41,7 @@
       "marker_hit": true,
       "passed": false,
       "honest_red": true,
-      "elapsed_ms": 5950.6,
+      "elapsed_ms": 2404.2,
       "error": null
     }
   ]
