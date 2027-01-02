@@ -1,19 +1,15 @@
 {
   "date": "2027-01-02",
-  "created": [
+  "created": [],
+  "skipped": [
     {
       "fingerprint": "site:cloudflare_turnstile",
-      "title": "[ai-detect] site:cloudflare_turnstile — cloudflare_turnstile 通过率低于门线",
-      "number": 88,
-      "url": "https://github.com/Zixuiu/fastink/issues/88"
+      "number": 88
     },
     {
       "fingerprint": "site:datadome",
-      "title": "[ai-detect] site:datadome — datadome 通过率低于门线",
-      "number": 89,
-      "url": "https://github.com/Zixuiu/fastink/issues/89"
+      "number": 89
     }
   ],
-  "skipped": [],
   "previous": []
 }
