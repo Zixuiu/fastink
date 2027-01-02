@@ -123,7 +123,7 @@ stealth 相对 economy 的行为差异只在「设备档 + 代理档」：企业
 | CreepJS lies | < 5（当前基线 0） | **0**（`.lies` 元素 0、`.lies.hash` 段空） | **0** | 达标 |
 | CreepJS FP ID | — | `b1049446…` | `b43f2c7f…` | 记录 |
 | browserleaks fonts · Unicode Glyphs | 出指纹 | **273c4817** | **273c4817** | 达标 |
-| browserleaks fonts · Font Metrics | 度量表有值 | U+20B9 等 `891,2100` 六列一致 | 同左 | 表出数；Fingerprint 格未回填（注 1） |
+| browserleaks fonts · Font Metrics | 出指纹 | **6b1647fb…** | **6b1647fb…** | 达标（Report 3570 fonts / 5 unique metrics；注 1） |
 | V8 行为探针（50 项） | 50/50 | 49/50（仅 `intl.dtf-locale`） | 49/50（仅 `intl.dtf-locale`） | 见注 2：探针口径红；同一构建固定 en-US 身份 **50/50** |
 | FingerprintJS 10 个身份种子 | 10/10 互不相同 | **10/10** | **10/10** | 达标 |
 | FingerprintJS 同身份 10 次 | 10/10 一致 | **10/10**（`40955f01…`） | **10/10**（`30009781…`） | 达标 |
@@ -142,7 +142,7 @@ stealth 相对 economy 的行为差异只在「设备档 + 代理档」：企业
 - PSS 逐 profile：economy 稳态 34.0–63.1 / 峰值 34.1–75.1 MiB；stealth 稳态 33.9–60.9 / 峰值 33.9–74.0 MiB（本轮共享宿主 load 约 50，数值低于 `memory-gate.md` 记录的 107.2/126.6，均在同一条门线内）。
 - 反爬 20 次明细：economy Turnstile 20 个 409 全部 `challenge_detected=true`；两档 DataDome 20 个 409 全部 `challenge_detected=true`；Kasada 两档 20 个 200（CAPY-367 把压缩拒绝页解出来并按 Kasada 检查点判干净 409，修之前 TLS 探测收到 403 时曾落到 422）。
 
-注 1：browserleaks fonts 的 Font Metrics 指纹格（`#fonts-metrics-hash`）本轮两档都是空，度量表（`U+20B9 891,2100` 等 6 列一致）与 Unicode Glyphs `273c4817` 正常；与 CAPY-354/362 记录的 `4cc91b2b8115b8dca6518f140d92d65d`（445 fonts / 5 unique metrics）不一致。不是本轮引入：CAPY-360 的 `newbasis/fonts.txt` 也是空。待查。
+注 1：browserleaks fonts 的 Font Metrics 指纹格（`#fonts-metrics-hash`）此前两档都为空：页面逐个改写 3564 个候选字体的 `font-family` 并读取 `offsetWidth/offsetHeight`，每次写样式都触发整页重排（单次 2–10ms，总扫描 26–60s 以上），超过引擎 5s 同步任务看门狗，脚本在回填前就被静默终止。现由 `perf_patch.py` 在 `op_layout_box_metrics` 加入 font-family 探测快速路径（单条 font-family 样式变更且目标为纯文本内联元素时直接用 TextEngine 测量，保留待处理样式变更供后续真实布局校正），两档均正常出指纹 `6b1647fba4d74eaaf89031cea060b28c`（Report 3570 fonts and 5 unique metrics found），Unicode Glyphs `273c4817` 不变。
 注 2：`tools/v8_behavior_probe.py` 的 50 项期望钉在真 Chrome 151 en-US；本轮两档会话随机到的 locale 是 zh-CN / en-AU，`intl.dtf-locale` 读到 `zh-CN` / `en-AU` 被判红（引擎按身份 locale 返回、与 `navigator.language` 一致，不是引擎缺陷）。同一构建起固定 en-US 身份（`device_profile_20270101.json`）用 `--cdp` 复测 **50/50 pass, 0 fail**；en-US 会话 50/50 才是这条门线的口径。
 注 3：`policy=economy` 不做 Turnstile 自解（`challenge.rs` 的设计），检测层看到 turnstile 标记直接返回干净 409；`policy=stealth` 20/20 拿到 token 返回 200。反爬 ≥60% 门线的达标口径是 stealth 档。
 
