@@ -27,6 +27,18 @@ pub struct Action {
     pub wait_selector: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// Type `type_text` through the engine's human behavior layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub type_text: Option<String>,
+    /// Scroll this many pixels through the inertial wheel plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll: Option<i64>,
+    /// Route click/fill/type/scroll through the built-in human behavior layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub humanize: Option<bool>,
+    /// Deterministic seed for the behavior layer (defaults to action index).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub humanize_seed: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -117,8 +129,16 @@ pub fn load(path: &Path) -> Result<Targets, Box<dyn std::error::Error>> {
                     if selector.len() > 512 || Selector::parse(selector).is_err() {
                         return Err(format!("Invalid wait selector for target {name}").into());
                     }
+                } else if let Some(text) = &action.type_text {
+                    if text.is_empty() || text.chars().count() > 512 {
+                        return Err(format!("Invalid type_text for target {name}").into());
+                    }
+                } else if let Some(delta) = action.scroll {
+                    if delta == 0 || delta.unsigned_abs() > 20_000 {
+                        return Err(format!("Invalid scroll delta for target {name}").into());
+                    }
                 } else if action.wait_ms.is_none() {
-                    return Err(format!("Action for target {name} needs fill, click, wait_selector or wait_ms").into());
+                    return Err(format!("Action for target {name} needs fill, click, type_text, scroll, wait_selector or wait_ms").into());
                 }
                 if action.wait_ms.is_some_and(|ms| ms > 30_000)
                     || action.timeout_ms.is_some_and(|ms| ms > 30_000)
