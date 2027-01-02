@@ -6,12 +6,16 @@
 ## 核心类型
 
 - `LocatorQuery`（serde 标签 `kind`）：`css {selector, all}`、`id {id}`、
-  `text {text, exact, tag}`、`point {x, y}`、`box {selector}`。
+  `text {text, exact, tag}`、`point {x, y}`、`box {selector}`、`xpath {expression, all}`、
+  `role {role, name, exact}`、`ref {ref_id}`（按元素上的 `data-fastink-ref` 属性匹配）。
 - `DomElement`：`tag / id / classes / text / rect / attributes`。
 - `Rect {x, y, width, height}`：`center()`、`contains()`、`is_empty()`。
 - `PageState`：`url / title / ready_state / viewport / element_count`。
-- `DomError`：`InvalidQuery / InvalidSelector / ElementNotFound / Unsupported /
-  Backend / Source`，`kind()` 给 HTTP / MCP 用的稳定错误码。
+- `DomError`：`InvalidQuery / InvalidSelector / ElementNotFound / Ambiguous /
+  StaleElementRef / Timeout / Unsupported / Backend / Source`，`kind()` 给 HTTP / MCP
+  用的稳定错误码（`ambiguous_locator`、`stale_element_ref` 等）。
+- 多通道定位与带版本的 `ElementRef` 生命周期见
+  [locator-element-ref.md](locator-element-ref.md)（`browser-core` 库内提供，尚未接入 `/page/*`）。
 
 ## 八个核心 trait
 
@@ -29,11 +33,13 @@
 ## DOM 定位实现
 
 - `StaticDom`：纯 Rust（`scraper`）解析 HTML 字符串，支持 `css` / `id` /
-  `text`；`point`、`box` 需要排版，返回 `DomError::Unsupported`。
+  `text` / `xpath`（纯 Rust 子集）/ `role`（隐式角色 + 无障碍名称）/ `ref`；
+  `point`、`box` 需要排版，返回 `DomError::Unsupported`。
 - `LiveDom<E: JsEvaluator>`：在已渲染页面里执行脚本，`css` 用
   `querySelector(All)`、`id` 用 `getElementById`、`text` 扫描元素文本（取最内层
-  命中）、`point` 用 `elementFromPoint`（会下钻开放的 shadow root）、`box` 用
-  `getBoundingClientRect`。
+  命中）、`xpath` 用 `document.evaluate`、`role` 走页面内 ARIA 角色/无障碍名称脚本、
+  `ref` 按 `data-fastink-ref` 属性匹配、`point` 用 `elementFromPoint`（会下钻开放的
+  shadow root）、`box` 用 `getBoundingClientRect`。
 
 ## 挂载
 
@@ -45,3 +51,6 @@
   `--selector-all / --id / --text [--exact] [--tag] / --point x,y / --box <css>`
   与 `--html <markup>`、`--backend static|live`。
 - MCP 工具 `dom_query`（`url` + `query` + 可选 `backend`）。
+- `xpath` / `role` / `ref` 三种查询目前只能通过 `POST /dom/query` 的 JSON 或 MCP `dom_query`
+  的 `query` 传入；CLI `dom` 子命令仍只有 `--selector / --selector-all / --id / --text / --point / --box`，
+  MCP 工具描述里也只列了这五种查询形态。

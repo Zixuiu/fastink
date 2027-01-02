@@ -16,11 +16,12 @@ use url::Url;
 pub const ALLOWLIST_ENV: &str = "OBSCURA_SSRF_ALLOWLIST";
 pub const ALLOW_PRIVATE_ENV: &str = "OBSCURA_ALLOW_PRIVATE_NETWORK";
 
-const METADATA_V4: [Ipv4Addr; 4] = [
+const METADATA_V4: [Ipv4Addr; 5] = [
     Ipv4Addr::new(169, 254, 169, 254),
     Ipv4Addr::new(169, 254, 170, 2),
     Ipv4Addr::new(100, 100, 100, 200),
     Ipv4Addr::new(192, 0, 0, 192),
+    Ipv4Addr::new(168, 63, 129, 16),
 ];
 
 #[derive(Clone, Debug)]
@@ -125,7 +126,7 @@ impl Policy {
                 "local host name {host} (not listed in {ALLOWLIST_ENV})"
             )));
         }
-        let ips = resolve_host(&host, port);
+        let ips = resolve_host(&host, port)?;
         for ip in ips {
             self.check_ip(ip)?;
         }
@@ -145,11 +146,18 @@ impl Policy {
                 "local host name {host} (not listed in {ALLOWLIST_ENV})"
             )));
         }
-        let Ok(mut addrs) = tokio::net::lookup_host((host.as_str(), port)).await else {
-            return Ok(());
-        };
+        let mut addrs = tokio::net::lookup_host((host.as_str(), port))
+            .await
+            .map_err(|error| Blocked::new(format!("DNS resolution failed for {host}: {error}")))?;
+        let mut resolved = false;
         for addr in addrs.by_ref() {
+            resolved = true;
             self.check_ip(addr.ip())?;
+        }
+        if !resolved {
+            return Err(Blocked::new(format!(
+                "DNS resolution for {host} returned no addresses"
+            )));
         }
         Ok(())
     }
@@ -199,6 +207,7 @@ fn normalize_host(host: &str) -> String {
 }
 
 fn is_local_hostname(host: &str) -> bool {
+    let host = normalize_host(host);
     host == "localhost" || host.ends_with(".localhost")
 }
 
@@ -256,11 +265,17 @@ fn host_entry_ips(entry: &str) -> Vec<IpAddr> {
     ips
 }
 
-fn resolve_host(host: &str, port: u16) -> Vec<IpAddr> {
-    (host, port)
+fn resolve_host(host: &str, port: u16) -> Result<Vec<IpAddr>, Blocked> {
+    let addrs = (host, port)
         .to_socket_addrs()
-        .map(|addrs| addrs.map(|addr| unmapped(addr.ip())).collect())
-        .unwrap_or_default()
+        .map_err(|error| Blocked::new(format!("DNS resolution failed for {host}: {error}")))?;
+    let ips: Vec<IpAddr> = addrs.map(|addr| unmapped(addr.ip())).collect();
+    if ips.is_empty() {
+        return Err(Blocked::new(format!(
+            "DNS resolution for {host} returned no addresses"
+        )));
+    }
+    Ok(ips)
 }
 
 /// v4 address embedded in an IPv4-mapped, NAT64, 6to4 or Teredo IPv6 address.
@@ -307,6 +322,7 @@ pub fn is_forbidden_ip(ip: IpAddr) -> bool {
                 || octets[0] == 0
                 || (octets[0] == 100 && (octets[1] & 0xc0) == 64)
                 || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+                || (octets[0] == 192 && octets[1] == 88 && octets[2] == 99)
                 || (octets[0] == 198 && (octets[1] & 0xfe) == 18)
                 || octets[0] >= 240
         }
@@ -425,5 +441,45 @@ mod tests {
             Some(value) => std::env::set_var(ALLOWLIST_ENV, value),
             None => std::env::remove_var(ALLOWLIST_ENV),
         }
+    }
+
+    #[test]
+    fn azure_wireserver_and_reserved_ranges_stay_blocked_even_when_listed() {
+        let policy = Policy::parse("168.63.129.16,168.63.129.0/24");
+        assert!(policy.check_url(&url("http://168.63.129.16/")).is_err());
+        assert!(is_metadata_ip("168.63.129.16".parse().unwrap()));
+        assert!(is_forbidden_ip("168.63.129.16".parse().unwrap()));
+        assert!(is_forbidden_ip("192.88.99.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn trailing_dot_localhost_and_dns_failure_fail_closed() {
+        let policy = Policy::default();
+        assert!(policy.check_url(&url("http://localhost./")).is_err());
+        assert!(policy.check_url(&url("http://localhost.:8793/")).is_err());
+        let error = policy
+            .check_url(&url("http://ssrf-dns-fail.invalid/"))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("DNS resolution failed"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn async_dns_failure_fails_closed() {
+        let policy = Policy::default();
+        assert!(policy
+            .check_url_async(&url("http://localhost./"))
+            .await
+            .is_err());
+        let error = policy
+            .check_url_async(&url("http://ssrf-dns-fail.invalid/"))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("DNS resolution failed"),
+            "{error}"
+        );
     }
 }

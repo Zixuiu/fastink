@@ -14,7 +14,7 @@
 | W1 | 身份原生 | 🔄 进行中 | CAPY-396，`wave/2`（`12e61eb`） | 原生 V8 getter 已落 plugins/mimeTypes、battery、speechSynthesis、window position；待 `lies < 5` 放行 v5 与 W3 |
 | W2 | TLS | ✅ 已完成 | PR #99（CAPY-391） | ClientHello fixture 29 个（Chrome 120–148）、`tls_acceptance` **60/60**（10 seed × 143–148）、`tls_fixture_diff` 14/29（135–148 通过，120–134 为历史基线，见 [network-fingerprint-alignment.md](network-fingerprint-alignment.md)） |
 | W3 | 换 V8 | 🔄 进行中 | CAPY-398 | probe 红 ≤3 放行 W6 |
-| W4 | 排版 | 🔄 进行中 | CAPY-394 / CAPY-405（issue #95） | 34 页真站 golden 元素级通过率 **17.7%**（2445/13847，1 页 PASS），未达 95% |
+| W4 | 排版 | 🔄 进行中 | CAPY-394 / CAPY-405（issue #95） | 元素级（2px 内）：94 站基线 **33.2%**（50 计分页、PASS 0）；34 站子集 **44.9%**（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比，未达 95% |
 | W5 | paint | 🔄 进行中 | CAPY-397 | — |
 | W6 | blob Worker | 🔄 进行中 | CAPY-392 | 目标第一个非 0 token + pcap |
 | W7 | 行为层 | 🆕 已排队 | CAPY-402 | 目标 AUC < 0.6 → `bench/humanize/v1.json` |
@@ -30,7 +30,7 @@
 | --- | --- | --- | --- |
 | 0 | CI 焊门（anti-regression、source-guard + binary-guard、ps/ldd/grep 三条红线） | **达标** | 2027-01-02 09:00 起 `main` 已开 required status checks（`source-guard`、`binary-guard`），另加 `lang-gate`（W0）；源码 guard 已扩到拦 `Command::new("chromium"/"google-chrome"/"chrome"/"firefox")`（本轮补齐） |
 | 1 | JS 伪装下沉 Rust（native_bindings、getter `[native code]`、bootstrap 无 canvas/audio 噪点注入） | **达标** | 无（本轮已整份删除 `spoof_identity.js`，并清掉 bootstrap/webgl.js 里 Firefox 专用的 JS WebGL/navigator 伪装；Canvas2D/WebGL 的 DOM 门面仍在 JS，但绘图/噪点/身份值都走 Rust op 或 profile） |
-| 2 | taffy layout + elementFromPoint，layout 20/20 门线 | **达标（内置 fixture 20/20；真站未达）** | 20/20 结果只记在文档里，仓库内没有提交布局 diff 的 JSON；34 页真站 golden 元素级通过率 **17.7%**（2445/13847，1 页 PASS），未达 95%（W4/CAPY-394/405，issue #95） |
+| 2 | taffy layout + elementFromPoint，layout 20/20 门线 | **达标（内置 fixture 20/20；真站未达）** | 20/20 结果只记在文档里，仓库内没有提交布局 diff 的 JSON；真站 golden 元素级（2px 内）：94 站基线 **33.2%**（50 计分页、PASS 0）；34 站子集 **44.9%**（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比，未达 95%（W4/CAPY-394/405，issue #95） |
 | 3 | TLS 字节级 fixture（ClientHello 逐字节 diff）、JA4/CH/HTTP2 | **达标** | 只锁定 Chrome 145–147；最新 Chrome Stable 159 JA4 已变，wreq 最高 148，明确「就近沿用 143–147」 |
 | 4 | canvas(skia+seed 噪点)/WebGL/字体/音频真身 | **达标** | WebGL 软件身份是 profile 值（llvmpipe/SwiftShader 字符串），可选 SwiftShader helper 默认关且未单独实测 |
 | 5 | V8 行为探针 67/67 | **达标** | 原 50 项 + 新增 17 项（Error.stack async 帧 2 项、getter/Proxy/`__defineGetter__`/构造函数 name/UAData 三重检查 15 项）；en-US 与 en-AU 身份均 67/67（CAPY-379，2027-01-02） |
@@ -77,7 +77,7 @@
 
 缺口：
 - 20/20 的逐页结果只在文档 / 报告里；2027-01-02 起 34 真站 golden 的 JSON/报告已入库（`bench/layout-results/golden-2027-01-02.{json,md}`），`layout-parity-harness.md` 记了「写前/写后」的数字与口径（CAPY-388）。
-- 真站 golden 当前元素级通过率 **17.7%**（2445/13847，34 页中 1 页 PASS、26 FAIL、6 STRUCT、1 ERROR），**未达 95% 目标**，属 W4（CAPY-394 / CAPY-405，issue #95）。
+- 真站 golden 元素级（2px 内）：94 站基线 **33.2%**（50 计分页、PASS 0）；34 站子集 **44.9%**（28 计分页、PASS 1）；元素级、两批站点集与参数不同不可互比，**未达 95% 目标**，属 W4（CAPY-394 / CAPY-405，issue #95）。原始结果见 `bench/layout-results/golden-2027-01-02-expanded.json`、`golden-2027-01-02-fg-r6.json`。
 - categorical 样式差异仍有 8 条（06/13/17 页颜色与字体串，不影响几何），文档已如实记。
 - 20 个 fixture 是 `file://` 内置页，不是公网站点；文档承认没有对真实站点做过完整 parity。
 

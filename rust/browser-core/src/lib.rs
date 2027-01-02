@@ -15,11 +15,18 @@
 
 pub mod dom;
 pub mod error;
+pub mod locator;
+pub mod refs;
 pub mod traits;
 pub mod types;
 
 pub use dom::{JsEvaluator, LiveDom, StaticDom};
 pub use error::DomError;
+pub use locator::{
+    locate_target, AmbiguityPolicy, ChannelKind, Located, PointQuery, RoleQuery, TargetQuery,
+    TextQuery,
+};
+pub use refs::{ElementRef, LiveRefDom, PageScope, RefError, RefRegistry, RefStamp};
 pub use traits::{
     ActionExecutor, ActionVerifier, BrowserBackend, ElementLocator, Expectation, PageController,
     SessionRecord, SessionStore, StateObserver, TaskScheduler, TaskSpec, TaskState, TaskStatus,

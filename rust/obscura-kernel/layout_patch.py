@@ -2483,6 +2483,303 @@ def patch_dom_round7_grid_gap(root: Path):
         ("grid row gap pass no-paint", DM7_CALL2_OLD, DM7_CALL2_NEW),
         ("grid row gap pass helper", DM7_FN_OLD, DM7_FN_NEW),
     ], marker=MARKER7_GRID_GAP)
+# ---------------------------------------------- round 8: percent tables, max-width cb
+
+MARKER8 = "__OBSCURA_LAYOUT_PARITY_R8__"
+
+D6_TABLE_PERCENT_OLD = """                        // A percentage-width table resolves against its container, so
+                        // leave taffy's percentage handling in place.
+                        let width_style = table_style.width;
+                        if matches!(width_style, crate::Dimension::Percent(_)) {
+                            continue;
+                        }"""
+
+D6_TABLE_PERCENT_NEW = """                        // __OBSCURA_LAYOUT_PARITY_R8__ A percentage-width table still
+                        // sizes its columns with the CSS auto-table distribution:
+                        // resolve the percentage against the containing block and run
+                        // the auto pass, instead of leaving the tracks to the grid's
+                        // equal-share split (which over-widens narrow label columns).
+                        let mut width_style = table_style.width;
+                        if let crate::Dimension::Percent(fraction) = width_style {
+                            let basis = available_widths.get(&tnode).copied().or_else(|| {
+                                reliable_table_available_width(
+                                    tree, dom, &styles, initial_cb_width,
+                                )
+                            });
+                            match basis {
+                                Some(basis) => {
+                                    width_style =
+                                        crate::Dimension::Px((basis * fraction).max(0.0));
+                                }
+                                None => continue,
+                            }
+                        }"""
+
+D6_REUSED_CB_OLD = """                    let cb_w = inh.cb_width;
+                    let used_w = match style.width {
+                        crate::Dimension::Px(width) => width,
+                        crate::Dimension::Percent(percent) => percent * cb_w,
+                        _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                    };
+                    let definite_content_box = matches!(
+                        style.width,
+                        crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                    ) && style.box_sizing
+                        == crate::BoxSizing::ContentBox;
+                    child_cb_width = if definite_content_box {
+                        used_w.max(0.0)
+                    } else {
+                        (used_w
+                            - style.padding.left
+                            - style.padding.right
+                            - style.border.left
+                            - style.border.right)
+                            .max(0.0)
+                    };"""
+
+D6_REUSED_CB_NEW = """                    let cb_w = inh.cb_width;
+                    let used_w = match style.width {
+                        crate::Dimension::Px(width) => width,
+                        crate::Dimension::Percent(percent) => percent * cb_w,
+                        _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                    };
+                    let definite_content_box = matches!(
+                        style.width,
+                        crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                    ) && style.box_sizing
+                        == crate::BoxSizing::ContentBox;
+                    // __OBSCURA_LAYOUT_PARITY_R8__ descendants resolve percentages
+                    // against the element's USED content width, which the min/max
+                    // width clamps narrow or widen.
+                    let box_edges = style.padding.left
+                        + style.padding.right
+                        + style.border.left
+                        + style.border.right;
+                    let mut border_w = if definite_content_box {
+                        used_w.max(0.0) + box_edges
+                    } else {
+                        used_w.max(0.0)
+                    };
+                    let content_box_limit = |dimension: crate::Dimension| -> Option<f32> {
+                        let extra = if style.box_sizing == crate::BoxSizing::ContentBox {
+                            box_edges
+                        } else {
+                            0.0
+                        };
+                        match dimension {
+                            crate::Dimension::Px(value) => Some(value.max(0.0) + extra),
+                            crate::Dimension::Percent(percent) => {
+                                Some((percent * cb_w).max(0.0) + extra)
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(limit) = content_box_limit(style.max_width) {
+                        border_w = border_w.min(limit);
+                    }
+                    if let Some(limit) = content_box_limit(style.min_width) {
+                        border_w = border_w.max(limit);
+                    }
+                    child_cb_width = (border_w - box_edges).max(0.0);"""
+
+D6_FRESH_CB_OLD = """                let used_w = match style.width {
+                    crate::Dimension::Px(w) => w,
+                    crate::Dimension::Percent(p) => p * cb_w,
+                    _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                };
+                let definite_content_box = matches!(
+                    style.width,
+                    crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                ) && style.box_sizing == crate::BoxSizing::ContentBox;
+                child_cb_width = if definite_content_box {
+                    used_w.max(0.0)
+                } else {
+                    (used_w
+                        - style.padding.left
+                        - style.padding.right
+                        - style.border.left
+                        - style.border.right)
+                        .max(0.0)
+                };"""
+
+D6_FRESH_CB_NEW = """                let used_w = match style.width {
+                    crate::Dimension::Px(w) => w,
+                    crate::Dimension::Percent(p) => p * cb_w,
+                    _ => (cb_w - style.margin.left - style.margin.right).max(0.0),
+                };
+                let definite_content_box = matches!(
+                    style.width,
+                    crate::Dimension::Px(_) | crate::Dimension::Percent(_)
+                ) && style.box_sizing == crate::BoxSizing::ContentBox;
+                // __OBSCURA_LAYOUT_PARITY_R8__ descendants resolve percentages
+                // against the element's USED content width, clamped by max/min.
+                let box_edges = style.padding.left
+                    + style.padding.right
+                    + style.border.left
+                    + style.border.right;
+                let mut border_w = if definite_content_box {
+                    used_w.max(0.0) + box_edges
+                } else {
+                    used_w.max(0.0)
+                };
+                let content_box_limit = |dimension: crate::Dimension| -> Option<f32> {
+                    let extra = if style.box_sizing == crate::BoxSizing::ContentBox {
+                        box_edges
+                    } else {
+                        0.0
+                    };
+                    match dimension {
+                        crate::Dimension::Px(value) => Some(value.max(0.0) + extra),
+                        crate::Dimension::Percent(percent) => {
+                            Some((percent * cb_w).max(0.0) + extra)
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(limit) = content_box_limit(style.max_width) {
+                    border_w = border_w.min(limit);
+                }
+                if let Some(limit) = content_box_limit(style.min_width) {
+                    border_w = border_w.max(limit);
+                }
+                child_cb_width = (border_w - box_edges).max(0.0);"""
+
+
+D6_SNAPSHOT_NEEDS_OLD = """                            (style.width == crate::Dimension::Auto
+                                && (depth > 0
+                                    || reliable_table_available_width(
+                                        tree,
+                                        *dom,
+                                        &styles,
+                                        initial_cb_width,
+                                    )
+                                    .is_none()))
+                                || (style.table_layout_fixed
+                                    && matches!(style.width, crate::Dimension::Percent(_)))"""
+
+D6_SNAPSHOT_NEEDS_NEW = """                            (style.width == crate::Dimension::Auto
+                                && (depth > 0
+                                    || reliable_table_available_width(
+                                        tree,
+                                        *dom,
+                                        &styles,
+                                        initial_cb_width,
+                                    )
+                                    .is_none()))
+                                || matches!(style.width, crate::Dimension::Percent(_))"""
+
+D6_SNAPSHOT_STORE_OLD = """                                    style.width == crate::Dimension::Auto
+                                        || (style.table_layout_fixed
+                                            && matches!(style.width, crate::Dimension::Percent(_)))"""
+
+D6_SNAPSHOT_STORE_NEW = """                                    style.width == crate::Dimension::Auto
+                                        || matches!(style.width, crate::Dimension::Percent(_))"""
+
+
+def patch_dom_round8(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("percent table auto columns", D6_TABLE_PERCENT_OLD, D6_TABLE_PERCENT_NEW),
+        ("reused cb width clamp", D6_REUSED_CB_OLD, D6_REUSED_CB_NEW),
+        ("fresh cb width clamp", D6_FRESH_CB_OLD, D6_FRESH_CB_NEW),
+        ("percent table snapshot need", D6_SNAPSHOT_NEEDS_OLD, D6_SNAPSHOT_NEEDS_NEW),
+        ("percent table snapshot store", D6_SNAPSHOT_STORE_OLD, D6_SNAPSHOT_STORE_NEW),
+    ], marker=MARKER8)
+
+
+# ------------------------------- round 9: root gutter width, cell-height rows
+
+MARKER9 = "__OBSCURA_LAYOUT_PARITY_R9__"
+
+D7_ROOT_WIDTH_OLD = """            if let Some(root_style) = styles.get(&root_id) {
+                if root_style.width == crate::Dimension::Auto
+                    && matches!(
+                        root_style.display,
+                        crate::Display::Flex | crate::Display::Grid
+                    )
+                {"""
+
+D7_ROOT_WIDTH_NEW = """            if let Some(root_style) = styles.get(&root_id) {
+                if root_style.width == crate::Dimension::Auto
+                    && (matches!(
+                        root_style.display,
+                        crate::Display::Flex | crate::Display::Grid
+                    ) || root_gutter > 0)
+                {"""
+
+D7_EMPTY_ROW_OLD = """        if let Some(rect) = section {
+            rects.insert(id, rect);
+        }
+    }
+}"""
+
+D7_EMPTY_ROW_NEW = """        if let Some(rect) = section {
+            rects.insert(id, rect);
+        }
+    }
+    // __OBSCURA_LAYOUT_PARITY_R9__ A row with no cells (for example a bare
+    // `<tr style=\"height:10px\">`) still occupies its grid track; Chromium
+    // reports the row box with the table's inline extent.
+    for id in rendered_descendants(tree, tree.document()) {
+        if table_row_display(tree, id, styles) != Some(crate::TableRowDisplay::Row) {
+            continue;
+        }
+        if rects.contains_key(&id) {
+            continue;
+        }
+        let Some(style) = styles.get(&id) else { continue };
+        let height = match style.height {
+            crate::Dimension::Px(value) if value > 0.0 => value,
+            _ => continue,
+        };
+        let Some(parent) = rendered_parent(tree, id) else { continue };
+        let siblings = rendered_children(tree, parent);
+        let position = siblings.iter().position(|&sib| sib == id).unwrap_or(0);
+        let mut y = None;
+        for &sib in siblings[position + 1..].iter() {
+            if let Some(rect) = rects.get(&sib) {
+                y = Some(rect.y - height);
+                break;
+            }
+        }
+        if y.is_none() {
+            for &sib in siblings[..position].iter().rev() {
+                if let Some(rect) = rects.get(&sib) {
+                    y = Some(rect.y + rect.height);
+                    break;
+                }
+            }
+        }
+        let Some(y) = y else { continue };
+        let mut ancestor = rendered_parent(tree, id);
+        let mut table_rect = None;
+        while let Some(atable) = ancestor {
+            if styles.get(&atable).is_some_and(|s| s.is_table_box) {
+                table_rect = rects.get(&atable).copied();
+                break;
+            }
+            ancestor = rendered_parent(tree, atable);
+        }
+        let Some(table_rect) = table_rect else { continue };
+        rects.insert(
+            id,
+            Rect {
+                x: table_rect.x,
+                y,
+                width: table_rect.width,
+                height,
+            },
+        );
+    }
+}"""
+
+
+def patch_dom_round9(root: Path):
+    path = root / "crates/obscura-render/src/dom.rs"
+    return patch(path, [
+        ("root gutter width", D7_ROOT_WIDTH_OLD, D7_ROOT_WIDTH_NEW),
+        ("cell-less row rect", D7_EMPTY_ROW_OLD, D7_EMPTY_ROW_NEW),
+    ], marker=MARKER9)
 
 
 def main():
@@ -2497,6 +2794,8 @@ def main():
                  patch_dom_round4,
                  patch_dom_round5,
                  patch_dom_round6,
+                 patch_dom_round8,
+                 patch_dom_round9,
                  patch_taffy_round7_baseline,
                  patch_dom_round7_grid_gap):
         rc = step(root)
