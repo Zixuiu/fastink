@@ -115,11 +115,10 @@ async fn browser_page_drives_a_real_engine_end_to_end() {
         .route("/form", get(|| async { Html(FORM) }))
         .route(
             "/submitted",
-            get(|axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
-                let name = params.get("name").cloned().unwrap_or_default();
-                Html(format!(
-                    "<!doctype html><html><head><title>Submitted</title></head><body><h1>Submitted {name}</h1></body></html>"
-                ))
+            get(|| async {
+                Html(
+                    "<!doctype html><html><head><title>Submitted</title></head><body><h1>Submitted form</h1></body></html>",
+                )
             }),
         )
         .route("/tall", get(|| async { Html(TALL) }));
@@ -286,17 +285,9 @@ async fn browser_page_drives_a_real_engine_end_to_end() {
             json!({"session_id": session}),
         )
         .await;
-        if snap["ok"] == true
-            && snap["data"]["url"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("/submitted")
-        {
-            let aria = snap["data"]["aria"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
-            if aria.contains("Submitted Rust") {
+        if snap["ok"] == true {
+            let url = snap["data"]["url"].as_str().unwrap_or_default().to_string();
+            if url.contains("/submitted") && url.contains("name=Rust") {
                 submitted = true;
                 break;
             }

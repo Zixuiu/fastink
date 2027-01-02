@@ -15,7 +15,11 @@ const LATEST_PROTOCOL: &str = "2025-06-18";
 const INSTRUCTIONS: &str = "\
 Use the `render` tool to fetch a page through the local FastInk engine and get \
 its readable content. The engine renders with one fixed browser identity; \
-challenge pages come back as a tool error instead of content.";
+challenge pages come back as a tool error instead of content. For interactive \
+work open a session with `page_open`, drive it with `page_navigate`, \
+`page_snapshot`, `page_click`, `page_fill`, `page_type_text`, `page_press_key`, \
+`page_scroll` and `page_screenshot`, then close it with `page_close`; every \
+step returns an ActionResult with ok, reason and the state change.";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -332,7 +336,7 @@ async fn call_page_tool(
     } else {
         json!({})
     };
-    let response = match http.post(&url).json(&payload).send().await {
+    let response = match http.post(url.as_str()).json(&payload).send().await {
         Ok(response) => response,
         Err(error) => {
             return Ok(tool_error(format!("{name} failed: {error}")));

@@ -600,7 +600,7 @@ impl Runtime {
                     )));
                 };
                 let _serial = session.lock.lock().await;
-                if matches!(other, PageRequest::Close) {
+                if matches!(&other, PageRequest::Close) {
                     self.pages.lock().await.remove(&id);
                     session.page.close().await;
                     session.context.close().await;

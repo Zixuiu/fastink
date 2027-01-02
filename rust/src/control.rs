@@ -292,46 +292,18 @@ impl PageRequest {
 /// BrowserPage is the control contract the HTTP/MCP surface talks to. The
 /// service implements it on top of the real CDP worker; failures come back as
 /// `ok == false` with the concrete reason instead of a faked success.
+#[allow(async_fn_in_trait)]
 pub trait BrowserPage: Send + Sync {
-    fn open(&self) -> impl std::future::Future<Output = ActionResult> + Send;
-    fn navigate(
-        &self,
-        session: &str,
-        url: &str,
-    ) -> impl std::future::Future<Output = ActionResult> + Send;
-    fn snapshot(&self, session: &str) -> impl std::future::Future<Output = ActionResult> + Send;
-    fn click(
-        &self,
-        session: &str,
-        locator: &Locator,
-    ) -> impl std::future::Future<Output = ActionResult> + Send;
-    fn fill(
-        &self,
-        session: &str,
-        locator: &Locator,
-        text: &str,
-    ) -> impl std::future::Future<Output = ActionResult> + Send;
-    fn type_text(
-        &self,
-        session: &str,
-        text: &str,
-    ) -> impl std::future::Future<Output = ActionResult> + Send;
-    fn press_key(
-        &self,
-        session: &str,
-        key: &str,
-    ) -> impl std::future::Future<Output = ActionResult> + Send;
-    fn scroll(
-        &self,
-        session: &str,
-        delta_px: i64,
-    ) -> impl std::future::Future<Output = ActionResult> + Send;
-    fn screenshot(
-        &self,
-        session: &str,
-        full_page: bool,
-    ) -> impl std::future::Future<Output = ActionResult> + Send;
-    fn close(&self, session: &str) -> impl std::future::Future<Output = ActionResult> + Send;
+    async fn open(&self) -> ActionResult;
+    async fn navigate(&self, session: &str, url: &str) -> ActionResult;
+    async fn snapshot(&self, session: &str) -> ActionResult;
+    async fn click(&self, session: &str, locator: &Locator) -> ActionResult;
+    async fn fill(&self, session: &str, locator: &Locator, text: &str) -> ActionResult;
+    async fn type_text(&self, session: &str, text: &str) -> ActionResult;
+    async fn press_key(&self, session: &str, key: &str) -> ActionResult;
+    async fn scroll(&self, session: &str, delta_px: i64) -> ActionResult;
+    async fn screenshot(&self, session: &str, full_page: bool) -> ActionResult;
+    async fn close(&self, session: &str) -> ActionResult;
 }
 
 /// Decode a worker/service reply into an ActionResult; a non-200 reply or a
