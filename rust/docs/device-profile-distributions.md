@@ -144,3 +144,58 @@ session.
   1 session id, 1 identity hash; after burn the seed, canvas seed and audio
   seed all change
 - optional live check: `--service http://127.0.0.1:8793 --requests 100`
+
+## 5. Page-level getters consume the profile (2027-01-02)
+
+`FASTINK_DEVICE_PROFILE` carried the new fields since CAPY-382, but the page
+getters still read the old seeded pools / fixed stubs. Now the engine feeds
+each field into the real page surface:
+
+| API | Source | Page shape |
+| --- | --- | --- |
+| `navigator.connection` | `connection.effective_type/downlink/rtt/save_data` | native V8 getters on `NetworkInformation.prototype` (fallback pools only when the profile field is missing) |
+| `navigator.permissions.query` | `permissions.*` (5 entries) | `Permissions.prototype.query` returns `PermissionStatus` with `prompt` per profile |
+| `navigator.mediaDevices.enumerateDevices` | `media_devices.audioinput/audiooutput/videoinput/labels_hidden` | counts and hidden labels; `MediaDeviceInfo` / `InputDeviceInfo` instances |
+| `navigator.storage.estimate/persisted` | `storage.quota_mb/usage/persisted` | quota `quota_mb * 1024 * 1024`, usage, persisted flag |
+| `Intl` defaults | `intl.locale/time_zone/calendar/numbering_system/hour_cycle/collation` | isolate default locale + `TZ`; `DateTimeFormat` / `NumberFormat` resolved options |
+| `navigator.plugins` / `navigator.mimeTypes` | `plugins` (5), `mimeTypes` (2) | `Plugin` / `MimeType` fields on prototypes, plugin/mime named properties non-enumerable, `plugins[0] !== plugins[0]` (fresh wrapper per access) |
+| `navigator.getBattery()` | `battery.charging/charging_time/discharging_time/level` | `BatteryManager` instance (`null` discharging time = `Infinity`) |
+| `speechSynthesis.getVoices()` | `speechVoices` | `SpeechSynthesisVoice` entries from the profile's per-OS list |
+| `screen.availLeft/availTop` | `screen.availLeft/availTop` | native `Screen.prototype` getters read the profile directly (no longer forced to 0 by `_applyScreenSize`) |
+| `navigator.deviceMemory` | `deviceMemory` | native getter (4/8/16 distribution) |
+
+Engine changes live in `rust/obscura-kernel/kernel_patch.py`:
+`device_profile.rs` parses the nested JSON (with a same-seed
+`device-profile::DeviceProfile::from_seed` fallback for missing fields),
+publishes the shape as a non-enumerable `__obscura_device_profile` object,
+and keeps `install()` idempotent (the runtime calls
+`op_install_device_profile` twice per realm; the second call used to replace
+the Web API instances with stubs). `bootstrap.js` reads that object in the
+existing native-marked getters and rebuilds `plugins` / `mimeTypes` from the
+profile.
+
+Self-check probe:
+`python3 tools/device_profile_surface_probe.py --binary <obscura> --profile <FASTINK_DEVICE_PROFILE.json>`
+prints every measured value next to the profile value (47 checks) and exits
+non-zero on mismatch. Sample profile:
+`tools/device-profile-surface-sample.json`.
+
+Measured on the temp machine e043b9 rebuild (2027-01-02,
+`release-dist`, `--stealth`):
+
+- sample profile: **47/47** checks match (including native getter
+  `[native code]` for connection / screen / deviceMemory / plugins, fresh
+  `plugins[0]`, non-enumerable plugin named properties);
+- variant profile (screen.availLeft 40, availTop 25, geolocation denied, 3
+  audio inputs, quota 2048 MB, battery not charging): **47/47** — every value
+  follows the profile instead of the old constants;
+- old-format profile without the new fields (fallback test): engine fills
+  `connection 4g/10/50/false`, permissions `prompt`, media devices 2/1/1,
+  storage 10240 MB, 5 plugins / 2 MIME types, battery charging 100%, and
+  speech voices for the profile OS via the same-seed `from_seed` fallback;
+  `en-GB / Europe/London` stay from the profile.
+- regressions: V8 behavior probe **67/67**, CreepJS economy **chromium:
+  false / headless 0% / stealth 0% / lies 0** (direct run with the sample
+  profile: `headless 0% / stealth 0% / lies 0`, `like headless` 13% due to
+  the sample's SwiftShader renderer; via the economy service profile it was
+  0%), `cargo test --locked --release`: see CAPY-389 report.
