@@ -1604,7 +1604,7 @@ D4_OUTER_NEW = """    let mut stylesheet_cache = stylesheet_cache;
     laid
 }
 
-/// A classic vertical scrollbar narrows the initial containing block by its
+// __OBSCURA_LAYOUT_PARITY_R4__ A classic vertical scrollbar narrows the initial containing block by its
 /// 15px gutter whenever the document overflows vertically and the viewport
 /// actually scrolls. Blink re-lays out after the scrollbar appears; mirror
 /// that with a second pass using one reserved root gutter.
@@ -1811,6 +1811,8 @@ D5_HELPER_ANCHOR = """#[cfg(feature = "paint")]
 fn synthesize_flat_inline_rects("""
 
 D5_HELPER_NEW = """#[cfg(feature = "paint")]
+// __OBSCURA_LAYOUT_PARITY_R5__ closed <details> content keeps a layout box
+// for CSSOM geometry but is not painted.
 fn mark_closed_details_content_hidden(
     tree: &DomTree,
     styles: &mut HashMap<NodeId, crate::LayoutStyle>,
