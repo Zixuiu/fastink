@@ -96,6 +96,13 @@ pub struct Reply {
     challenge: bool,
 }
 
+impl Reply {
+    /// True when the origin answered with a challenge response header.
+    pub fn challenged(&self) -> bool {
+        self.challenge
+    }
+}
+
 #[derive(Debug)]
 pub enum FetchError {
     Transport,

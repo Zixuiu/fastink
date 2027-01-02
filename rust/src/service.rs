@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -173,6 +174,11 @@ impl Service {
 
     pub fn sample_memory(&self) {
         self.stats.sample_memory(self.sessions.worker_pid());
+    }
+
+    /// One live browser session for DOM queries that need a rendered page.
+    pub async fn acquire_session(&self) -> Result<Arc<Session>, String> {
+        self.sessions.acquire().await
     }
 
     pub async fn shutdown(&self) {
@@ -787,6 +793,7 @@ pub async fn serve(
     uri: Uri,
     method: Method,
     headers: HeaderMap,
+    body: Bytes,
 ) -> Response {
     if method == Method::POST && uri.path() == "/cache/invalidate" {
         let target = uri
@@ -799,6 +806,9 @@ pub async fn serve(
             Json(json!({"invalidated": invalidated})),
         )
             .into_response();
+    }
+    if method == Method::POST && uri.path() == "/dom/query" {
+        return crate::dom_query::handle(&service, &body).await;
     }
     if method != Method::GET {
         return StatusCode::NOT_IMPLEMENTED.into_response();
