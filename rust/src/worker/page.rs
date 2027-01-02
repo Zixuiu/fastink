@@ -483,6 +483,10 @@ impl Page {
         self.targets.lock().await.values().cloned().collect()
     }
 
+    pub async fn dispatch_input(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.cdp.call(method, params, Some(&self.session)).await
+    }
+
     pub async fn evaluate(&self, expression: &str) -> Result<Value, String> {
         let result = self
             .cdp

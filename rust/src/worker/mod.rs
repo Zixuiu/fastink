@@ -66,6 +66,11 @@ enum TargetSpec {
         #[serde(default)]
         trace: bool,
     },
+    Actions {
+        #[serde(default)]
+        url: Option<String>,
+        steps: Vec<crate::agent::Action>,
+    },
 }
 
 pub async fn run(config: WorkerConfig) -> Result<(), Box<dyn std::error::Error>> {
@@ -169,6 +174,11 @@ async fn handle(runtime: Arc<Runtime>, request: Request) -> Value {
                     allow_images,
                     trace,
                 })
+                .await
+        }
+        TargetSpec::Actions { url, steps } => {
+            runtime
+                .run_actions(&runtime::ActionScriptRequest { url, steps })
                 .await
         }
     };
