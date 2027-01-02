@@ -9363,9 +9363,9 @@ function _obscuraMarkCanvasNatives() {
         if (n === 'constructor') continue;
         var d = Object.getOwnPropertyDescriptor(C.prototype, n);
         if (!d) continue;
-        if (typeof d.value === 'function') _markNative(d.value);
-        if (typeof d.get === 'function') { try { _markNativeGetter(d.get, n); } catch (e) {} }
-        if (typeof d.set === 'function') { try { _markNativeSetter(d.set, n); } catch (e) {} }
+        if (typeof d.value === 'function') { try { delete d.value[_nativeSymMark]; } catch (e) {} _nativeFnAdd(d.value); }
+        if (typeof d.get === 'function') { try { delete d.get[_nativeSymMark]; } catch (e) {} _nativeFnAdd(d.get); }
+        if (typeof d.set === 'function') { try { delete d.set[_nativeSymMark]; } catch (e) {} _nativeFnAdd(d.set); }
       }
     }
   } catch (e) {}
