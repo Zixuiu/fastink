@@ -411,6 +411,24 @@ mod tests {
     }
 
     #[test]
+    fn wildcard_and_ipv6_entries_keep_metadata_blocked() {
+        let policy = Policy::parse("0.0.0.0/0,::/0,fd00:ec2::254,168.63.129.16");
+        assert!(policy
+            .check_url(&url("http://169.254.169.254/latest/meta-data/"))
+            .is_err());
+        assert!(policy
+            .check_url(&url("http://168.63.129.16/"))
+            .is_err());
+        assert!(policy
+            .check_url(&url("http://[fd00:ec2::254]/latest/meta-data/"))
+            .is_err());
+        assert!(policy
+            .check_url(&url("http://[::ffff:169.254.169.254]/"))
+            .is_err());
+        assert!(policy.check_url(&url("http://1.1.1.1/")).is_ok());
+    }
+
+    #[test]
     fn mapped_and_hostname_entries_cover_what_they_resolve_to() {
         let policy = Policy::parse("10.99.0.0/16,localhost");
         assert!(policy.check_url(&url("http://[::ffff:10.99.3.4]/")).is_ok());
